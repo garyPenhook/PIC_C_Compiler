@@ -1,6 +1,50 @@
 # Changelog
 
 ## Unreleased
+* The user's guide is rewritten after the MPLAB XC8 user's guide, chapter for chapter: preface, overview, a How To chapter,
+  the driver with an example command line for every option, the C language, the generated assembly, assembling and linking,
+  the build output, the library (every header and function), messages, the implementation-defined behaviour of C99 annex
+  J.3, and the differences from XC8, with the tutorial and the decision records as appendices. Every C example is compiled,
+  and most are run, by `tests/manual.rs`. `docs/MANUAL.md` is now the front page and contents.
+* `#pragma config`: once one setting is given, every configuration register is written, the ones not named with their
+  default from the device pack, so `pic-as` no longer warns for each.
+* `<stdlib.h>` has `div`, `ldiv`, `div_t` and `ldiv_t`.
+* A value assigned to a `__bit` keeps its lowest bit, as in XC8 (it was taken as `_Bool`); a constant other than 0 and 1 warns.
+* `__at` may be written before the name as well as after the declarator. A `const` object placed with `__at` is in program
+  memory and read with table reads. In RAM, an object placed with `__at` has its bytes reserved (no other object, frame or
+  stack is put on them), is not cleared at start-up, and can be indexed; one at address 0 is warned about (`W-AT`). A refused
+  `__at` declaration is one error, not one followed by "not declared" for each use.
+* `--help` lists `-funsigned-char`, `-O1`, `-O2`, `-Os` and `-h`. A device name may start with `PIC` in any case, and an
+  unknown one is answered with the list of parts that have a description.
+* An unsigned division by a constant power of two is a shift, and the remainder a mask, instead of a call of the division
+  routine.
+* The program's labels and RAM objects are `GLOBAL` in the assembly, so they are in the ELF file and the map's symbol table.
+* `float`, `long long` or `printf` work in both an interrupt routine and the main line is one error that says which, instead
+  of one error for each internal routine.
+* `printf` takes the `hh` length modifier, and warns (`W-PRINTF`) when an integer argument is wider than its conversion takes
+  or a `float` is given to an integer conversion. A program that uses only `sprintf` no longer has to define `putch`.
+* An assembly file named on the command line is refused plainly (a `.S` file was read as C).
+* A delay by a variable count at a clock that is not a whole number of cycles per unit is `E-DELAY`, at the call, from the
+  front end.
+* Taking the address of a 256th function is refused (`E-UNSUPPORTED`); the pointer, one byte, would have read as null.
+* The message for a structure used as a number says what a structure can do; it named a milestone and said a structure
+  could not be passed or returned, which it can.
+* `DIALECT.md` rows for pointers, `__at`, `__bit` and `#pragma config` are brought up to date, with the XC8 guide's sections,
+  and a row for the `printf` length modifiers is added.
+* Fixed: an object whose address is taken could be placed at data address 0 (the K22's Access Bank starts there), so a
+  pointer to it was a null pointer.
+* A `const` object placed with `__at` is in program memory whatever its address, so `const unsigned char x __at(0xF81)` now
+  names a byte of program memory, not the register at F81h: declare registers `volatile` without `const`. Its address is a
+  constant and may initialise a static pointer. A later definition that gives it a value, an object that would run past
+  3FFFFFh, and such a declaration of a name that is a typedef or a function are refused.
+* On the PIC18-Q41, objects may be placed with `__at` above 0xFFF, where its RAM goes on (its data addresses are 14 bits);
+  they were taken as outside data memory. On every part, an object placed with `__at` that would run past the end of data
+  memory is refused.
+* Fixed: a `movff` naming an address above 0xFFF as a number with an offset (`0x1480+1`, a byte of an object placed with
+  `__at` on the Q41) stayed `movff`, whose 12-bit operand reached the wrong byte; it is now `movffl`.
+* `printf` refuses `h` and `l` together in one conversion (`%hld`); the `W-PRINTF` message names `h` and `hh` and says how
+  many bits `%hh` prints.
+* The interrupt message for `printf` routines says "`printf` or `sprintf` formatting", since `sprintf` uses them too.
 * The last C99 items the conformance table listed as open are built:
   * `<float.h>`, for IEEE single precision (`double` and `long double` are the same, with no subnormals).
   * Variadic functions and `<stdarg.h>` (ADR 0006, amended): a call stores its variable arguments, promoted, in an area of the

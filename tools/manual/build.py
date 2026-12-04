@@ -14,12 +14,22 @@ import weasyprint
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
-# key, file, how far its headings move up
+# key, file, how far its headings move up: the front page, the twelve chapters, then the appendices
 PARTS = [
-    ("guide", DOCS / "MANUAL.md", 1),
-    ("tutorial", DOCS / "manual/tutorial.md", 0),
+    ("about", DOCS / "MANUAL.md", 0),
+    ("preface", DOCS / "manual/preface.md", 0),
+    ("overview", DOCS / "manual/overview.md", 0),
+    ("howto", DOCS / "manual/howto.md", 0),
+    ("driver", DOCS / "manual/driver.md", 0),
+    ("language", DOCS / "manual/language.md", 0),
+    ("assembly", DOCS / "manual/assembly.md", 0),
+    ("linking", DOCS / "manual/linking.md", 0),
     ("report", DOCS / "manual/report.md", 0),
+    ("library", DOCS / "manual/library.md", 0),
     ("diag", DOCS / "manual/diagnostics.md", 0),
+    ("impl", DOCS / "manual/implementation.md", 0),
+    ("diff", DOCS / "manual/differences.md", 0),
+    ("tutorial", DOCS / "manual/tutorial.md", 0),
     ("adr", DOCS / "manual/adr-index.md", 0),
 ]
 
@@ -31,17 +41,16 @@ def pandoc(text):
 
 def source(key, path):
     text = path.read_text()
-    if key == "guide":
-        # the cover and the table of contents stand in for the title, the list of contents and the list of chapters
-        a, b = text.index("**Contents**"), text.index("\n## 1. Introduction")
+    if key == "about":
+        # the cover and the table of contents stand in for the title and the list of contents
+        a = text.index("\n## Contents")
+        b = text.index("\n## ", a + 1)
         text = text[:a] + text[b:]
         text = text.replace("# cpic C Compiler User's Guide\n", "# About this guide\n", 1)
-        text = re.sub(r"\n---\n(?=\n## )", "\n", text)
     else:
         # "Part of the ... User's Guide" is said by the binding
         text = re.sub(r"\nPart of the \[cpic C Compiler User's Guide\]\([^)]*\)[^\n]*\n", "\n", text, count=1)
-        text = re.sub(r"\n---\n(?=\n## )", "\n", text)
-    return text
+    return re.sub(r"\n---\n(?=\n## )", "\n", text)
 
 
 def convert(key, path, up):

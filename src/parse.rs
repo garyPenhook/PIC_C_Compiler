@@ -779,10 +779,31 @@ impl Parser<'_> {
             }
             ptrs.push(Derive::Ptr(q));
         }
+        // XC8 lets `__at(address)` come before the name as well as after it (DS-50002737L 5.4.4.1)
+        let before = self.at_address()?;
         let mut d = self.direct_declarator(abstract_ok)?;
         // the pointer closest to the name is the last one written
         d.derive.extend(ptrs.into_iter().rev());
+        if let Some((sp, e)) = before {
+            if d.at.is_some() {
+                return self.err(sp, "'__at' is written twice for one name");
+            }
+            d.at = Some(e);
+        }
         Ok(d)
+    }
+
+    /// `__at(address)`, when it comes next: its place and the address.
+    fn at_address(&mut self) -> R<Option<(Span, Box<Expr>)>> {
+        if !(self.is_kw("__at") && self.peek_at(1).is("(")) {
+            return Ok(None);
+        }
+        let sp = self.peek().span;
+        self.next();
+        self.next();
+        let e = self.assign_expr()?;
+        self.expect(")")?;
+        Ok(Some((sp, Box::new(e))))
     }
 
     fn direct_declarator(&mut self, abstract_ok: bool) -> R<Declarator> {
@@ -851,13 +872,7 @@ impl Parser<'_> {
         let mut derive = std::mem::take(&mut d.derive);
         derive.extend(suffix);
         d.derive = derive;
-        if self.is_kw("__at") && self.peek_at(1).is("(") {
-            self.next();
-            self.next();
-            let e = self.assign_expr()?;
-            self.expect(")")?;
-            d.at = Some(Box::new(e));
-        }
+        d.at = self.at_address()?.map(|(_, e)| e);
         Ok(d)
     }
 

@@ -7,26 +7,30 @@ use cpic::{front, pp};
 use backend::codegen::generate;
 use backend::driver::{report, run_pic_as, target_of, usage_summary};
 use backend::toolchain;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
-  -std=c99|c11    the language standard (default c11)
+  -std=c99, -std=c11
+                  the language standard (default c11)
   -I DIR          add DIR to the folders searched by #include
   -D NAME[=VAL]   define a macro (VAL defaults to 1)
   -fsigned-char   plain char is signed (default: unsigned, as in the target's own compiler)
+  -funsigned-char plain char is unsigned (the default)
   -o FILE         write the hex file to FILE (default: the first source name with .hex)
   -S              stop after writing the assembly
   --report        print words per routine and every RAM object
   --ir            print the intermediate representation handed to the back end
   -O0             no optimisation
+  -O1, -O2, -Os   accepted, and the same as giving no -O option: the optimiser has one level
   --stack-size N  bytes of the software stack of recursive routines (default: the RAM the program leaves free)
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
   --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
   --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
-                  for in $CPIC_PACKS)";
+                  for in $CPIC_PACKS)
+  -h, --help      print this text";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("cpic: {msg}");
@@ -138,6 +142,9 @@ fn real_main() -> ExitCode {
             }),
             "-O1" | "-O2" | "-Os" => Ok(()),
             s if s.starts_with('-') => Err(format!("unknown option {s}\n{USAGE}")),
+            _ if matches!(Path::new(&a).extension().and_then(|e| e.to_str()), Some("s" | "S" | "asm" | "as" | "inc")) => Err(format!(
+                "{a} is an assembly file: cpic compiles C source files only, and a program is its C files; put assembly in asm(\"...\") statements"
+            )),
             _ => {
                 files.push(a.into());
                 Ok(())

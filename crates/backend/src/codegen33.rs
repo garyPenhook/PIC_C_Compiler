@@ -1777,7 +1777,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
             at = (at + 1) & !1;
         }
         addr.push(at);
-        objs.push(Obj { name: v.asm.clone(), bytes: v.bytes, weight: 0, force_access: false, zero: true, owner: v.owner });
+        objs.push(Obj { name: v.asm.clone(), bytes: v.bytes, weight: 0, force_access: false, zero: true, owner: v.owner, addressed: false });
         at += v.bytes;
     }
     at = (at + 1) & !1;
@@ -1785,7 +1785,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         let a = at;
         at += 2;
         addr.push(a);
-        objs.push(Obj { name: "__tblp".into(), bytes: 2, weight: 0, force_access: false, zero: true, owner: None });
+        objs.push(Obj { name: "__tblp".into(), bytes: 2, weight: 0, force_access: false, zero: true, owner: None, addressed: false });
         a
     });
     // The C library routines the Float library calls set `errno` (a NaN operand gives EDOM). Its own copy would be placed by the
@@ -1803,7 +1803,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         let a = at;
         at += 2;
         addr.push(a);
-        objs.push(Obj { name: "_errno".into(), bytes: 2, weight: 0, force_access: false, zero: true, owner: None });
+        objs.push(Obj { name: "_errno".into(), bytes: 2, weight: 0, force_access: false, zero: true, owner: None, addressed: false });
         a
     });
     let stack_base = at;
@@ -1848,8 +1848,10 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         }
         for (c, o) in owners.iter().enumerate() {
             if !o.is_empty() && (from_main.contains(&c) || o.len() > 1) {
-                let who = if o.len() > 1 { "two interrupt routines" } else { "an interrupt routine and the main line" };
-                isr_errors.push((p.funcs[c].span, format!("'{}' is called from {who}: its storage would be used by both at once; keep it in one of them", p.funcs[c].name)));
+                let msg = crate::codegen::shared_with_isr(&p.funcs[c].name, o.len() > 1);
+                if !isr_errors.iter().any(|(_, m)| *m == msg) {
+                    isr_errors.push((p.funcs[c].span, msg));
+                }
             }
         }
     }

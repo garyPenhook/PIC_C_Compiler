@@ -440,6 +440,9 @@ pub struct Program {
     pub fetch_nop: bool,
     /// `Option Optimize = Speed`: code that is faster but larger than the size-balanced form is allowed.
     pub speed: bool,
+    /// General-purpose RAM `[start, end)` that the program's own objects placed at fixed addresses (`__at`) occupy: no
+    /// variable or stack goes there, and start-up does not clear it.
+    pub reserved: Vec<(u32, u32)>,
 }
 
 impl Place {

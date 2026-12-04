@@ -368,3 +368,153 @@ fn source_date_epoch_fixes_the_date() {
     let (ok, err) = run("tomorrow");
     assert!(!ok && err.matches("SOURCE_DATE_EPOCH").count() == 1, "{err}");
 }
+
+/// Once one configuration setting is named, every other configuration register is written at its default, so the assembler
+/// has none to fill in and warns about none (message 1311). The image is the one the assembler would make, and a register
+/// with no implemented bit is left to it.
+#[test]
+fn configuration_words_left_out_are_written_at_their_defaults() {
+    let d = scratch("config-defaults");
+    let src = d.join("x.c");
+    std::fs::write(&src, "#pragma config WDTE = OFF\nint main(void) { return 0; }\n").unwrap();
+    let hex = d.join("x.hex");
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-o", hex.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    assert!(!err.contains("pic-as"), "the assembler had something to say:\n{err}");
+    let asm = std::fs::read_to_string(d.join("x.S")).unwrap();
+    assert!(asm.contains("CONFIG CONFIG1L = 0xFF") && asm.contains("CONFIG CONFIG6H = 0xFF"), "{asm}");
+    assert!(!asm.contains("CONFIG5H"), "CONFIG5H has no implemented bit:\n{asm}");
+    // CONFIG3L is 9Fh (WDTE off); CONFIG5H is the assembler's FFh
+    let text = std::fs::read_to_string(&hex).unwrap();
+    assert!(text.contains(":0C000000FFFFFFFF9FFFFFFFFFFFFFFF60"), "{text}");
+    // no setting named: no configuration word at all
+    std::fs::write(&src, "int main(void) { return 0; }\n").unwrap();
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", hex.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    assert!(!std::fs::read_to_string(d.join("x.S")).unwrap().contains("CONFIG "));
+}
+
+/// `--help` names every option the driver accepts (the list is that of `src/main.rs`), on standard output, and succeeds.
+#[test]
+fn help_lists_every_option() {
+    let r = Command::new(env!("CARGO_BIN_EXE_cpic")).arg("--help").output().expect("run cpic");
+    assert!(r.status.success());
+    let out = String::from_utf8_lossy(&r.stdout);
+    let main = std::fs::read_to_string(root().join("src/main.rs")).unwrap();
+    let body = &main[main.find("let r: Result<(), String> = match a.as_str()").unwrap()..];
+    let mut names = Vec::new();
+    for line in body.lines().take_while(|l| !l.contains("s if s.starts_with('-') =>")) {
+        let l = line.trim_start();
+        if !l.starts_with('"') || !l.contains("=>") {
+            continue;
+        }
+        for alt in l.split("=>").next().unwrap().split('|') {
+            names.push(alt.trim().trim_matches('"').to_string());
+        }
+    }
+    assert!(names.len() > 15, "{names:?}");
+    for n in names {
+        assert!(out.contains(&n), "--help does not mention {n}");
+    }
+}
+
+/// The functions, constant tables and RAM objects of the program are declared `GLOBAL`, so that `pic-as` puts their names
+/// in the ELF symbol table and the map; local labels and the scratch bytes are not.
+#[test]
+fn program_symbols_are_global() {
+    let dir = scratch("globals");
+    let src = dir.join("g.c");
+    std::fs::write(
+        &src,
+        "const unsigned char tab[2] = {1, 2};\nvolatile unsigned char i, v;\n\
+         static unsigned char get(unsigned char k) { return tab[k & 1]; }\n\
+         int main(void) { v = get(i) + get(i + 1); return 0; }\n",
+    )
+    .unwrap();
+    let out = dir.join("g.hex");
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+    let globals: Vec<&str> = asm
+        .lines()
+        .filter_map(|l| l.strip_prefix("GLOBAL "))
+        .flat_map(|l| l.split(", "))
+        .collect();
+    for want in ["C_get", "C_tab", "C_i", "C_v", "__reset", "__halt"] {
+        assert!(globals.contains(&want), "{want} is not global: {globals:?}");
+    }
+    assert!(!globals.iter().any(|g| g.starts_with("_L") || g.starts_with("__A")), "{globals:?}");
+    // the declarations come before the code
+    assert!(asm.find("GLOBAL ").unwrap() < asm.find("PSECT code").unwrap());
+}
+
+/// `float` arithmetic in an interrupt routine and in the main line is refused once, for what it is, and not once for each of
+/// the compiler's routines that do it (whose names the program never wrote); integer arithmetic routines may be shared.
+#[test]
+fn float_arithmetic_on_both_sides_of_an_interrupt_is_one_clear_error() {
+    let d = scratch("isrfloat");
+    let src = d.join("x.c");
+    std::fs::write(
+        &src,
+        "volatile float a = 1.5f, b = 2.0f, r, q;\nvolatile unsigned long x = 7, y = 3, u, v;\n\
+         void __interrupt() isr(void) { q = a * b + a / b; v = x / y; }\n\
+         int main(void) { r = a * b + a / b; u = x / y; for (;;) ; }\n",
+    )
+    .unwrap();
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
+    assert!(!ok, "{err}");
+    assert_eq!(err.matches("error:").count(), 1, "{err}");
+    assert!(err.contains("`float` arithmetic is done in an interrupt routine and the main line"), "{err}");
+    assert!(!err.contains("__f"), "{err}");
+
+    std::fs::write(
+        &src,
+        "volatile unsigned long x = 7, y = 3, u, v;\n\
+         void __interrupt() isr(void) { v = x / y * x; }\nint main(void) { u = x / y * y; for (;;) ; }\n",
+    )
+    .unwrap();
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
+    assert!(ok, "{err}");
+
+    // `sprintf` on both sides is named as what it is: the routines are those of `printf`
+    std::fs::write(
+        &src,
+        "#include <stdio.h>\nchar a[8], b[8];\nvolatile int v = 5;\n\
+         void __interrupt() isr(void) { sprintf(a, \"%d\", v); }\nint main(void) { sprintf(b, \"%d\", v); for (;;) ; }\n",
+    )
+    .unwrap();
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
+    assert!(!ok, "{err}");
+    assert!(err.contains("`printf` or `sprintf` formatting is done in an interrupt routine and the main line"), "{err}");
+}
+
+/// An assembly file on the command line is refused for what it is, not read as C.
+#[test]
+fn an_assembly_file_is_refused_plainly() {
+    let d = scratch("asmfile");
+    let src = d.join("start.S");
+    std::fs::write(&src, " nop\n").unwrap();
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
+    assert!(!ok);
+    assert!(err.contains("is an assembly file") && !err.contains("E-SYNTAX"), "{err}");
+}
+
+/// An object whose address is taken is never placed at data address 0, where its address would equal the null pointer: on
+/// the K22, whose Access Bank starts at 0, the most used variable would otherwise go there.
+#[test]
+fn an_object_whose_address_is_taken_is_not_at_address_0() {
+    let dir = scratch("addr0");
+    let src = dir.join("z.c");
+    std::fs::write(
+        &src,
+        "volatile unsigned char x;\nvoid f(volatile unsigned char *p) { if (p) *p = 3; }\n\
+         int main(void) { for (;;) { x++; x++; x++; f(&x); } }\n",
+    )
+    .unwrap();
+    let out = dir.join("z.hex");
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F46K22", "-S", "-o", out.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+    let line = asm.lines().find(|l| l.starts_with("C_x equ")).expect("C_x is placed");
+    assert!(!line.starts_with("C_x equ 0x000 "), "{line}");
+}

@@ -105,6 +105,8 @@ pub struct Obj {
     /// live together may share addresses; `None` objects (globals, scratch, the main program's
     /// own storage) are exclusive.
     pub owner: Option<usize>,
+    /// The program takes the object's address: it never starts at address 0, which a null data pointer holds (C99 6.3.2.3).
+    pub addressed: bool,
 }
 
 const SCRATCH: [&str; 4] = ["A", "B", "C", "D"];
@@ -352,8 +354,8 @@ impl Region {
     /// The lowest start where `n` bytes fit without clobbering a block that can be live at the
     /// same time as `owner`. With `one_bank` the bytes stay inside one 256-byte bank, so a single
     /// BSR value covers them.
-    fn find(&self, n: u32, owner: Option<usize>, one_bank: bool, indep: &[Vec<bool>]) -> Option<u32> {
-        let mut cands: Vec<u32> = vec![self.lo];
+    fn find(&self, n: u32, owner: Option<usize>, one_bank: bool, indep: &[Vec<bool>], addressed: bool) -> Option<u32> {
+        let mut cands: Vec<u32> = vec![self.lo, self.lo + 1];
         for &(s, l, _) in &self.placed {
             cands.push(s);
             cands.push(s + l);
@@ -369,6 +371,7 @@ impl Region {
         cands.dedup();
         cands.into_iter().find(|&c| {
             c >= self.lo
+                && !(addressed && c == 0)
                 && c + n <= self.hi
                 && (!one_bank || if n <= 256 { (c >> 8) == ((c + n - 1) >> 8) } else { c & 0xFF == 0 })
                 && self.placed.iter().all(|&(s, l, o)| c + n <= s || s + l <= c || matches!((owner, o), (Some(a), Some(b)) if indep[a][b]))
@@ -376,13 +379,24 @@ impl Region {
     }
 }
 
-pub fn plan_layout(objs: &[Obj], tgt: &Target, indep: &[Vec<bool>]) -> Result<Layout, String> {
+pub fn plan_layout(objs: &[Obj], tgt: &Target, indep: &[Vec<bool>], reserved: &[(u32, u32)]) -> Result<Layout, String> {
     let mut addr: Vec<Option<u32>> = vec![None; objs.len()];
     let mut access = Region { lo: tgt.access.0, hi: tgt.access.1, placed: Vec::new() };
+    let mut banks: Vec<Region> = tgt.ram.iter().map(|&(lo, hi)| Region { lo, hi, placed: Vec::new() }).collect();
+    // RAM the program's objects at fixed addresses occupy is taken before anything is placed (an owner of `None` clashes
+    // with every object)
+    for &(s, e) in reserved {
+        for r in std::iter::once(&mut access).chain(banks.iter_mut()) {
+            let (a, b) = (s.max(r.lo), e.min(r.hi));
+            if a < b {
+                r.placed.push((a, b - a, None));
+            }
+        }
+    }
     // Scratch first, in order, so the helpers' registers sit at fixed low addresses.
     for (i, o) in objs.iter().enumerate() {
         if o.force_access && o.bytes > 0 {
-            let Some(a) = access.find(o.bytes, None, false, indep) else {
+            let Some(a) = access.find(o.bytes, None, false, indep, false) else {
                 return Err("out of Access Bank RAM for compiler scratch registers".into());
             };
             addr[i] = Some(a);
@@ -397,19 +411,18 @@ pub fn plan_layout(objs: &[Obj], tgt: &Target, indep: &[Vec<bool>]) -> Result<La
         let dy = objs[y].weight as u128 * objs[x].bytes as u128;
         dy.cmp(&dx).then(objs[y].weight.cmp(&objs[x].weight)).then(x.cmp(&y))
     });
-    let mut banks: Vec<Region> = tgt.ram.iter().map(|&(lo, hi)| Region { lo, hi, placed: Vec::new() }).collect();
     // Hot objects go into the Access Bank while it has room; the rest are banked. Either way an
     // object may sit on top of a frame that is never live at the same time.
     for &i in &order {
         let o = &objs[i];
-        if let Some(a) = access.find(o.bytes, o.owner, false, indep) {
+        if let Some(a) = access.find(o.bytes, o.owner, false, indep, o.addressed) {
             addr[i] = Some(a);
             access.placed.push((a, o.bytes, o.owner));
             continue;
         }
         let mut placed = false;
         for r in banks.iter_mut() {
-            if let Some(a) = r.find(o.bytes, o.owner, true, indep) {
+            if let Some(a) = r.find(o.bytes, o.owner, true, indep, o.addressed) {
                 addr[i] = Some(a);
                 r.placed.push((a, o.bytes, o.owner));
                 placed = true;
@@ -560,6 +573,26 @@ fn scan_range(items: &[Item], s: usize, e: usize) -> (Regs, Vec<String>) {
         }
     }
     (r, calls)
+}
+
+/// The error for a function that an interrupt routine reaches and the main line (or another interrupt routine) reaches too.
+/// The compiler's own routines, which the program never names, are described by what they do, once for all of them.
+pub(crate) fn shared_with_isr(name: &str, two_isrs: bool) -> String {
+    let who = if two_isrs { "two interrupt routines" } else { "an interrupt routine and the main line" };
+    let kind = if name.starts_with("__ll_") {
+        Some("`long long` arithmetic")
+    } else if name.starts_with("__pf_") {
+        // `sprintf` formats with the same routines
+        Some("`printf` or `sprintf` formatting")
+    } else if name.starts_with("__f") || name == "__utof" || name == "__itof" {
+        Some("`float` arithmetic")
+    } else {
+        None
+    };
+    match kind {
+        Some(k) => format!("{k} is done in {who}: the routines that do it keep their values in storage both would use at once; keep it in one of them"),
+        None => format!("'{name}' is called from {who}: its storage would be used by both at once; keep it in one of them"),
+    }
 }
 
 /// The routines `f` reaches through the call graph (not `f` itself unless it is recursive).
@@ -834,20 +867,20 @@ pub fn in_access(access: (u32, u32), sfr: (u32, u32), a: u32) -> bool {
 /// `movff` holds two 12-bit data addresses; beyond them the three-word `movffl` is needed.
 const MOVFF_REACH: u32 = 0x1000;
 
-/// The data address an operand names (`SYM`, `SYM+n`, or a number), when it can be told.
+/// The data address an operand names (`SYM`, a number, either followed by `+n` offsets: `C_x+1`, `0x1480+2+1`), when it can
+/// be told.
 fn operand_addr(op: &str, at: &HashMap<String, u32>) -> Option<u32> {
-    let op = op.trim();
-    if let Some(h) = op.strip_prefix("0x").or_else(|| op.strip_prefix("0X")) {
-        return u32::from_str_radix(h, 16).ok();
-    }
-    if let Ok(n) = op.parse::<u32>() {
-        return Some(n);
-    }
-    let (name, off) = match op.split_once('+') {
-        Some((n, o)) => (n.trim(), o.trim().parse::<u32>().ok()?),
-        None => (op, 0),
+    let num = |s: &str| match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16).ok(),
+        None => s.parse::<u32>().ok(),
     };
-    at.get(name).map(|a| a + off)
+    let mut parts = op.trim().split('+').map(str::trim);
+    let base = parts.next()?;
+    let mut a = num(base).or_else(|| at.get(base).copied())?;
+    for o in parts {
+        a += num(o)?;
+    }
+    Some(a)
 }
 
 /// Rewrites each `movff` that names an address past `MOVFF_REACH` as `movffl`, so that the sizes the
@@ -1987,6 +2020,8 @@ impl<'p> Gen<'p> {
                     let at = if p.off == 0 { sym } else { format!("{sym}+{}", p.off) };
                     self.ins(format!("lfsr {n}, {at}"));
                 }
+                // an object at a fixed address (`__at`): its address is a number
+                Base::Abs { addr, .. } => self.ins(format!("lfsr {n}, 0x{:X}", addr + p.off)),
                 _ => self.err("internal: a block operation on a device register"),
             }
             return;
@@ -2032,6 +2067,14 @@ impl<'p> Gen<'p> {
                     self.ins(format!("movlw 0x{:02X}", (p.off >> 8) & 0xFF));
                     self.fop("addwfc", &a1, "f");
                 }
+            }
+            // an element of an array at a fixed address (`__at`), the index already in `__A`
+            (Base::Abs { addr, .. }, None) if p.idx.is_some() => {
+                let at = addr + p.off;
+                self.ins(format!("movlw 0x{:02X}", at & 0xFF));
+                self.fop("addwf", &a0, "f");
+                self.ins(format!("movlw 0x{:02X}", (at >> 8) & 0xFF));
+                self.fop("addwfc", &a1, "f");
             }
             _ => self.err("internal: an indirect place on a device register"),
         }
@@ -3252,6 +3295,26 @@ impl<'p> Gen<'p> {
 
     fn gen_div(&mut self, op: BinKind, l: &Ex, r: &Ex, e: &Ex) {
         let n = Self::nb(e);
+        // An unsigned division by a constant power of two is a logical shift right, and the remainder a mask of the low
+        // bits: no call of a division routine.
+        if !e.signed
+            && self.tgt.opt
+            && let Some(k) = r.as_const()
+            && k.is_power_of_two()
+            && k >= 2
+        {
+            if op == BinKind::Div {
+                self.gen_shift(BinKind::Shr, l, &Ex::konst(k.trailing_zeros(), 8, false), e);
+            } else {
+                let mask = Ex::konst(k - 1, e.w, false);
+                if n == 1 {
+                    self.bin_byte(BinKind::And, l, &mask)
+                } else {
+                    self.bin_multi(BinKind::And, l, &mask, n)
+                }
+            }
+            return;
+        }
         if n == 2
             && !e.signed
             && self.tgt.opt
@@ -6299,12 +6362,12 @@ impl<'p> Gen<'p> {
             return;
         }
         if e.w > 16 {
-            self.err("a variable delay takes a Byte or Word");
+            self.err("a delay by a variable count wider than 16 bits");
             return;
         }
         let exact = if ms { self.fcy_per_us() * 1000.0 } else { self.fcy_per_us() };
         if (exact - exact.round()).abs() > 1e-9 {
-            self.err(format!("at Clock = {} MHz one {} is {exact} cycles; a variable delay needs a whole number (use a constant)", self.p.clock_mhz, if ms { "millisecond" } else { "microsecond" }));
+            self.err(format!("at {} MHz one {} is {exact} instruction cycles; a delay by a variable count needs a whole number (use a constant)", self.p.clock_mhz, if ms { "millisecond" } else { "microsecond" }));
             return;
         }
         let per = exact.round() as i64;
@@ -6812,9 +6875,10 @@ pub const SOFT_LEVELS: u32 = 32;
 /// Moves the software stack (the last object) to the largest block of general-purpose RAM outside the Access Bank
 /// that no other object uses, when that is larger than its place: a recursion is then bounded by the RAM the program
 /// leaves free. FSR2 addresses data memory linearly, so the block may span banks; it stays within one RAM range.
-fn grow_soft_stack(layout: &mut Layout, objs: &mut [Obj], tgt: &Target) {
+fn grow_soft_stack(layout: &mut Layout, objs: &mut [Obj], tgt: &Target, reserved: &[(u32, u32)]) {
     let k = objs.len() - 1;
     let mut used: Vec<(u32, u32)> = (0..k).filter_map(|i| layout.addr[i].filter(|_| layout.size[i] > 0).map(|a| (a, a + layout.size[i]))).collect();
+    used.extend_from_slice(reserved);
     used.sort();
     let mut best = (0u32, 0u32);
     for &(lo, hi) in &tgt.ram {
@@ -7174,6 +7238,10 @@ impl<'p> Gen<'p> {
                 _ => blocks.push((s, e)),
             }
         }
+        // the bytes of objects placed with `__at` are the program's to keep: a block stops at them
+        for &(rs, re) in &self.p.reserved {
+            blocks = blocks.into_iter().flat_map(|(s, e)| [(s, e.min(rs)), (s.max(re), e)]).filter(|(s, e)| s < e).collect();
+        }
         // Runs `i..=j` of `all` may be cleared as one span when the bytes between them are this program's own storage,
         // or bytes nobody owns (this program is the whole image) and the span stays inside one
         // block of data RAM: they hold nothing, so they may be zeroed as well.
@@ -7512,8 +7580,10 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
         let from_main = reach_from(&all_calls, main);
         for (c, o) in owners.iter().enumerate().take(p.funcs.len()) {
             if !o.is_empty() && (from_main.contains(&c) || o.len() > 1) {
-                let who = if o.len() > 1 { "two interrupt routines" } else { "an interrupt routine and the main line" };
-                errors.push((p.funcs[c].span, format!("'{}' is called from {who}: its storage would be used by both at once; keep it in one of them", p.funcs[c].name)));
+                let msg = shared_with_isr(&p.funcs[c].name, o.len() > 1);
+                if !errors.iter().any(|(_, m)| *m == msg) {
+                    errors.push((p.funcs[c].span, msg));
+                }
             }
         }
     }
@@ -7523,22 +7593,25 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     let mut soft = g1.soft_max;
     let mut swret = g1.swret_used;
     drop(g1);
+    // an object whose address is taken is kept off address 0, where its address would be the null pointer
+    let taken = crate::opt::address_taken_vars(p.funcs.iter().map(|f| &f.body[..]).chain(std::iter::once(&p.main.body[..])));
     let mut result = None;
     for _round in 0..6 {
         let mut objs: Vec<Obj> = Vec::new();
         for (i, v) in p.vars.iter().enumerate() {
-            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: uses[i], force_access: false, zero: true, owner: v.owner });
+            let addressed = taken.contains(&i);
+            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: uses[i], force_access: false, zero: true, owner: v.owner, addressed });
         }
         for r in 0..4 {
-            objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None });
+            objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
         }
         for f in 0..=p.funcs.len() {
             let asm = if f < p.funcs.len() { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: uses[nvars + 4 + f], force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None } });
+            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: uses[nvars + 4 + f], force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None }, addressed: false });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
-            objs.push(Obj { name, bytes: n, weight: 0, force_access: false, zero: false, owner: None });
+            objs.push(Obj { name, bytes: n, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
         }
         // Every level of recursion pushes a return address (three bytes) and at most `soft` bytes of frames.
         // Unsized, it is placed with room for one level and then takes the largest block of RAM left free (`grow_soft_stack`);
@@ -7549,11 +7622,11 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
             (true, None) if grow => soft + 3,
             (true, None) => SOFT_LEVELS * (soft + 3),
         };
-        objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None });
-        let layout = match plan_layout(&objs, tgt, &indep) {
+        objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
+        let layout = match plan_layout(&objs, tgt, &indep, &p.reserved) {
             Ok(mut l) => {
                 if swret && grow {
-                    grow_soft_stack(&mut l, &mut objs, tgt);
+                    grow_soft_stack(&mut l, &mut objs, tgt, &p.reserved);
                 }
                 l
             }
@@ -7715,6 +7788,23 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
             text.push_str(&format!("{} equ 0x{:03X}{}\n", o.name, a, note));
         }
     }
+    // The program's labels, and its objects in RAM, as global symbols: `pic-as` then puts them in the ELF symbol table and
+    // the map, so a debugger and `pic-objdump` show the names. A debug build has already made the program's variables
+    // global above; the compiler's own objects (frames' temporaries, save areas, the software stack) are made so here in
+    // either build. The scratch bytes are not.
+    let debug = !tgt.debug_files.is_empty();
+    let mut globals: Vec<&str> = asmd.labels.keys().filter(|k| !k.starts_with("_L")).map(String::as_str).collect();
+    globals.extend(
+        objs.iter()
+            .enumerate()
+            .filter(|(i, o)| layout.addr[*i].is_some() && o.bytes > 0 && !(*i >= nvars && *i < nvars + 4) && !(debug && *i < nvars))
+            .map(|(_, o)| o.name.as_str()),
+    );
+    globals.sort_unstable();
+    globals.dedup();
+    for chunk in globals.chunks(8) {
+        text.push_str(&format!("GLOBAL {}\n", chunk.join(", ")));
+    }
     text.push_str("\nPSECT code,class=CODE,abs,delta=1\n    ORG 0x0000\n");
     for l in &asmd.lines {
         text.push_str(l);
@@ -7845,6 +7935,11 @@ mod tests {
         assert_eq!(run("movff FAR, __A0"), "movffl FAR, __A0");
         assert_eq!(run("movff __A0, WIDE+1"), "movffl __A0, WIDE+1");
         assert_eq!(run("movff POSTINC0, 0x1100"), "movffl POSTINC0, 0x1100");
+        // a number with offsets, as an object placed with `__at` is named
+        assert_eq!(run("movff 0x1480+1, __A0+1"), "movffl 0x1480+1, __A0+1");
+        assert_eq!(run("movff 0xFFC+2+2, __A0"), "movffl 0xFFC+2+2, __A0");
+        assert_eq!(run("movff 0xFFC+2+1, __A0"), "movff 0xFFC+2+1, __A0");
+        assert_eq!(run("movff 0xFFC+2, __A0"), "movff 0xFFC+2, __A0");
         assert_eq!(run("movwf FAR, c"), "movwf FAR, c");
         assert_eq!(words_of("movffl A, B"), 3);
     }
@@ -7868,7 +7963,7 @@ mod tests {
             s(St::Assign(sink, Ex::new(ExK::Load(elem(WORD)), 16, false))),
         ];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { structs: Default::default(),
+        let p = Program { reserved: Vec::new(), structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
@@ -7885,6 +7980,42 @@ mod tests {
                     && t.contains("ARR")
             }).collect();
             assert!(direct.is_empty(), "opt={opt}: element 0 updated directly: {direct:?}\n{text}");
+        }
+    }
+
+    /// Every object in RAM but the scratch bytes is a global symbol, in a debug build as in another: the compiler's own
+    /// objects (temporaries, save areas) as well as the program's variables.
+    #[test]
+    fn every_ram_object_is_global_with_or_without_debug_files() {
+        use crate::types::{Ty, WORD};
+        let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2,
+        };
+        let s = |st: St| S { st, span: Default::default() };
+        let one = |v: usize, ty: Ty| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty };
+        let ld = |v: usize| Ex::new(ExK::Load(one(v, WORD)), 16, false);
+        let bin = |k: BinKind, a: Ex, b: Ex| Ex::new(ExK::Bin(k, Box::new(a), Box::new(b)), 16, false);
+        // (A * B) + (B * A) * A: the first product is kept in a temporary while the second is made
+        let sum = bin(BinKind::Add, bin(BinKind::Mul, ld(0), ld(1)), bin(BinKind::Mul, bin(BinKind::Mul, ld(1), ld(0)), ld(0)));
+        let body = vec![s(St::Assign(one(2, WORD), sum))];
+        let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
+        let p = Program { reserved: Vec::new(), structs: Default::default(),
+            vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
+            funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
+            isrs: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
+        for debug in [false, true] {
+            let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,
+                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, stkovf: None, opt: false, keep_vars: true,
+                debug_files: if debug { vec!["t.c".into()] } else { vec![] }, pic16: None, dspic: None };
+            let g = generate(&p, &tgt);
+            assert!(g.errors.is_empty(), "debug={debug}: {:?}", g.errors);
+            let text = &g.out.text;
+            let globals: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("GLOBAL ")).flat_map(|l| l.split(", ")).collect();
+            let defined: Vec<&str> = text.lines().filter_map(|l| l.split_once(" equ ").map(|(n, _)| n)).filter(|n| !n.starts_with("__A") && !n.starts_with("__B") && !n.starts_with("__C") && !n.starts_with("__D")).collect();
+            assert!(defined.iter().any(|n| !["A", "B", "SINK"].contains(n)), "debug={debug}: no object of the compiler's own: {defined:?}\n{text}");
+            for n in defined {
+                assert!(globals.contains(&n), "debug={debug}: {n} is not global\n{text}");
+            }
         }
     }
 }

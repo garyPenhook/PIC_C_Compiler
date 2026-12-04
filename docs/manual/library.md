@@ -1,0 +1,576 @@
+# 9. Library Functions
+
+Part of the [cpic C Compiler User's Guide](../MANUAL.md).
+
+This chapter describes every header that `cpic` provides and every function and macro in them. Chapter 9 of the XC8 guide
+covers the same ground for XC8's library, which is larger (chapter 12 lists what XC8 has and `cpic` does not).
+
+## 9.1 Using the Library
+
+The headers are built into the compiler: `#include <string.h>` finds them without an `-I` option (the search order is in
+section 4.7.3). The functions are written in C, as `static` functions in the headers, and are compiled with the program, so:
+
+* a function the program does not call takes no space, and one it calls is compiled for the part, optimised with the program,
+  and may be inlined;
+* there are no library files, and nothing to link;
+* the source of each function is in the header, in the `include` folder beside the compiler, and is the final word on what it
+  does;
+* the functions are in the program once, however many files include the header (section 5.15).
+
+Two rules of the compiler apply to the library functions as to any function:
+
+* A function may not be called both from an interrupt routine and from the main line (section 5.9.4).
+* Pointer parameters that are `const` (`const char *`, `const void *`) are generic pointers, which reach RAM and program
+  memory (section 5.3.8): `strlen("text")`, `memcpy(buf, table, n)` with `table` in program memory, and `strcmp(name, "OK")` all
+  work. Pointers that are written through (the destination of `strcpy`, `memset`) point into RAM.
+
+## 9.2 Headers
+
+| Header | Contents | Section |
+|---|---|---|
+| `<cpic.h>` | the part's registers, `ei`, `di`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us` | 9.7 |
+| `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7 |
+| `<ctype.h>` | character classes and case | 9.3 |
+| `<string.h>` | strings and blocks of memory | 9.4 |
+| `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, `exit` | 9.5 |
+| `<stdio.h>` | `printf`, `sprintf`, `putchar`, `puts`, through `putch` | 9.6 |
+| `<stdarg.h>` | variable arguments | 9.8.1 |
+| `<stddef.h>` | `size_t`, `ptrdiff_t`, `wchar_t`, `NULL`, `offsetof`, `max_align_t` | 9.8.2 |
+| `<stdint.h>` | integer types of given widths, and their limits | 9.8.3 |
+| `<limits.h>` | the limits of the integer types | 9.8.4 |
+| `<float.h>` | the characteristics of the floating types | 9.8.5 |
+| `<stdbool.h>` | `bool`, `true`, `false` | 9.8.6 |
+| `<iso646.h>` | `and`, `or`, `not` and the other alternative spellings | 9.8.6 |
+| `<stdalign.h>`, `<stdnoreturn.h>` | `alignas`, `alignof`, `noreturn` | 9.8.6 |
+| `<uchar.h>` | `char16_t`, `char32_t` | 9.8.6 |
+
+These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
+parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>` and `<stdio.h>` that make sense on a PIC18 with no operating system. There is
+no `<assert.h>`, `<errno.h>`, `<math.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<locale.h>`, `<inttypes.h>`, `<wchar.h>`,
+`<wctype.h>`, `<fenv.h>`, `<tgmath.h>` or `<complex.h>`; including one is `E-PP-INCLUDE`. Section 3.4.15 shows how to do
+without `<math.h>`.
+
+## 9.3 `<ctype.h>`
+
+<!-- check: skip -->
+```c
+int isdigit(int c);    int isxdigit(int c);   int isalpha(int c);    int isalnum(int c);
+int isupper(int c);    int islower(int c);    int isspace(int c);    int isblank(int c);
+int iscntrl(int c);    int isprint(int c);    int isgraph(int c);    int ispunct(int c);
+int toupper(int c);    int tolower(int c);
+```
+
+The classes are those of the "C" locale, for the ASCII characters (C99 7.4.1). Each function returns non-zero (1) when `c` is
+in its class and 0 when it is not; a value outside 0 to 127 is in no class.
+
+| Function | True for |
+|---|---|
+| `isdigit` | `'0'` to `'9'` |
+| `isxdigit` | the digits, `'A'` to `'F'` and `'a'` to `'f'` |
+| `isupper`, `islower` | `'A'` to `'Z'`; `'a'` to `'z'` |
+| `isalpha`, `isalnum` | the letters; the letters and digits |
+| `isspace` | space, and `'\t' '\n' '\v' '\f' '\r'` (9 to 13) |
+| `isblank` | space and `'\t'` |
+| `iscntrl` | 0 to 31, and 127 |
+| `isprint`, `isgraph` | 32 to 126; 33 to 126 |
+| `ispunct` | the printing characters that are not space, letters or digits |
+
+`toupper` returns the upper-case letter for a lower-case one and `c` for anything else; `tolower` the opposite.
+
+## 9.4 `<string.h>`
+
+All the functions take and return `size_t` counts, which are 16 bits (section 5.3.1).
+
+### 9.4.1 Copying
+
+<!-- check: skip -->
+```c
+void *memcpy(void *d, const void *s, size_t n);
+void *memmove(void *d, const void *s, size_t n);
+char *strcpy(char *d, const char *s);
+char *strncpy(char *d, const char *s, size_t n);
+char *strcat(char *d, const char *s);
+char *strncat(char *d, const char *s, size_t n);
+```
+
+* `memcpy` copies `n` bytes from `s` to `d`. The blocks may not overlap.
+* `memmove` copies `n` bytes from `s` to `d`; the blocks may overlap. Both blocks in RAM are compared by address; a source in
+  program memory never overlaps.
+* `strcpy` copies the string `s`, with its terminating 0, to `d`.
+* `strncpy` copies at most `n` characters of `s` to `d` and, if `s` is shorter, fills the rest of the `n` with 0. If `s` has `n`
+  or more characters, `d` is not terminated.
+* `strcat` copies `s`, with its 0, to the end of the string in `d`.
+* `strncat` copies at most `n` characters of `s` to the end of the string in `d`, and always adds a 0.
+
+Each returns `d`.
+
+### 9.4.2 Comparing
+
+<!-- check: skip -->
+```c
+int memcmp(const void *a, const void *b, size_t n);
+int strcmp(const char *a, const char *b);
+int strncmp(const char *a, const char *b, size_t n);
+```
+
+Each compares as `unsigned char` values and returns -1, 0 or 1: -1 when the first difference has the smaller byte in `a`, 0 when
+there is no difference (in `n` bytes, in the strings, or in the first `n` characters), 1 otherwise. C asks only for a negative
+or positive value; a program should test the sign, not compare with -1.
+
+### 9.4.3 Searching
+
+<!-- check: skip -->
+```c
+const void *memchr(const void *s, int c, size_t n);
+const char *strchr(const char *s, int c);
+const char *strrchr(const char *s, int c);
+const char *strstr(const char *h, const char *n);
+size_t strlen(const char *s);
+```
+
+* `memchr` returns a pointer to the first byte of the `n` at `s` that equals `(unsigned char)c`, or a null pointer.
+* `strchr` returns a pointer to the first `c` in the string `s`, or a null pointer. `c` may be 0, which finds the terminator.
+* `strrchr` returns a pointer to the last `c` in `s`, or a null pointer.
+* `strstr` returns a pointer to the first place where the string `n` occurs in `h`, `h` itself when `n` is empty, or a null
+  pointer.
+* `strlen` returns the number of characters before the terminating 0.
+
+**The search functions return pointers to `const`.** C99 has them return `char *` and `void *`, which would let a program write
+through a pointer into a string literal. Here the string may be in program memory (section 5.3.12), so they return `const char
+*` and `const void *`, which reach both memories. Assign the result to a `const` pointer; to change the character found in an
+array of your own, use its index:
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <string.h>
+volatile unsigned char ok, done;
+char line[] = "key=value";
+
+int main(void)
+{
+    const char *eq = strchr(line, '=');
+    if (eq)
+        line[eq - line] = 0;            /* line is now "key" */
+    ok = strcmp(line, "key") == 0 && strcmp(eq + 1, "value") == 0
+         && strstr("a needle here", "needle") != 0 && strrchr("a/b/c", '/')[1] == 'c';
+    done = 1;
+    return 0;
+}
+```
+
+### 9.4.4 Filling
+
+<!-- check: skip -->
+```c
+void *memset(void *d, int c, size_t n);
+```
+
+Stores `(unsigned char)c` in each of the `n` bytes at `d`, and returns `d`.
+
+### 9.4.5 Not provided
+
+`strcoll`, `strxfrm` (locales), `strerror` (no `errno`), `strspn`, `strcspn`, `strpbrk` and `strtok`. `strtok` keeps a pointer
+between calls, which a function called from both an interrupt and the main line could not have in any case.
+
+## 9.5 `<stdlib.h>`
+
+<!-- check: skip -->
+```c
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
+#define RAND_MAX 32767
+typedef struct { int quot; int rem; } div_t;
+typedef struct { long quot; long rem; } ldiv_t;
+```
+
+`<stdlib.h>` includes `<stddef.h>` and `<ctype.h>`.
+
+### 9.5.1 Arithmetic
+
+<!-- check: skip -->
+```c
+int abs(int x);
+long labs(long x);
+div_t div(int n, int d);
+ldiv_t ldiv(long n, long d);
+```
+
+* `abs` and `labs` return the magnitude of `x`. The magnitude of `INT_MIN` and `LONG_MIN` cannot be represented: the result is
+  the same value.
+* `div` and `ldiv` return the quotient, rounded towards zero, and the remainder, which has the sign of the dividend, so that
+  `quot * d + rem == n` (C99 7.20.6.2). A divisor of 0 gives the results of section 5.5.3.
+
+`llabs` and `lldiv` are not provided.
+
+### 9.5.2 Converting text to numbers
+
+<!-- check: skip -->
+```c
+long strtol(const char *s, char **end, int base);
+unsigned long strtoul(const char *s, char **end, int base);
+int atoi(const char *s);
+long atol(const char *s);
+```
+
+`strtol` and `strtoul` read a number from the string `s`, as C99 7.20.1.4 describes:
+
+1. white space (`isspace`) is skipped, then a `+` or `-`;
+2. with `base` 0, a `0x` or `0X` prefix means base 16, a leading `0` base 8, and otherwise base 10; with `base` 16 a `0x`
+   prefix is allowed;
+3. the digits of `base` (2 to 36; letters `a` to `z`, in either case, are 10 to 35) are read for as long as there are some.
+
+The result is the value read, negated if there was a `-`. When it does not fit, `strtol` returns `LONG_MAX` or `LONG_MIN` and
+`strtoul` returns `ULONG_MAX`; there is no `errno` to set. When there are no digits, the result is 0.
+
+When `end` is not null, `*end` is set to the character after the last digit, or to `s` when there were none. **A `char *`
+cannot point into program memory**, so for a string there `*end` is set to a null pointer. Pass a `const char **` for `end`
+instead and it is set in either memory: the macros `strtol` and `strtoul` choose the form from the type of `end`.
+
+`atoi(s)` is `(int)strtol(s, NULL, 10)` and `atol(s)` is `strtol(s, NULL, 10)`.
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdlib.h>
+volatile unsigned char ok, done;
+
+int main(void)
+{
+    const char *rest;
+    long a = strtol("  -1234xyz", NULL, 10);
+    unsigned long b = strtoul("0x1F", NULL, 0);
+    long c = strtol("777 left", &rest, 8);         /* rest points at " left", in program memory */
+    long d = strtol("99999999999", NULL, 10);      /* too large: LONG_MAX */
+    ok = a == -1234 && b == 31 && c == 511 && *rest == ' ' && d == 2147483647L && atoi("42") == 42;
+    done = 1;
+    return 0;
+}
+```
+
+`atoll`, `strtoll`, `strtoull`, `atof` and `strtod` are not provided.
+
+### 9.5.3 Converting numbers to text
+
+<!-- check: skip -->
+```c
+char *itoa(char *buf, int v, int base);
+char *utoa(char *buf, unsigned int v, int base);
+char *ltoa(char *buf, long v, int base);
+char *ultoa(char *buf, unsigned long v, int base);
+```
+
+These are not C99 functions; XC8 has them, with these parameters. Each writes the digits of `v` in `base` (2 to 36, lower-case
+letters above 9) to `buf`, with a terminating 0, and returns `buf`. `itoa` and `ltoa` write a `-` for a negative value in base
+10; in another base they write the bits of the value as unsigned (`itoa(buf, -1, 16)` is `"ffff"`). `buf` must have room for 33
+characters in base 2, 12 for a `long` in base 10.
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdlib.h>
+#include <string.h>
+volatile unsigned char ok, done;
+char buf[34];
+
+int main(void)
+{
+    ok = strcmp(itoa(buf, -42, 10), "-42") == 0;
+    ok = ok && strcmp(itoa(buf, -1, 16), "ffff") == 0;
+    ok = ok && strcmp(ultoa(buf, 4000000000ul, 10), "4000000000") == 0;
+    ok = ok && strcmp(utoa(buf, 5, 2), "101") == 0;
+    done = 1;
+    return 0;
+}
+```
+
+### 9.5.4 Random numbers
+
+<!-- check: skip -->
+```c
+int rand(void);
+void srand(unsigned int seed);
+```
+
+`rand` returns the next of a sequence of numbers from 0 to `RAND_MAX` (32767). It is the generator C99 7.20.2.2 gives as an
+example, with 32 bits of state: the first values after `srand(1)`, or with no `srand`, are 16838, 5758, 10113. `srand(seed)`
+starts the sequence again from `seed`. XC8's `rand` gives a different sequence.
+
+### 9.5.5 Sorting and searching
+
+<!-- check: skip -->
+```c
+void qsort(void *base, size_t n, size_t size, int (*cmp)(const void *, const void *));
+const void *bsearch(const void *key, const void *base, size_t n, size_t size,
+                    int (*cmp)(const void *, const void *));
+```
+
+* `qsort` sorts the `n` elements of `size` bytes at `base` in RAM into the order `cmp` gives: `cmp(a, b)` returns a negative
+  value when `*a` comes before `*b`, 0 when they are equal, a positive value when it comes after. It is an insertion sort: it
+  uses no memory beyond its frame and is stable, and it takes time in proportion to `n` squared, which is small for the arrays
+  a PIC18 holds.
+* `bsearch` returns a pointer to an element of the sorted array at `base` that `cmp(key, element)` says is equal, or a null
+  pointer. It returns `const void *`, as the search functions of `<string.h>` do (section 9.4.3); the array may be in program
+  memory.
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdlib.h>
+volatile unsigned char ok, done;
+int v[6] = { 40, -3, 7, 7, 100, 0 };
+
+static int by_value(const void *a, const void *b)
+{
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
+}
+
+int main(void)
+{
+    int key = 40;
+    const int *at;
+    qsort(v, 6, sizeof v[0], by_value);
+    at = bsearch(&key, v, 6, sizeof v[0], by_value);
+    ok = v[0] == -3 && v[1] == 0 && v[5] == 100 && at == &v[4];
+    done = 1;
+    return 0;
+}
+```
+
+### 9.5.6 Ending the program
+
+<!-- check: skip -->
+```c
+void exit(int status);
+void abort(void);
+```
+
+Both stop the program in a loop that does nothing; `status` is not used. Interrupts that are enabled still run, and the
+watchdog, if it is on, resets the part. There are no `atexit` functions to call and no files to close. `_Exit`, `atexit` and
+`getenv`, `system`, `malloc`, `calloc`, `realloc` and `free` are not provided (section 5.4.8).
+
+## 9.6 `<stdio.h>`
+
+<!-- check: skip -->
+```c
+#define EOF (-1)
+void putch(char c);                         /* written by the program */
+int printf(const char *format, ...);
+int sprintf(char *buf, const char *format, ...);
+int putchar(int c);
+int puts(const char *s);
+```
+
+### 9.6.1 `putch`
+
+The output functions write each character by calling `putch`, which the program defines, as with XC8: to send it to a UART, an
+LCD, or a buffer. Section 3.4.4 has a `putch` for the PIC18F27Q10's UART. A program that calls `printf`, `putchar` or `puts`
+must define `putch` (`E-UNDEF`); one that only calls `sprintf` need not.
+
+### 9.6.2 `putchar` and `puts`
+
+`putchar(c)` writes `(char)c` and returns `c`. `puts(s)` writes the string `s` and a `'\n'`, and returns 0.
+
+### 9.6.3 `printf` and `sprintf`
+
+`printf` writes the format with each conversion replaced by its argument, through `putch`. `sprintf` writes the same characters
+to `buf` instead, with a terminating 0. Both return the number of characters written (without the 0).
+
+**They are not ordinary functions.** The format must be a string literal (`E-PRINTF`). The compiler reads it when it compiles
+the call and turns the call into a sequence of calls of small routines (one for each piece of text and each conversion), so
+that a program that never prints a `long` or a `float` carries no code for them, and a mistake in the format is found when the
+program is compiled ([ADR 0006](../adr/0006-printf-and-varargs.md)). So `printf` has no address, and `vprintf` and the like
+do not exist.
+
+A conversion is `%`, then any of the flags, then a width, a precision, a length, and the conversion character:
+
+| Part | Meaning |
+|---|---|
+| flag `-` | left-justify in the width (pad on the right) |
+| flag `0` | pad with zeros on the left instead of spaces (numbers) |
+| flag `+` | write `+` before a non-negative signed number |
+| flag space | write a space before a non-negative signed number |
+| flag `#` | `0x`/`0X` before a non-zero `%x`/`%X`, `0` before `%o`; a `.` always for `%f` |
+| width | the least number of characters, padded with spaces (or zeros): 0 to 255. `*` is not supported |
+| `.`precision | for `%f` only: the digits after the point, 0 to 9 (default 6) |
+| `hh` | the argument is printed as converted to `signed char` or `unsigned char` |
+| `h` | the argument is printed as converted to `short` (16 bits, the same as `int`) |
+| `l` | the argument is a `long` (32 bits) |
+| `ll` | the argument is a `long long` (64 bits) |
+
+One length modifier at most is given: `h` and `l` together (`%hld`) are refused (`E-PRINTF`). An integer argument wider than
+the conversion takes, such as a `long` for `%d`, is printed cut to the conversion's width and warned about (`W-PRINTF`).
+
+| Conversion | Argument | Writes |
+|---|---|---|
+| `%d`, `%i` | `int` | a signed decimal number |
+| `%u` | `unsigned int` | an unsigned decimal number |
+| `%o` | `unsigned int` | an unsigned octal number |
+| `%x`, `%X` | `unsigned int` | an unsigned hexadecimal number, with `abcdef` or `ABCDEF` |
+| `%c` | `int` | the character |
+| `%s` | `const char *` | the characters of the string, which may be in RAM or program memory |
+| `%f`, `%F` | `float` or `double` | `[-]ddd.dddddd`, rounded to the precision; `inf` and `nan` for infinities and NaNs |
+| `%%` | none | `%` |
+
+The arguments are converted to the type the conversion takes, as for an assignment. An integer argument wider than the
+conversion takes is printed cut short, and the compiler warns (`W-PRINTF`): give `%ld` a `long`. `%e`, `%g`, `%a`, `%p` and `%n`
+are refused (`E-UNSUPPORTED`), as are a precision on another conversion than `%f`, and a different number of conversions and
+arguments (`E-PRINTF`).
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdio.h>
+#include <string.h>
+volatile unsigned char ok, done;
+volatile float volts = 3.3f;
+volatile long count = 123456L;
+char line[48];
+
+int main(void)
+{
+    int n = sprintf(line, "%-5s|%5d|%05u|%#x|%.2f|%ld|%c%%", "ab", -42, 7u, 255, volts, count, 'z');
+    ok = strcmp(line, "ab   |  -42|00007|0xff|3.30|123456|z%") == 0 && n == 37;
+    done = 1;
+    return 0;
+}
+```
+
+The `%f` conversion uses `float` arithmetic, with the limit of section 5.9.4: a program may not print a `float` with `printf`
+both in an interrupt routine and in the main line. Neither may it use `printf` both there and in the main line, since the
+formatting routines have one frame.
+
+### 9.6.4 Not provided
+
+There is no input (`scanf`, `getchar`, `gets`) and there are no files (`FILE`, `fopen`, `fprintf`, `stdout`). `snprintf` is not
+provided: size the buffer of `sprintf` for the longest text the format can give.
+
+## 9.7 `<cpic.h>` and `<xc.h>`
+
+`<cpic.h>` declares the special function registers of the part named with `--device`, written from the compiler's description
+of the part (section 5.2.3): each register as a `volatile unsigned char` at its address (`PORTB`, `T0CON0`), with its bits as a
+structure (`PORTBbits.RB0`, `T0CON0bits.T0EN`), and the registers of two or three bytes as `unsigned int` or `__uint24`
+(`TMR1`, `TBLPTR`). It also defines:
+
+| Macro | Effect |
+|---|---|
+| `NOP()` | one `nop` instruction |
+| `CLRWDT()` | `clrwdt`: clears the watchdog timer |
+| `SLEEP()` | `sleep` |
+| `RESET()` | `reset`: a software reset of the part |
+| `ei()` | sets the global interrupt enable (`GIE`, or `GIEH` with priorities; section 5.9.6) |
+| `di()` | clears it; on the PIC18F27Q10 and the K22 parts, until it reads back clear (section 5.9.6) |
+| `__delay_ms(n)`, `__delay_us(n)` | waits `n` milliseconds or microseconds, counted in instruction cycles at the clock `_XTAL_FREQ`, which the program defines in hertz before the call (section 5.2.9) |
+
+`<xc.h>` includes `<cpic.h>` and defines `__XC8` (1), `__PICC18__` (1) and `_XC8_VERSION` (4000), so that source written for
+XC8, which tests these, compiles. A program that is not such source should include `<cpic.h>` and test `__CPIC__` (section
+4.6.18).
+
+## 9.8 Types and Limits
+
+### 9.8.1 `<stdarg.h>`
+
+`va_list`, `va_start(ap, last)`, `va_arg(ap, T)`, `va_copy(dst, src)` and `va_end(ap)`, as section 5.8.5 describes. `va_list` is
+`unsigned char *`. `T` in `va_arg` must be a promoted type: `int`, not `char` or `short`; `double`, not `float` (which is the
+same type here, so `float` is allowed).
+
+### 9.8.2 `<stddef.h>`
+
+| Name | Definition |
+|---|---|
+| `size_t` | `unsigned int` (16 bits) |
+| `ptrdiff_t` | `int` (16 bits) |
+| `wchar_t` | `long` (32 bits): the type of `L'x'` and of the elements of `L"x"`, as in XC8 |
+| `max_align_t` | `char` (C11): nothing is aligned to more than a byte |
+| `NULL` | `((void *)0)` |
+| `offsetof(type, member)` | the offset in bytes of `member` in the structure `type` |
+
+### 9.8.3 `<stdint.h>`
+
+| Types | Width |
+|---|---|
+| `int8_t`, `uint8_t`, `int_least8_t`, `uint_least8_t`, `int_fast8_t`, `uint_fast8_t` | 8 |
+| `int16_t`, `uint16_t` and the `least` and `fast` types of 16 bits | 16 |
+| `int32_t`, `uint32_t` and the `least` and `fast` types of 32 bits | 32 |
+| `int64_t`, `uint64_t` and the `least` and `fast` types of 64 bits | 64 |
+| `intmax_t`, `uintmax_t` | 64 |
+| `intptr_t`, `uintptr_t` | 16 |
+
+`intptr_t` holds a `void *`, which is 16 bits (section 5.3.8), but not a pointer to `const`, which is 24. There is no 24-bit type
+in `<stdint.h>`: use `__int24` and `__uint24` (section 5.3.1). The limits (`INT8_MIN` ... `UINTMAX_MAX`, `INTPTR_MIN`,
+`PTRDIFF_MAX`, `SIZE_MAX` = 65535, `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN`, `WINT_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`) and the
+constant macros (`INT8_C` ... `UINTMAX_C`) are those of C99 7.18 for these widths.
+
+### 9.8.4 `<limits.h>`
+
+| Macro | Value |
+|---|---|
+| `CHAR_BIT` | 8 |
+| `SCHAR_MIN`, `SCHAR_MAX`, `UCHAR_MAX` | -128, 127, 255 |
+| `CHAR_MIN`, `CHAR_MAX` | 0, 255 (`char` is unsigned); -128, 127 with `-fsigned-char` |
+| `MB_LEN_MAX` | 1 |
+| `SHRT_MIN`, `SHRT_MAX`, `USHRT_MAX` | -32768, 32767, 65535 |
+| `INT_MIN`, `INT_MAX`, `UINT_MAX` | -32768, 32767, 65535 |
+| `LONG_MIN`, `LONG_MAX`, `ULONG_MAX` | -2147483648, 2147483647, 4294967295 |
+| `LLONG_MIN`, `LLONG_MAX`, `ULLONG_MAX` | -2<sup>63</sup>, 2<sup>63</sup>-1, 2<sup>64</sup>-1 |
+
+### 9.8.5 `<float.h>`
+
+`float`, `double` and `long double` are all IEEE 754 single precision (section 5.3.2), so the `DBL_` and `LDBL_` values are the
+`FLT_` ones:
+
+| Macro | Value |
+|---|---|
+| `FLT_RADIX` | 2 |
+| `FLT_MANT_DIG` | 24 |
+| `FLT_DIG` | 6 |
+| `FLT_EPSILON` | 1.1920928955078125e-07 |
+| `FLT_MIN` | 1.17549435082228750797e-38 |
+| `FLT_MAX` | 3.40282346638528859812e+38 |
+| `FLT_MIN_EXP`, `FLT_MAX_EXP` | -125, 128 |
+| `FLT_MIN_10_EXP`, `FLT_MAX_10_EXP` | -37, 38 |
+| `FLT_ROUNDS` | 1 (to nearest) |
+| `FLT_EVAL_METHOD` | 0 (each operation in its own type) |
+| `DECIMAL_DIG`, and in C11 `FLT_DECIMAL_DIG` | 9 |
+| `FLT_HAS_SUBNORM` (C11) | 0: there are no subnormal numbers, so `FLT_TRUE_MIN` is `FLT_MIN` |
+
+C asks a little more of `double` than single precision gives (`DBL_DIG` of at least 10); XC8's `double` is single precision
+too.
+
+### 9.8.6 The small headers
+
+* `<stdbool.h>`: `bool` (`_Bool`), `true` (1), `false` (0), `__bool_true_false_are_defined`.
+* `<iso646.h>`: `and` `and_eq` `bitand` `bitor` `compl` `not` `not_eq` `or` `or_eq` `xor` `xor_eq`.
+* `<stdalign.h>`: `alignas` and `alignof` (C11); every alignment is 1, and `alignas` with more than 1 is refused (section 5.1.3).
+* `<stdnoreturn.h>`: `noreturn` (C11).
+* `<uchar.h>`: `char16_t` (`unsigned int`) and `char32_t` (`unsigned long`), the types of `u'x'` and `U'x'` (C11). The conversion
+  functions `mbrtoc16` and the others are not provided.
+
+## 9.9 Index
+
+| Name | Header | Section |
+|---|---|---|
+| `abort` | `<stdlib.h>` | 9.5.6 |
+| `abs` | `<stdlib.h>` | 9.5.1 |
+| `atoi`, `atol` | `<stdlib.h>` | 9.5.2 |
+| `bsearch` | `<stdlib.h>` | 9.5.5 |
+| `CLRWDT` | `<cpic.h>` | 9.7 |
+| `di`, `ei` | `<cpic.h>` | 9.7, 5.9.6 |
+| `div`, `ldiv` | `<stdlib.h>` | 9.5.1 |
+| `__delay_ms`, `__delay_us` | `<cpic.h>` | 9.7, 5.2.9 |
+| `exit` | `<stdlib.h>` | 9.5.6 |
+| `isalnum` ... `isxdigit` | `<ctype.h>` | 9.3 |
+| `itoa`, `ltoa`, `utoa`, `ultoa` | `<stdlib.h>` | 9.5.3 |
+| `labs` | `<stdlib.h>` | 9.5.1 |
+| `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
+| `NOP` | `<cpic.h>` | 9.7 |
+| `offsetof` | `<stddef.h>` | 9.8.2 |
+| `printf` | `<stdio.h>` | 9.6.3 |
+| `putch` | written by the program | 9.6.1 |
+| `putchar`, `puts` | `<stdio.h>` | 9.6.2 |
+| `qsort` | `<stdlib.h>` | 9.5.5 |
+| `rand`, `srand` | `<stdlib.h>` | 9.5.4 |
+| `RESET`, `SLEEP` | `<cpic.h>` | 9.7 |
+| `sprintf` | `<stdio.h>` | 9.6.3 |
+| `strcat`, `strncat`, `strcpy`, `strncpy` | `<string.h>` | 9.4.1 |
+| `strchr`, `strrchr`, `strstr`, `strlen` | `<string.h>` | 9.4.3 |
+| `strcmp`, `strncmp` | `<string.h>` | 9.4.2 |
+| `strtol`, `strtoul` | `<stdlib.h>` | 9.5.2 |
+| `tolower`, `toupper` | `<ctype.h>` | 9.3 |
+| `va_arg`, `va_copy`, `va_end`, `va_start` | `<stdarg.h>` | 9.8.1, 5.8.5 |

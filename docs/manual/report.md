@@ -1,16 +1,19 @@
-# Reading the build output: the summary, `--report`, and the files
+# 8. Reading the Build Output
 
-Part of the [cpic C Compiler User's Guide](../MANUAL.md), chapter 4.
+Part of the [cpic C Compiler User's Guide](../MANUAL.md).
+
+XC8's utilities, which chapter 8 of its guide describes, are not part of `cpic`; in their place this chapter describes
+what the compiler itself tells you about the program it built.
 
 A build tells you how big the program is in three places: the **summary** printed at the end of every build, the **report** that
 `--report` adds, and the files written beside the hex file. This chapter explains each line, using the program of
-[tutorial lesson 5](tutorial.md#lesson-5-structures-tables-function-pointers-and-recursion), built with
+[tutorial lesson 5](tutorial.md#a5-lesson-5-structures-tables-function-pointers-and-recursion) (Appendix A.5), built with
 
 ```
 cpic examples/tutorial/lesson5_data.c --device 18F27Q10 --stack-size 64 --report -o data.hex
 ```
 
-## 1. The summary
+## 8.1 The summary
 
 The last lines of every successful build:
 
@@ -31,13 +34,13 @@ PIC18F27Q10:
 With `-S` the build stops after the assembly, and the last line is `cpic: wrote NAME.S (N words)`; there is no summary.
 
 A program with recursion shows almost all the RAM used when `--stack-size` is not given, because the software stack is given
-all the RAM that is left (manual 8.4). With `--stack-size 64` the stack is 64 bytes, as in this report.
+all the RAM that is left (section 5.7.3). With `--stack-size 64` the stack is 64 bytes, as in this report.
 
-## 2. The report (`--report`)
+## 8.2 The report (`--report`)
 
 `--report` prints two lists before the summary: the program memory by routine, and the data memory by object.
 
-### 2.1 Program memory
+### 8.2.1 Program memory
 
 ```
 Program: 324 words (648 bytes); cycles are static: each instruction once, a call adds the callee, a counter loop with a constant count counts every pass, any other loop one pass; not a run time
@@ -69,14 +72,14 @@ Program: 324 words (648 bytes); cycles are static: each instruction once, a call
 
   | Name | What it is |
   |---|---|
-  | `__icall0`, `__icall1`, ... | the dispatcher for calls through function pointers of one signature (manual 5.3.3) |
+  | `__icall0`, `__icall1`, ... | the dispatcher for calls through function pointers of one signature (section 5.3.8.4) |
   | `__mul2`, `__div2`, ... | multiplication and division helpers (`__div2` also gives the remainder of `%`); the digit is the operand width in bytes. They are added when you use `*`, `/` or `%` on values that are not constants or powers of two |
   | `__PLn` | a shared piece of code, called from several places to save space (pointer-address arithmetic, sign extension, ...) |
-  | `C___pf_u16`, `C___pf_lit`, ... | the routines that `printf` and `sprintf` formats expand into (they are ordinary C functions of `<stdio.h>`, so they have the `C_` prefix; manual 6.4) |
+  | `C___pf_u16`, `C___pf_lit`, ... | the routines that `printf` and `sprintf` formats expand into (they are ordinary C functions of `<stdio.h>`, so they have the `C_` prefix; section 9.6.3) |
   | `(string literals and constant tables)` | not code: the program memory taken by `const` tables and strings read through `const char *` |
 
 * **cycles** are *instruction cycles*, the unit the processor executes at (four oscillator clocks each, so 16 million a second
-  at 64 MHz; manual 5.2.5). The figure is `a..b`: `a` is the cost of the straight-line path where no conditional branch is
+  at 64 MHz; section 5.2.9). The figure is `a..b`: `a` is the cost of the straight-line path where no conditional branch is
   taken, `b` the cost of the path where every conditional branch is taken (a taken branch costs one cycle more than one that
   falls through, and a skip that skips costs more). When the two are equal only one number is printed. The cycle counts of each
   instruction are the ones in the device's data sheet instruction-set tables.
@@ -103,7 +106,7 @@ clear-RAM loop here.
 may be replaceable by a shift. To make a loop faster, look at its cycles a pass. To check a timing, use a constant counting loop
 and the report's cycle total, or the simulator, which counts cycles exactly (`stop: Halt cycles: N`).
 
-### 2.2 Data memory
+### 8.2.2 Data memory
 
 ```
 Data RAM:
@@ -138,24 +141,23 @@ in brackets.
   `C_gcd__b` and `__icall0__a0` all share `0x007`), so one set of bytes serves them all. This is what the whole-program build
   makes possible, and what the `total` line counts once. It is also why a variable of a function does not keep its value
   between calls unless it is `static`.
-* `__SWSTK` is the software stack (manual 8.4); its size is the `--stack-size` you gave, or all the RAM left.
+* `__SWSTK` is the software stack (section 5.7.3); its size is the `--stack-size` you gave, or all the RAM left.
 * `total N bytes` is the RAM used, which is the figure the summary shows.
 
 The list is sorted by address. Addresses are chosen by the compiler to put the most used objects in the access bank (the part of
 RAM that instructions reach without selecting a bank), and may change from build to build when the program changes.
 
-## 3. The files
+## 8.3 The files
 
-For `-o NAME.hex` the compiler writes:
+For `-o NAME.hex` the compiler writes the files of section 4.4.2. Three of them tell you about the program:
 
-| File | Content |
-|---|---|
-| `NAME.S` | The assembly the back end made, in the syntax of `pic-as`: `PSECT` directives, `equ` lines giving the address of each object (`C_res equ 0x02D`), the code, and `;SYM` lines that list the address of each routine for the debugger and simulator. Read it to see exactly what a C statement became |
-| `NAME.hex` | Intel hex: the program, the configuration words and the ID locations. When the program sets configuration words or ID locations the file carries them at their own addresses, behind extended-address records (`:02000004...`) |
-| `NAME.map` | the map file written by the linker (`pic-as`); it lists where each section was placed |
+| File | Content | Described in |
+|---|---|---|
+| `NAME.S` | the assembly the compiler wrote: the address of each object, the code, and the address of each routine | chapter 6 |
+| `NAME.hex` | the program, the configuration words and the ID locations, in Intel HEX | section 7.3 |
+| `NAME.map` | the map written by `pic-as`'s linker, with the program's symbols and their addresses | section 7.4 |
 
-The simulator and the debugger find the variables of the program from `NAME.S`, which is why the `.S` file stays next to the hex
-file.
+The simulator finds the variables of the program from `NAME.S`, which is why the `.S` file stays next to the hex file.
 
 `--ir` prints the intermediate representation to the standard output before the back end runs. It is a debugging aid for the
 compiler's own developers and for bug reports: it shows each function's statements in the form the shared back end takes.

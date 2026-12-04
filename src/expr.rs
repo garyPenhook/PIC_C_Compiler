@@ -1012,6 +1012,7 @@ impl Lower<'_> {
             Loc::DerefGen(_) => {
                 unreachable!("a place through a generic pointer is only read, by `read`")
             }
+            Loc::Rom(_) => unreachable!("a use of an object in program memory is a place through a generic pointer"),
         };
         Place {
             base,
@@ -1047,7 +1048,7 @@ impl Lower<'_> {
             return self.ll_load(lv, span);
         }
         if matches!(lv.ty, CTy::Agg(_)) {
-            self.err("E-TYPE", span, format!("'{}' cannot be used as a value here: only '.', '->', '&', 'sizeof' and '=' take a structure or union (by-value arguments and results come with M4e)", lv.ty.name()));
+            self.err("E-TYPE", span, format!("'{}' is not a number or a pointer, so it cannot be used here: a structure or union can be assigned, passed, returned and given to '?:', and its members read with '.' or '->'", lv.ty.name()));
             return None;
         }
         if let Loc::DerefGen(v) = lv.loc {
@@ -1180,7 +1181,6 @@ impl Lower<'_> {
         };
         self.emit(St::Assign(at_place.clone(), addr));
         let at_ex = Ex::new(ExK::Load(at_place), 24, false);
-        let _ = v;
         let ll = lv.ty.is_ll();
         let out = if ll {
             let Loc::Var(t) = self.ll_temp(&lv.ty).loc else {
@@ -1257,12 +1257,19 @@ impl Lower<'_> {
                 span,
             });
         }
-        let is_data = Ex::boolean(ExK::Cmp(
-            CmpKind::Ge,
-            Box::new(at_ex),
-            Box::new(konst(0x80_0000, 24, false)),
-        ));
-        self.emit(St::If(vec![(is_data, data)], flash));
+        if self.rom_ptrs.contains(&v) {
+            // an object placed in program memory with `__at`: the address is known to be there
+            for s in flash {
+                self.emit(s.st);
+            }
+        } else {
+            let is_data = Ex::boolean(ExK::Cmp(
+                CmpKind::Ge,
+                Box::new(at_ex),
+                Box::new(konst(0x80_0000, 24, false)),
+            ));
+            self.emit(St::If(vec![(is_data, data)], flash));
+        }
         if ll {
             let p = out_place(0, Ty::Int(8, false));
             return Some(Val {
@@ -1318,6 +1325,11 @@ impl Lower<'_> {
                 Some((at + k * size, *el, q, generic))
             }
             ExprK::Unary(UnOp::Deref, p) if literal(p) => pointer(self, p),
+            // a `const` object placed with `__at` in program memory: its address is already a generic one (bit 23 clear)
+            ExprK::Ident(n) => match self.lookup(n) {
+                Some(Sym::Obj(Obj { loc: Loc::Rom(a), ty, q, .. })) => Some((i128::from(*a), ty.clone(), *q, true)),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -1391,6 +1403,7 @@ impl Lower<'_> {
                 });
             }
             // a register or an object placed with `__at`: its address is a constant of data memory
+            Loc::Rom(_) => unreachable!("a use of an object in program memory is a place through a generic pointer"),
             Loc::Abs(a, _) => konst(i128::from(*a + lv.off), 16, false),
             Loc::Flash(f) => {
                 // a constant table: its address in program memory has bit 23 clear
@@ -1480,6 +1493,15 @@ impl Lower<'_> {
 
     fn ident_lval(&mut self, name: &str, span: Span) -> Option<LVal> {
         match self.lookup(name).cloned() {
+            Some(Sym::Obj(Obj { loc: Loc::Rom(a), ty, q, .. })) => {
+                // `*(const T *)a`: a generic address with bit 23 clear is one of program memory
+                let t = self.temp(24, false);
+                let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(24, false) };
+                self.span = span;
+                self.emit(St::Assign(place, konst(i128::from(a), 24, false)));
+                self.rom_ptrs.insert(t);
+                Some(LVal { loc: Loc::DerefGen(t), off: 0, idx: None, ty, q, name: name.to_string(), bits: None })
+            }
             Some(Sym::Obj(o)) => Some(LVal {
                 loc: o.loc,
                 off: 0,
@@ -1552,12 +1574,13 @@ impl Lower<'_> {
                     }
                 }
                 if let Some(a) = self.off_data.get(name).copied() {
-                    self.unsupported(
+                    let d = self.diags.error_with(
+                        "E-UNSUPPORTED",
                         span,
-                        &format!(
-                            "reading '{name}' (program-memory address {a:#X}, outside data memory)"
-                        )
+                        format!("reading '{name}' (address {a:#X}, outside data memory) when it is not 'const'"),
                     );
+                    d.help("declare it 'const', as Microchip's device headers do: a 'const' object placed with __at is read from program memory");
+                    self.failed = true;
                     return None;
                 }
                 if self.refused(name) {
@@ -2015,6 +2038,19 @@ impl Lower<'_> {
                 let id = *id;
                 Some(self.fn_value(id))
             }
+            // a `const` array placed with `__at` in program memory, used as a value: the constant address of its first element,
+            // already a generic one (bit 23 clear), so that it may initialise a static pointer
+            ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Obj(Obj { loc: Loc::Rom(_), ty: CTy::Array(..), .. }))) => {
+                let Some(Sym::Obj(Obj { loc: Loc::Rom(a), ty: CTy::Array(el, _), q, .. })) = self.lookup(n).cloned() else {
+                    unreachable!()
+                };
+                Some(Val {
+                    ty: CTy::Ptr(el, Quals { is_restrict: false, ..q }),
+                    ex: konst(i128::from(a), 24, false),
+                    k: Some(i128::from(a)),
+                    boolean: false,
+                })
+            }
             ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) => {
                 let lv = self.lval(e)?;
                 self.read(&lv, span)
@@ -2358,6 +2394,10 @@ impl Lower<'_> {
                 self.fn_ids.len() - 1
             }
         } + 1;
+        if k > 255 {
+            // the pointer is one byte holding the number: a 256th number would be 0, a null pointer
+            self.unsupported(self.span, "taking the address of more than 255 functions (a function pointer is one byte)");
+        }
         self.fsyms[id].called = true;
         if self.fsyms[id].ty.ret_or_param_is_agg() {
             self.unsupported(
@@ -3074,7 +3114,8 @@ impl Lower<'_> {
         true
     }
 
-    /// `a = b` for structures and unions of one type: a block copy. The result of the expression is not available (M4e).
+    /// `a = b` for structures and unions of one type: a block copy. Its value is not given here: where one is wanted, as in
+    /// `x = (a = b)`, `lval` reaches the assignment and gives a copy of the value assigned.
     fn assign_agg(
         &mut self,
         span: Span,
@@ -4060,6 +4101,22 @@ impl Lower<'_> {
             self.err("E-DELAY", x.span, "a delay cannot be negative");
             return None;
         }
+        // a count known only at run time is a loop of a whole number of instruction cycles (four clocks) per unit
+        let per_unit = if ms { 4_000 } else { 4_000_000 };
+        if v.k.is_none() && hz % per_unit != 0 {
+            let unit = if ms { "millisecond" } else { "microsecond" };
+            let d = self.diags.error_with(
+                "E-DELAY",
+                x.span,
+                format!(
+                    "at _XTAL_FREQ = {hz} Hz one {unit} is {} instruction cycles; a delay by a variable count needs a whole number",
+                    hz as f64 / per_unit as f64
+                ),
+            );
+            d.help(format!("use a constant count, or a clock that is a multiple of {} Hz", per_unit));
+            self.fail();
+            return None;
+        }
         self.span = span;
         self.emit(if ms {
             St::DelayMs(v.ex)
@@ -4073,6 +4130,9 @@ impl Lower<'_> {
     /// for each piece of the format and each conversion, then `__pf_end`, which gives the count. The routines are in `<stdio.h>`.
     fn call_printf(&mut self, to_buf: bool, args: &[Expr], span: Span, value: bool) -> Option<Val> {
         let name = if to_buf { "sprintf" } else { "printf" };
+        if !to_buf {
+            self.printf_to_putch = true;
+        }
         let fi = usize::from(to_buf);
         let Some(fe) = args.get(fi) else {
             self.err("E-ARGS", span, format!("'{name}' needs a format string"));
@@ -4097,6 +4157,9 @@ impl Lower<'_> {
                 prec: u8,
                 long: bool,
                 ll: bool,
+                /// How many `h`s: with two (`hh`) the argument is converted to `char` before it is printed; with one, to
+                /// `short`, which is `int` here (C99 7.19.6.1p7)
+                hs: u8,
                 conv: u8,
                 span: Span,
             },
@@ -4150,8 +4213,15 @@ impl Lower<'_> {
                 return None;
             }
             let mut ll = false;
+            let mut hs = 0u8;
             while let Some(m) = fmt.get(i).filter(|m| matches!(m, b'h' | b'l')) {
-                if *m == b'l' {
+                if *m == b'h' {
+                    hs += 1;
+                    if hs > 2 {
+                        self.unsupported(fe.span, "'hhh' in a printf format");
+                        return None;
+                    }
+                } else {
                     if ll {
                         self.unsupported(fe.span, "'lll' in a printf format");
                         return None;
@@ -4162,6 +4232,10 @@ impl Lower<'_> {
                 i += 1;
             }
             let long = long && !ll;
+            if hs > 0 && (long || ll) {
+                self.err("E-PRINTF", fe.span, "'h' and 'l' cannot both be given in one printf conversion");
+                return None;
+            }
             let Some(&conv) = fmt.get(i) else {
                 self.err("E-PRINTF", fe.span, "the format ends inside a conversion");
                 return None;
@@ -4194,6 +4268,7 @@ impl Lower<'_> {
                         prec: prec.unwrap_or(6) as u8,
                         long,
                         ll: false,
+                        hs: 0,
                         conv: b'f',
                         span: fe.span,
                     });
@@ -4208,6 +4283,7 @@ impl Lower<'_> {
                         prec: 0,
                         long,
                         ll,
+                        hs,
                         conv,
                         span: fe.span,
                     });
@@ -4283,10 +4359,44 @@ impl Lower<'_> {
                     prec,
                     long,
                     ll,
+                    hs,
                     conv,
                     span: cs,
                 } => {
+                    let hh = hs == 2;
                     let v = vals.next()?;
+                    if matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') {
+                        let takes = if ll { 64 } else if long { 32 } else { 16 };
+                        let length = if ll { "ll" } else if long { "l" } else { ["", "h", "hh"][usize::from(hs)] };
+                        // `%hh` takes an `int`, as every conversion narrower does, and prints its low 8 bits
+                        let printed = if hh { 8 } else { takes };
+                        let c = conv as char;
+                        if v.ty.is_float() {
+                            self.diags.warn(
+                                "W-PRINTF",
+                                cs,
+                                format!("'%{length}{c}' needs an integer, but the argument is '{}': it is printed converted to an integer; use '%f'", v.ty.name()),
+                            );
+                        } else if let Some(w) = match v.ty {
+                            CTy::Int(w, _) => Some(u32::from(w)),
+                            ref t if t.is_ll() => Some(64),
+                            _ => None,
+                        } && w > takes
+                        {
+                            let fix = if w > 32 { "ll" } else { "l" };
+                            self.diags.warn(
+                                "W-PRINTF",
+                                cs,
+                                format!("'%{length}{c}' takes {takes} bits, but the argument is '{}': it is printed cut to {printed} bits; use '%{fix}{c}'", v.ty.name()),
+                            );
+                        }
+                    }
+                    // `%hhd` and `%hhu` print the value as converted to `char`; `%hd` to `short`, which is an `int` here
+                    let v = if hh && matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') && !ll && !long {
+                        self.convert(v, &CTy::Int(8, matches!(conv, b'd' | b'i')), cs, false)?
+                    } else {
+                        v
+                    };
                     let (w, f) = (k8(self, width), k8(self, flags));
                     if ll && matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') {
                         let signed = matches!(conv, b'd' | b'i');

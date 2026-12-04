@@ -331,7 +331,7 @@ mod tests {
             out: Output { text: String::new(), words: 0, labels: Default::default(), func_words: vec![] },
             stack_levels: 0,
             objs: ranges.iter().enumerate().map(|(i, &(_, bytes))| Obj { name: format!("OBJ{i}"), bytes, weight: 0,
-                force_access: false, zero: false, owner: if i < 2 { Some(i) } else { None } }).collect(),
+                force_access: false, zero: false, owner: if i < 2 { Some(i) } else { None }, addressed: false }).collect(),
             layout: Layout { addr: ranges.iter().map(|r| r.0).collect(), size: ranges.iter().map(|r| r.1).collect() },
             errors: vec![], debug: Default::default(),
         }

@@ -1,12 +1,12 @@
-# Tutorial
+# Appendix A. Tutorial
 
-Part of the [cpic C Compiler User's Guide](../MANUAL.md), chapter 3.
+Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
 Five lessons take you from a blinking LED to a program that uses structures, tables in program memory, function pointers and
 recursion. Every program is in [`examples/tutorial`](../../examples/tutorial) and is built and run by the test suite
 (`tests/tutorial.rs`), so the figures in this chapter are what the compiler produces. All of them are for the PIC18F27Q10.
 
-What you need: the compiler built (manual 2.2), the device pack and `pic-as` found (manual 2.1), and for the last three
+What you need: the compiler built (section 3.1), the device pack and `pic-as` found (section 4.7), and for the last three
 lessons the simulator `basil-sim` (from the `picsim` folder next to this one). Lessons 1 to 3 can
 also be put on a real part; the circuits are the plainest possible and the lessons say what they assume.
 
@@ -16,7 +16,7 @@ part's data sheet.
 
 ---
 
-## Lesson 1: blink an LED
+## A.1 Lesson 1: blink an LED
 
 **Goal.** Turn an output pin on and off, half a second each, for ever.
 
@@ -53,8 +53,7 @@ int main(void)
 * `#pragma config ...` writes the configuration words into the hex file. `FEXTOSC = OFF` says no external oscillator is used,
   `RSTOSC = HFINTOSC_64MHZ` starts the chip on its internal high-frequency oscillator at 64 MHz, `WDTE = OFF` leaves the
   watchdog timer off. The names and values are the ones of the device description; a wrong name is an error with the closest names
-  suggested (`E-CONFIG`). Only the words you name are changed; the assembler warns (message 1311) for each configuration word you
-  leave out, and uses the device default for it.
+  suggested (`E-CONFIG`). Every setting you do not name keeps its default value from the device pack (section 5.2.4.4).
 * `#define _XTAL_FREQ 64000000` tells the delay macros how fast the chip runs. **It does not set the clock**: that is the
   configuration above. If the two disagree the delays are wrong, and the compiler cannot notice.
 * `TRISBbits.TRISB0 = 0;` clears bit 0 of `TRISB`. A 0 in a `TRIS` bit makes the pin an output, a 1 makes it an input. At reset
@@ -63,8 +62,8 @@ int main(void)
   returns, the compiler's start-up code halts the processor in a tight loop.
 * `LATBbits.LATB0 = 1;` writes the output latch. Drive pins through `LAT` and read them through `PORT`. A write to `PORT`
   also ends in the latch, but the data sheet describes every port write as a read-modify-write that reads the pins first
-  (section 16.2.1), so writing `LAT` is the clearer and safer habit.
-* `__delay_ms(500);` waits half a second. See manual 5.2.5.
+  (DS40002043F 16.2.1), so writing `LAT` is the clearer and safer habit.
+* `__delay_ms(500);` waits half a second. See section 5.2.9.
 
 **Build.**
 
@@ -106,7 +105,7 @@ the report is the whole loop body: two delays and the writes to the latch.
 
 ---
 
-## Lesson 2: a button controls the LED
+## A.2 Lesson 2: a button controls the LED
 
 **Goal.** Read an input pin and copy it to an output.
 
@@ -153,7 +152,7 @@ use it.
 
 ---
 
-## Lesson 3: a timer interrupt
+## A.3 Lesson 3: a timer interrupt
 
 **Goal.** Let a hardware timer interrupt the program regularly, count the interrupts, and show bit 4 of the count on RB0.
 
@@ -207,7 +206,7 @@ Change the prescaler or the postscaler and the period changes with it.
 
 * `void __interrupt() isr(void)` is the routine the processor runs at the interrupt vector. It takes no parameters and returns
   nothing. With one routine and no priority named, it sits at address 0008h and the priority-level interrupts are off
-  (`IPEN = 0`). See chapter 7 of the manual for two priorities.
+  (`IPEN = 0`). See section 5.9.2 for two priorities.
 * The compiler saves and restores what the routine uses, and returns with `retfie`. You write no prologue.
 * The data sheet says `TMR0IF` "must be cleared by software": taking the interrupt does not clear it, so the routine does, or
   the interrupt fires again at once. It is cleared before `ticks++`, so an overflow that happens during the routine is
@@ -222,7 +221,7 @@ interrupt at the moment of enabling.
 wide, and the processor reads one byte at a time: if the interrupt came between the two byte reads, `main` could get the low
 byte of one value and the high byte of another. The program reads it with interrupts off (`di(); ...; ei();`). This is the
 pattern for any object wider than a byte that both sides use. (`di()` clears the enable until it stays clear, since an
-interrupt arriving at that moment would set it again: manual 7.3.) (A one-byte object can be read without it.)
+interrupt arriving at that moment would set it again: section 5.9.6.) (A one-byte object can be read without it.)
 
 **Build and size.** 61 words (122 bytes) and 10 bytes of RAM. (`--report` lists every object; two of the bytes are
 `ticks`.)
@@ -241,11 +240,11 @@ this.
 * Make the interrupt routine toggle the LED itself (`LATBbits.LATB0 ^= 1;`) and take everything out of `main` but the setup and
   an empty `for (;;);`.
 * Call a function from the interrupt routine. It is allowed. Then call the same function from `main` too, and read the
-  compiler's explanation of why that is refused (manual 7.2).
+  compiler's explanation of why that is refused (section 5.9.4).
 
 ---
 
-## Lesson 4: `printf`
+## A.4 Lesson 4: `printf`
 
 **Goal.** Format numbers into text with `printf` and `sprintf`, and see where the text goes.
 
@@ -287,7 +286,7 @@ int main(void)
 * `printf` is not a library function you link to. When its format is a string literal, the compiler takes the format apart
   while compiling: the text between the conversions becomes calls that send characters, and each conversion becomes a call of a
   small routine for that conversion (`%u` one routine, `%X` another, and so on). Only the routines your program uses are in the
-  image. This is why the first argument must be a string literal, and why there is no `%f` yet. See manual 6.4 and ADR 0006.
+  image. This is why the first argument must be a string literal. See section 9.6.3 and ADR 0006.
 * `putch(char c)` is called once for each character. Define it with exactly that name and type.
 * `%02u` means: unsigned decimal, at least two characters wide, padded with zeros. `%04X` is hexadecimal in capitals, four wide.
   `%5d` is a signed decimal, right-aligned in five columns; `%-5d` left-aligned.
@@ -322,7 +321,7 @@ sheet's chapter for the serial port; the compiler needs nothing special for it.
 
 ---
 
-## Lesson 5: structures, tables, function pointers and recursion
+## A.5 Lesson 5: structures, tables, function pointers and recursion
 
 **Goal.** A tour of the features that make a larger program manageable. The program computes five values and leaves them in an
 array, so the simulator can show them.
@@ -373,7 +372,7 @@ return value of `add(p, origin)` is a temporary that the compiler allocates in `
 **A table in program memory.** `static const unsigned char squares[8] = {...}` is not copied into RAM: the compiler places it in
 program memory and reads it with table reads, which is why the program has 4 words under "(string literals and constant
 tables)" in `--report`. Const tables of integers cost no RAM. Reading `squares[6]` is a table read, a few instructions. A
-`const` *structure* is kept in RAM (manual 5.3.4).
+`const` *structure* is kept in RAM (section 5.3.13).
 
 **Function pointers.** `ops` is an array of two pointers to functions taking and returning `int`. The pointer holds a small
 number that names the function, one byte each, so the array is 2 bytes (XC8 would use more). `ops[0](21)` calls through a
@@ -382,7 +381,7 @@ direct inside it, the compiler still knows the whole call graph and still shares
 together. In the memory list `twice` and `negate` use the same address for `v` and for `Result`.
 
 **Recursion.** `gcd` calls itself. A function that can call itself keeps its variables and return address on the software stack
-(manual 8.4). You do not write anything for it. Two things to know:
+(section 5.7.3). You do not write anything for it. Two things to know:
 
 * The software stack takes the RAM that the rest of the program leaves free. A program with recursion therefore shows nearly all
   RAM used (97.9% for this program) unless you set `--stack-size`. Build with `--stack-size 64` and the stack is 64 bytes
@@ -408,11 +407,12 @@ Using a shift or a mask instead, where you can, removes it.
 
 ---
 
-## Where to go from here
+## A.6 Where to go from here
 
-* Chapter 5 of the manual lists every language feature, including the extensions of the target's compiler (`__at`, `__bit`,
-  `__interrupt`, `#pragma config`).
-* Chapter 6 lists the library, chapter 7 the interrupt rules, chapter 8 how memory is laid out.
-* If the compiler says something you do not understand, look the code up in the [diagnostics reference](diagnostics.md).
-* The [report format](report.md) explains how to read the size and cycle figures so that you can make a program smaller or
-  faster, measured, rather than guessed.
+* Chapter 3 answers the common questions, with an example for each.
+* Chapter 5 describes every language feature, including the extensions of the target's compiler (`__at`, `__bit`,
+  `__interrupt`, `#pragma config`): section 5.4 how memory is laid out, section 5.9 the interrupt rules.
+* Chapter 9 describes the library.
+* If the compiler says something you do not understand, look its code up in chapter 10.
+* Chapter 8 explains how to read the size and cycle figures, so that you can make a program smaller or faster, measured,
+  rather than guessed.

@@ -34,6 +34,9 @@ pub(crate) enum Loc {
     Deref(VarId),
     /// What a generic pointer variable (24 bits, `const T *`) points to: data or program memory, told by bit 23. Read only.
     DerefGen(VarId),
+    /// A `const` object placed with `__at`: at that address of program memory (XC8 DS-50002737L 5.4.4.2), read with table
+    /// reads. A use of it is `*(const T *)address` (`ident_lval`).
+    Rom(u32),
 }
 
 #[derive(Clone, Debug)]
@@ -165,6 +168,8 @@ pub struct Lower<'a> {
     pub(crate) internal: HashSet<String>,
     /// Names a declaration of which was refused: that they are then without a definition is no second error.
     pub(crate) rejected: HashSet<String>,
+    /// A `printf` call writes through `putch`; with only `sprintf`, `putch` is never reached and need not be defined.
+    pub(crate) printf_to_putch: bool,
     /// Structure and union types (by number) with a member that was refused.
     pub(crate) broken_aggs: HashSet<usize>,
     /// Structure and union types whose members are being read.
@@ -217,6 +222,13 @@ pub struct Lower<'a> {
     pub(crate) vla_dim: Option<Expr>,
     /// Whether the declarator being resolved may have a run-time size (an automatic object); or is a parameter's.
     pub(crate) vla_allowed: bool,
+    /// The declarator being resolved may have the type `__bit`: a file-scope object placed with `__at`.
+    pub(crate) bit_allowed: bool,
+    /// General-purpose RAM that objects placed with `__at` occupy (`Program::reserved`).
+    pub(crate) at_ranges: Vec<(u32, u32)>,
+    /// Temporaries that hold the address of a `const` object placed with `__at` (`Loc::Rom`): it is in program memory, so a
+    /// read through one needs no test of bit 23.
+    pub(crate) rom_ptrs: HashSet<VarId>,
     pub(crate) param_ctx: bool,
     /// Variable length array object (the pointer variable) -> the variable that holds its size in bytes.
     pub(crate) vla_sizes: HashMap<VarId, VarId>,
@@ -258,6 +270,7 @@ impl<'a> Lower<'a> {
             links: Links::default(),
             internal: HashSet::new(),
             rejected: HashSet::new(),
+            printf_to_putch: false,
             broken_aggs: HashSet::new(),
             defining: HashSet::new(),
             declaration_errors: Vec::new(),
@@ -289,6 +302,9 @@ impl<'a> Lower<'a> {
             register_vars: HashSet::new(),
             vla_dim: None,
             vla_allowed: false,
+            bit_allowed: false,
+            rom_ptrs: HashSet::new(),
+            at_ranges: Vec::new(),
             param_ctx: false,
             vla_sizes: HashMap::new(),
             vla_pool: None,
@@ -457,8 +473,21 @@ impl<'a> Lower<'a> {
             BaseTy::Short(s) | BaseTy::Int(s) => CTy::Int(16, *s),
             BaseTy::Long(s) => CTy::Int(32, *s),
             BaseTy::Int24(s) => CTy::Int(24, *s),
-            // a `__bit` object reads and converts like a `_Bool`; `decl` places it with `__at`
-            BaseTy::Bit => CTy::Bool,
+            // a `__bit` object is a one-bit unsigned field of the byte `__at` names: it reads as 0 or 1, and a value stored in
+            // it keeps its lowest bit (XC8 DS-50002737L 5.3.2.1), where a `_Bool` would keep whether it is zero
+            BaseTy::Bit => {
+                if !self.bit_allowed {
+                    let d = self.diags.error_with(
+                        "E-UNSUPPORTED",
+                        sp,
+                        "'__bit' is supported only as the type of a file-scope object placed with __at(bit address)",
+                    );
+                    d.help("for a flag of your own use 'unsigned char' or a one-bit field 'unsigned f : 1'");
+                    self.failed = true;
+                    return None;
+                }
+                CTy::Int(8, false)
+            }
             BaseTy::LongLong(sg) => CTy::ll(*sg),
             BaseTy::Float | BaseTy::Double | BaseTy::LongDouble => CTy::Float,
             BaseTy::Typedef(n) => match self.lookup(n) {
@@ -1838,7 +1867,7 @@ impl<'a> Lower<'a> {
                 self.scopes[0].insert(name.to_string(), Sym::Obj(o2));
                 return;
             }
-            if matches!(o.loc, Loc::Abs(..)) {
+            if matches!(o.loc, Loc::Abs(..) | Loc::Rom(_)) {
                 self.err(
                     "E-DECL",
                     span,
@@ -3108,8 +3137,13 @@ impl<'a> Lower<'a> {
                 && matches!(d.spec.storage, Storage::None | Storage::Auto)
                 && d.spec.base != BaseTy::Bit;
             self.vla_dim = None;
+            self.bit_allowed = self.fid.is_none()
+                && it.decl.at.is_some()
+                && it.decl.derive.is_empty()
+                && d.spec.storage != Storage::Typedef;
             let errors = self.diags.error_count();
             let resolved = self.resolve(&d.spec, &it.decl);
+            self.bit_allowed = false;
             let align_refused = self.diags.error_count() > errors;
             self.vla_allowed = false;
             let vla = self.vla_dim.take();
@@ -3158,13 +3192,6 @@ impl<'a> Lower<'a> {
                 } else {
                     self.refuse(&name);
                 }
-                continue;
-            }
-            if d.spec.base == BaseTy::Bit && (it.decl.at.is_none() || !it.decl.derive.is_empty()) {
-                self.unsupported(
-                    nspan,
-                    "a '__bit' object that is not placed with __at(bit address)"
-                );
                 continue;
             }
             if let Some(at) = &it.decl.at {
@@ -3237,6 +3264,13 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// The last address of data memory: the highest special function register or general-purpose byte of the part.
+    fn data_end(&self) -> u32 {
+        let gpr = self.dev.memory.data.gpr.iter().map(|g| g.end.saturating_sub(1)).max().unwrap_or(0);
+        let sfr = self.dev.sfr.iter().map(|s| s.addr).max().unwrap_or(0);
+        gpr.max(sfr)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn declare_at_here(
         &mut self,
@@ -3251,6 +3285,7 @@ impl<'a> Lower<'a> {
     ) {
         if self.fid.is_some() {
             self.unsupported(span, "'__at' on an object inside a function");
+            self.refuse(name);
             return;
         }
         if has_init {
@@ -3259,6 +3294,7 @@ impl<'a> Lower<'a> {
                 span,
                 format!("'{name}' is placed with __at and cannot be initialised"),
             );
+            self.refuse(name);
             return;
         }
         if !matches!(storage, Storage::None | Storage::Extern) {
@@ -3267,6 +3303,7 @@ impl<'a> Lower<'a> {
                 span,
                 "'__at' needs a plain or 'extern' declaration at file scope",
             );
+            self.refuse(name);
             return;
         }
         if ty.size().is_none() || matches!(ty, CTy::Void | CTy::Func(_)) {
@@ -3275,9 +3312,11 @@ impl<'a> Lower<'a> {
                 span,
                 format!("'{name}' has incomplete type '{}'", ty.name()),
             );
+            self.refuse(name);
             return;
         }
         let Some(v) = self.const_expr(at) else {
+            self.refuse(name);
             return;
         };
         let Some(a) = v.k.filter(|a| (0..=0xFF_FFFF).contains(a)) else {
@@ -3286,14 +3325,61 @@ impl<'a> Lower<'a> {
                 at.span,
                 "the address of '__at' must be a constant between 0 and 0xFFFFFF",
             );
+            self.refuse(name);
             return;
         };
-        // PIC18 data memory is 12 bits (0xFFF); above it is program memory space: the configuration words, ID and device ID
-        if !is_bit && a > 0xFFF {
+        // a `const` object placed with `__at` is in program memory, as XC8 has it (Microchip's device headers declare the
+        // configuration words so): any address the table pointer reaches
+        if q.is_const && !is_bit {
+            // the object's last byte, as well as its first, must be in program memory
+            let size = i128::from(ty.size().unwrap_or(1).max(1));
+            if a + size - 1 > 0x3F_FFFF {
+                self.err(
+                    "E-CONST",
+                    at.span,
+                    "a 'const' object placed with '__at' is in program memory, whose addresses end at 0x3FFFFF",
+                );
+                self.refuse(name);
+                return;
+            }
+            let a = a as u32;
+            if let Some(Sym::Func(_) | Sym::Typedef(..)) = self.scopes[0].get(name) {
+                self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
+                return;
+            }
+            if let Some(Sym::Obj(o)) = self.scopes[0].get(name) {
+                if !(matches!(o.loc, Loc::Rom(p) if p == a) && o.ty == ty) {
+                    let d = self.diags.error_with(
+                        "E-REDECL",
+                        span,
+                        format!("'{name}' is redeclared with a different type or address"),
+                    );
+                    d.note(o.span, "previous declaration is here");
+                    self.failed = true;
+                }
+                return;
+            }
+            let ob = Obj { ty, q, loc: Loc::Rom(a), defined: true, has_init: false, bits: None, span };
+            self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
+            return;
+        }
+        // data memory ends with the last register or general-purpose byte of the part: 0xFFF on the PIC18F27Q10 and the K22
+        // parts, higher on the PIC18-Q41, whose addresses are 14 bits (DS40002214G figure 9-3)
+        let data_end = self.data_end();
+        if !is_bit && a > i128::from(data_end) {
             self.off_data.insert(name.to_string(), a as u32);
             return;
         }
-        if is_bit && a / 8 > 0xFFF {
+        if !is_bit && a + i128::from(ty.size().unwrap_or(1).max(1)) - 1 > i128::from(data_end) {
+            self.err(
+                "E-CONST",
+                at.span,
+                format!("'{name}' would run past the end of data memory, which is at 0x{data_end:X} on this part"),
+            );
+            self.refuse(name);
+            return;
+        }
+        if is_bit && a / 8 > i128::from(data_end) {
             self.err(
                 "E-CONST",
                 at.span,
@@ -3348,6 +3434,20 @@ impl<'a> Lower<'a> {
         } else {
             format!("0x{addr:X}")
         };
+        // address 0 is what a null data pointer holds: `&name` would compare equal to it (XC8 DS-50002737L 5.4.4.1 says
+        // not to place an object there)
+        if addr == 0 && bits.is_none() {
+            self.diags.warn(
+                "W-AT",
+                span,
+                format!("'{name}' is placed at address 0, so its address is a null pointer"),
+            );
+        }
+        // in general-purpose RAM the bytes are the program's, as XC8 has it (DS-50002737L 5.4.4.1): nothing else is put there
+        let end = addr + if bits.is_some() { 1 } else { ty.size().unwrap_or(1).max(1) };
+        if self.dev.memory.data.gpr.iter().any(|g| !g.system && addr < g.end && g.start < end) {
+            self.at_ranges.push((addr, end));
+        }
         let ob = Obj {
             ty,
             q,
@@ -3480,12 +3580,30 @@ impl<'a> Lower<'a> {
             return false;
         };
         let of_header = |n: &str| n.starts_with("__pf_") || n == "puts" || n == "putchar";
+        // `__pf_out` writes to `putch` only for `printf`: for `sprintf` alone it writes to the buffer
+        let pf_out = self.fsyms.iter().position(|f| f.name == "__pf_out");
+        let skip = |a: FuncId, b: FuncId| b == putch && Some(a) == pf_out && !self.printf_to_putch;
+        let reaches = |from: FuncId| {
+            let mut seen = vec![false; self.fsyms.len()];
+            let mut todo = vec![from];
+            seen[from] = true;
+            while let Some(f) = todo.pop() {
+                if f == putch {
+                    return true;
+                }
+                for &(a, b, _) in &self.call_edges {
+                    if a == f && !seen[b] && !skip(a, b) {
+                        seen[b] = true;
+                        todo.push(b);
+                    }
+                }
+            }
+            false
+        };
         // its address taken is a use of it, and so is a call with no function around it to record
         !self.fn_ids.contains(&putch)
             && self.call_edges.iter().any(|e| e.1 == putch)
-            && !(0..self.fsyms.len()).any(|g| {
-                g != putch && (!of_header(&self.fsyms[g].name) || self.fn_ids.contains(&g)) && self.reaches(g, putch)
-            })
+            && !(0..self.fsyms.len()).any(|g| g != putch && (!of_header(&self.fsyms[g].name) || self.fn_ids.contains(&g)) && reaches(g))
     }
 
     /// A declaration at file scope has neither of the storage classes of automatic objects (C99 6.9p2).
@@ -3740,6 +3858,7 @@ impl<'a> Lower<'a> {
             no_inline: false,
         };
         Some(Program {
+            reserved: self.at_ranges,
             structs: Default::default(),
             vars: self.vars,
             funcs,

@@ -1,8 +1,12 @@
-# Diagnostics reference
+# 10. Error and Warning Messages
 
-Part of the [cpic C Compiler User's Guide](../MANUAL.md), chapter 10.
+Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-## How a diagnostic reads
+This chapter lists every message the compiler gives: those without a code first (section 10.2), then each error and warning
+by its code, with an example that causes it, what the compiler says, and what to do. Chapter 10 of the XC8 guide is the
+same kind of list for XC8's numbered messages.
+
+## 10.1 How a diagnostic reads
 
 ```
 example.c:4:12: error[E-DECL]: 'conter' is not declared
@@ -19,7 +23,7 @@ example.c:4:12: error[E-DECL]: 'conter' is not declared
 
 Diagnostics come out in source order. The compiler goes on after most errors to report more of them, but after a syntax error it stops checking types (a damaged tree gives misleading follow-on errors), so fix errors from the top.
 
-## Messages that do not have a code
+## 10.2 Messages that do not have a code
 
 These are reported by the driver after the front end has accepted the program, or by the programs it runs.
 
@@ -27,26 +31,27 @@ These are reported by the driver after the front end has accepted the program, o
 |---|---|
 | `cpic: N error(s); nothing was written` | the last line when the front end found errors |
 | `cpic: error: the program needs N bytes of program memory but the device has M` | the image is larger than the device's program memory. Remove code, or use a device with more |
-| `cpic: error: the software stack (N bytes) has no room for one level of the recursive routine 'f', which needs M` | `--stack-size` is too small for one level of a recursive routine; give it more, or leave the size to the compiler |
-| `cpic: error: 'f' is called from an interrupt routine and the main line` (or `... from two interrupt routines`) | the function would use the same variables from both sides, so a call from an interrupt could corrupt a call in progress in the main line. Give each side its own function |
-| `cpic: error: at Clock = N MHz one millisecond is X cycles; a variable delay needs a whole number (use a constant)` | a delay whose count is not a constant needs a whole number of instruction cycles per unit at the `_XTAL_FREQ` you gave. Use a constant count, or another clock. |
-| `cpic: error: a variable delay takes a Byte or Word` | a variable delay count wider than 16 bits |
+| ``cpic: error: the software stack (N bytes) has no room for one level of the recursive routine `f`, which needs M`` | `--stack-size` is too small for one level of a recursive routine; give it more, or leave the size to the compiler |
+| `cpic: error: 'f' is called from an interrupt routine and the main line` (or `... from two interrupt routines`) | the function would use the same variables from both sides, so a call from an interrupt could corrupt a call in progress in the main line. Give each side its own function (section 5.9.4) |
+| ``cpic: error: `float` arithmetic is done in an interrupt routine and the main line`` (also `` `long long` arithmetic``, `` `printf` or `sprintf` formatting``) | the same, for the routines the compiler uses for that work. Do it on one side only, for example by handing the values to the main line in `volatile` variables |
+| ``cpic: error: out of data RAM placing `C_name` (N bytes)`` | the objects of the program do not fit in the RAM of the part; the one named is the first that found no room. Make objects smaller, make tables `const` so that they go to program memory, or use a part with more RAM (section 5.4.2) |
 | `cpic: error: ...` (others) | the back end refused the program; the text says why. Messages that start `internal:` are faults of the compiler: please report them with the source |
-| `the hardware return stack can need N levels but the device has M` | the deepest nesting of calls (with recursion held to one level, ADR 0008) is more than the return stack of the device. Call fewer levels deep, or let the compiler inline by calling a function from one place |
-| `cpic: warning: device pack ... is not installed; using ...` | the pack version the device description names is missing, a newer or older one is used |
-| `pic-as: ::: warning: (1311) missing configuration setting for config word 0x...; using default` | a configuration word has no `#pragma config` for it. The device default is used. Name every setting your hardware depends on (section 5.2.4) |
-| `pic-as: ...` | any other message from the assembler or linker |
-| `cpic: no --device given`, `cpic: unknown option ...` | command-line mistakes (chapter 4) |
+| `cpic: the hardware return stack can need N levels but the device has M` | the deepest nesting of calls (with recursion held to one level, ADR 0008) is more than the return stack of the device. Call fewer levels deep, or let the compiler inline by calling a function from one place |
+| `cpic: warning: device pack NAME VERSION is not installed; using ...` | the pack version the device description names is missing, and another installed version is used (section 4.7.2) |
+| `pic-as: ...` | a message from the assembler or linker (section 4.5.3). With the assembly the compiler writes, one means a fault of the compiler: please report it |
+| `cpic: no --device given`, `cpic: unknown option ...`, `cpic: no source file` | command-line mistakes (section 4.1) |
+| `cpic: unknown device NAME; the PIC18 parts described are ...` | the part named with `--device` has no description; the message lists the parts that have one (section 4.6.1) |
+| `cpic: FILE is an assembly file: cpic compiles C source files only ...` | an assembly file was named on the command line (section 4.1) |
 
-## Index
+## 10.3 Index
 
 
 **Errors:** [`E-SYNTAX`](#e-syntax), [`E-LEX`](#e-lex), [`E-PP`](#e-pp), [`E-PP-INCLUDE`](#e-pp-include), [`E-PP-ERROR`](#e-pp-error), [`E-DECL`](#e-decl), [`E-REDECL`](#e-redecl), [`E-UNDEF`](#e-undef), [`E-TYPE`](#e-type), [`E-LVALUE`](#e-lvalue), [`E-CONST`](#e-const), [`E-STATIC-ASSERT`](#e-static-assert), [`E-INIT`](#e-init), [`E-ARGS`](#e-args), [`E-INDEX`](#e-index), [`E-CASE`](#e-case), [`E-LABEL`](#e-label), [`E-STMT`](#e-stmt), [`E-MAIN`](#e-main), [`E-ISR`](#e-isr), [`E-CONFIG`](#e-config), [`E-DELAY`](#e-delay), [`E-PRINTF`](#e-printf), [`E-DEPTH`](#e-depth), [`E-GENERIC`](#e-generic), [`E-ALIGN`](#e-align), [`E-VLA`](#e-vla), [`E-VA`](#e-va), [`E-UNSUPPORTED`](#e-unsupported)
 
-**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va)
+**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va)
 
 
-## Errors
+## 10.4 Errors
 
 ### E-SYNTAX
 
@@ -54,6 +59,7 @@ These are reported by the driver after the front end has accepted the program, o
 
 Example:
 
+<!-- check: error E-SYNTAX -->
 ```c
 int main(void)
 {
@@ -64,6 +70,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:3:13: error[E-SYNTAX]: expected an expression but found ';'
         int x = ;
@@ -79,6 +86,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-LEX -->
 ```c
 char *s = "abc;
 int main(void) { return 0; }
@@ -86,6 +94,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:11: error[E-LEX]: missing terminating " character
     char *s = "abc;
@@ -101,6 +110,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-PP -->
 ```c
 #if 1
 int main(void) { return 0; }
@@ -108,6 +118,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:2:28: error[E-PP]: unterminated conditional directive
     int main(void) { return 0; }
@@ -119,10 +130,11 @@ cpic: 1 error; nothing was written
 
 ### E-PP-INCLUDE
 
-**Include file not found.** `#include` names a file that is in none of the searched folders (section 4.3 of the manual gives the order).
+**Include file not found.** `#include` names a file that is in none of the searched folders (section 4.7.3 gives the order).
 
 Example:
 
+<!-- check: error E-PP-INCLUDE -->
 ```c
 #include "missing.h"
 int main(void) { return 0; }
@@ -130,6 +142,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:2: error[E-PP-INCLUDE]: cannot find the include file 'missing.h'
     #include "missing.h"
@@ -146,6 +159,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-PP-ERROR -->
 ```c
 #error this board is not supported
 int main(void) { return 0; }
@@ -153,6 +167,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: error[E-PP-ERROR]: #error this board is not supported
     #error this board is not supported
@@ -168,6 +183,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-DECL -->
 ```c
 typedef int T = 3;
 int main(void) { return 0; }
@@ -175,6 +191,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:13: error[E-DECL]: a typedef cannot be initialised
     typedef int T = 3;
@@ -184,6 +201,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-DECL -->
 ```c
 int counter;
 int main(void)
@@ -194,6 +212,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:12: error[E-DECL]: 'conter' is not declared
         return conter;
@@ -210,6 +229,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-REDECL -->
 ```c
 int a;
 long a;
@@ -218,6 +238,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:2:6: error[E-REDECL]: conflicting types for 'a'
     long a;
@@ -236,6 +257,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-UNDEF -->
 ```c
 int helper(int);
 int main(void) { return helper(1); }
@@ -243,6 +265,7 @@ int main(void) { return helper(1); }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:5: error[E-UNDEF]: function 'helper' is called but never defined (the whole program is compiled at once)
     int helper(int);
@@ -259,6 +282,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-TYPE -->
 ```c
 int main(void)
 {
@@ -269,6 +293,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:14: error[E-TYPE]: invalid operands to '*': 'int *' and 'int'
         return p * 2;
@@ -284,6 +309,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-LVALUE -->
 ```c
 int main(void)
 {
@@ -295,6 +321,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:8: error[E-LVALUE]: this expression is not an lvalue
         (x + 1) = 5;
@@ -310,6 +337,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-CONST -->
 ```c
 int main(void)
 {
@@ -321,6 +349,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:20: error[E-CONST]: this expression is not a constant
         static int s = n;
@@ -329,7 +358,7 @@ example.c:4:20: error[E-CONST]: this expression is not a constant
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Use a literal, an enumeration constant, `sizeof` or a `#define`. (An automatic array may have a size known only at run time: manual 5.3.7.)
+**What to do.** Use a literal, an enumeration constant, `sizeof` or a `#define`. (An automatic array may have a size known only at run time: section 5.3.9.)
 
 ### E-STATIC-ASSERT
 
@@ -337,6 +366,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-STATIC-ASSERT -->
 ```c
 _Static_assert(sizeof(int) == 4, "int must be 32 bits");
 int main(void) { return 0; }
@@ -344,6 +374,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: error[E-STATIC-ASSERT]: static assertion failed: int must be 32 bits
     _Static_assert(sizeof(int) == 4, "int must be 32 bits");
@@ -359,6 +390,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-INIT -->
 ```c
 int a[2] = { {1}, 2, };
 struct s { int a; } v = { .nope = 1 };
@@ -367,6 +399,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:2:21: error[E-INIT]: 'nope' is not a member of 'struct s'
     struct s { int a; } v = { .nope = 1 };
@@ -382,6 +415,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-ARGS -->
 ```c
 int f(int a, int b) { return a + b; }
 int main(void) { return f(1); }
@@ -389,6 +423,7 @@ int main(void) { return f(1); }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:2:26: error[E-ARGS]: 'f' takes 2 arguments, but 1 was given
     int main(void) { return f(1); }
@@ -407,6 +442,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-INDEX -->
 ```c
 int main(void)
 {
@@ -417,6 +453,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:14: error[E-INDEX]: the index -1 is negative
         return a[-1];
@@ -432,6 +469,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-CASE -->
 ```c
 int main(void)
 {
@@ -446,6 +484,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:6:5: error[E-CASE]: duplicate case value 1
         case 1: return 2;
@@ -461,6 +500,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-LABEL -->
 ```c
 int main(void)
 {
@@ -471,6 +511,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:5: error[E-LABEL]: label 'done' is used but never defined
     int main(void)
@@ -486,6 +527,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-STMT -->
 ```c
 int main(void)
 {
@@ -496,6 +538,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:3:5: error[E-STMT]: 'break' outside a loop or switch
         break;
@@ -511,6 +554,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-MAIN; nomain -->
 ```c
 int counter;
 void tick(void) { counter++; }
@@ -518,6 +562,7 @@ void tick(void) { counter++; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 <command line>:0:0: error[E-MAIN]: the program has no 'main' function
 cpic: 1 error; nothing was written
@@ -527,10 +572,11 @@ cpic: 1 error; nothing was written
 
 ### E-ISR
 
-**Interrupt routine error.** Two interrupt routines for the same vector (the note shows the first), or an interrupt routine that is called like a function (it returns with `retfie`, so a call would corrupt the return). A routine that is `static`, or that has a parameter or a result, is refused with `E-DECL` or `E-UNSUPPORTED`; a function used by an interrupt routine and by the main line is refused by the back end (section 'Messages that do not have a code').
+**Interrupt routine error.** Two interrupt routines for the same vector (the note shows the first), or an interrupt routine that is called like a function (it returns with `retfie`, so a call would corrupt the return). A routine that is `static`, or that has a parameter or a result, is refused with `E-DECL` or `E-UNSUPPORTED`; a function used by an interrupt routine and by the main line is refused by the back end (section 10.2).
 
 Example:
 
+<!-- check: error E-ISR -->
 ```c
 void __interrupt() a(void) { }
 void __interrupt() b(void) { }
@@ -539,6 +585,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:2:20: error[E-ISR]: a second interrupt routine for the same vector ('a' and 'b')
     void __interrupt() b(void) { }
@@ -549,14 +596,15 @@ example.c:1:20: note: the first is here
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** One routine per vector; `void name(void)` only; never call it. See chapter 7 of the manual.
+**What to do.** One routine per vector; `void name(void)` only; never call it. See section 5.9.
 
 ### E-CONFIG
 
-**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for `MVECEN = ON` in a program with an interrupt routine (manual 5.2.4).
+**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for `MVECEN = ON` in a program with an interrupt routine (section 5.2.4).
 
 Example:
 
+<!-- check: error E-CONFIG -->
 ```c
 #pragma config WDTE = MAYBE
 int main(void) { return 0; }
@@ -564,6 +612,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: error[E-CONFIG]: 'MAYBE' is not a value of WDTE (values: OFF, SWDTEN, NSLEEP, ON)
     #pragma config WDTE = MAYBE
@@ -571,7 +620,7 @@ example.c:1:1: error[E-CONFIG]: 'MAYBE' is not a value of WDTE (values: OFF, SWD
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Check the name against the device header (the setting names are the device pack's; see the `#pragma config` examples in chapter 5.2.4).
+**What to do.** Check the name against the device header (the setting names are the device pack's; see the `#pragma config` examples in section 5.2.4).
 
 ### E-DELAY
 
@@ -579,6 +628,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-DELAY -->
 ```c
 #include <cpic.h>
 #define _XTAL_FREQ 500
@@ -587,6 +637,7 @@ int main(void) { __delay_ms(1); return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:3:18: error[E-DELAY]: _XTAL_FREQ is 500 Hz: it must be a whole number of Hz from 1 MHz to 100 MHz
     int main(void) { __delay_ms(1); return 0; }
@@ -602,6 +653,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-PRINTF -->
 ```c
 #include <stdio.h>
 void putch(char c) { }
@@ -610,6 +662,7 @@ int main(void) { printf("%d %d\n", 1); return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:3:24: error[E-PRINTF]: the format has 2 conversions but 1 argument was given
     int main(void) { printf("%d %d\n", 1); return 0; }
@@ -625,6 +678,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: skip -->
 ```c
 (an expression of 5000 terms: c + c + c + ...)
 ```
@@ -646,12 +700,14 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-GENERIC -->
 ```c
 int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
 ```
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:47: error[E-GENERIC]: two associations of _Generic name the same type 'float'
     int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
@@ -677,12 +733,14 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-VLA -->
 ```c
 int main(void) { int n = 3; static int a[n]; return 0; }
 ```
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:42: error[E-VLA]: a variable length array is not allowed here
     int main(void) { int n = 3; static int a[n]; return 0; }
@@ -691,7 +749,7 @@ example.c:1:42: error[E-VLA]: a variable length array is not allowed here
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Use a fixed size, or declare the array in a block without `static`. At run time an array too large for what is left of the pool resets the part (see section 5.3.7 of the manual).
+**What to do.** Use a fixed size, or declare the array in a block without `static`. At run time an array too large for what is left of the pool resets the part (section 5.3.9).
 
 ### E-VA
 
@@ -699,6 +757,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: error E-VA -->
 ```c
 #include <stdarg.h>
 int first(int n)
@@ -712,6 +771,7 @@ int main(void) { return first(1); }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:5:5: error[E-VA]: va_start is used only in a function whose parameters end in '...'
         va_start(ap, n);
@@ -723,10 +783,11 @@ cpic: 1 error; nothing was written
 
 ### E-UNSUPPORTED
 
-**Not supported yet.** The program is valid C, but a feature is not built yet. The message names the feature and, where there is one, the milestone that adds it. The compiler never compiles such code as something else.
+**Not supported yet.** The program is valid C, but a feature is not built yet. The message names the feature. The compiler never compiles such code as something else.
 
 Example:
 
+<!-- check: error E-UNSUPPORTED -->
 ```c
 _Alignas(4) int x;
 int main(void) { return x; }
@@ -734,6 +795,7 @@ int main(void) { return x; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: error[E-UNSUPPORTED]: _Alignas(4) is not supported: this target aligns nothing, and data is placed at the next free address
     _Alignas(4) int x;
@@ -742,10 +804,10 @@ example.c:1:1: error[E-UNSUPPORTED]: _Alignas(4) is not supported: this target a
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Use the alternative the help line suggests. Chapter 13 of the manual lists what is missing.
+**What to do.** Use the alternative the help line suggests. Chapter 12 lists what is missing.
 
 
-## Warnings
+## 10.5 Warnings
 
 ### W-OVERFLOW
 
@@ -753,6 +815,7 @@ cpic: 1 error; nothing was written
 
 Example:
 
+<!-- check: warn W-OVERFLOW -->
 ```c
 unsigned char c = 300;
 int main(void) { return c; }
@@ -760,6 +823,7 @@ int main(void) { return c; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:19: warning[W-OVERFLOW]: the constant 300 does not fit 'unsigned char' and becomes 44
     unsigned char c = 300;
@@ -774,6 +838,7 @@ example.c:1:19: warning[W-OVERFLOW]: the constant 300 does not fit 'unsigned cha
 
 Example:
 
+<!-- check: warn W-INIT -->
 ```c
 int a[2] = { 1, 2, 3 };
 int main(void) { return a[0]; }
@@ -781,6 +846,7 @@ int main(void) { return a[0]; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:5: warning[W-INIT]: excess elements in the array initialiser
     int a[2] = { 1, 2, 3 };
@@ -795,6 +861,7 @@ example.c:1:5: warning[W-INIT]: excess elements in the array initialiser
 
 Example:
 
+<!-- check: warn W-PTR-INT -->
 ```c
 int main(void)
 {
@@ -807,6 +874,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:5:13: warning[W-PTR-INT]: a pointer is converted to 'int' without a cast
         int n = p;
@@ -821,6 +889,7 @@ example.c:5:13: warning[W-PTR-INT]: a pointer is converted to 'int' without a ca
 
 Example:
 
+<!-- check: warn W-PTR-SIGN -->
 ```c
 int main(void)
 {
@@ -832,6 +901,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:22: warning[W-PTR-SIGN]: 'unsigned char *' and 'signed char *' differ in signedness
         signed char *p = b;
@@ -842,10 +912,11 @@ example.c:4:22: warning[W-PTR-SIGN]: 'unsigned char *' and 'signed char *' diffe
 
 ### W-PTR-QUAL
 
-**Pointer drops a qualifier.** A pointer to `const` or `volatile` data is converted to a pointer to the plain type, so the object could be changed through it. The built-in `strchr` and friends return `const` pointers for this reason (manual 6.3).
+**Pointer drops a qualifier.** A pointer to `const` or `volatile` data is converted to a pointer to the plain type, so the object could be changed through it. The built-in `strchr` and friends return `const` pointers for this reason (section 9.4.3).
 
 Example:
 
+<!-- check: warn W-PTR-QUAL -->
 ```c
 const char *msg = "hi";
 int main(void)
@@ -857,6 +928,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:15: warning[W-PTR-QUAL]: converting 'const unsigned char *' to 'unsigned char *' discards a qualifier
         char *p = msg;
@@ -871,6 +943,7 @@ example.c:4:15: warning[W-PTR-QUAL]: converting 'const unsigned char *' to 'unsi
 
 Example:
 
+<!-- check: warn W-PTR-CMP -->
 ```c
 int main(void)
 {
@@ -882,6 +955,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:5:14: warning[W-PTR-CMP]: comparison of distinct pointer types 'int *' and 'long *'
         return p == q;
@@ -896,6 +970,7 @@ example.c:5:14: warning[W-PTR-CMP]: comparison of distinct pointer types 'int *'
 
 Example:
 
+<!-- check: warn W-RETURN -->
 ```c
 int f(void) { return; }
 int main(void) { return f(); }
@@ -903,6 +978,7 @@ int main(void) { return f(); }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:15: warning[W-RETURN]: 'return' with no value in a function that returns a value
     int f(void) { return; }
@@ -917,6 +993,7 @@ example.c:1:15: warning[W-RETURN]: 'return' with no value in a function that ret
 
 Example:
 
+<!-- check: warn W-RETURN-LOCAL -->
 ```c
 int *f(void)
 {
@@ -928,6 +1005,7 @@ int main(void) { return *f(); }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:12: warning[W-RETURN-LOCAL]: returning the address of the local 'x', which no longer exists when the function returns
         return &x;
@@ -942,6 +1020,7 @@ example.c:4:12: warning[W-RETURN-LOCAL]: returning the address of the local 'x',
 
 Example:
 
+<!-- check: warn W-SHIFT -->
 ```c
 int main(void)
 {
@@ -952,6 +1031,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:14: warning[W-SHIFT]: the shift count 20 is outside 0..15 for 'int'
         return x << 20;
@@ -966,6 +1046,7 @@ example.c:4:14: warning[W-SHIFT]: the shift count 20 is outside 0..15 for 'int'
 
 Example:
 
+<!-- check: warn W-DIV0 -->
 ```c
 int main(void)
 {
@@ -975,6 +1056,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:3:14: warning[W-DIV0]: division by zero (the result is all ones, DIALECT.md)
         return 4 / 0;
@@ -989,6 +1071,7 @@ example.c:3:14: warning[W-DIV0]: division by zero (the result is all ones, DIALE
 
 Example:
 
+<!-- check: warn W-BOUNDS -->
 ```c
 int a[4];
 int main(void)
@@ -999,6 +1082,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:13: warning[W-BOUNDS]: the index 4 is outside the array 'a' of 4
         return a[4];
@@ -1013,6 +1097,7 @@ example.c:4:13: warning[W-BOUNDS]: the index 4 is outside the array 'a' of 4
 
 Example:
 
+<!-- check: warn W-UNUSED -->
 ```c
 int main(void)
 {
@@ -1024,6 +1109,7 @@ int main(void)
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:4:7: warning[W-UNUSED]: the value of this expression is not used
         x + 1;
@@ -1038,6 +1124,7 @@ example.c:4:7: warning[W-UNUSED]: the value of this expression is not used
 
 Example:
 
+<!-- check: warn W-DECL -->
 ```c
 int;
 int main(void) { return 0; }
@@ -1045,6 +1132,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: warning[W-DECL]: this declaration declares nothing
     int;
@@ -1059,6 +1147,7 @@ example.c:1:1: warning[W-DECL]: this declaration declares nothing
 
 Example:
 
+<!-- check: warn W-MULTICHAR -->
 ```c
 int c = 'ab';
 int main(void) { return c; }
@@ -1066,6 +1155,7 @@ int main(void) { return c; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:9: warning[W-MULTICHAR]: multi-character character constant
     int c = 'ab';
@@ -1080,6 +1170,7 @@ example.c:1:9: warning[W-MULTICHAR]: multi-character character constant
 
 Example:
 
+<!-- check: warn W-TRIGRAPH -->
 ```c
 const char *s = "what??!";
 int main(void) { return s[0]; }
@@ -1087,6 +1178,7 @@ int main(void) { return s[0]; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:17: warning[W-TRIGRAPH]: a trigraph is replaced in this literal (write '?\?' to keep the two question marks)
     const char *s = "what??!";
@@ -1095,12 +1187,65 @@ example.c:1:17: warning[W-TRIGRAPH]: a trigraph is replaced in this literal (wri
 
 **What to do.** Write `"what?\?!"` to keep the characters.
 
+### W-AT
+
+**An object at address 0.** An object placed with `__at` starts at address 0 of RAM. Its address is then a null pointer, so a
+pointer to it, passed to `memcpy` or compared with `NULL`, does not work (section 5.4.5). A `__bit` object at bit 0 is not
+warned about: its address cannot be taken.
+
+Example:
+
+<!-- check: warn W-AT -->
+```c
+volatile unsigned char z[2] __at(0);
+int main(void) { return z[0]; }
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:1:24: warning[W-AT]: 'z' is placed at address 0, so its address is a null pointer
+```
+
+**What to do.** Place the object at another address. The compiler never places an object whose address is taken at 0 itself.
+
+### W-PRINTF
+
+**A `printf` argument wider than its conversion.** An integer argument of `printf` or `sprintf` has more bits than its
+conversion takes: `%d`, `%u`, `%x` and `%o` take 16 bits, with `l` 32 and with `ll` 64. The value is printed cut to the bits
+the conversion takes. Also, a floating argument given to an integer conversion, which is printed converted to an integer.
+
+Example:
+
+<!-- check: warn W-PRINTF -->
+```c
+#include <stdio.h>
+void putch(char c) { (void)c; }
+int main(void)
+{
+    long total = 100000L;
+    printf("%d\n", total);
+    return 0;
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:6:12: warning[W-PRINTF]: '%d' takes 16 bits, but the argument is 'long': it is printed cut to 16 bits; use '%ld'
+```
+
+**What to do.** Use the length the fix names (`%ld`), or cast the argument to the type you mean.
+
 ### W-CONFIG
 
 **Configuration value cut.** A value for an ID location does not fit the 16-bit location and was truncated.
 
 Example:
 
+<!-- check: warn W-CONFIG -->
 ```c
 #pragma config IDLOC0 = 0x12345
 int main(void) { return 0; }
@@ -1108,6 +1253,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: warning[W-CONFIG]: 0x12345 does not fit an ID location and is truncated to 0x2345
     #pragma config IDLOC0 = 0x12345
@@ -1122,6 +1268,7 @@ example.c:1:1: warning[W-CONFIG]: 0x12345 does not fit an ID location and is tru
 
 Example:
 
+<!-- check: warn W-PP-WARNING -->
 ```c
 #warning check the clock before use
 int main(void) { return 0; }
@@ -1129,6 +1276,7 @@ int main(void) { return 0; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:1:1: warning[W-PP-WARNING]: #warning check the clock before use
     #warning check the clock before use
@@ -1143,6 +1291,7 @@ example.c:1:1: warning[W-PP-WARNING]: #warning check the clock before use
 
 Example:
 
+<!-- check: warn W-PP-REDEF -->
 ```c
 #define N 1
 #define N 2
@@ -1151,6 +1300,7 @@ int main(void) { return N; }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:2:9: warning[W-PP-REDEF]: 'N' redefined
     #define N 2
@@ -1165,6 +1315,7 @@ example.c:2:9: warning[W-PP-REDEF]: 'N' redefined
 
 Example:
 
+<!-- check: warn W-VA -->
 ```c
 #include <stdarg.h>
 int pick(int n, int m, ...)
@@ -1178,6 +1329,7 @@ int main(void) { return pick(1, 2, 3); }
 
 The compiler says:
 
+<!-- check: output -->
 ```
 example.c:5:5: warning[W-VA]: the second argument of va_start is not the last named parameter, 'm'
         va_start(ap, n);

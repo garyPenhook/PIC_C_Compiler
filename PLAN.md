@@ -7,7 +7,7 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
 
 ## Next
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
-2. `<math.h>` and the other open items in chapter 13 of the manual.
+2. `<math.h>` and the other features chapter 12 of the manual lists as refused.
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. Enhanced mid-range (PIC16), then dsPIC33. Their code generators are in `crates/backend`; the front end does not accept
    those parts yet.

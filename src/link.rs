@@ -224,7 +224,7 @@ impl Lower<'_> {
     /// except for the definitions of the built-in headers, of which every file that includes one meets the same.
     fn defined_elsewhere(&mut self, name: &str, span: Span, link: Linkage) -> bool {
         let prev = match self.links.get(link, name) {
-            Some(Linked::Obj(o, Some(u))) if u != self.unit && !matches!(o.loc, Loc::Abs(..)) => o.span,
+            Some(Linked::Obj(o, Some(u))) if u != self.unit && !matches!(o.loc, Loc::Abs(..) | Loc::Rom(_)) => o.span,
             _ => return false,
         };
         if link != Linkage::Library {

@@ -165,7 +165,7 @@ fn affinities(objs: &[Obj], items: &[Item]) -> Vec<(usize, usize, u64)> {
 mod tests {
     use super::*;
     fn obj(name: &str, bytes: u32, weight: u64, owner: Option<usize>) -> Obj {
-        Obj { name: name.into(), bytes, weight, force_access: false, zero: true, owner }
+        Obj { name: name.into(), bytes, weight, force_access: false, zero: true, owner, addressed: false }
     }
     fn memory() -> Pic16Mem {
         Pic16Mem { gpr: vec![(0x20, 0x70), (0xa0, 0xf0), (0x120, 0x170)], common: (0x70, 0x80), prog_words: 8192 }

@@ -7,7 +7,8 @@ include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 
 /// The description of `part` (`18F27Q10`, with or without `PIC`), from `dir` when given, else from the compiler.
 pub fn load(part: &str, dir: Option<&Path>) -> Result<Device, String> {
-    let bare = part.strip_prefix("PIC").unwrap_or(part);
+    // a leading `PIC` may be written in either case, as the rest of the name may
+    let bare = match part.get(..3) { Some(p) if part.len() > 3 && p.eq_ignore_ascii_case("PIC") => &part[3..], _ => part };
     let (from, loaded) = match dir {
         Some(d) => {
             let path = d.join(format!("{bare}.toml"));
@@ -17,7 +18,14 @@ pub fn load(part: &str, dir: Option<&Path>) -> Result<Device, String> {
             let (name, text) = DEVICES
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(bare))
-                .ok_or_else(|| format!("unknown device {part}"))?;
+                .ok_or_else(|| {
+                    let pic18: Vec<&str> = DEVICES
+                        .iter()
+                        .filter(|(_, text)| Device::from_toml(text).is_ok_and(|d| d.device.family == "pic18"))
+                        .map(|(n, _)| *n)
+                        .collect();
+                    format!("unknown device {part}; the PIC18 parts described are {}", pic18.join(", "))
+                })?;
             (format!("the built-in {name}"), Device::from_toml(text))
         }
     };
@@ -30,6 +38,15 @@ pub fn load(part: &str, dir: Option<&Path>) -> Result<Device, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_leading_pic_is_taken_in_either_case() {
+        for n in ["PIC18F27Q10", "pic18f27q10", "Pic18F27Q10", "18f27q10"] {
+            assert_eq!(super::load(n, None).unwrap().device.name, "PIC18F27Q10", "{n}");
+        }
+        let e = super::load("18F99Q10", None).unwrap_err();
+        assert!(e.contains("unknown device 18F99Q10") && e.contains("18F27Q10") && e.contains("18F46K22"), "{e}");
+    }
+
     #[test]
     fn every_built_in_description_loads_under_its_own_name() {
         assert!(super::DEVICES.len() > 40);

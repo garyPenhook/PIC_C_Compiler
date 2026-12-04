@@ -1,5 +1,5 @@
-/* <stdlib.h> (C99 7.20), the parts that need no heap, no floating point and no operating system. `div` and `ldiv`
-   return structures by value (not yet); `malloc` and the floating-point conversions are not provided. */
+/* <stdlib.h> (C99 7.20), the parts that need no heap, no floating point and no operating system. `malloc`, the
+   floating-point conversions and the `long long` functions are not provided. */
 #ifndef _CPIC_STDLIB_H
 #define _CPIC_STDLIB_H
 #include <stddef.h>
@@ -9,8 +9,28 @@
 #define EXIT_FAILURE 1
 #define RAND_MAX 32767
 
+typedef struct { int quot; int rem; } div_t;
+typedef struct { long quot; long rem; } ldiv_t;
+
 static int abs(int x) { return x < 0 ? -x : x; }
 static long labs(long x) { return x < 0 ? -x : x; }
+
+/* the quotient rounded towards zero and the remainder with the sign of the dividend, as `/` and `%` give them (C99 7.20.6.2) */
+static div_t div(int n, int d)
+{
+    div_t r;
+    r.quot = n / d;
+    r.rem = n % d;
+    return r;
+}
+
+static ldiv_t ldiv(long n, long d)
+{
+    ldiv_t r;
+    r.quot = n / d;
+    r.rem = n % d;
+    return r;
+}
 
 /* The digits shared by `strtol` and `strtoul`. `*end` is left after the last digit, or at `s` when there is none.
    `flags` gets 1 for a minus sign and 2 when the magnitude does not fit in 32 bits. */

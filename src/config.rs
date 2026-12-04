@@ -155,11 +155,19 @@ impl Lower<'_> {
                 all.vals[i] = Some((v & !mask) | off);
             }
         }
+        // Once one register is written the assembler fills in every other one with its default, with a warning for each:
+        // writing those defaults here gives the same image without the warnings. A program that names no setting
+        // writes no configuration word at all. A register with no implemented bit is left to the assembler, which writes its
+        // default there without a warning (and would mask a value given here to 0).
+        let any = all.vals.iter().any(Option::is_some);
         let mut words: Vec<(String, u32, u16)> = dev
             .config
             .iter()
             .zip(all.vals)
-            .filter_map(|(r, v)| v.map(|v| (r.name.clone(), r.addr, v as u16)))
+            .filter_map(|(r, v)| {
+                let v = if any && r.implemented != 0 { Some(v.unwrap_or(r.default)) } else { v };
+                v.map(|v| (r.name.clone(), r.addr, v as u16))
+            })
             .collect();
         // each ID location is a word at 200000h + 2n (XC8 DS-50002737L 5.2.6)
         words.extend(

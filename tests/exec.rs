@@ -65,6 +65,13 @@ exec_tests!(
     stdlib,
     stdlib_conv,
     stdlib_end,
+    stdlib_div,
+    bit_assign,
+    at_rom,
+    at_ram,
+    div_pow2,
+    printf_length,
+    sprintf_only,
     review_misc,
     arg_order,
     ptr_params,
@@ -117,4 +124,10 @@ fn ei_and_di() {
         common::check_on("eidi", device);
         common::check_on("priorities", device);
     }
+}
+
+/// On the PIC18-Q41, whose data addresses are 14 bits, objects placed with `__at` above 0xFFF are RAM.
+#[test]
+fn at_above_0xfff_on_the_q41() {
+    common::check_on("at_ram_q41", "18F16Q41");
 }

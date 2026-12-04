@@ -64,6 +64,26 @@ pub fn referenced<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> (HashSet<Var
     (r.0, r.1)
 }
 
+/// The variables whose address the program takes (`ExK::Addr`), in these statements: such an object must not be placed at
+/// data address 0, where its address would equal the null pointer.
+pub fn address_taken_vars<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> HashSet<VarId> {
+    struct Taken(HashSet<VarId>);
+    impl Visit for Taken {
+        fn ex(&mut self, e: &Ex) {
+            if let ExK::Addr(p) = &e.k {
+                if let Base::Var(v) = p.base {
+                    self.0.insert(v);
+                }
+            }
+        }
+    }
+    let mut r = Taken(HashSet::new());
+    for b in blocks {
+        w_block(&mut r, b);
+    }
+    r.0
+}
+
 /// Read-only walk over statements and expressions.
 trait Visit {
     fn ex(&mut self, _: &Ex) {}
@@ -3840,7 +3860,7 @@ fn spec_builds(weight: usize) -> u32 {
 /// Most trial builds run at once unless `CPIC_JOBS` says otherwise. Each build is one thread, and a machine whose clock
 /// falls when most of its cores are busy finishes more of them sooner this way: one six-core desktop ran every core at
 /// 800 MHz with four or more busy, against about 4 GHz with three, so six builds at once took longer than six in a row.
-/// The number is also written in `--help` (main.rs), docs/MANUAL.md and docs/EFFICIENCY.md: change them with it.
+/// The number is also written in docs/manual/driver.md (section 4.7.5): change it with it.
 const MAX_TRIAL_JOBS: usize = 3;
 
 /// How many trial builds run at once: `CPIC_JOBS` when it is a whole number of at least 1, otherwise the machine's
@@ -4284,7 +4304,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { structs: Default::default(),
+        Program { reserved: Vec::new(), structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false }).collect(),

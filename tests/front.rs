@@ -985,15 +985,36 @@ fn at_bit_and_uint24() {
         "int n;\nextern char c __at(n);\nint main(void){return 0;}",
         "E-CONST",
     );
-    // the address of a __bit object is an error; configuration space is declared but cannot be read yet
+    // the address of a __bit object is an error
     rejects(
         "extern __bit B __at(0x6000);\nint main(void){ return &B != 0; }",
         "E-LVALUE",
     );
-    rejects(
-        "extern const unsigned char CFG __at(0x300000);\nint main(void){ return CFG; }",
-        "E-UNSUPPORTED",
-    );
+    // a `const` object placed with `__at` is in program memory (tests/c/at_rom.c): readable, its address a `const T *`, not
+    // writable; past what the table pointer reaches is an error; a non-const object above data memory cannot be read
+    accepts("extern const unsigned char CFG __at(0x300000);\nint main(void){ const unsigned char *p = &CFG; return CFG + *p; }");
+    rejects("extern const unsigned char CFG __at(0x300000);\nint main(void){ *(unsigned char *)&CFG = 1; CFG = 2; return 0; }", "E-LVALUE");
+    rejects("extern const unsigned char X __at(0x400000);\nint main(void){ return X; }", "E-CONST");
+    rejects("extern const unsigned char X __at(0x400);\nextern const unsigned char X __at(0x401);\nint main(void){ return X; }", "E-REDECL");
+    rejects("extern unsigned char CFG __at(0x300000);\nint main(void){ return CFG; }", "E-UNSUPPORTED");
+    // `__bit` is the type of a placed file-scope object and nothing else (XC8 also refuses parameters and pointers; it allows
+    // allocated bits and results, which this compiler does not): one error each, the name stays declared
+    errors("int main(void){ __bit l; l = 1; return l; }", &["E-UNSUPPORTED"]);
+    errors("int main(void){ static __bit s; s = 1; return s; }", &["E-UNSUPPORTED"]);
+    errors("void g(__bit x) {}\nint main(void){ g(1); return 0; }", &["E-UNSUPPORTED"]);
+    errors("__bit f(void) { return 1; }\nint main(void){ return f(); }", &["E-UNSUPPORTED"]);
+    errors("extern __bit B __at(0x6000);\nint main(void){ __bit *p; p = 0; return p != 0; }", &["E-UNSUPPORTED"]);
+    errors("typedef __bit flag;\nint main(void){ return 0; }", &["E-UNSUPPORTED"]);
+    errors("struct s { __bit a; };\nint main(void){ return 0; }", &["E-UNSUPPORTED"]);
+    errors("extern __bit B[2] __at(0x6000);\nint main(void){ return 0; }", &["E-UNSUPPORTED"]);
+    errors("void f(void){ static unsigned char s __at(0x60); s = 1; }\nint main(void){ f(); return 0; }", &["E-UNSUPPORTED"]);
+    // an object at address 0 has a null address
+    warns("volatile unsigned char z[2] __at(0);\nint main(void){ return z[0]; }", "W-AT");
+    // `__at` may come before the name, as XC8 allows, but only once
+    accepts("volatile unsigned char __at(0xC00) R2;\nextern volatile __bit __at(0x6001) B2;\nint main(void){ R2 = B2; return 0; }");
+    rejects("volatile unsigned char __at(0xC00) R3 __at(0xC01);\nint main(void){ return 0; }", "E-SYNTAX");
+    // a value stored in a `__bit` keeps its lowest bit, as a one-bit field does; a constant that does not fit says so
+    warns(&main_of("B = 2;").replace("int main", "extern volatile __bit B __at(0x6000);\nint main"), "W-OVERFLOW");
     // file-scope assembler text: only the `equ` form of the device headers
     accepts(&main_of("").replace("int main", "asm(\"X equ 0E1Fh\");\nint main"));
     rejects("asm(\"nop\");\nint main(void){return 0;}", "E-UNSUPPORTED");
@@ -1514,6 +1535,10 @@ fn stdio_alone_needs_no_putch() {
     }
     rejects("#include <stdio.h>\nint (*p)(const char *) = puts; int main(void) { return p(\"a\"); }", "E-UNDEF");
     rejects("#include <stdio.h>\nvoid unused(void) { puts(\"a\"); } int main(void) { return 0; }", "E-UNDEF");
+    // sprintf writes to its buffer, never to putch; printf beside it still needs putch
+    accepts("#include <stdio.h>\nchar b[8];\nint main(void) { return sprintf(b, \"%d\", 5); }");
+    rejects("#include <stdio.h>\nchar b[8];\nint main(void) { printf(\"x\"); return sprintf(b, \"%d\", 5); }", "E-UNDEF");
+    rejects("#include <stdio.h>\nchar b[8];\nint main(void) { putchar('x'); return sprintf(b, \"%d\", 5); }", "E-UNDEF");
 }
 
 #[test]
@@ -1562,4 +1587,95 @@ fn a_pointer_to_a_const_array_keeps_the_const() {
     let o = build("const int a[3] = {1, 2, 3}; int main(void) { const int (*p)[3] = &a; return (*p)[1]; }");
     assert!(o.errors == 0 && o.codes.is_empty(), "{}", o.report);
     rejects("const int a[3] = {1}; int main(void) { const int (*p)[3] = &a; (*p)[0] = 2; return 0; }", "E-LVALUE");
+}
+
+/// An integer argument wider than its `printf` conversion is printed cut short; a `float` given to `%d` is converted.
+#[test]
+fn printf_argument_wider_than_its_conversion_warns() {
+    let pre = "#include <stdio.h>\nvoid putch(char c) { (void)c; }\n";
+    warns(&format!("{pre}{}", main_of("long v = 1; printf(\"%d\", v);")), "W-PRINTF");
+    warns(&format!("{pre}{}", main_of("long long v = 1; printf(\"%lu\", v);")), "W-PRINTF");
+    warns(&format!("{pre}{}", main_of("float v = 1; printf(\"%x\", v);")), "W-PRINTF");
+    // `%hhd` takes an int and prints its low 8 bits: the message says so, and names the conversion as written
+    let o = build(&format!("{pre}{}", main_of("long v = 1; printf(\"%hhd\", v);")));
+    assert!(o.report.contains("'%hhd' takes 16 bits") && o.report.contains("cut to 8 bits"), "{}", o.report);
+    // `h` and `l` together mean nothing
+    for f in ["%hld", "%lhd", "%hhld", "%hlld"] {
+        rejects(&format!("{pre}{}", main_of(&format!("long v = 1; printf(\"{f}\", v);"))), "E-PRINTF");
+    }
+    let ok = build(&format!("{pre}{}", main_of("long v = 1; unsigned char c = 2; printf(\"%ld %d %hhu %lld\", v, c, c, 1LL);")));
+    assert!(ok.program.is_some() && !ok.codes.contains(&"W-PRINTF"), "{:?}\n{}", ok.codes, ok.report);
+}
+
+/// A declaration with `__at` that is refused is one error: the uses of its name after it are not reported as undeclared.
+#[test]
+fn a_refused_at_declaration_is_one_error() {
+    for (decl, code) in [
+        ("const int t[] __at(0x200) = { 1, 2 };", "E-DECL"),
+        ("int t[2] __at(0x1000000);", "E-CONST"),
+        ("static int t[2] __at(0x100);", "E-DECL"),
+        ("const int t[2] __at(0x400000);", "E-CONST"),
+        // the last byte is past the end of program memory, though the first is not
+        ("extern const unsigned char t[16] __at(0x3FFFF8);", "E-CONST"),
+        // data memory ends at 0xFFF on the PIC18F27Q10: the array would run past it
+        ("volatile unsigned char t[16] __at(0xFF8);", "E-CONST"),
+        // a `const` object in program memory names what is there: a later definition cannot give it a value
+        ("extern const int t[2] __at(0x200000);\nconst int t[2] = { 1, 2 };", "E-DECL"),
+    ] {
+        let o = rejects(&format!("{decl}\nint main(void) {{ return t[1]; }}"), code);
+        assert_eq!(o.codes.len(), 1, "{decl}: {:?}\n{}", o.codes, o.report);
+    }
+    accepts("extern const unsigned char t[8] __at(0x3FFFF8);\nint main(void) { return t[7]; }");
+    // such an array keeps its type for `sizeof`, and its name, or its address, initialises a static pointer
+    accepts(
+        "extern const unsigned char t[4] __at(0x200000);\n_Static_assert(sizeof t == 4, \"array\");\n\
+         static const unsigned char *p = t, *q = t + 2, *r = &t[1];\nint main(void) { return *p + *q + *r; }",
+    );
+    // a typedef of the name is not replaced by an object in program memory
+    rejects("typedef int t;\nextern const int t __at(0x300000);\nint main(void) { return 0; }", "E-REDECL");
+}
+
+/// A delay by a count known only at run time needs a whole number of instruction cycles per unit at `_XTAL_FREQ`: refused at
+/// the call, with its place, when it does not have one.
+#[test]
+fn a_variable_delay_needs_whole_cycles() {
+    let prog = |hz: &str, call: &str| format!("#include <cpic.h>\n#define _XTAL_FREQ {hz}\nvolatile unsigned char n = 5;\nint main(void) {{ {call}; return 0; }}");
+    rejects(&prog("1000000", "__delay_us(n)"), "E-DELAY");
+    rejects(&prog("1000000", "__delay_ms(n)").replace("1000000", "1000002"), "E-DELAY");
+    accepts(&prog("1000000", "__delay_ms(n)"));
+    accepts(&prog("1000000", "__delay_us(3)"));
+    accepts(&prog("64000000", "__delay_us(n)"));
+}
+
+/// A function pointer is one byte holding the function's number, 0 being null: the address of at most 255 functions may be
+/// taken, and a 256th is refused rather than numbered 0.
+#[test]
+fn at_most_255_functions_have_their_address_taken() {
+    let prog = |n: usize| {
+        let mut s = String::new();
+        for i in 0..n {
+            s.push_str(&format!("static void f{i}(void) {{}}\n"));
+        }
+        s.push_str(&format!("void (*const t[{n}])(void) = {{"));
+        for i in 0..n {
+            s.push_str(&format!("f{i}, "));
+        }
+        s.push_str("};\nvolatile unsigned char k;\nint main(void) { t[k](); return 0; }\n");
+        s
+    };
+    accepts(&prog(255));
+    let o = rejects(&prog(256), "E-UNSUPPORTED");
+    assert!(o.report.contains("more than 255 functions"), "{}", o.report);
+}
+
+/// A structure used as a number is refused with a message that says what a structure can do, all of which works.
+#[test]
+fn a_structure_used_as_a_number_is_explained() {
+    let o = rejects("struct S { int v; } a; volatile int k;\nint main(void) { k = a + 1; return 0; }\n", "E-TYPE");
+    assert!(o.report.contains("is not a number or a pointer"), "{}", o.report);
+    assert!(!o.report.contains("M4"), "{}", o.report);
+    accepts(
+        "struct S { int v; } a, b, x; volatile int k;\nvoid f(struct S s) { (void)s; }\nstruct S g(void) { return a; }\n\
+         int main(void) { x = (a = b); x = k ? a : b; f(a); x = g(); return a.v; }\n",
+    );
 }

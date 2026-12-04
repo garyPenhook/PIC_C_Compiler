@@ -1392,11 +1392,11 @@ impl<'p> G<'p> {
             return;
         }
         if e.w > 16 {
-            self.err("a variable delay takes a Byte or Word");
+            self.err("a delay by a variable count wider than 16 bits");
             return;
         }
         if (unit - unit.round()).abs() > 1e-9 {
-            self.err(format!("at Clock = {} MHz one {} is {unit} cycles; a variable delay needs a whole number (use a constant)", self.p.clock_mhz, if ms { "millisecond" } else { "microsecond" }));
+            self.err(format!("at {} MHz one {} is {unit} instruction cycles; a delay by a variable count needs a whole number (use a constant)", self.p.clock_mhz, if ms { "millisecond" } else { "microsecond" }));
             return;
         }
         let per = unit.round() as i64;

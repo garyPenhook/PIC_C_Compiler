@@ -1,4 +1,4 @@
-# Appendix A: Architecture decision records
+# Appendix B. Architecture Decision Records
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
@@ -9,18 +9,18 @@ code, the code and the manual are right and the record has a note saying what wa
 
 | ADR | Decision | Status | In this manual |
 |---|---|---|---|
-| [0001](../adr/0001-own-backend.md) | The compiler owns its back end, a crate in this repository | accepted, in use | 1.1, 1.3 |
-| [0002](../adr/0002-whole-program-compilation.md) | Whole-program build, no object files | accepted, in use | 1.1, 4.1, 5.15 |
-| [0003](../adr/0003-pointer-kinds.md) | Pointer kinds: data (16 bits), generic `const` (24 bits) | accepted; part built | 5.3.3 |
-| [0004](../adr/0004-frame-model.md) | Static overlaid frames; software stack for recursion | accepted, in use | 5.4, 8.3, 8.4 |
-| [0005](../adr/0005-64-bit-integers.md) | `long long` is an eight-byte object whose arithmetic is a library; the back end is unchanged | accepted, in use | 5.3.1, 13 |
-| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; variable arguments in an area of the callee | accepted, in use | 5.8, 6.4 |
+| [0001](../adr/0001-own-backend.md) | The compiler owns its back end, a crate in this repository | accepted, in use | 4.2, 7.2 |
+| [0002](../adr/0002-whole-program-compilation.md) | Whole-program build, no object files | accepted, in use | 4.1, 4.2, 5.15 |
+| [0003](../adr/0003-pointer-kinds.md) | Pointer kinds: data (16 bits), generic `const` (24 bits) | accepted; part built | 5.3.8, 11.7 |
+| [0004](../adr/0004-frame-model.md) | Static overlaid frames; software stack for recursion | accepted, in use | 5.4.2, 5.7 |
+| [0005](../adr/0005-64-bit-integers.md) | `long long` is an eight-byte object whose arithmetic is a library; the back end is unchanged | accepted, in use | 5.3.3 |
+| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; variable arguments in an area of the callee | accepted, in use | 5.8.5, 9.6.3 |
 | [0007](../adr/0007-dialect-documented-first.md) | Implementation-defined behaviour is written down and tested | accepted, in use | 11, DIALECT.md |
-| [0008](../adr/0008-software-return-stack.md) | Recursive routines keep return addresses on the software stack | accepted, in use | 8.4 |
-| [0009](../adr/0009-address-taken-is-volatile.md) | An object whose address is taken is volatile | accepted, interim | 5.3.5, 9 |
-| [0010](../adr/0010-variable-length-arrays.md) | Variable length arrays come from a RAM pool used as a stack; the back end is unchanged | accepted, in use | 5.3.7 |
-| [0011](../adr/0011-linkage-in-the-front-end.md) | Several source files are linked in the front end | accepted, in use | 4.1, 5.15 |
-| [0012](../adr/0012-wide-and-signed-bit-fields.md) | Bit-fields up to the width of their type, and signed ones | accepted, in use | 5.3.4 |
+| [0008](../adr/0008-software-return-stack.md) | Recursive routines keep return addresses on the software stack | accepted, in use | 5.7.3 |
+| [0009](../adr/0009-address-taken-is-volatile.md) | An object whose address is taken is volatile | accepted, interim | 5.13 |
+| [0010](../adr/0010-variable-length-arrays.md) | Variable length arrays come from a RAM pool used as a stack; the back end is unchanged | accepted, in use | 5.3.9, 5.7.4 |
+| [0011](../adr/0011-linkage-in-the-front-end.md) | Several source files are linked in the front end | accepted, in use | 5.15 |
+| [0012](../adr/0012-wide-and-signed-bit-fields.md) | Bit-fields up to the width of their type, and signed ones | accepted, in use | 5.3.7 |
 
 ---
 
@@ -62,7 +62,7 @@ source is a known program-memory address; dropping `const` warns.
 
 **What it means for you.** A function that reads text through a `const char *` works on a string literal in program memory and on a
 buffer in RAM, with the same code. A `const` table of integers lives in program memory and costs no RAM. A function that
-*writes* through a pointer takes a plain `T *`, which can only point into RAM. See manual 5.3.3.
+*writes* through a pointer takes a plain `T *`, which can only point into RAM. See section 5.3.8.
 
 **Status.** Part built. The record also describes `__rom` and `__ram` qualifiers and 2-byte "flash" pointers; they are not
 implemented (the manual does not provide them). The record says function pointers are 2 or 3 bytes; the compiler uses one byte
@@ -103,8 +103,8 @@ variadic (amended 2026-12-04): each call stores its variable arguments, promoted
 
 **What it means for you.** Smaller code than a run-time format interpreter, and format mistakes are found when you compile.
 The price is that a format cannot be chosen at run time. Your own variadic functions work as in C, except that one cannot be
-called through a function pointer; each takes RAM for the most variable arguments any call passes. See manual 5.8, 6.4 and
-tutorial lesson 4.
+called through a function pointer; each takes RAM for the most variable arguments any call passes. See sections 5.8.5 and
+9.6.3, and Appendix A.4.
 
 **Status.** In use for integers, characters, strings and `%f`, and for variadic functions.
 
@@ -114,7 +114,7 @@ tutorial lesson 4.
 large a count does, ...) is recorded in `docs/DIALECT.md` with its source and a test, before code depends on it. Changing a row
 needs a new ADR.
 
-**What it means for you.** The behaviour in chapter 11 of the manual will not change silently. When it does change, the changelog
+**What it means for you.** The behaviour in chapter 11 will not change silently. When it does change, the changelog
 says which row and why.
 
 **Status.** In use.
@@ -150,7 +150,7 @@ pointer in the hot path.
 stack; the back end is unchanged.
 
 **What it means for you.** `int a[n];` works in a function. You choose the size of the pool with `--vla-size`, and an array
-that does not fit resets the part. See manual 5.3.7.
+that does not fit resets the part. See section 5.3.9.
 
 **Status.** In use.
 
@@ -160,7 +160,7 @@ that does not fit resets the part. See manual 5.3.7.
 linkage are shared, and so is one copy of everything the built-in headers define.
 
 **What it means for you.** Ordinary C projects of several files work: headers with `extern` declarations, `static` names that
-are each file's own. See manual 5.15.
+are each file's own. See section 5.15.
 
 **Status.** In use.
 
@@ -171,6 +171,6 @@ starts a byte and takes as many as it needs. A field of plain `int` is unsigned,
 of its type, so `signed int x : 4` holds -8 to 7.
 
 **What it means for you.** Source written for XC8 compiles to the same layout. Fields XC8 refuses, wider than 8 bits or
-signed, work as the standard says. See manual 5.3.4.
+signed, work as the standard says. See section 5.3.7.
 
 **Status.** In use.

@@ -492,18 +492,18 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     for _round in 0..6 {
         let mut objs: Vec<Obj> = Vec::new();
         for (i, v) in p.vars.iter().enumerate() {
-            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: uses[i], force_access: false, zero: true, owner: v.owner });
+            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: uses[i], force_access: false, zero: true, owner: v.owner, addressed: false });
         }
         for r in 0..4 {
-            objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None });
+            objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
         }
         for f in 0..=nf {
             let asm = if f < nf { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: uses[nvars + 4 + f], force_access: false, zero: false, owner: if f < nf { Some(f) } else { None } });
+            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: uses[nvars + 4 + f], force_access: false, zero: false, owner: if f < nf { Some(f) } else { None }, addressed: false });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
-            objs.push(Obj { name, bytes: n, weight: 0, force_access: false, zero: false, owner: None });
+            objs.push(Obj { name, bytes: n, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
         }
         // The software stack for the frames and return addresses of recursive routines (two bytes of return address and
         // at most `soft` bytes of frames a level), and its pointer (common RAM). Unsized, it takes the largest run of
@@ -513,8 +513,8 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
             (true, Some(n)) => n,
             (true, None) => soft + 2,
         };
-        objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None });
-        objs.push(Obj { name: "__SSP".into(), bytes: if swret { 2 } else { 0 }, weight: u64::MAX, force_access: true, zero: false, owner: None });
+        objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
+        objs.push(Obj { name: "__SSP".into(), bytes: if swret { 2 } else { 0 }, weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
         let planned = if affinity { layout::plan_affinity(&objs, mem, &indep, &items1) } else { plan_layout16(&objs, mem, &indep) };
         let layout = match planned {
             Ok(mut l) => {
