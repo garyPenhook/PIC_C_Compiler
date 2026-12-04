@@ -1,0 +1,140 @@
+# Appendix A: Architecture decision records
+
+Part of the [cpic C Compiler User's Guide](../MANUAL.md).
+
+An *architecture decision record* (ADR) states one decision that shaped the compiler, why it was taken, and what would make
+it worth reconsidering. They are in [`docs/adr`](../adr/) and are short. This appendix says, for each, what it means for
+someone who *uses* the compiler, and whether the compiler does what the record says today. Where the record is older than the
+code, the code and the manual are right and the record has a note saying what was built.
+
+| ADR | Decision | Status | In this manual |
+|---|---|---|---|
+| [0001](../adr/0001-own-backend.md) | The compiler owns its back end, a crate in this repository | accepted, in use | 1.1, 1.3 |
+| [0002](../adr/0002-whole-program-compilation.md) | One translation unit, no object files | accepted, in use | 1.1, 4.1, 5.15 |
+| [0003](../adr/0003-pointer-kinds.md) | Pointer kinds: data (16 bits), generic `const` (24 bits) | accepted; part built | 5.3.3 |
+| [0004](../adr/0004-frame-model.md) | Static overlaid frames; software stack for recursion | accepted, in use | 5.4, 8.3, 8.4 |
+| [0005](../adr/0005-64-bit-integers.md) | `long long` is an eight-byte object whose arithmetic is a library; the back end is unchanged | accepted, in use | 5.3.1, 13 |
+| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; no varargs | accepted, in use (no `%f` yet) | 6.4 |
+| [0007](../adr/0007-dialect-documented-first.md) | Implementation-defined behaviour is written down and tested | accepted, in use | 11, DIALECT.md |
+| [0008](../adr/0008-software-return-stack.md) | Recursive routines keep return addresses on the software stack | accepted, in use | 8.4 |
+| [0009](../adr/0009-address-taken-is-volatile.md) | An object whose address is taken is volatile | accepted, interim | 5.3.5, 9 |
+| [0010](../adr/0010-variable-length-arrays.md) | Variable length arrays come from a RAM pool used as a stack; the back end is unchanged | accepted, in use | 5.3.7 |
+
+---
+
+## ADR 0001: its own back end
+
+**Decision.** The optimiser, code generators, assembler driver and listing code are a crate (`crates/backend`) in this
+repository, and the device description loader is another (`crates/devdesc`). The device descriptions are built into the
+program.
+
+**What it means for you.** The compiler builds and runs from this folder alone; no other source tree is needed.
+
+**Status.** In use. The diagnostics of the back end have no `E-` codes and read `cpic: error: ...` (diagnostics reference).
+
+## ADR 0002: whole-program compilation
+
+**Decision.** Everything is compiled together as one program. There are no `.o` files, no archives and no link step beyond the
+assembler's. The C library is C source that is compiled with the program.
+
+**What it means for you.** The compiler knows every call, so it can overlay the variables of functions that are never active
+at the same time, prove how deep the hardware return stack gets, remove functions nothing calls, and inline a function called
+once. In return you cannot link a precompiled library, and you cannot split a program over several `.c` files on the command line
+(you `#include` them).
+
+**Status.** In use. Several source files on one command line is planned.
+
+## ADR 0003: pointer kinds
+
+**Decision.** Data memory and program memory are separate address spaces on the PIC18. A pointer therefore has a *kind*:
+
+| Declared | Kind | Size | Holds |
+|---|---|---|---|
+| `T *` | data | 2 bytes | addresses in data memory |
+| `const T *` | generic | 3 bytes | an address in either space; bit 23 set = data, clear = program (the encoding XC8 uses for its 24-bit pointers) |
+| pointer to function | (see below) | 1 byte | the number of a function |
+
+A pointer's size depends only on its declared type, never on what is assigned to it. Conversions: a data pointer converts to a
+generic pointer implicitly; a generic pointer converts to a data pointer by a cast, and the compiler refuses it when the
+source is a known program-memory address; dropping `const` warns.
+
+**What it means for you.** A function that reads text through a `const char *` works on a string literal in program memory and on a
+buffer in RAM, with the same code. A `const` table of integers lives in program memory and costs no RAM. A function that
+*writes* through a pointer takes a plain `T *`, which can only point into RAM. See manual 5.3.3.
+
+**Status.** Part built. The record also describes `__rom` and `__ram` qualifiers and 2-byte "flash" pointers; they are not
+implemented (the manual does not provide them). The record says function pointers are 2 or 3 bytes; the compiler uses one byte
+holding the function's number (see `DIALECT.md`), so that every call stays a direct call and the whole-program properties hold.
+
+## ADR 0004: frame model
+
+**Decision.** A function's parameters, locals and result are at fixed addresses, and the compiler overlays the frames of
+functions that are never active together. Recursive functions use the software stack instead.
+
+**What it means for you.** No stack pointer arithmetic on ordinary calls, so calls are fast and small and the RAM use is known at
+build time. A local variable does not keep its value between calls (use `static` if you need that), and the address of a
+local is valid only while its function is active and no other function that shares its RAM has run.
+
+**Status.** In use. The record mentions a `__reentrant` qualifier; none is needed or provided, since the compiler finds
+recursion itself.
+
+## ADR 0005: 64-bit integers
+
+**Decision.** C requires `long long` of at least 64 bits. The back end has widths of 8 to 32 bits, and is left alone: `long long` is an eight-byte object (low word first) that is copied like a structure, and its
+arithmetic is done by C routines in `include/__ll.h`, added to a program that has `long long` in it, the way the floating-point
+library is. Each operator calls a routine with the addresses of its operands and of a hidden temporary for the result.
+
+**What it means for you.** `long long`, `unsigned long long`, the `ll` suffix, `int64_t` and `uint64_t`, `%lld` in `printf` all
+work. A 64-bit operation costs a call and some copying, so it is slow and large next to `long`: keep `long` where 32 bits are
+enough. A 64-bit access is not atomic, and the routines are shared like any function, so a program may not use `long long`
+arithmetic in an interrupt routine and in the main line.
+
+**Status.** In use. The record planned a 64-bit width in the IR; the library approach does the same job without touching the
+back end.
+
+## ADR 0006: printf and varargs
+
+**Decision.** A call of `printf` or `sprintf` with a string-literal format is expanded at compile time into calls of one routine
+per conversion. A format that is not a literal is an error with a suggested remedy. A function you declare yourself cannot be
+variadic.
+
+**What it means for you.** Smaller code than a run-time format interpreter, and format mistakes are found when you compile.
+The price is that a format cannot be chosen at run time. See manual 6.4 and tutorial lesson 4.
+
+**Status.** In use for integers, characters and strings. `%f` waits for floating point.
+
+## ADR 0007: the dialect is written down first
+
+**Decision.** Every choice the C standard leaves open (the width of `int`, whether plain `char` is signed, what a shift by too
+large a count does, ...) is recorded in `docs/DIALECT.md` with its source and a test, before code depends on it. Changing a row
+needs a new ADR.
+
+**What it means for you.** The behaviour in chapter 11 of the manual will not change silently. When it does change, the changelog
+says which row and why.
+
+**Status.** In use.
+
+## ADR 0008: return addresses of recursive routines on the software stack
+
+**Decision.** A function that can call itself keeps its return address on the software stack as well as its variables, so recursion
+depth is bounded by RAM and not by the 31-level hardware stack (on the PIC18F27Q10; see the record for the page of the data
+sheet). The function checks on entry that there is room for one more level and, if not, sets the stack-overflow flag and resets the
+processor, as a hardware stack overflow does with the stack-overflow reset enabled. Interrupts are masked for the few
+instructions that move the return address.
+
+**What it means for you.** Recursion works to a depth you choose with `--stack-size`, and a runaway recursion resets the part rather
+than corrupting memory. You can tell afterwards that it happened by reading the stack-overflow flag in `PCON0`. The compiler
+cannot calculate the depth for you. Raw assembly that returns by itself inside a recursive function is an error.
+
+**Status.** In use.
+
+## ADR 0009: an object whose address is taken is volatile
+
+**Decision.** Until the back end's passes are audited for aliasing, every object whose address is taken (`&x`, an array used as a
+value, `&a[i]`) is treated as `volatile` by every optimisation.
+
+**What it means for you.** Correct code for every program the compiler accepts, at some cost in size and speed for such objects:
+every access is made, none is merged or removed. If you need a table to be fast, index it directly instead of decaying it to a
+pointer in the hot path.
+
+**Status.** Accepted as an interim rule; the audit is on the list of open work.

@@ -1,0 +1,10 @@
+/* <stddef.h> (C99 7.17). */
+#ifndef _CPIC_STDDEF_H
+#define _CPIC_STDDEF_H
+typedef unsigned int size_t;
+typedef int ptrdiff_t;
+/* 32 bits, signed: the type of L'x' and the element of L"x" (as in XC8) */
+typedef long wchar_t;
+#define NULL ((void *)0)
+#define offsetof(type, member) ((size_t)&(((type *)0)->member))
+#endif

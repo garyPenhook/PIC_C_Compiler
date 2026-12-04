@@ -1,0 +1,560 @@
+//! C types and the pure integer rules: promotions, the usual arithmetic conversions, constant wrapping,
+//! and the helpers that keep byte-sized arithmetic byte-sized in the IR (C99 6.3.1).
+
+use crate::ast::Quals;
+use backend::ir::{BinKind, CmpKind, Ex, ExK, Place, mask};
+use backend::types::Ty;
+use std::rc::Rc;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CTy {
+    Void,
+    Bool,
+    /// IEEE 754 single precision, 32 bits: `float`, and also `double` and `long double`, as in XC8. It is held as its bit
+    /// pattern in an unsigned 32-bit value; arithmetic and conversions are calls of the library in `include/__float.h`.
+    Float,
+    /// Width in bits (8, 16 or 32) and signedness.
+    Int(u8, bool),
+    /// Element type and count (`None` for an incomplete array).
+    Array(Box<CTy>, Option<u32>),
+    Func(Rc<FnTy>),
+    /// A data pointer (ADR 0003, kind Data): 16 bits, unsigned. The pointee is never an incomplete array's element count.
+    /// The qualifiers are those of the pointee (`const char *`, `volatile unsigned char *`).
+    Ptr(Box<CTy>, Quals),
+    /// A structure or union. Members are packed with no padding, as XC8 does (DS-50002737L 11.10).
+    Agg(Rc<AggTy>),
+}
+
+/// A structure or union type. The members are filled in when the definition has been read, so a type can be named (and
+/// pointed to) inside its own body. Two types are the same when they come from the same definition (`id`).
+pub struct AggTy {
+    pub id: usize,
+    pub is_union: bool,
+    pub tag: Option<String>,
+    pub def: std::cell::RefCell<Option<AggDef>>,
+    /// `Some(signed)` for the built-in 64-bit integer types `long long` and `unsigned long long` (ADR 0005): an object of
+    /// eight bytes copied like a structure, whose arithmetic is done by the library `include/__ll.h`.
+    pub ll: Option<bool>,
+}
+
+#[derive(Clone)]
+pub struct AggDef {
+    pub size: u32,
+    pub members: Vec<Member>,
+    /// Some part of the object is a union, so differently-sized accesses overlap.
+    pub has_union: bool,
+}
+
+#[derive(Clone)]
+pub struct Member {
+    /// `None` for an anonymous structure or union, whose members belong to the enclosing one.
+    pub name: Option<String>,
+    pub ty: CTy,
+    pub q: Quals,
+    /// The byte offset; for a bit-field the byte of its storage unit.
+    pub off: u32,
+    /// A bit-field: the bit it starts at in that byte, and its width (XC8: always inside one byte, DS-50002737L 5.3.5.2).
+    /// The member's `ty` is then the type a read of it has: `unsigned char`, or `_Bool`.
+    pub bits: Option<(u8, u8)>,
+}
+
+impl FnTy {
+    /// A structure or union is passed or returned by value: such a function is not called through a pointer.
+    pub fn ret_or_param_is_agg(&self) -> bool {
+        matches!(self.ret, CTy::Agg(_)) || self.params.iter().any(|p| matches!(p, CTy::Agg(_)))
+    }
+}
+
+impl PartialEq for AggTy {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+    }
+}
+
+impl std::fmt::Debug for AggTy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {}",
+            if self.is_union { "union" } else { "struct" },
+            self.tag.as_deref().unwrap_or("<anonymous>")
+        )
+    }
+}
+
+impl AggTy {
+    /// The member called `name`, looking into anonymous members; its offset from the start of this type.
+    pub fn find(&self, name: &str) -> Option<(u32, CTy, Quals, Option<(u8, u8)>)> {
+        let def = self.def.borrow();
+        for m in &def.as_ref()?.members {
+            match &m.name {
+                Some(n) if n == name => return Some((m.off, m.ty.clone(), m.q, m.bits)),
+                None => {
+                    if let CTy::Agg(inner) = &m.ty
+                        && let Some((o, t, q, b)) = inner.find(name)
+                    {
+                        return Some((
+                            m.off + o,
+                            t,
+                            Quals {
+                                is_const: q.is_const || m.q.is_const,
+                                is_volatile: q.is_volatile || m.q.is_volatile,
+                                is_restrict: false,
+                            },
+                            b,
+                        ));
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FnTy {
+    pub ret: CTy,
+    pub params: Vec<CTy>,
+    pub variadic: bool,
+    /// Declared with an empty `()`: no prototype, the parameters are not known (C99 6.7.5.3p14).
+    pub unspecified: bool,
+}
+
+pub const INT: CTy = CTy::Int(16, true);
+pub const UINT: CTy = CTy::Int(16, false);
+pub const LONG: CTy = CTy::Int(32, true);
+pub const ULONG: CTy = CTy::Int(32, false);
+
+thread_local! {
+    static LL_TYPES: [CTy; 2] = [ll_type(true), ll_type(false)];
+}
+
+fn ll_type(signed: bool) -> CTy {
+    CTy::Agg(Rc::new(AggTy {
+        id: usize::MAX - usize::from(signed),
+        is_union: false,
+        tag: None,
+        def: std::cell::RefCell::new(Some(AggDef {
+            size: 8,
+            members: vec![],
+            has_union: false,
+        })),
+        ll: Some(signed),
+    }))
+}
+
+impl CTy {
+    /// `long long` (signed) or `unsigned long long`.
+    pub fn ll(signed: bool) -> CTy {
+        LL_TYPES.with(|t| t[usize::from(!signed)].clone())
+    }
+    pub fn is_ll(&self) -> bool {
+        matches!(self, CTy::Agg(a) if a.ll.is_some())
+    }
+    pub fn is_integer(&self) -> bool {
+        matches!(self, CTy::Bool | CTy::Int(..))
+    }
+    /// Whether some part of an object of this type is a union.
+    pub fn has_union(&self) -> bool {
+        match self {
+            CTy::Agg(a) => a.is_union || a.def.borrow().as_ref().is_some_and(|d| d.has_union),
+            CTy::Array(e, _) => e.has_union(),
+            _ => false,
+        }
+    }
+    pub fn is_float(&self) -> bool {
+        matches!(self, CTy::Float)
+    }
+    pub fn is_array(&self) -> bool {
+        matches!(self, CTy::Array(..))
+    }
+    pub fn is_pointer(&self) -> bool {
+        matches!(self, CTy::Ptr(..))
+    }
+    /// A `const T *`: a pointer that may hold the address of data memory or of program memory (ADR 0003, kind Generic).
+    /// It is 24 bits wide; bit 23 is set for data memory and clear for program memory.
+    pub fn is_generic(&self) -> bool {
+        matches!(self, CTy::Ptr(p, q) if q.is_const && !matches!(**p, CTy::Func(_)))
+    }
+    /// A pointer to a function. It holds a small number that names the function (0 is null), not an address: a call
+    /// through it is a call of the dispatcher of its signature, which calls the function that has that number.
+    pub fn is_fnptr(&self) -> bool {
+        matches!(self, CTy::Ptr(p, _) if matches!(**p, CTy::Func(_)))
+    }
+    /// An integer, `_Bool` or pointer: what a condition, `!`, `&&` and `?:` accept.
+    pub fn is_scalar(&self) -> bool {
+        self.is_integer() || self.is_pointer() || self.is_float() || self.is_ll()
+    }
+    /// An integer, `_Bool`, `long long` or floating type: a number.
+    pub fn is_arithmetic(&self) -> bool {
+        self.is_integer() || self.is_float() || self.is_ll()
+    }
+    /// Width in bits of an integer, `_Bool` or pointer.
+    pub fn width(&self) -> u8 {
+        match self {
+            CTy::Bool => 8,
+            CTy::Float => 32,
+            CTy::Int(w, _) => *w,
+            CTy::Agg(a) if a.ll.is_some() => 64,
+            CTy::Ptr(..) if self.is_fnptr() => 8,
+            CTy::Ptr(..) => {
+                if self.is_generic() {
+                    24
+                } else {
+                    16
+                }
+            }
+            _ => 0,
+        }
+    }
+    pub fn signed(&self) -> bool {
+        matches!(self, CTy::Int(_, true)) || matches!(self, CTy::Agg(a) if a.ll == Some(true))
+    }
+    /// Bytes the object takes; `None` for an incomplete or function type.
+    pub fn size(&self) -> Option<u32> {
+        match self {
+            CTy::Void | CTy::Func(_) => None,
+            CTy::Bool => Some(1),
+            CTy::Float => Some(4),
+            CTy::Int(w, _) => Some(u32::from(*w) / 8),
+            CTy::Array(e, Some(n)) => Some(e.size()? * n),
+            CTy::Array(_, None) => None,
+            CTy::Ptr(..) if self.is_fnptr() => Some(1),
+            CTy::Ptr(..) => Some(if self.is_generic() { 3 } else { 2 }),
+            CTy::Agg(a) => a.def.borrow().as_ref().map(|d| d.size),
+        }
+    }
+    /// The backend's type for a scalar or an array of scalars.
+    pub fn ir(&self) -> Ty {
+        match self {
+            CTy::Bool => Ty::Int(8, false),
+            CTy::Float => Ty::Int(32, false),
+            CTy::Int(w, s) => Ty::Int(*w, *s),
+            CTy::Array(e, n) => Ty::Array(Box::new(e.ir()), n.unwrap_or(0)),
+            CTy::Ptr(..) => Ty::Int(self.width(), false),
+            // a structure is bytes; its members are reached by offset
+            CTy::Agg(a) => match a.def.borrow().as_ref() {
+                Some(d) => Ty::Array(Box::new(Ty::Int(8, false)), d.size),
+                None => Ty::Void,
+            },
+            CTy::Void | CTy::Func(_) => Ty::Void,
+        }
+    }
+    /// The type the name of an object with this type is spelled with in messages.
+    pub fn name(&self) -> String {
+        match self {
+            CTy::Void => "void".into(),
+            CTy::Bool => "_Bool".into(),
+            CTy::Float => "float".into(),
+            CTy::Int(8, false) => "unsigned char".into(),
+            CTy::Int(8, true) => "signed char".into(),
+            CTy::Int(16, true) => "int".into(),
+            CTy::Int(16, false) => "unsigned int".into(),
+            CTy::Int(32, true) => "long".into(),
+            CTy::Int(32, false) => "unsigned long".into(),
+            CTy::Int(w, s) => format!("{}int{w}", if *s { "" } else { "u" }),
+            CTy::Array(e, Some(n)) => format!("{}[{n}]", e.name()),
+            CTy::Array(e, None) => format!("{}[]", e.name()),
+            CTy::Func(f) => format!("{} (...)", f.ret.name()),
+            CTy::Agg(a) if a.ll == Some(true) => "long long".into(),
+            CTy::Agg(a) if a.ll == Some(false) => "unsigned long long".into(),
+            CTy::Agg(a) => format!(
+                "{} {}",
+                if a.is_union { "union" } else { "struct" },
+                a.tag.as_deref().unwrap_or("<anonymous>")
+            ),
+            CTy::Ptr(t, q) => format!(
+                "{}{}{} *",
+                if q.is_const { "const " } else { "" },
+                if q.is_volatile { "volatile " } else { "" },
+                t.name()
+            ),
+        }
+    }
+    /// Number of scalar elements an object of this type holds (a scalar is 1).
+    pub fn scalar_count(&self) -> u32 {
+        match self {
+            CTy::Array(e, Some(n)) => e.scalar_count() * n,
+            _ => 1,
+        }
+    }
+    /// The innermost element type of nested arrays.
+    pub fn base_elem(&self) -> &CTy {
+        match self {
+            CTy::Array(e, _) => e.base_elem(),
+            t => t,
+        }
+    }
+}
+
+/// C99 6.3.1.1p2: operands narrower than `int` become `int`. `int` is 16 bits here, so every 8-bit type fits.
+pub fn promote(t: &CTy) -> CTy {
+    match t {
+        CTy::Bool => INT,
+        CTy::Int(w, _) if *w < 16 => INT,
+        t => t.clone(),
+    }
+}
+
+/// C99 6.3.1.8: the type both operands convert to.
+pub fn common(a: &CTy, b: &CTy) -> CTy {
+    if a.is_float() || b.is_float() {
+        return CTy::Float;
+    }
+    if a.is_ll() || b.is_ll() {
+        // `long long` holds every value of the narrower types, so only an unsigned 64-bit operand makes it unsigned
+        return CTy::ll(!(a.is_ll() && !a.signed() || b.is_ll() && !b.signed()));
+    }
+    let (a, b) = (promote(a), promote(b));
+    let (wa, sa, wb, sb) = (a.width(), a.signed(), b.width(), b.signed());
+    if wa == wb && sa == sb {
+        return a;
+    }
+    if sa == sb {
+        return if wa > wb { a } else { b };
+    }
+    let (u, s) = if !sa { (a, b) } else { (b, a) };
+    // the unsigned type wins unless the signed one is wider and so holds every value of it
+    if u.width() >= s.width() { u } else { s }
+}
+
+/// The value `k` as it reads in an integer type of `w` bits: wrapped into range.
+pub fn wrap(k: i128, w: u8, signed: bool) -> i128 {
+    let m = 1i128 << w;
+    let v = k.rem_euclid(m);
+    if signed && v >= m / 2 { v - m } else { v }
+}
+
+pub fn range_of(w: u8, signed: bool) -> (i128, i128) {
+    if signed {
+        (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
+    } else {
+        (0, (1i128 << w) - 1)
+    }
+}
+
+pub fn konst(k: i128, w: u8, signed: bool) -> Ex {
+    Ex::konst(k as u32, w, signed)
+}
+
+/// The value of a constant expression as an integer.
+pub fn const_value(ex: &Ex) -> Option<i128> {
+    match ex.k {
+        ExK::Const(v) => Some(if ex.signed {
+            wrap(i128::from(v), ex.w, true)
+        } else {
+            i128::from(v & mask(ex.w))
+        }),
+        _ => None,
+    }
+}
+
+/// Converts `ex` to `w` bits and `signed`, extending by the operand's own signedness; a constant is folded, a load is reread.
+pub fn conv(ex: Ex, w: u8, signed: bool) -> Ex {
+    if ex.w == w && ex.signed == signed {
+        return ex;
+    }
+    if let Some(v) = const_value(&ex) {
+        return konst(v, w, signed);
+    }
+    if ex.w == w {
+        // the same bits read the other way: nodes whose result does not depend on the flag take the new one
+        let free = match &ex.k {
+            ExK::Load(_) | ExK::Conv(_) | ExK::Neg(_) | ExK::Com(_) => true,
+            ExK::Bin(op, ..) => matches!(
+                op,
+                BinKind::Add
+                    | BinKind::Sub
+                    | BinKind::Mul
+                    | BinKind::And
+                    | BinKind::Or
+                    | BinKind::Xor
+            ),
+            _ => false,
+        };
+        if free {
+            return Ex { signed, ..ex };
+        }
+    }
+    if w < ex.w {
+        return narrow(ex, w, signed);
+    }
+    Ex::new(ExK::Conv(Box::new(ex)), w, signed)
+}
+
+/// `ex` cut to its low `w` bits (`w` is below the width of `ex`). Operations whose low bits depend only on the low
+/// bits of their operands are narrowed first, so `(unsigned char)(a + b)` is an 8-bit addition.
+pub fn narrow(ex: Ex, w: u8, signed: bool) -> Ex {
+    debug_assert!(w < ex.w);
+    let shrink = |x: Box<Ex>| Box::new(conv(*x, w, signed));
+    match ex.k {
+        ExK::Const(v) => Ex::konst(v, w, signed),
+        ExK::Load(p) if p.bit.is_none() && p.dbit.is_none() && matches!(p.ty, Ty::Int(..)) => {
+            Ex::new(
+                ExK::Load(Place {
+                    ty: Ty::Int(w, signed),
+                    ..p
+                }),
+                w,
+                signed,
+            )
+        }
+        ExK::Neg(x) => Ex::new(ExK::Neg(shrink(x)), w, signed),
+        ExK::Com(x) => Ex::new(ExK::Com(shrink(x)), w, signed),
+        ExK::Bin(
+            op @ (BinKind::Add
+            | BinKind::Sub
+            | BinKind::Mul
+            | BinKind::And
+            | BinKind::Or
+            | BinKind::Xor),
+            a,
+            b,
+        ) => Ex::new(ExK::Bin(op, shrink(a), shrink(b)), w, signed),
+        ExK::Bin(BinKind::Shl, a, b) => Ex::new(ExK::Bin(BinKind::Shl, shrink(a), b), w, signed),
+        ExK::Conv(x) => conv(*x, w, signed),
+        k => Ex::new(ExK::Conv(Box::new(Ex { k, ..ex })), w, signed),
+    }
+}
+
+/// The smallest and largest value the expression can take, judged from how it was built.
+pub fn value_range(ex: &Ex) -> (i128, i128) {
+    if let Some(v) = const_value(ex) {
+        return (v, v);
+    }
+    match &ex.k {
+        ExK::Conv(x) if x.w < ex.w => {
+            let (lo, hi) = value_range(x);
+            // a sign extension keeps the value; a zero extension of a signed value that may be negative does not
+            if ex.signed || lo >= 0 {
+                (lo, hi)
+            } else {
+                range_of(ex.w, ex.signed)
+            }
+        }
+        ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(_) => (0, 1),
+        _ => range_of(ex.w, ex.signed),
+    }
+}
+
+/// A comparison of two operands of one type, done in the narrowest width that holds both.
+pub fn compare(kind: CmpKind, a: Ex, b: Ex) -> Ex {
+    debug_assert!(a.w == b.w && a.signed == b.signed);
+    let (ra, rb) = (value_range(&a), value_range(&b));
+    for w in [8u8, 16] {
+        if w >= a.w {
+            break;
+        }
+        for signed in [false, true] {
+            let (lo, hi) = range_of(w, signed);
+            if ra.0 >= lo && ra.1 <= hi && rb.0 >= lo && rb.1 <= hi {
+                let (x, y) = (conv(a, w, signed), conv(b, w, signed));
+                return Ex::boolean(ExK::Cmp(kind, Box::new(x), Box::new(y)));
+            }
+        }
+    }
+    Ex::boolean(ExK::Cmp(kind, Box::new(a), Box::new(b)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use backend::ir::Base;
+
+    fn var8() -> Ex {
+        Ex::new(
+            ExK::Load(Place {
+                base: Base::Var(0),
+                off: 0,
+                bit: None,
+                idx: None,
+                dbit: None,
+                ty: Ty::Int(8, false),
+            }),
+            8,
+            false,
+        )
+    }
+
+    #[test]
+    fn promotions_and_common_types() {
+        assert_eq!(promote(&CTy::Int(8, false)), INT);
+        assert_eq!(promote(&CTy::Bool), INT);
+        assert_eq!(promote(&UINT), UINT);
+        assert_eq!(common(&CTy::Int(8, false), &CTy::Int(8, true)), INT);
+        assert_eq!(common(&UINT, &INT), UINT);
+        assert_eq!(common(&LONG, &UINT), LONG);
+        assert_eq!(common(&ULONG, &INT), ULONG);
+        assert_eq!(common(&INT, &LONG), LONG);
+        assert_eq!(common(&UINT, &ULONG), ULONG);
+        assert_eq!(common(&LONG, &ULONG), ULONG);
+    }
+
+    #[test]
+    fn wrapping() {
+        assert_eq!(wrap(300, 8, false), 44);
+        assert_eq!(wrap(-1, 8, false), 255);
+        assert_eq!(wrap(200, 8, true), -56);
+        assert_eq!(wrap(32768, 16, true), -32768);
+        assert_eq!(wrap(-32769, 16, true), 32767);
+    }
+
+    #[test]
+    fn narrowing_pushes_through_addition() {
+        // (unsigned char)((int)a + (int)a) is an 8-bit addition of the loads
+        let a16 = conv(var8(), 16, true);
+        let sum = Ex::new(
+            ExK::Bin(BinKind::Add, Box::new(a16.clone()), Box::new(a16)),
+            16,
+            true,
+        );
+        let n = conv(sum, 8, false);
+        assert_eq!(n.w, 8);
+        let ExK::Bin(BinKind::Add, x, y) = &n.k else {
+            panic!("{n:?}")
+        };
+        assert!(matches!(x.k, ExK::Load(_)) && matches!(y.k, ExK::Load(_)));
+    }
+
+    #[test]
+    fn narrowing_keeps_division_wide() {
+        let a16 = conv(var8(), 16, true);
+        let q = Ex::new(
+            ExK::Bin(BinKind::Div, Box::new(a16.clone()), Box::new(a16)),
+            16,
+            true,
+        );
+        let n = conv(q, 8, false);
+        assert!(matches!(n.k, ExK::Conv(_)));
+    }
+
+    #[test]
+    fn comparisons_of_bytes_are_bytes() {
+        let a = conv(var8(), 16, true);
+        let c = compare(CmpKind::Lt, a.clone(), a);
+        let ExK::Cmp(_, x, _) = &c.k else { panic!() };
+        assert_eq!(x.w, 8);
+        // a constant that does not fit a byte keeps the compare wide
+        let c = compare(CmpKind::Lt, conv(var8(), 16, true), konst(300, 16, true));
+        let ExK::Cmp(_, x, _) = &c.k else { panic!() };
+        assert_eq!(x.w, 16);
+        // a byte against a negative constant: signed 16-bit is the narrowest that holds both
+        let c = compare(CmpKind::Gt, conv(var8(), 16, true), konst(-1, 16, true));
+        let ExK::Cmp(_, x, _) = &c.k else { panic!() };
+        assert_eq!(x.w, 16);
+    }
+
+    #[test]
+    fn constants_fold_through_conv() {
+        assert_eq!(const_value(&conv(konst(-1, 16, true), 8, false)), Some(255));
+        assert_eq!(
+            const_value(&conv(konst(255, 8, false), 16, true)),
+            Some(255)
+        );
+        assert_eq!(
+            const_value(&conv(konst(-1, 8, true), 16, false)),
+            Some(65535)
+        );
+    }
+}

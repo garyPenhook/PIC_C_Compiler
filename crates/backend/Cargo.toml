@@ -1,0 +1,8 @@
+[package]
+name = "backend"
+version = "0.1.0"
+edition = "2024"
+description = "Code-generation back end of cpic: IR, optimiser, PIC18/PIC16/dsPIC33 code generators, assembler driver, listing and debug information"
+
+[dependencies]
+devdesc = { path = "../devdesc" }

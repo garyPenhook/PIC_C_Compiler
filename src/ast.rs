@@ -1,0 +1,338 @@
+//! The syntax tree. Declarations keep their declarators as written; the checker turns them into types.
+
+use backend::diag::Span;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Storage {
+    None,
+    Typedef,
+    Extern,
+    Static,
+    Auto,
+    Register,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Quals {
+    pub is_const: bool,
+    pub is_volatile: bool,
+    pub is_restrict: bool,
+}
+
+/// The type specifiers of a declaration, already combined (`unsigned long int`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BaseTy {
+    Void,
+    Bool,
+    /// `char`: signedness `None` is plain `char`.
+    Char(Option<bool>),
+    Short(bool),
+    Int(bool),
+    Long(bool),
+    /// XC8 `__int24` / `__uint24`: 24 bits (signedness).
+    Int24(bool),
+    /// XC8 `__bit`: one bit of data memory; only an object placed with `__at(bit address)` is supported.
+    Bit,
+    LongLong(bool),
+    Float,
+    Double,
+    LongDouble,
+    Typedef(String),
+    /// A `struct` or `union` specifier.
+    Agg(std::rc::Rc<AggSpec>),
+    Enum(std::rc::Rc<EnumSpec>),
+}
+
+/// `struct tag { members }`, `union tag { members }` or `struct tag`. `id` tells one occurrence in the source from another.
+#[derive(Clone, Debug)]
+pub struct AggSpec {
+    pub id: usize,
+    pub is_union: bool,
+    pub tag: Option<String>,
+    /// `None` for a reference to a tag defined elsewhere.
+    pub body: Option<Vec<MemberDecl>>,
+    pub span: Span,
+}
+
+impl PartialEq for AggSpec {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+    }
+}
+
+/// One declaration in a structure body: `int a, *b[3], c : 4;`. With no items and an untagged structure or union as its
+/// type it is an anonymous member (C11 6.7.2.1p13).
+#[derive(Clone, Debug)]
+pub struct MemberDecl {
+    pub spec: DeclSpec,
+    pub items: Vec<MemberItem>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct MemberItem {
+    pub decl: Declarator,
+    /// The width of a bit-field.
+    pub bits: Option<Expr>,
+}
+
+/// `enum tag { A, B = 3 }` or `enum tag`. `id` tells one occurrence in the source from another, so a definition is entered once
+/// however many declarators share it.
+#[derive(Clone, Debug)]
+pub struct EnumSpec {
+    pub id: usize,
+    pub tag: Option<String>,
+    /// `None` for a reference to a tag defined elsewhere.
+    pub body: Option<Vec<Enumerator>>,
+    pub span: Span,
+}
+
+impl PartialEq for EnumSpec {
+    fn eq(&self, o: &Self) -> bool {
+        self.id == o.id
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Enumerator {
+    pub name: String,
+    pub value: Option<Expr>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeclSpec {
+    pub storage: Storage,
+    pub base: BaseTy,
+    pub quals: Quals,
+    pub inline: bool,
+    pub noreturn: bool,
+    /// XC8 `__interrupt(...)`: an interrupt service routine, and the priority the specifier names.
+    pub isr: Option<IsrPrio>,
+    /// `_Alignas(...)` specifiers, in the order written.
+    pub align: Vec<AlignAs>,
+    pub span: Span,
+}
+
+/// The operand of `_Alignas`: a type (the alignment of that type) or an integer constant expression.
+#[derive(Clone, Debug)]
+pub enum AlignAs {
+    Type(Box<TypeName>, Span),
+    Expr(Box<Expr>, Span),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IsrPrio {
+    /// `__interrupt()`: single vector, or the high one when the program also has a low-priority routine.
+    Unspecified,
+    High,
+    Low,
+}
+
+#[derive(Clone, Debug)]
+pub enum Derive {
+    Ptr(Quals),
+    /// Element count; `None` for `[]`.
+    Array(Option<Box<Expr>>),
+    /// Parameters, and whether the list ends in `...`. `unspecified` is an empty `()` list (K&R style, no prototype).
+    Func {
+        params: Vec<Param>,
+        variadic: bool,
+        unspecified: bool,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct Param {
+    pub spec: DeclSpec,
+    pub decl: Declarator,
+}
+
+/// A declarator: the name (absent in an abstract declarator) and the type derivations, ordered from the name outwards to the base type.
+#[derive(Clone, Debug, Default)]
+pub struct Declarator {
+    pub name: Option<(String, Span)>,
+    pub derive: Vec<Derive>,
+    /// XC8 `__at(address)` after the declarator: the object lives at that fixed address (bit address for `__bit`).
+    pub at: Option<Box<Expr>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TypeName {
+    pub spec: DeclSpec,
+    pub decl: Declarator,
+}
+
+#[derive(Clone, Debug)]
+pub struct InitDecl {
+    pub decl: Declarator,
+    pub init: Option<Init>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Init {
+    Expr(Expr),
+    List(Vec<InitItem>, Span),
+}
+
+#[derive(Clone, Debug)]
+pub struct InitItem {
+    pub desig: Vec<Designator>,
+    pub init: Init,
+}
+
+#[derive(Clone, Debug)]
+pub enum Designator {
+    Index(Expr),
+    Field(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct Decl {
+    pub spec: DeclSpec,
+    pub items: Vec<InitDecl>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct FuncDef {
+    pub spec: DeclSpec,
+    pub decl: Declarator,
+    pub body: Vec<BlockItem>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Item {
+    Decl(Decl),
+    Func(FuncDef),
+    StaticAssert(Expr, String, Span),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    Neg,
+    Plus,
+    Not,
+    BitNot,
+    Deref,
+    AddrOf,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Shl,
+    Shr,
+    Lt,
+    Gt,
+    Le,
+    Ge,
+    Eq,
+    Ne,
+    BitAnd,
+    BitXor,
+    BitOr,
+    LogAnd,
+    LogOr,
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub k: ExprK,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprK {
+    /// An integer constant: value, written with a `u` suffix, number of `l`s, and whether it was decimal.
+    Int(u64, bool, u8, bool),
+    Float(f64, bool),
+    Char(i64),
+    /// `L'x'`, `u'x'` or `U'x'`: the code, and which of the three.
+    WChar(i64, WKind),
+    Str(Vec<u8>),
+    /// `L"..."`, `u"..."` or `U"..."`: the units without the terminating zero.
+    WStr(Vec<u32>, WKind),
+    Ident(String),
+    Unary(UnOp, Box<Expr>),
+    Binary(BinOp, Box<Expr>, Box<Expr>),
+    /// `a = b` (`None`) or `a op= b`.
+    Assign(Option<BinOp>, Box<Expr>, Box<Expr>),
+    PreInc(Box<Expr>),
+    PreDec(Box<Expr>),
+    PostInc(Box<Expr>),
+    PostDec(Box<Expr>),
+    Cond(Box<Expr>, Box<Expr>, Box<Expr>),
+    Comma(Box<Expr>, Box<Expr>),
+    Call(Box<Expr>, Vec<Expr>),
+    Index(Box<Expr>, Box<Expr>),
+    Member(Box<Expr>, String, bool),
+    Cast(Box<TypeName>, Box<Expr>),
+    SizeofExpr(Box<Expr>),
+    SizeofType(Box<TypeName>),
+    AlignofType(Box<TypeName>),
+    /// `_Generic(controlling, type: expr, ..., default: expr)`; the type is `None` for `default`.
+    Generic(Box<Expr>, Vec<GenericAssoc>),
+    /// `(type){ initialiser list }`: an unnamed object (C99 6.5.2.5).
+    CompoundLit(Box<TypeName>, Box<Init>),
+}
+
+/// The prefix of a wide literal: `L` (`wchar_t`, 32 bits, signed as in XC8), `u` (`char16_t`) or `U` (`char32_t`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WKind {
+    Wide,
+    U16,
+    U32,
+}
+
+#[derive(Clone, Debug)]
+pub struct GenericAssoc {
+    pub ty: Option<TypeName>,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub k: StmtK,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum BlockItem {
+    Decl(Decl),
+    StaticAssert(Expr, String, Span),
+    Stmt(Stmt),
+}
+
+#[derive(Clone, Debug)]
+pub enum ForInit {
+    None,
+    Expr(Expr),
+    Decl(Decl),
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtK {
+    Expr(Option<Expr>),
+    Block(Vec<BlockItem>),
+    If(Expr, Box<Stmt>, Option<Box<Stmt>>),
+    While(Expr, Box<Stmt>),
+    DoWhile(Box<Stmt>, Expr),
+    For(ForInit, Option<Expr>, Option<Expr>, Box<Stmt>),
+    Switch(Expr, Box<Stmt>),
+    Case(Expr, Box<Stmt>),
+    Default(Box<Stmt>),
+    Label(String, Box<Stmt>),
+    Goto(String),
+    Break,
+    Continue,
+    Return(Option<Expr>),
+    /// `asm("...")`: the lines of text.
+    Asm(String),
+}

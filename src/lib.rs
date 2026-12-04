@@ -1,0 +1,14 @@
+//! `cpic`: a C compiler for PIC microcontrollers.
+
+pub mod ast;
+pub mod config;
+pub mod ctype;
+pub mod devices;
+pub mod expr;
+pub mod front;
+pub mod lex;
+pub mod ll;
+pub mod lower;
+pub mod parse;
+pub mod pp;
+pub mod vla;

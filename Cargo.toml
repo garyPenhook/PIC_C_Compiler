@@ -1,0 +1,20 @@
+[workspace]
+members = [".", "crates/devdesc", "crates/backend"]
+
+[package]
+name = "cpic"
+version = "0.1.0"
+edition = "2024"
+description = "C compiler for PIC microcontrollers"
+
+[lib]
+name = "cpic"
+path = "src/lib.rs"
+
+[[bin]]
+name = "cpic"
+path = "src/main.rs"
+
+[dependencies]
+devdesc = { path = "crates/devdesc" }
+backend = { path = "crates/backend" }

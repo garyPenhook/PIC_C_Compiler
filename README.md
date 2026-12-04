@@ -1,0 +1,19 @@
+# cpic: a C compiler for PIC microcontrollers
+
+`cpic` compiles C99 and C11 programs for PIC18 microcontrollers. It is self-contained: front end, back end and device
+descriptions are all in this repository. Assembling uses `pic-as` and a Microchip device pack, which you install separately.
+
+```
+cargo build --release
+target/release/cpic examples/blink.c --device 18F27Q10 -o blink.hex
+```
+
+* [User's guide](docs/MANUAL.md)
+* [Implementation-defined behaviour](docs/DIALECT.md) and [conformance table](docs/CONFORMANCE.md)
+* [Plan](PLAN.md)
+
+`cargo test --workspace` runs the tests. The execution tests need a simulator, by default
+`../picsim/target/release/basil-sim` (`CPIC_SIM` names another path); when XC8 is installed they also compare results
+with it.
+
+Licence: GPL-3.0 (see `LICENSE`).

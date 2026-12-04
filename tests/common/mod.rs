@@ -1,0 +1,305 @@
+//! Shared by the execution tests: build a C program with cpic (and with the target's own compiler as an oracle),
+//! run both in the headless simulator and read the result variables back.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+pub fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+pub fn scratch(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("cpic-exec-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// True when the simulator is there. Without it the execution tests would pass without running anything, so its
+/// absence is a failure unless `CPIC_ALLOW_NO_SIM=1` says it is expected.
+pub fn require_sim(what: &str) -> bool {
+    if sim_path().exists() {
+        return true;
+    }
+    if std::env::var_os("CPIC_ALLOW_NO_SIM").is_some() {
+        eprintln!(
+            "skipped {what}: the simulator is not built ({})",
+            sim_path().display()
+        );
+        return false;
+    }
+    panic!(
+        "{what} needs the simulator ({}); build ../picsim, or set CPIC_ALLOW_NO_SIM=1 to skip these tests knowingly",
+        sim_path().display()
+    );
+}
+
+pub fn sim_path() -> PathBuf {
+    std::env::var_os("CPIC_SIM")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root().join("../picsim/target/release/basil-sim"))
+}
+
+/// The target vendor's compiler and device pack, used as an oracle when present.
+pub fn oracle() -> Option<(PathBuf, PathBuf)> {
+    let cc = std::env::var_os("CPIC_XC8")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/opt/microchip/xc8/v4.00/bin/xc8-cc"));
+    let packs = std::env::var_os("CPIC_ORACLE_DFP")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let base =
+                PathBuf::from(std::env::var_os("HOME")?).join(".mchp_packs/Microchip/PIC18F-Q_DFP");
+            let mut v: Vec<PathBuf> = std::fs::read_dir(base)
+                .ok()?
+                .filter_map(|e| e.ok())
+                .map(|e| e.path().join("xc8"))
+                .filter(|p| p.is_dir())
+                .collect();
+            v.sort();
+            v.pop()
+        })?;
+    (cc.exists() && packs.is_dir()).then_some((cc, packs))
+}
+
+/// What a test program declares in its header: `// results: r8:1 r16:2` and optionally `// expect: r8=135 r16=-3`.
+pub struct Spec {
+    /// Name, total bytes and the size of one element (for `expect: name[i]=v`).
+    pub results: Vec<(String, usize, usize)>,
+    /// Result name, byte offset, width in bytes and the value.
+    pub expect: Vec<(String, usize, usize, i128)>,
+    pub oracle: bool,
+    /// Results the oracle compiler is known to get wrong or hang on.
+    pub skip: Vec<String>,
+}
+
+pub fn spec_of(src: &str) -> Spec {
+    let mut spec = Spec {
+        results: vec![],
+        expect: vec![],
+        oracle: true,
+        skip: vec![],
+    };
+    for line in src.lines().take(12) {
+        if let Some(r) = line.strip_prefix("// results:") {
+            for w in r.split_whitespace() {
+                let (n, s) = w.split_once(':').expect("name:size");
+                let (total, elem) = s.split_once('/').map_or((s, s), |(t, e)| (t, e));
+                spec.results
+                    .push((n.to_string(), total.parse().unwrap(), elem.parse().unwrap()));
+            }
+        } else if let Some(r) = line.strip_prefix("// expect:") {
+            for w in r.split_whitespace() {
+                let (n, v) = w.split_once('=').expect("name=value");
+                let (name, idx) = match n.split_once('[') {
+                    Some((b, i)) => (b, Some(i.trim_end_matches(']').parse::<usize>().unwrap())),
+                    None => (n, None),
+                };
+                let (_, total, elem) = spec
+                    .results
+                    .iter()
+                    .find(|r| r.0 == name)
+                    .unwrap_or_else(|| panic!("expect names unknown result {name}"))
+                    .clone();
+                let (off, width) = match idx {
+                    Some(i) => (i * elem, elem),
+                    None => (0, total),
+                };
+                spec.expect
+                    .push((name.to_string(), off, width, v.parse().unwrap()));
+            }
+        } else if line.starts_with("// no-oracle") {
+            spec.oracle = false;
+        } else if let Some(r) = line.strip_prefix("// oracle-skip:") {
+            spec.skip.extend(r.split_whitespace().map(String::from));
+        }
+    }
+    assert!(
+        !spec.results.is_empty(),
+        "the test program has no `// results:` line"
+    );
+    spec
+}
+
+pub fn cpic_build(src_path: &Path, out_dir: &Path, extra: &[&str]) -> Result<PathBuf, String> {
+    let hex = out_dir.join("cb.hex");
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_cpic"));
+    cmd.arg(src_path)
+        .args(["--device", "18F27Q10", "-o"])
+        .arg(&hex)
+        .args(extra);
+    let r = cmd.output().expect("run cpic");
+    if r.status.success() {
+        Ok(hex)
+    } else {
+        Err(String::from_utf8_lossy(&r.stderr).into_owned())
+    }
+}
+
+fn run_sim(image: &Path, dump: &str, extra: &[&str]) -> Vec<Vec<u8>> {
+    let r = Command::new(sim_path())
+        .arg(image)
+        .args(extra)
+        .args(["--max-cycles", "3000000", "--dump", dump])
+        .output()
+        .expect("run basil-sim");
+    let text =
+        String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
+    let mut out = Vec::new();
+    for line in text.lines() {
+        // `NAME = value  (01 02 03)`
+        if let (Some(a), Some(b)) = (line.find('('), line.rfind(')'))
+            && line.contains(" = ")
+        {
+            out.push(
+                line[a + 1..b]
+                    .split_whitespace()
+                    .map(|h| u8::from_str_radix(h, 16).unwrap())
+                    .collect(),
+            );
+        }
+    }
+    out
+}
+
+/// The bytes of each result variable after the program has run, built by cpic.
+pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>, String> {
+    let dir = scratch(name);
+    let hex = cpic_build(src_path, &dir, &[])?;
+    let dump = spec
+        .results
+        .iter()
+        .map(|(n, s, _)| format!("C_{n}:{s}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let got = run_sim(&hex, &dump, &[]);
+    assert_eq!(
+        got.len(),
+        spec.results.len(),
+        "the simulator did not print every result of {name}"
+    );
+    Ok(got)
+}
+
+/// The same, built by the vendor compiler.
+pub fn run_oracle(src_path: &Path, spec: &Spec, name: &str) -> Option<Vec<Vec<u8>>> {
+    match try_oracle(src_path, spec, name) {
+        Ok(v) => v,
+        Err(e) => panic!("the oracle compiler rejected {name}:\n{e}"),
+    }
+}
+
+/// `Ok(None)` when there is no oracle, `Err` with its messages when it rejects the program.
+pub fn try_oracle(
+    src_path: &Path,
+    spec: &Spec,
+    name: &str,
+) -> Result<Option<Vec<Vec<u8>>>, String> {
+    let Some((cc, dfp)) = oracle() else {
+        return Ok(None);
+    };
+    let dir = scratch(&format!("{name}-xc8"));
+    let elf = dir.join("o.elf");
+    // the vendor start-up code restarts the program when main returns, which clears the results: park instead
+    let wrapped = dir.join("o.c");
+    let src = std::fs::read_to_string(src_path).map_err(|e| e.to_string())?;
+    std::fs::write(&wrapped, format!("#define main cb_user_main\n#line 1\n{src}\n#undef main\nint main(void) {{ cb_user_main(); for (;;) ; }}\n")).map_err(|e| e.to_string())?;
+    let r = Command::new(cc)
+        .args(["-mcpu=18F27Q10", "-std=c99", "-O1"])
+        .arg(format!("-mdfp={}", dfp.display()))
+        .arg(&wrapped)
+        .arg("-o")
+        .arg(dir.join("o.hex"))
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !r.status.success() || !elf.exists() {
+        let text =
+            String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
+        return Err(text
+            .lines()
+            .filter(|l| l.contains("error"))
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let sym = std::fs::read_to_string(dir.join("o.sym")).map_err(|e| e.to_string())?;
+    let addrs: BTreeMap<&str, &str> = sym
+        .lines()
+        .filter_map(|l| {
+            let mut p = l.split_whitespace();
+            Some((p.next()?, p.next()?))
+        })
+        .collect();
+    let dump = spec
+        .results
+        .iter()
+        .map(|(n, s, _)| format!("0x{}:{s}", addrs[format!("_{n}").as_str()]))
+        .collect::<Vec<_>>()
+        .join(",");
+    let _ = name;
+    Ok(Some(run_sim(&elf, &dump, &[])))
+}
+
+pub fn value_of(bytes: &[u8]) -> u128 {
+    bytes
+        .iter()
+        .rev()
+        .fold(0u128, |a, b| (a << 8) | u128::from(*b))
+}
+
+/// Builds and runs `tests/c/<name>.c`: the results must equal the expected values and the oracle's.
+pub fn check(name: &str) {
+    check_path(name, &root().join("tests/c").join(format!("{name}.c")));
+}
+
+/// The same for a program anywhere: `name` is only used in messages and scratch folders.
+pub fn check_path(name: &str, path: &Path) {
+    if !require_sim(name) {
+        return;
+    }
+    let path = path.to_path_buf();
+    let src = std::fs::read_to_string(&path).unwrap();
+    let spec = spec_of(&src);
+    let got = match run_cpic(&path, &spec, name) {
+        Ok(g) => g,
+        Err(e) => panic!("cpic failed on {name}:\n{e}"),
+    };
+    let mut problems = Vec::new();
+    for (n, off, width, want) in &spec.expect {
+        let i = spec.results.iter().position(|(r, _, _)| r == n).unwrap();
+        let m = 1i128 << (width * 8);
+        let want = want.rem_euclid(m) as u128;
+        let v = value_of(&got[i][*off..*off + *width]);
+        if v != want {
+            problems.push(format!(
+                "{n} at byte {off}: cpic gave {v} (0x{v:X}), expected {want} (0x{want:X})"
+            ));
+        }
+    }
+    if spec.oracle {
+        match run_oracle(&path, &spec, name) {
+            Some(theirs) => {
+                for (i, (n, _, _)) in spec.results.iter().enumerate() {
+                    if got[i] != theirs[i] && !spec.skip.contains(n) {
+                        let diff: Vec<String> = got[i]
+                            .iter()
+                            .zip(&theirs[i])
+                            .enumerate()
+                            .filter(|(_, (a, b))| a != b)
+                            .map(|(k, (a, b))| format!("byte {k}: cpic {a:02X}, oracle {b:02X}"))
+                            .collect();
+                        problems.push(format!(
+                            "{n}: cpic and the oracle compiler differ at {}",
+                            diff.join("; ")
+                        ));
+                    }
+                }
+            }
+            None => eprintln!(
+                "note: no oracle compiler for {name}; only the expected values were checked"
+            ),
+        }
+    }
+    assert!(problems.is_empty(), "{name}:\n  {}", problems.join("\n  "));
+}

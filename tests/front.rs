@@ -1,0 +1,1268 @@
+//! The front end on its own: diagnostics, the dialect facts of docs/DIALECT.md that are decided at compile time,
+//! and the messages for unsupported features. No assembler or simulator needed.
+
+use cpic::front::{FrontOptions, Output, compile_text};
+use cpic::pp::Std;
+use std::path::PathBuf;
+
+fn device() -> devdesc::Device {
+    let dir = std::env::var_os("CPIC_DEVICES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("devices")
+        });
+    devdesc::Device::load(&dir.join("18F27Q10.toml")).expect("the 18F27Q10 device description")
+}
+
+fn build(src: &str) -> Output {
+    compile_text("t.c", src, &device(), &FrontOptions::default())
+}
+
+fn build_with(src: &str, f: impl FnOnce(&mut FrontOptions)) -> Output {
+    let mut o = FrontOptions::default();
+    f(&mut o);
+    compile_text("t.c", src, &device(), &o)
+}
+
+/// The source is accepted.
+fn accepts(src: &str) {
+    let o = build(src);
+    assert!(o.program.is_some() && o.errors == 0, "{src}\n{}", o.report);
+}
+
+/// The source is rejected and one of the diagnostics has this code.
+fn rejects(src: &str, code: &str) -> Output {
+    let o = build(src);
+    assert!(
+        o.program.is_none() && o.codes.contains(&code),
+        "expected {code} for:\n{src}\ngot {:?}\n{}",
+        o.codes,
+        o.report
+    );
+    o
+}
+
+/// The source is accepted but warns with this code.
+fn warns(src: &str, code: &str) {
+    let o = build(src);
+    assert!(
+        o.program.is_some() && o.codes.contains(&code),
+        "expected warning {code} for:\n{src}\ngot {:?}\n{}",
+        o.codes,
+        o.report
+    );
+}
+
+fn main_of(body: &str) -> String {
+    format!("int main(void) {{ {body} return 0; }}")
+}
+
+#[test]
+fn an_empty_main_builds() {
+    accepts("int main(void) { }");
+    accepts("void main(void) { }");
+    accepts("int main() { return 0; }");
+}
+
+#[test]
+fn main_is_required_and_has_a_fixed_shape() {
+    rejects("int x;", "E-MAIN");
+    rejects("long main(void) { return 0; }", "E-TYPE");
+    rejects("int main(int argc) { return 0; }", "E-TYPE");
+}
+
+#[test]
+fn undeclared_names_are_reported_with_a_suggestion() {
+    let o = rejects(&main_of("int counter = 0; return countr;"), "E-DECL");
+    assert!(o.report.contains("did you mean 'counter'"), "{}", o.report);
+    rejects(&main_of("undeclared_function(1);"), "E-DECL");
+}
+
+#[test]
+fn calls_are_checked() {
+    rejects(
+        "int f(int a, int b) { return a; } int main(void) { return f(1); }",
+        "E-ARGS",
+    );
+    rejects(
+        "void f(void) {} int main(void) { int x = f(); return x; }",
+        "E-TYPE",
+    );
+    rejects("int g; int main(void) { g(); return 0; }", "E-TYPE");
+    rejects("int f(int a); int main(void) { return f(1); }", "E-UNDEF");
+    accepts("int f(int a); int main(void) { return 0; }");
+}
+
+#[test]
+fn declarations_are_checked() {
+    rejects(
+        "int f(void) { return 0; } int f(void) { return 1; } int main(void) { return 0; }",
+        "E-REDECL",
+    );
+    rejects(
+        "int f(void); long f(void); int main(void) { return 0; }",
+        "E-REDECL",
+    );
+    rejects("int x; long x; int main(void) { return 0; }", "E-REDECL");
+    rejects(&main_of("int a; int a;"), "E-REDECL");
+    accepts("int x; int x; int main(void) { return x; }");
+    accepts("extern int x; int x = 3; int main(void) { return x; }");
+    rejects(
+        "int f(void); int f; int main(void) { return 0; }",
+        "E-REDECL",
+    );
+    rejects(
+        "int v; int v(void); int main(void) { return 0; }",
+        "E-REDECL",
+    );
+    rejects(
+        "typedef int t; int t; int main(void) { return 0; }",
+        "E-REDECL",
+    );
+    rejects("void v; int main(void) { return 0; }", "E-TYPE");
+    rejects("int a[0]; int main(void) { return 0; }", "E-TYPE");
+    rejects("int a[]; int main(void) { return 0; }", "E-TYPE");
+}
+
+#[test]
+fn array_indices_are_checked() {
+    rejects("int a[4]; int main(void) { return a[-1]; }", "E-INDEX");
+    rejects("int a[4]; int main(void) { return a[40000]; }", "E-INDEX");
+    warns("int a[4]; int main(void) { return a[4]; }", "W-BOUNDS");
+    accepts("int a[4]; int main(void) { return a[3] + 2[a]; }");
+}
+
+#[test]
+fn a_bad_cast_is_reported_once() {
+    let o = rejects(
+        "int main(void) { int n = 1; int a[n]; (int)&a; return 0; }",
+        "E-UNSUPPORTED",
+    );
+    assert_eq!(
+        o.codes.iter().filter(|c| **c == "E-UNSUPPORTED").count(),
+        1,
+        "{}",
+        o.report
+    );
+    accepts("int main(void) { int x = 1; (void)x; (void)(x + 1); return 0; }");
+}
+
+#[test]
+fn lvalues_and_const() {
+    rejects(
+        "const int c = 1; int main(void) { c = 2; return 0; }",
+        "E-LVALUE",
+    );
+    rejects(&main_of("3 = 4;"), "E-LVALUE");
+    rejects(&main_of("int a[2]; int b[2]; a = b;"), "E-LVALUE");
+    rejects(
+        "const unsigned char t[2] = {1, 2}; int main(void) { t[0] = 5; return 0; }",
+        "E-LVALUE",
+    );
+    rejects(&main_of("int x; (x + 1)++;"), "E-LVALUE");
+}
+
+#[test]
+fn statements_are_checked() {
+    rejects(&main_of("break;"), "E-STMT");
+    rejects(&main_of("continue;"), "E-STMT");
+    rejects(&main_of("goto nowhere;"), "E-LABEL");
+    rejects(&main_of("a: ; a: ;"), "E-LABEL");
+    rejects(&main_of("switch (1) { case 1: ; case 1: ; }"), "E-CASE");
+    rejects(&main_of("switch (1) { default: ; default: ; }"), "E-CASE");
+    rejects(&main_of("int x = 1; switch (x) { case x: ; }"), "E-CONST");
+    rejects(&main_of("case 1: ;"), "E-STMT");
+    rejects(
+        "void f(void) { return 1; } int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    accepts(
+        "int main(void) { int i; for (i = 0; i < 3; i++) { switch (i) { case 0: continue; case 1: break; } } return 0; }",
+    );
+}
+
+#[test]
+fn constant_expressions() {
+    rejects(
+        "int n = 3; int a[n]; int main(void) { return 0; }",
+        "E-CONST",
+    );
+    rejects(
+        "int f(void); static int x = 1 + 2 * 3 + f(); int main(void) { return 0; }",
+        "E-CONST",
+    );
+    rejects(
+        "int y = 4; int x = y; int main(void) { return 0; }",
+        "E-CONST",
+    );
+    rejects(
+        "_Static_assert(1 == 2, \"no\"); int main(void) { return 0; }",
+        "E-STATIC-ASSERT",
+    );
+    accepts(
+        "_Static_assert(2 + 2 == 4, \"yes\"); int a[2 * 3]; int main(void) { return sizeof a; }",
+    );
+    rejects(
+        "_Static_assert(sizeof(int) == 4, \"int must be 32 bits\"); int main(void) { return 0; }",
+        "E-STATIC-ASSERT",
+    );
+}
+
+#[test]
+fn unsupported_features_are_named() {
+    for (src, ms) in [
+        ("_Alignas(4) int x; int main(void) { return 0; }", "_Alignas(4)"),
+        (
+            "int main(void) { int n = 2; int a[n]; return sizeof &a; }",
+            "variable length array",
+        ),
+        (
+            "int f(int a, ...); int main(void) { return 0; }",
+            "ADR 0006",
+        ),
+    ] {
+        let o = build(src);
+        assert!(
+            o.program.is_none() && o.codes.contains(&"E-UNSUPPORTED"),
+            "{src}\n{}",
+            o.report
+        );
+        assert!(
+            o.report.contains(ms),
+            "{src} should mention {ms}:\n{}",
+            o.report
+        );
+    }
+}
+
+#[test]
+fn floating_point_is_accepted_and_misuse_is_reported() {
+    for src in [
+        "float f; int main(void) { return 0; }",
+        "double d = 1.5; int main(void) { return (int)d; }",
+        "long double q; int main(void) { return 0; }",
+        "int main(void) { return 1.5; }",
+        "int main(void) { int x = 1; float f = (float)x; return f > 0.5f; }",
+        "float f = 2 * 3.0f; int main(void) { return 0; }",
+    ] {
+        accepts(src);
+    }
+    rejects("float f; int main(void) { return (int)f % 2 + (int)(f % 2); }", "E-TYPE");
+    rejects("float f; int main(void) { return f << 1; }", "E-TYPE");
+    rejects("float f; int main(void) { return ~f; }", "E-TYPE");
+    rejects("float f; int *p; int main(void) { p = f; return 0; }", "E-TYPE");
+    rejects("float f; int main(void) { int a[2]; return a[f]; }", "E-TYPE");
+    rejects("int main(void) { int a[1.5]; return 0; }", "E-CONST");
+    for fmt in ["%e", "%g", "%.2d", "%.*f"] {
+        rejects(
+            &format!("#include <stdio.h>\nfloat f; int main(void) {{ printf(\"{fmt}\", f); return 0; }}"),
+            "E-UNSUPPORTED",
+        );
+    }
+    accepts("#include <stdio.h>\nvoid putch(char c) { (void)c; }\nfloat f; int main(void) { printf(\"%f %.3f %8.0f\", f, f, 2.5); return 0; }");
+    rejects("#include <stdio.h>\nint main(void) { printf(\"%f\", 1); return 0; }", "E-PRINTF");
+    rejects("#include <stdio.h>\nfloat f; int main(void) { printf(\"%.10f\", f); return 0; }", "E-PRINTF");
+}
+
+#[test]
+fn structure_values_are_not_lvalues_and_void_casts_are_silent() {
+    let s = "struct S { int a; } x, y; int c; ";
+    for body in ["(c ? x : y) = x;", "(x = y) = x;", "(c, x) = y;", "(c ? x : y).a = 1;", "(c, x).a = 1;", "struct S *p = &(c ? x : y);", "struct S *p = &(x = y);", "struct S *p = &(c, x);"] {
+        rejects(&format!("{s}int main(void) {{ {body} return 0; }}"), "E-LVALUE");
+    }
+    // `(void)x` says the value is meant to be unused; a structure may be named that way too
+    let out = build("#include <stdlib.h>\nstruct S { int a; } s; int c(void); int c(void) { return 0; } void f(int x) { (void)x; (void)(c(), x); (void)s; }\nint main(void) { f(1); exit(0); }");
+    assert!(out.program.is_some() && !out.codes.contains(&"W-UNUSED"), "{}", out.report);
+    warns(&main_of("int x = 1; x + 1;"), "W-UNUSED");
+}
+
+#[test]
+fn the_64_bit_library_is_found_however_the_type_arises() {
+    accepts("long int long a; int main(void) { a = a * a; return 0; }");
+    accepts("long unsigned long a; int main(void) { a = a * a; return 0; }");
+    accepts("volatile long x; int main(void) { return x * 10000000000 > 0; }");
+    accepts("volatile long x; int main(void) { return x * 3000000000 > 0; }");
+    accepts("volatile long x; int main(void) { return x * 0x100000000 > 0; }");
+}
+
+#[test]
+fn long_long_is_accepted() {
+    accepts("long long x; int main(void) { return 0; }");
+    accepts("unsigned long long x = 0xFFFFFFFFFFFFFFFFULL; int main(void) { return (int)(x >> 60); }");
+    accepts("int main(void) { return 3000000000000LL > 0; }");
+    accepts("#include <stdint.h>\nint64_t a; uint64_t b = UINT64_MAX; int main(void) { a = INT64_MIN; return (int)(a + b); }");
+    // the 64-bit types are not integers for the places that need a number of a known width
+    accepts("long long x; int main(void) { int a[2]; int *p = a; p += x; return a[x] + *(p - x); }");
+    accepts("long long x; int main(void) { switch (x) { case 1: return 1; case 0x100000001LL: return 2; } return 0; }");
+    rejects("long long x; int main(void) { switch (x) { case 1: case 1LL: return 1; } return 0; }", "E-CASE");
+    rejects("long long x; int main(void) { int *p = (int *)x; return 0; }", "E-TYPE");
+    rejects("long long x; int main(void) { return x[0]; }", "E-TYPE");
+    rejects("long long x; struct S { long long b : 3; }; int main(void) { return 0; }", "E-TYPE");
+    rejects("int main(void) { return 18446744073709551616; }", "E-SYNTAX");
+}
+
+#[test]
+fn warnings() {
+    warns(
+        "unsigned char c = 300; int main(void) { return c; }",
+        "W-OVERFLOW",
+    );
+    warns(&main_of("volatile unsigned char c; c = 256;"), "W-OVERFLOW");
+    warns(&main_of("volatile int x; x = x << 20;"), "W-SHIFT");
+    warns(&main_of("volatile int x; x = x >> -1;"), "W-SHIFT");
+    warns(&main_of("volatile int x; x = 5 / 0;"), "W-DIV0");
+    warns("int a[3]; int main(void) { return a[3]; }", "W-BOUNDS");
+    warns(
+        "int f(void) { return; } int main(void) { return f(); }",
+        "W-RETURN",
+    );
+    warns(&main_of("int x = 1; x + 1;"), "W-UNUSED");
+    warns(
+        "int main(void) { return 0; }\n#warning careful\n",
+        "W-PP-WARNING",
+    );
+    // casts and exact fits are silent
+    let o = build(
+        "unsigned char c = (unsigned char)300; signed char d = -128; int main(void) { return c + d; }",
+    );
+    assert!(o.codes.is_empty(), "{:?}", o.codes);
+}
+
+#[test]
+fn literal_types() {
+    // C99 6.4.4.1 with a 16-bit int
+    accepts(concat!(
+        "_Static_assert(sizeof(1) == 2 && sizeof(32767) == 2, \"int\");",
+        "_Static_assert(sizeof(32768) == 4, \"decimal that does not fit int is long\");",
+        "_Static_assert(sizeof(0x8000) == 2 && sizeof(0xFFFF) == 2, \"hex that fits unsigned int\");",
+        "_Static_assert(sizeof(0x10000) == 4, \"hex long\");",
+        "_Static_assert(sizeof(1L) == 4 && sizeof(1UL) == 4 && sizeof(1u) == 2, \"suffixes\");",
+        "_Static_assert(0x8000 > 0, \"0x8000 is unsigned\");",
+        "_Static_assert(-32768 < 0, \"-32768 is a long\");",
+        "_Static_assert(sizeof(-32768) == 4, \"negation of a long\");",
+        "_Static_assert(sizeof('a') == 2 && 'a' == 97, \"character constants are int\");",
+        "int main(void) { return 0; }"
+    ));
+}
+
+#[test]
+fn integer_rules() {
+    accepts(concat!(
+        "_Static_assert(sizeof((unsigned char)1 + (unsigned char)1) == 2, \"promotion\");",
+        "_Static_assert(-1 < 1u == 0, \"usual conversions make -1 unsigned\");",
+        "_Static_assert((0u - 1) == 65535u, \"unsigned int wraps at 16 bits\");",
+        "_Static_assert((-1 >> 1) == -1, \"arithmetic shift\");",
+        "_Static_assert(sizeof(1 == 1) == 2, \"comparisons are int\");",
+        "_Static_assert(sizeof(char) == 1 && sizeof(short) == 2 && sizeof(int) == 2 && sizeof(long) == 4, \"sizes\");",
+        "_Static_assert(-7 / 2 == -3 && -7 % 3 == -1, \"division truncates toward zero\");",
+        "_Static_assert((unsigned char)(200 + 100) == 44, \"conversion wraps\");",
+        "_Static_assert((1 << 3) == 8 && (1L << 20) == 1048576L, \"shifts\");",
+        "int main(void) { return 0; }"
+    ));
+}
+
+#[test]
+fn plain_char_signedness_follows_the_option() {
+    let src = "_Static_assert((char)-1 > 0, \"unsigned\"); int main(void) { return 0; }";
+    assert!(build(src).program.is_some());
+    let o = build_with(src, |o| o.unsigned_char = false);
+    assert!(o.program.is_none() && o.codes.contains(&"E-STATIC-ASSERT"));
+    let o = build_with(
+        "_Static_assert((char)-1 < 0, \"signed\"); int main(void) { return 0; }",
+        |o| o.unsigned_char = false,
+    );
+    assert!(o.program.is_some(), "{}", o.report);
+}
+
+#[test]
+fn std_macros() {
+    let c11 = "_Static_assert(__STDC_VERSION__ == 201112L && __STDC_HOSTED__ == 0 && __STDC__ == 1, \"c11\"); int main(void) { return 0; }";
+    assert!(build(c11).program.is_some());
+    let c99 = "_Static_assert(__STDC_VERSION__ == 199901L, \"c99\"); int main(void) { return 0; }";
+    assert!(build_with(c99, |o| o.std = Std::C99).program.is_some());
+    assert!(build_with(c99, |o| o.std = Std::C11).program.is_none());
+}
+
+#[test]
+fn preprocessor_diagnostics_reach_the_user() {
+    rejects("#error stop\nint main(void) { return 0; }", "E-PP-ERROR");
+    rejects(
+        "#include <no_such_header.h>\nint main(void) { return 0; }",
+        "E-PP-INCLUDE",
+    );
+    rejects("#if 1\nint main(void) { return 0; }", "E-PP");
+    // a syntax error stops before the checker runs
+    rejects("int main(void) { int x = ; }", "E-SYNTAX");
+}
+
+#[test]
+fn device_registers_are_known_until_xc_h_compiles() {
+    accepts("int main(void) { TRISB = 0; LATB = 0x55; return PORTB; }");
+    rejects("int main(void) { return NOT_A_REGISTER; }", "E-DECL");
+    let o = build_with("int main(void) { TRISB = 0; return 0; }", |o| {
+        o.sfr_fallback = false
+    });
+    assert!(o.program.is_none());
+}
+
+#[test]
+fn a_defined_name_hides_a_register() {
+    accepts("int LATB; int main(void) { LATB = 3; return LATB; }");
+}
+
+#[test]
+fn diagnostics_show_the_source_line() {
+    let o = rejects("int main(void) {\n    return missing;\n}\n", "E-DECL");
+    assert!(o.report.contains("t.c:2:12: error[E-DECL]"), "{}", o.report);
+    assert!(o.report.contains("return missing;"), "{}", o.report);
+}
+
+#[test]
+fn macros_work_through_the_whole_pipeline() {
+    accepts(
+        "#define SQUARE(x) ((x) * (x))\n#define N SQUARE(3)\nint a[N]; _Static_assert(sizeof a == 18, \"9 ints\"); int main(void) { return 0; }",
+    );
+}
+
+#[test]
+fn a_function_called_but_never_defined_is_an_error_a_declared_unused_one_is_not() {
+    rejects("void f(void); int main(void) { f(); return 0; }", "E-UNDEF");
+    accepts("void f(void); int main(void) { return 0; }");
+    accepts("int f(void); int main(void) { return sizeof(f()); }");
+}
+
+#[test]
+fn a_stray_quote_in_skipped_text_or_an_error_message_is_not_a_lexical_error() {
+    accepts("#if 0\ndon't compile this\n#endif\nint main(void) { return 0; }");
+    let o = rejects(
+        "#error Don't do this\nint main(void) { return 0; }",
+        "E-PP-ERROR",
+    );
+    assert!(!o.codes.contains(&"E-LEX"), "{:?}", o.codes);
+    // in text that is compiled it is an error
+    rejects("char c = 'x;\nint main(void) { return 0; }", "E-LEX");
+    rejects("int main(void) { char *s = \"abc; return 0; }", "E-LEX");
+}
+
+#[test]
+fn a_long_else_if_ladder_is_not_nesting() {
+    let mut src = String::from("volatile int r; int main(void) { int x = r; if (x == 0) r = 1;");
+    for k in 1..400 {
+        src.push_str(&format!(" else if (x == {k}) r = {};", k + 1));
+    }
+    src.push_str(" else r = 0; return 0; }");
+    accepts(&src);
+}
+
+#[test]
+fn empty_parentheses_declare_no_prototype() {
+    accepts("void f(); void f(int a) { } int main(void) { f(3); return 0; }");
+    accepts("void f(); int main(void) { f(); return 0; } void f(void) { }");
+    accepts("int f(); int f(int a); int main(void) { return f(1); } int f(int a) { return a; }");
+    rejects(
+        "void f(); int main(void) { f(3); return 0; } void f(int a) { }",
+        "E-ARGS",
+    );
+    rejects(
+        "int f(int); long f(); int main(void) { return 0; }",
+        "E-REDECL",
+    );
+    // a definition with () takes no parameters
+    accepts("int f() { return 1; } int main(void) { return f(); }");
+    rejects(
+        "int f() { return 1; } int main(void) { return f(2); }",
+        "E-ARGS",
+    );
+}
+
+#[test]
+fn parameter_qualifiers_are_kept() {
+    rejects(
+        "void f(const unsigned char p) { p = 3; } int main(void) { f(1); return 0; }",
+        "E-LVALUE",
+    );
+    accepts(
+        "volatile unsigned char r; void f(unsigned char p) { p = 3; r = p; } int main(void) { f(1); return 0; }",
+    );
+}
+
+#[test]
+fn automatic_objects_take_run_time_initialisers() {
+    accepts(
+        "volatile int r; int main(void) { int a = r; const int n = a + 1; int v[3] = { a, n, a + n }; return v[2]; }",
+    );
+    accepts(
+        "volatile int r; int main(void) { int a = r; int m[2][2] = { { a, 1 }, { 2, a } }; return m[1][1]; }",
+    );
+    // a static or file-scope object still needs constants
+    rejects(
+        "volatile int r; int main(void) { int a = r; static int v[2] = { 1, 2 }; static int w[2] = { 1, 2 + a }; return v[0] + w[0]; }",
+        "E-CONST",
+    );
+    rejects(
+        "volatile int r; int v[2] = { 1, r }; int main(void) { return 0; }",
+        "E-CONST",
+    );
+    // a const automatic array of constants is still a table in program memory
+    accepts("int main(void) { const unsigned char t[3] = { 1, 2, 3 }; return t[1]; }");
+}
+
+#[test]
+fn redeclared_objects_are_one_object() {
+    accepts(
+        "extern int x; int get(void) { return x; } int x = 5; int main(void) { return get(); }",
+    );
+    accepts("extern int a[]; int a[3] = { 1, 2, 3 }; int main(void) { return a[1]; }");
+    rejects(
+        "int x = 1; int x = 2; int main(void) { return x; }",
+        "E-REDECL",
+    );
+    rejects(
+        "int x = 1; extern int x; int x = 3; int main(void) { return x; }",
+        "E-REDECL",
+    );
+}
+
+#[test]
+fn the_left_side_of_a_logical_statement_keeps_its_effect() {
+    // `f() && 0;` and `f() || x;` still call f
+    let o = build(
+        "int h; int f(void) { h = 1; return 1; } int main(void) { f() && 0; f() || h; return 0; }",
+    );
+    let p = o.program.expect("builds");
+    let calls = p
+        .funcs
+        .iter()
+        .chain(std::iter::once(&p.main))
+        .flat_map(|f| f.body.iter())
+        .filter(|s| matches!(&s.st, backend::ir::St::Call(..)))
+        .count();
+    let in_ex = format!("{:?}", p.funcs.iter().map(|f| &f.body).collect::<Vec<_>>())
+        .matches("Call(")
+        .count();
+    assert!(
+        calls + in_ex >= 2,
+        "both calls must survive: {calls} + {in_ex}"
+    );
+}
+
+#[test]
+fn deep_expressions_are_refused_not_crashed() {
+    let chain = |n: usize| {
+        format!(
+            "volatile int r; int main(void) {{ int c = r; r = c{}; return 0; }}",
+            " + c".repeat(n)
+        )
+    };
+    accepts(&chain(1500));
+    let o = rejects(&chain(5000), "E-DEPTH");
+    assert!(o.report.contains("nested more than"), "{}", o.report);
+    let parens = format!(
+        "int main(void) {{ return {}1{}; }}",
+        "(".repeat(150),
+        ")".repeat(150)
+    );
+    accepts(&parens);
+    rejects(
+        &format!(
+            "int main(void) {{ return {}1{}; }}",
+            "(".repeat(500),
+            ")".repeat(500)
+        ),
+        "E-SYNTAX",
+    );
+}
+
+// ---- data pointers (ADR 0003, M3) ---------------------------------------------------------------
+
+#[test]
+fn data_pointers_are_accepted() {
+    accepts("int x; int *p = &x; int main(void) { *p = 1; return *p; }");
+    accepts(
+        &main_of("int a[4]; int *p = a; p[1] = 2; p++; *p = 3; return;").replace("return;", ""),
+    );
+    accepts("void f(int a[], int n) { a[n] = 0; } int main(void) { int t[3]; f(t, 1); return 0; }");
+    accepts(
+        "int main(void) { unsigned char c; unsigned char *p = &c; unsigned char **pp = &p; **pp = 1; return 0; }",
+    );
+    accepts("int main(void) { int a[3]; int *p = &a[2]; int *q = a; return (int)(p - q); }");
+    accepts("int main(void) { int *p = 0; return p == 0 && !p; }");
+    accepts("int main(void) { void *v = 0; int x; v = &x; return v != 0; }");
+}
+
+#[test]
+fn pointer_conversions_follow_adr_0003() {
+    // different pointee types do not convert implicitly, a cast does
+    rejects(
+        "int main(void) { int x; long *p = &x; return 0; }",
+        "E-TYPE",
+    );
+    accepts("int main(void) { int x; long *p = (long *)&x; return 0; }");
+    // void * converts both ways without a cast
+    accepts("int main(void) { int x; void *v = &x; int *p = v; return *p; }");
+    // an integer other than 0 converts only with a warning (XC8 5.3.6.5); a cast is silent
+    warns("int main(void) { int *p = 5; return 0; }", "W-PTR-INT");
+    accepts("int main(void) { int *p = (int *)5; return 0; }");
+    // signedness differences warn
+    warns(
+        "int main(void) { unsigned char c; signed char *p = &c; return 0; }",
+        "W-PTR-SIGN",
+    );
+    // discarding const warns
+    warns(
+        "int main(void) { const int x = 1; int *p = (const int *)&x; return 0; }",
+        "W-PTR-QUAL",
+    );
+}
+
+#[test]
+fn pointer_misuse_is_diagnosed() {
+    rejects("int main(void) { int x; return *x; }", "E-TYPE");
+    rejects("int main(void) { void *v = 0; return *v; }", "E-TYPE");
+    rejects(
+        "int main(void) { int *p = 0; int *q = 0; return p + q == 0; }",
+        "E-TYPE",
+    );
+    rejects("int main(void) { int *p = 0; return p * 2; }", "E-TYPE");
+    rejects(
+        "int main(void) { int *p = 0; long *q = 0; return p - q; }",
+        "E-TYPE",
+    );
+    rejects("int main(void) { int x; return &x[0]; }", "E-TYPE");
+    rejects("int main(void) { return *&1; }", "E-LVALUE");
+    // the address of a register and of a table in program memory arrive later
+    // program memory is out of reach of a data pointer; a `const T *` reaches both
+    accepts("const int t[2] = { 1, 2 }; int main(void) { const int *p = t; return *p; }");
+    rejects(
+        "const int t[2] = { 1, 2 }; int main(void) { int *p = (int *)t; return *p; }",
+        "E-TYPE",
+    );
+    rejects("int main(void) { char *s = \"abc\"; return *s; }", "E-TYPE");
+}
+
+#[test]
+fn a_const_pointer_and_a_pointer_to_const_differ() {
+    accepts("int main(void) { int a, b; int *const p = &a; *p = 1; return 0; }");
+    rejects(
+        "int main(void) { int a, b; int *const p = &a; p = &b; return 0; }",
+        "E-LVALUE",
+    );
+    accepts("int main(void) { int a, b; const int *p = &a; p = &b; return 0; }");
+    // nothing may be stored through a pointer to const
+    rejects(
+        "int main(void) { int a; const int *p = &a; *p = 1; return 0; }",
+        "E-LVALUE",
+    );
+    rejects(
+        "int main(void) { int a[2]; const int *p = a; p[1] = 1; return 0; }",
+        "E-LVALUE",
+    );
+}
+
+#[test]
+fn an_address_taken_object_is_volatile_for_the_optimiser() {
+    let o = build("int g; int h; int main(void) { int *p = &g; *p = 1; h = 2; return 0; }");
+    let prog = o.program.expect("accepted");
+    let vol = |name: &str| {
+        prog.vars
+            .iter()
+            .find(|v| v.name == name)
+            .unwrap_or_else(|| panic!("no variable {name}"))
+            .volatile
+    };
+    assert!(vol("g"), "g has its address taken");
+    assert!(!vol("h"), "h does not");
+}
+
+#[test]
+fn qualifiers_follow_the_right_object() {
+    // an array decays to a pointer to its (qualified) elements
+    warns(
+        "int main(void) { volatile unsigned char r[4]; unsigned char *p = r; return 0; }",
+        "W-PTR-QUAL",
+    );
+    warns(
+        "int main(void) { char b[2]; const char c[2]; char *p = c; return b[0] + *p; }",
+        "W-PTR-QUAL",
+    );
+    // `const char s[]` as a parameter is a modifiable pointer to const char
+    accepts(
+        "int f(const char s[]) { int n = 0; while (*s) { s++; n++; } return n; } int main(void) { char b[2]; return f(b); }",
+    );
+    rejects(
+        "void f(const char s[]) { s[0] = 1; } int main(void) { return 0; }",
+        "E-LVALUE",
+    );
+    // an array of pointers to const: the elements can be assigned
+    accepts(
+        "int main(void) { const int a = 1; const int *names[2]; names[0] = &a; names[1] = names[0]; return *names[1]; }",
+    );
+}
+
+#[test]
+fn a_static_pointer_needs_an_address_constant() {
+    accepts(
+        "int x[4]; static int *p = x; static int *q = &x[2]; static int *r = x + 1; int main(void) { return *p + *q + *r; }",
+    );
+    rejects(
+        "int x; int *a = &x; static int *b = a; int main(void) { return 0; }",
+        "E-INIT",
+    );
+    // an automatic object has no fixed address
+    rejects(
+        "int main(void) { int local; static int *q = &local; return q != 0; }",
+        "E-INIT",
+    );
+    accepts("int main(void) { static int s; static int *q = &s; return q != 0; }");
+    rejects(
+        "int x; int *a = &x; int **pp = &a; int *b = *pp; int main(void) { return 0; }",
+        "E-INIT",
+    );
+}
+
+#[test]
+fn structures_and_unions() {
+    accepts("struct p { int x, y; }; struct p a; int main(void) { a.x = 1; return a.y; }");
+    accepts(
+        "struct n { struct n *next; int v; }; int main(void) { struct n a, b; a.next = &b; b.v = 2; return a.next->v; }",
+    );
+    accepts("typedef struct { int a; } T; T t; int main(void) { t.a = 1; return t.a; }");
+    accepts("union u { char c; long l; }; union u v; int main(void) { v.l = 1; return v.c; }");
+    accepts(
+        "struct s { int a; union { char b; int c; }; }; struct s v; int main(void) { v.c = 1; return v.b; }",
+    );
+    accepts(
+        "struct s { int a; }; struct s x, y; int main(void) { x = y; return sizeof(struct s) + sizeof x; }",
+    );
+    accepts("struct s; struct s *p; struct s { int a; }; int main(void) { return p->a; }");
+    accepts("struct a { int x; }; int main(void) { struct a { char y; } v; v.y = 1; return v.y; }");
+    accepts(
+        "struct s { int a; }; unsigned char buf[4]; int main(void) { struct s *p = (struct s *)buf; p->a = 1; return sizeof(struct s *) + ((struct s *)buf)->a; }",
+    );
+    rejects(
+        "struct s { int a; }; int main(void) { struct s v; return v.b; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; int a; }; int main(void) { return 0; }",
+        "E-DECL",
+    );
+    rejects(
+        "struct s { int a; }; struct s { int b; }; int main(void) { return 0; }",
+        "E-DECL",
+    );
+    rejects(
+        "struct s { struct s x; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s; int main(void) { struct s v; return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; }; int main(void) { struct s *p = 0; return p.a; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; }; int main(void) { struct s v; return v->a; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; }; union s { int b; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; }; struct t { int a; }; struct s x; struct t y; int main(void) { x = y; return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; }; const struct s c; int main(void) { c.a = 1; return 0; }",
+        "E-LVALUE",
+    );
+    rejects(
+        "struct s { void f(void); }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int a; }; int main(void) { struct s v; return v + 1; }",
+        "E-TYPE",
+    );
+}
+
+#[test]
+fn what_structures_cannot_do_yet_is_named() {
+    let src = "struct s { char a[200]; }; int f(struct s v) { return v.a[0]; } int main(void) { struct s x; return f(x); }";
+    let o = build(src);
+    assert!(
+        o.program.is_none() && o.codes.contains(&"E-UNSUPPORTED"),
+        "{}",
+        o.report
+    );
+    assert!(o.report.contains("larger than 128 bytes"), "{}", o.report);
+}
+
+#[test]
+fn bit_fields() {
+    accepts(
+        "struct s { unsigned a : 3; unsigned : 2; unsigned b : 3; unsigned : 0; unsigned c : 8; _Bool d : 1; }; int main(void) { struct s v; v.a = 1; v.b = v.a + 1; v.c++; return v.b; }",
+    );
+    accepts(
+        "struct s { unsigned a : 5; unsigned b : 5; }; struct s v; int main(void) { return sizeof(v) == 2 ? v.b : v.a; }",
+    );
+    accepts("struct s { int a : 3; }; int main(void) { struct s v; v.a = 1; return v.a; }");
+    accepts(
+        "union u { unsigned char b; struct { unsigned lo : 4; unsigned hi : 4; }; } v; int main(void) { v.hi = 3; return v.b; }",
+    );
+    accepts("enum { N = 4 }; struct s { unsigned a : N; }; int main(void) { return 0; }");
+    rejects(
+        "struct s { unsigned a : 9; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { unsigned a : -1; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { unsigned a : 0; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { _Bool a : 2; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { int *a : 2; }; int main(void) { return 0; }",
+        "E-TYPE",
+    );
+    rejects(
+        "int n; struct s { unsigned a : n; }; int main(void) { return 0; }",
+        "E-CONST",
+    );
+    rejects(
+        "struct s { unsigned a : 2; unsigned a : 2; }; int main(void) { return 0; }",
+        "E-DECL",
+    );
+    rejects(
+        "struct s { unsigned a : 2; }; int main(void) { struct s v; return &v.a != 0; }",
+        "E-LVALUE",
+    );
+    rejects(
+        "struct s { unsigned a : 2; }; int main(void) { struct s v; return sizeof(v.a); }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct s { unsigned a : 2; }; const struct s c; int main(void) { c.a = 1; return 0; }",
+        "E-LVALUE",
+    );
+}
+
+#[test]
+fn enumerations() {
+    accepts("enum e { A, B = 4, C }; enum e v = C; int main(void) { return v + A + B; }");
+    accepts("typedef enum { X = -3, Y } t; int main(void) { t v = Y; return v; }");
+    accepts("enum { A = 2, B = A * 3 }; int t[B]; int main(void) { return sizeof(t); }");
+    accepts(
+        "enum e { A }; int main(void) { enum e x = A; { enum e { B }; enum e y = B; return x + y; } }",
+    );
+    rejects("enum e { A, A }; int main(void) { return 0; }", "E-DECL");
+    rejects(
+        "enum e { A }; enum e { B }; int main(void) { return 0; }",
+        "E-DECL",
+    );
+    rejects("int main(void) { enum nope x; return 0; }", "E-TYPE");
+    rejects(
+        "enum e { A }; int main(void) { A = 3; return 0; }",
+        "E-LVALUE",
+    );
+    rejects(
+        "enum { A = 3000000000u }; int main(void) { return 0; }",
+        "E-CONST",
+    );
+    rejects(
+        "int x; enum { A = x }; int main(void) { return 0; }",
+        "E-CONST",
+    );
+}
+
+#[test]
+fn arrays_of_pointers_take_addresses() {
+    accepts(
+        "int a; int b; static int *p[2] = { &a, &b }; const char *n[2] = { \"x\", \"yz\" }; int main(void) { return *p[0] + n[1][1]; }",
+    );
+    accepts("int main(void) { const char *n[2] = { \"x\", \"yz\" }; return n[1][1]; }");
+    rejects(
+        "int main(void) { int l; static int *p[1] = { &l }; return *p[0]; }",
+        "E-INIT",
+    );
+    rejects(
+        "int g(void); static int *p[1] = { g() }; int main(void) { return 0; }",
+        "E-INIT",
+    );
+}
+
+#[test]
+fn conditional_arms_may_be_different_pointer_types() {
+    accepts(
+        "int main(void) { char b[2]; const char c[2]; int f = 1; const char *s = f ? c : b; return *s; }",
+    );
+    accepts("int main(void) { int x; void *v = 0; void *r = x ? v : &x; return r != 0; }");
+    rejects(
+        "int main(void) { int x; long y; return (x ? &x : &y) != 0; }",
+        "E-TYPE",
+    );
+}
+
+#[test]
+fn returning_the_address_of_a_local_warns() {
+    warns(
+        "int *f(void) { int local = 1; return &local; } int main(void) { return f() != 0; }",
+        "W-RETURN-LOCAL",
+    );
+    warns(
+        "int *f(int p) { return &p; } int main(void) { return f(1) != 0; }",
+        "W-RETURN-LOCAL",
+    );
+    accepts(
+        "int g; int *f(void) { static int s; return g ? &g : &s; } int main(void) { return f() != 0; }",
+    );
+    accepts("int *f(int *p) { return p; } int main(void) { int x; return f(&x) != 0; }");
+}
+
+#[test]
+fn indexing_may_be_written_backwards() {
+    accepts("int t[4]; int *f(void) { return t; } int main(void) { return 2[f()]; }");
+    accepts("int main(void) { int a[4]; return 2[a]; }");
+}
+
+#[test]
+fn at_bit_and_uint24() {
+    accepts(&main_of("") .replace("int main", "extern volatile unsigned char R __at(0xC00);\nextern volatile __bit B __at(0x6000);\nextern volatile __uint24 W __at(0xC04);\nextern const unsigned char CFG __at(0x300000);\nint main"));
+    // a __bit that is not placed, __at inside a function, a clash of addresses, an initialiser, a non-constant address
+    rejects("__bit b;\nint main(void){return 0;}", "E-UNSUPPORTED");
+    rejects(
+        "int main(void){ extern char c __at(0xC00); return 0; }",
+        "E-UNSUPPORTED",
+    );
+    rejects(
+        "extern char c __at(0xC00);\nextern char c __at(0xC01);\nint main(void){return 0;}",
+        "E-REDECL",
+    );
+    rejects(
+        "char c __at(0xC00) = 1;\nint main(void){return 0;}",
+        "E-DECL",
+    );
+    rejects(
+        "int n;\nextern char c __at(n);\nint main(void){return 0;}",
+        "E-CONST",
+    );
+    // the address of a __bit object is an error; configuration space is declared but cannot be read yet
+    rejects(
+        "extern __bit B __at(0x6000);\nint main(void){ return &B != 0; }",
+        "E-LVALUE",
+    );
+    rejects(
+        "extern const unsigned char CFG __at(0x300000);\nint main(void){ return CFG; }",
+        "E-UNSUPPORTED",
+    );
+    // file-scope assembler text: only the `equ` form of the device headers
+    accepts(&main_of("").replace("int main", "asm(\"X equ 0E1Fh\");\nint main"));
+    rejects("asm(\"nop\");\nint main(void){return 0;}", "E-UNSUPPORTED");
+}
+
+#[test]
+fn at_object_cannot_be_redefined_with_an_initialiser() {
+    rejects(
+        "extern char c __at(0xC00);\nchar c = 1;\nint main(void){return 0;}",
+        "E-DECL",
+    );
+    accepts("extern char c __at(0xC00);\nchar c;\nint main(void){c = 1; return 0;}");
+}
+
+#[test]
+fn interrupt_routines() {
+    accepts("void __interrupt() isr(void) {}\nint main(void){return 0;}");
+    accepts(
+        "void __interrupt(high_priority) a(void) {}\nvoid __interrupt(__low_priority) b(void) {}\nint main(void){return 0;}",
+    );
+    // a routine without a priority is the high one when another names one
+    rejects(
+        "void __interrupt() a(void) {}\nvoid __interrupt(high_priority) b(void) {}\nint main(void){return 0;}",
+        "E-ISR",
+    );
+    rejects(
+        "void __interrupt() a(void) {}\nvoid __interrupt() b(void) {}\nint main(void){return 0;}",
+        "E-ISR",
+    );
+    rejects(
+        "void __interrupt() isr(void) {}\nint main(void){ isr(); return 0; }",
+        "E-ISR",
+    );
+    rejects(
+        "void __interrupt(base(0x100)) isr(void) {}\nint main(void){return 0;}",
+        "E-UNSUPPORTED",
+    );
+    rejects(
+        "int __interrupt() isr(void) { return 0; }\nint main(void){return 0;}",
+        "E-UNSUPPORTED",
+    );
+    rejects(
+        "static void __interrupt() isr(void) {}\nint main(void){return 0;}",
+        "E-DECL",
+    );
+}
+
+#[test]
+fn config_pragma() {
+    accepts(
+        "#pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ\n#pragma config \"WDTE = OFF\"\n#pragma config CONFIG1H = 0xFF\nint main(void){return 0;}",
+    );
+    rejects(
+        "#pragma config NOSUCH = ON\nint main(void){return 0;}",
+        "E-CONFIG",
+    );
+    rejects(
+        "#pragma config FEXTOSC = NOPE\nint main(void){return 0;}",
+        "E-CONFIG",
+    );
+    rejects(
+        "#pragma config FEXTOSC = 99\nint main(void){return 0;}",
+        "E-CONFIG",
+    );
+    rejects(
+        "#pragma config FEXTOSC\nint main(void){return 0;}",
+        "E-CONFIG",
+    );
+    accepts("#pragma config IDLOC0 = 1, IDLOC1 = 0x1234\nint main(void){return 0;}");
+    rejects(
+        "#pragma config IDLOC128 = 1\nint main(void){return 0;}",
+        "E-CONFIG",
+    );
+    rejects(
+        "#pragma config IDLOC0 = 0b11\nint main(void){return 0;}",
+        "E-CONFIG",
+    );
+    warns(
+        "#pragma config IDLOC0 = 0x12345\nint main(void){return 0;}",
+        "W-CONFIG",
+    );
+
+    // other pragmas are ignored
+    accepts("#pragma something else\nint main(void){return 0;}");
+    let o = build(
+        "#pragma config FEXTOSC = OFF\n#pragma config FEXTOSC = ECM\nint main(void){return 0;}",
+    );
+    let words = &o.program.unwrap().config;
+    assert_eq!(
+        words.iter().find(|w| w.0 == "CONFIG1L").map(|w| w.2),
+        Some(0xFE),
+        "{words:?}"
+    );
+}
+
+#[test]
+fn function_pointers() {
+    let pre = "static int f(int a) { return a; }\nstatic void g(void) {}\n";
+    accepts(&format!(
+        "{pre}int main(void){{ int (*p)(int) = f; void (*q)(void) = &g; q(); (*q)(); return p(1) + (p != 0); }}"
+    ));
+    accepts(&format!(
+        "{pre}int main(void){{ int (*p)(int) = 0; return p == 0; }}"
+    ));
+    accepts(&format!(
+        "{pre}typedef int (*fn)(int);\nfn tab[2] = {{ f, 0 }};\nint main(void){{ return tab[0](3); }}"
+    ));
+    // different types, an integer, arithmetic, wrong argument counts, a pointer that is not to a function
+    rejects(
+        &format!("{pre}int main(void){{ void (*q)(void) = f; return 0; }}"),
+        "E-TYPE",
+    );
+    rejects(
+        &format!("{pre}int main(void){{ int (*p)(int) = 5; return 0; }}"),
+        "E-TYPE",
+    );
+    rejects(
+        &format!("{pre}int main(void){{ int (*p)(int) = f; p++; return 0; }}"),
+        "E-TYPE",
+    );
+    rejects(
+        &format!("{pre}int main(void){{ int (*p)(int) = f; return p(1, 2); }}"),
+        "E-ARGS",
+    );
+    rejects(
+        &format!("{pre}int main(void){{ int x = 0; return x(1); }}"),
+        "E-TYPE",
+    );
+    // a function whose address is taken but never defined is an error, as a call would be
+    rejects(
+        "int h(void);\nint main(void){ int (*p)(void) = h; return p(); }",
+        "E-UNDEF",
+    );
+    // a pointer is one byte: the number that names the function
+    accepts(
+        "static void g(void) {}\n_Static_assert(sizeof(void (*)(void)) == 1, \"one byte\");\nint main(void){return 0;}",
+    );
+}
+
+#[test]
+fn structure_initialisers_are_checked() {
+    accepts(
+        "struct s { int a; char b[3]; }; static struct s g = { 1, \"hi\" }; int main(void) { struct s v = { .b = \"x\", .a = 2 }; return v.a + g.a; }",
+    );
+    accepts(
+        "struct p { int x, y; }; struct p t[] = { { 1, 2 }, { 3, 4 } }; int main(void) { return sizeof t; }",
+    );
+    rejects(
+        "struct s { int a; }; struct s g = { .nope = 1 }; int main(void) { return 0; }",
+        "E-INIT",
+    );
+    rejects(
+        "int f(void); struct s { int a; }; struct s g = { 1 + 1 }; struct s h = { 0 }; int k; struct s m = { k }; int main(void) { return 0; }",
+        "E-CONST",
+    );
+    accepts(
+        "struct p { int x, y; }; struct p t[] = { 1, 2, 3, 4 }; int main(void) { _Static_assert(sizeof t == 8, \"two\"); return 0; }",
+    );
+    rejects("int a[] = { [-1] = 1 }; int main(void) { return 0; }", "E-INIT");
+    // a designator after elements whose braces are left out moves on (this once did not end)
+    accepts(
+        "struct p { int x, y; }; struct p t[4] = { 1, 2, [3] = 5, 6 }; struct p u[] = { 1, [2] = 3 }; int main(void) { _Static_assert(sizeof u == 12, \"three\"); return t[3].y; }",
+    );
+    rejects(
+        "struct s { int a; char b[2]; }; struct s g = { 1, \"abc\" }; int main(void) { return 0; }",
+        "E-INIT",
+    );
+    warns(
+        "struct s { int a; }; struct s g = { 1, 2 }; int main(void) { return 0; }",
+        "W-INIT",
+    );
+    warns(
+        "struct f { unsigned char a : 2; }; struct f g = { 9 }; int main(void) { return 0; }",
+        "W-OVERFLOW",
+    );
+}
+
+#[test]
+fn structures_by_value_are_checked() {
+    accepts(
+        "struct p { int x, y; }; int sum(struct p v) { return v.x + v.y; } struct p mk(int a) { struct p r = { a, 1 }; return r; } int main(void) { struct p q = mk(2); return sum(q) + sum(mk(3)) + mk(4).y; }",
+    );
+    rejects(
+        "struct p { int x; }; struct p a; struct q { int y; }; struct q b; int f(struct p v) { return v.x; } int main(void) { return f(b); }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct p { int x; }; struct p f(struct p v) { if (v.x) return f(v); return v; } int main(void) { struct p a = { 1 }; a = f(a); return 0; }",
+        "E-UNSUPPORTED",
+    );
+    rejects(
+        "struct p { int x; }; struct p f(void) { struct p r = { 1 }; return r; } int main(void) { return f(); }",
+        "E-TYPE",
+    );
+    rejects(
+        "struct p { int x; }; int f(struct p v) { return v.x; } int main(void) { int (*g)(struct p) = f; return 0; }",
+        "E-UNSUPPORTED",
+    );
+}
+
+#[test]
+fn generic_selection_is_checked() {
+    accepts("int main(void) { int i = 0; return _Generic(i, int: 1, long: 2, default: 3); }");
+    // a `default` is not needed when a type matches, and a type that matches is chosen over `default`
+    accepts("int main(void) { return _Generic(1L, long: 1); }");
+    rejects("int main(void) { return _Generic(1, long: 1); }", "E-GENERIC");
+    rejects(
+        "int main(void) { return _Generic(1, int: 1, int: 2); }",
+        "E-GENERIC",
+    );
+    rejects(
+        "int main(void) { return _Generic(1, default: 1, default: 2); }",
+        "E-GENERIC",
+    );
+    // this target has one type for each of these pairs, so naming both is naming one twice
+    for pair in ["short: 1, int: 2", "char: 1, unsigned char: 2", "float: 1, double: 2"] {
+        let o = rejects(
+            &format!("int main(void) {{ return _Generic(1, {pair}, default: 3); }}"),
+            "E-GENERIC",
+        );
+        assert!(o.report.contains("same type"), "{}", o.report);
+    }
+    // a qualified association never matches (the controlling type has no qualifiers)
+    accepts("int main(void) { return _Generic(1, const int: 1, int: 2); }");
+    rejects("int main(void) { return _Generic(1); }", "E-SYNTAX");
+    // the expression that is not chosen is not evaluated, so it is not even looked at for its value
+    accepts("int f(void); int main(void) { return _Generic(1, int: 2, default: f()); }");
+    rejects("int main(void) { return _Generic(1, int: 1, default: 2) + g(); }", "E-DECL");
+}
+
+#[test]
+fn compound_literals_are_checked() {
+    accepts("int main(void) { int *p = (int[]){1, 2, 3}; return p[1]; }");
+    accepts("struct S { int a; int b; }; int main(void) { return (struct S){ .b = 4 }.b; }");
+    accepts("int *p = (int[]){1, 2}; int main(void) { return p[0]; }");
+    accepts("int main(void) { return sizeof((int[]){1, 2, 3}) + sizeof (char){1}; }");
+    rejects("int main(void) { return (void){0}; }", "E-TYPE");
+    warns("int main(void) { int a = (int[2]){1, 2, 3}[0]; return a; }", "W-INIT");
+    rejects("int main(void) { return (int){1, 2}; }", "E-INIT");
+    rejects("int main(void) { return (int[]){}[0]; }", "E-TYPE");
+    // a compound literal that is const is read only
+    rejects("int main(void) { (const int){1} = 2; return 0; }", "E-LVALUE");
+}
+
+#[test]
+fn alignas_is_checked() {
+    accepts("_Alignas(1) int a; _Alignas(0) int b; _Alignas(int) char c; int main(void) { return _Alignof(int); }");
+    accepts("#include <stdalign.h>\nalignas(char) int a; int main(void) { alignas(1) int b = 2; return a + b; }");
+    rejects("_Alignas(3) int a; int main(void) { return 0; }", "E-ALIGN");
+    rejects("_Alignas(-1) int a; int main(void) { return 0; }", "E-ALIGN");
+    rejects("_Alignas(2) int a; int main(void) { return 0; }", "E-UNSUPPORTED");
+    rejects("_Alignas(1) typedef int T; int main(void) { return 0; }", "E-ALIGN");
+    rejects("_Alignas(1) void f(void); int main(void) { return 0; }", "E-ALIGN");
+    rejects("int main(void) { return sizeof(_Alignas(1) int); }", "E-SYNTAX");
+    rejects("int n; _Alignas(n) int a; int main(void) { return 0; }", "E-CONST");
+}
+
+#[test]
+fn wide_and_utf_literals_are_checked() {
+    accepts("#include <stddef.h>\n_Static_assert(sizeof(L'a') == 4 && sizeof(L\"ab\") == 12, \"wchar_t is 32 bits\");\nint main(void) { return 0; }");
+    accepts("_Static_assert(sizeof(u'a') == 2 && sizeof(u\"ab\") == 6 && sizeof(U'a') == 4 && sizeof(U\"ab\") == 12, \"sizes\");\nint main(void) { return 0; }");
+    accepts("#include <uchar.h>\nchar16_t a[] = u\"x\\u00e9\"; char32_t b[3] = U\"\\U0001F600\"; int main(void) { return sizeof a + sizeof b; }");
+    accepts("_Static_assert(sizeof(u8\"é\") == 3, \"u8 is UTF-8\"); int main(void) { return 0; }");
+    accepts("_Static_assert(sizeof(\"\\u00e9\") == 3, \"a UCN in a narrow string is UTF-8\"); int main(void) { return 0; }");
+    accepts("#if L'a' == 97 && U'\\x10000' == 65536\nint ok;\n#endif\nint main(void) { return ok; }");
+    rejects("int main(void) { return u'\\U0001F600'; }", "E-LEX");
+    warns("int main(void) { return u'ab' ; }", "W-MULTICHAR");
+    rejects("const void *p = L\"a\" u\"b\"; int main(void) { return 0; }", "E-SYNTAX");
+    rejects("const void *p = L\"a\" u8\"b\"; int main(void) { return 0; }", "E-SYNTAX");
+    rejects("char a[] = L\"abc\"; int main(void) { return 0; }", "E-INIT");
+    rejects("long a[2] = L\"abc\"; int main(void) { return 0; }", "E-INIT");
+    rejects("int main(void) { return \"\\u12\"[0]; }", "E-LEX");
+    rejects("int main(void) { return \"\\ud800\"[0]; }", "E-LEX");
+    rejects("int main(void) { return u'\\x10000'; }", "E-LEX");
+    rejects("int main(void) { asm(L\"nop\"); return 0; }", "E-SYNTAX");
+}
+
+#[test]
+fn variable_length_arrays_are_checked() {
+    accepts("int main(void) { int n = 3; int a[n]; a[0] = 1; return a[0] + sizeof a + sizeof(int[n]); }");
+    accepts("int f(int n, int a[n], int b[*]); int main(void) { return 0; }");
+    accepts("int f(int n, int a[n]) { return a[n - 1]; } int main(void) { int a[2] = {1, 2}; return f(2, a); }");
+    accepts("int main(void) { int n = 2; int a[n][3]; a[1][2] = 4; return a[1][2]; }");
+    accepts("int g(void) { return 2; } int main(void) { int a[g()]; a[1] = 1; return a[1]; }");
+    // each case below is refused with the code that says why
+    rejects("int n = 3; int a[n]; int main(void) { return 0; }", "E-CONST");
+    rejects("int main(void) { int n = 3; static int a[n]; return 0; }", "E-VLA");
+    rejects("int main(void) { int n = 3; extern int a[n]; return 0; }", "E-VLA");
+    rejects("int main(void) { int n = 3; typedef int T[n]; return 0; }", "E-VLA");
+    rejects("int main(void) { int n = 3; int a[3][n]; return 0; }", "E-VLA");
+    rejects("int main(void) { int n = 3; int (*p)[n]; return 0; }", "E-VLA");
+    rejects("int main(void) { int n = 3; struct { int a[n]; } s; return 0; }", "E-VLA");
+    rejects("int main(void) { int n = 3; int a[n] = {1}; return 0; }", "E-VLA");
+    accepts("int main(void) { int n = 3; float a[n]; a[0] = 1; return a[0] > 1; }");
+    rejects("int main(void) { int a[1.5]; return 0; }", "E-CONST");
+    rejects("int main(void) { int n = 2; int a[n]; return &a != 0; }", "E-UNSUPPORTED");
+    rejects("int main(void) { int n = 2; float f = 1; int a[f]; return 0; }", "E-CONST");
+    rejects("char big[1]; int main(void) { int n = 2; struct { char c[300]; } a[n]; return 0; }", "E-VLA");
+    // an interrupt routine cannot take from the pool the main line takes from
+    rejects("void __interrupt() isr(void) { int n = 2; int a[n]; a[0] = 1; } int main(void) { return 0; }", "E-VLA");
+    rejects("void h(int n) { int a[n]; a[0] = 1; } void __interrupt() isr(void) { h(2); } int main(void) { h(3); return 0; }", "E-VLA");
+}

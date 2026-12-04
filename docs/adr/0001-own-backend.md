@@ -1,0 +1,16 @@
+# ADR 0001: the compiler owns its back end
+
+Status: accepted 2026-12-03
+
+## Context
+The compiler has to build, test and run on its own, with no knowledge of any other compiler.
+
+## Decision
+The back end (`crates/backend`) and the device description loader (`crates/devdesc`) are crates of this repository, and
+`devices/*.toml` is built into the program. Nothing refers to a source tree outside this folder. The only outside programs
+are the assembler (`pic-as`) and the device pack, and, for the tests, a simulator.
+
+## Consequences
+* A back-end fix made elsewhere does not arrive by itself.
+* The back end can be changed to suit C without regard to any other user.
+* The PIC16 and dsPIC33 generators are present and unit-tested, but the front end accepts only the PIC18.

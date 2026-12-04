@@ -1,0 +1,293 @@
+//! `cpic`: C compiler for PIC microcontrollers.
+//!
+//! usage: cpic file.c [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
+
+use cpic::{front, pp};
+
+use backend::codegen::generate;
+use backend::driver::{report, run_pic_as, target_of, usage_summary};
+use backend::toolchain;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: cpic <file.c> --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
+  --device NAME   target device, for example 18F27Q10
+  -std=c99|c11    the language standard (default c11)
+  -I DIR          add DIR to the folders searched by #include
+  -D NAME[=VAL]   define a macro (VAL defaults to 1)
+  -fsigned-char   plain char is signed (default: unsigned, as in the target's own compiler)
+  -o FILE         write the hex file to FILE (default: the source name with .hex)
+  -S              stop after writing the assembly
+  --report        print words per routine and every RAM object
+  --ir            print the intermediate representation handed to the back end
+  -O0             no optimisation
+  --stack-size N  bytes of the software stack of recursive routines (default: the RAM the program leaves free)
+  --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
+  --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
+  --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, then pic-as on PATH, then the newest MPLAB XC8)
+  --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, then the installed pack)";
+
+fn fail(msg: impl std::fmt::Display) -> ExitCode {
+    eprintln!("cpic: {msg}");
+    ExitCode::from(1)
+}
+
+fn main() -> ExitCode {
+    // the front end and the back end walk expression trees recursively: a large stack keeps deep (but legal) input from overflowing it
+    match std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(real_main)
+    {
+        Ok(h) => h.join().unwrap_or(ExitCode::from(101)),
+        Err(_) => real_main(),
+    }
+}
+
+fn real_main() -> ExitCode {
+    let mut args = std::env::args().skip(1);
+    let (mut file, mut out, mut device, mut devices, mut pic_as, mut dfp) = (
+        None::<PathBuf>,
+        None::<PathBuf>,
+        None::<String>,
+        None::<PathBuf>,
+        None::<PathBuf>,
+        None::<PathBuf>,
+    );
+    let (mut asm_only, mut want_report, mut optimise, mut dump_ir) = (false, false, true, false);
+    let mut stack_size: Option<u32> = None;
+    let mut fo = front::FrontOptions::default();
+    while let Some(a) = args.next() {
+        let mut value = |what: &str| args.next().ok_or_else(|| format!("{a} needs {what}"));
+        let r: Result<(), String> = match a.as_str() {
+            "-h" | "--help" => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "-o" => value("a file").map(|v| out = Some(v.into())),
+            "--device" => value("a device name").map(|v| device = Some(v)),
+            "--devices" => value("a folder").map(|v| devices = Some(v.into())),
+            "--pic-as" => value("a path").map(|v| pic_as = Some(v.into())),
+            "--dfp" => value("a folder").map(|v| dfp = Some(v.into())),
+            "-S" => {
+                asm_only = true;
+                Ok(())
+            }
+            "-std=c99" => {
+                fo.std = pp::Std::C99;
+                Ok(())
+            }
+            "-std=c11" => {
+                fo.std = pp::Std::C11;
+                Ok(())
+            }
+            "-fsigned-char" => {
+                fo.unsigned_char = false;
+                Ok(())
+            }
+            "-funsigned-char" => {
+                fo.unsigned_char = true;
+                Ok(())
+            }
+            "-I" => value("a folder").map(|v| fo.include_dirs.push(v.into())),
+            "-D" => value("NAME[=VAL]").map(|v| {
+                let (n, val) = v
+                    .split_once('=')
+                    .map_or((v.as_str(), "1"), |(n, val)| (n, val));
+                fo.defines.push((n.to_string(), val.to_string()));
+            }),
+            s if s.starts_with("-I") && s.len() > 2 => {
+                fo.include_dirs.push(s[2..].into());
+                Ok(())
+            }
+            s if s.starts_with("-D") && s.len() > 2 => {
+                let v = &s[2..];
+                let (n, val) = v.split_once('=').map_or((v, "1"), |(n, val)| (n, val));
+                fo.defines.push((n.to_string(), val.to_string()));
+                Ok(())
+            }
+            "--report" => {
+                want_report = true;
+                Ok(())
+            }
+            "--ir" => {
+                dump_ir = true;
+                Ok(())
+            }
+            "-O0" => {
+                optimise = false;
+                Ok(())
+            }
+            "--stack-size" => value("a number of bytes").and_then(|v| match v.parse::<u32>() {
+                Ok(n) if n > 0 => {
+                    stack_size = Some(n);
+                    Ok(())
+                }
+                _ => Err(format!(
+                    "--stack-size needs a positive number of bytes, not `{v}`"
+                )),
+            }),
+            "--vla-size" => value("a number of bytes").and_then(|v| match v.parse::<u32>() {
+                Ok(n) if (1..=0xFFFF).contains(&n) => {
+                    fo.vla_size = n;
+                    Ok(())
+                }
+                _ => Err(format!(
+                    "--vla-size needs a number of bytes from 1 to 65535, not `{v}`"
+                )),
+            }),
+            "-O1" | "-O2" | "-Os" => Ok(()),
+            s if s.starts_with('-') => Err(format!("unknown option {s}\n{USAGE}")),
+            _ if file.is_none() => {
+                file = Some(a.into());
+                Ok(())
+            }
+            _ => Err(
+                "only one source file is accepted for now (whole-program build, ADR 0002)".into(),
+            ),
+        };
+        if let Err(e) = r {
+            return fail(e);
+        }
+    }
+    let Some(file) = file else {
+        return fail(format!("no source file\n{USAGE}"));
+    };
+    let Some(device) = device else {
+        return fail("no --device given");
+    };
+    let devices = devices.or_else(|| std::env::var_os("CPIC_DEVICES").map(PathBuf::from));
+    let dev = match cpic::devices::load(&device, devices.as_deref()) {
+        Ok(d) => d,
+        Err(e) => return fail(e),
+    };
+    if dev.device.family != "pic18" {
+        return fail(format!(
+            "{} is a {} part: only pic18 is supported so far",
+            dev.device.name, dev.device.family
+        ));
+    }
+
+    // the device pack's headers (`<xc.h>` includes the one for the part), searched after the user's -I folders; a missing
+    // pack is only an error when the program then includes one of them
+    if let Ok(d) = toolchain::resolve_dfp(
+        dfp.as_deref(),
+        &[],
+        &dev.device.pack,
+        &dev.device.pack_version,
+    ) {
+        for sub in ["pic/include", "pic/include/proc"] {
+            let p = d.dir.join(sub);
+            if p.is_dir() {
+                fo.include_dirs.push(p);
+            }
+        }
+    }
+    let compiled = front::compile_file(&file, &dev, &fo);
+    eprint!("{}", compiled.report);
+    let Some(program) = compiled.program else {
+        return fail(format!(
+            "{} error{}; nothing was written",
+            compiled.errors,
+            if compiled.errors == 1 { "" } else { "s" }
+        ));
+    };
+    if dump_ir {
+        for f in program.funcs.iter().chain(std::iter::once(&program.main)) {
+            println!("fn {} params={:?} result={:?}", f.name, f.params, f.result);
+            for s in &f.body {
+                println!("    {:?}", s.st);
+            }
+        }
+    }
+    let mut target = target_of(&dev);
+    target.opt = optimise;
+    target.soft_stack = stack_size;
+    let generated = generate(&program, &target);
+    if !generated.errors.is_empty() {
+        for (_, msg) in &generated.errors {
+            eprintln!("cpic: error: {msg}");
+        }
+        return ExitCode::from(1);
+    }
+    if generated.stack_levels > target.hw_stack {
+        return fail(format!(
+            "the hardware return stack can need {} levels but the device has {}",
+            generated.stack_levels, target.hw_stack
+        ));
+    }
+
+    let hex = out.unwrap_or_else(|| file.with_extension("hex"));
+    if let Some(parent) = hex.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return fail(format!("cannot make {}: {e}", parent.display()));
+    }
+    let asm_path = hex.with_extension("S");
+    let map_path = hex.with_extension("map");
+    if let Err(e) = std::fs::write(&asm_path, &generated.out.text) {
+        return fail(format!("cannot write {}: {e}", asm_path.display()));
+    }
+    if want_report {
+        print!("{}", report(&dev, &program, &generated));
+    }
+    if asm_only {
+        eprintln!(
+            "cpic: wrote {} ({} words)",
+            asm_path.display(),
+            generated.out.words
+        );
+        return ExitCode::SUCCESS;
+    }
+    let pic_as = match toolchain::resolve_pic_as(pic_as.as_deref()) {
+        Ok(p) => p,
+        Err(e) => return fail(e),
+    };
+    let pack = match toolchain::resolve_dfp(
+        dfp.as_deref(),
+        &[],
+        &dev.device.pack,
+        &dev.device.pack_version,
+    ) {
+        Ok(d) => {
+            if !d.exact {
+                eprintln!(
+                    "cpic: warning: device pack {} {} is not installed; using {} ({})",
+                    dev.device.pack,
+                    dev.device.pack_version,
+                    d.version,
+                    d.dir.display()
+                );
+            }
+            d.dir
+        }
+        Err(e) => return fail(e),
+    };
+    match run_pic_as(&pic_as, &dev, &asm_path, &pack, &hex, &map_path) {
+        Ok(run) => {
+            for line in run
+                .output
+                .lines()
+                .filter(|l| !run.ok || l.contains("error") || l.contains("warning"))
+            {
+                eprintln!("pic-as: {line}");
+            }
+            if !run.ok {
+                return fail(format!(
+                    "the assembler or linker failed; see {}",
+                    asm_path.display()
+                ));
+            }
+        }
+        Err(e) => return fail(e),
+    }
+    eprintln!(
+        "cpic: {} -> {} ({} words)",
+        file.display(),
+        hex.display(),
+        generated.out.words
+    );
+    let color = std::io::IsTerminal::is_terminal(&std::io::stderr())
+        && std::env::var_os("NO_COLOR").is_none();
+    eprint!("{}", usage_summary(&dev, &generated, color));
+    ExitCode::SUCCESS
+}
