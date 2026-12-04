@@ -7,7 +7,8 @@ from XC8 the text says so, and chapter 12 collects the differences.
 This guide describes what the compiler does today. Behaviour that is planned but not built is marked *(planned)* and is
 refused with a diagnostic rather than compiled as something else. The reference tables behind this guide are
 [`DIALECT.md`](DIALECT.md) (every choice the standard leaves open), [`CONFORMANCE.md`](CONFORMANCE.md) (clause by clause) and the
-decision records in [`adr/`](adr/). [`../CHANGELOG.md`](../CHANGELOG.md) lists what changed and when.
+decision records in [`docs/adr`](adr/), all files of the source folder, where [`CHANGELOG.md`](../CHANGELOG.md) lists what
+changed and when.
 
 **Contents**
 
@@ -61,9 +62,15 @@ interrupts (`ei()`, `di()`, one and two priorities), and for every part it check
 ### 1.3 The compilation sequence
 
 ```
-file.c ── preprocessor ── lexer ── parser ── checker and lowering ── back end ── file.S ── pic-as ── file.hex
-          (macros,        (tokens)  (syntax    (types, constants,      (optimiser,  (assembly)  (assembler  (image)
-           #include)                 tree)      conversions)            code gen)                and linker)
+file.c
+  |  preprocessor            macros, #include
+  |  lexer                   tokens
+  |  parser                  syntax tree
+  |  checker and lowering    types, constants, conversions
+  |  back end                optimiser, code generation
+file.S                       assembly
+  |  pic-as                  assembler and linker
+file.hex                     the program image
 ```
 
 With several source files, each is preprocessed and parsed on its own and all are lowered into the one program (section
@@ -87,11 +94,25 @@ With several source files, each is preprocessed and parsed on its own and all ar
 |---|---|---|
 | The `cpic` program | the compiler | built with `cargo build --release` in the source folder |
 | Device descriptions (`.toml`) | memory sizes, registers, configuration settings | built into the compiler; `--devices DIR` or `$CPIC_DEVICES` names a folder to use instead |
-| `pic-as` (from MPLAB XC8) | assembling and linking | `--pic-as PATH`, then `$CPIC_PICAS`, then `pic-as` on the path, then the newest MPLAB XC8 installed |
-| The device pack | assembler device data (and its C headers, for a program that includes one by name) | `--dfp DIR`, then `$CPIC_DFP`, then the installed pack |
+| `pic-as` (from MPLAB XC8) | assembling and linking | `--pic-as PATH`, then `$CPIC_PICAS`, then the settings file, then `pic-as` on the path, then the newest MPLAB XC8 installed |
+| The device pack | assembler device data (and its C headers, for a program that includes one by name) | `--dfp DIR`, then `$CPIC_DFP`, then `dfp` in the settings file, then an installed pack (below) |
 
 The compiler needs no device pack for the C it reads: `<cpic.h>` is built from its own device descriptions. A missing pack
 is an error only when the program includes one of its files, or when the assembler is run.
+
+An installed pack is looked for in the folders of `$CPIC_PACKS`, of `packs` in the settings file, in
+`~/.mchp_packs/Microchip`, and in each installed MPLAB X, in that order, as `<pack>/<version>/xc8`. The version the device
+description was made from is taken where there is one; otherwise another version is used, with a warning.
+
+The **settings file** is optional: `$XDG_CONFIG_HOME/cpic/config` or `~/.config/cpic/config` (`%APPDATA%\cpic\config` on
+Windows), with lines of the form `key = value`; a line that starts with `#` is a comment:
+
+```
+pic-as = /opt/microchip/xc8/v4.00/pic-as/bin/pic-as
+# packs may be given more than once
+packs = /srv/microchip/packs
+# dfp  = the xc8 folder of one pack
+```
 
 ### 2.2 Building the compiler
 
@@ -105,7 +126,8 @@ The execution tests run programs in the `basil-sim` simulator (the `picsim` fold
 another one) and, when XC8 is installed, compare every result with XC8's. Without the simulator the execution tests fail
 unless `CPIC_ALLOW_NO_SIM=1` says that is expected. The test that compares `<cpic.h>` with Microchip's device headers
 needs the device packs, and `CPIC_ALLOW_NO_PACKS=1` skips it. The device descriptions are made from the packs by
-`tools/devgen` ([`DEVICE-FORMAT.md`](DEVICE-FORMAT.md)).
+`tools/devgen` ([`DEVICE-FORMAT.md`](DEVICE-FORMAT.md)). The randomised tests run more programs with `CPIC_FUZZ_ROUNDS=n`
+(first seed `CPIC_FUZZ_SEED`) and `CPIC_ROBUST_ROUNDS=n`.
 
 ### 2.3 Environment variables
 
@@ -114,6 +136,8 @@ needs the device packs, and `CPIC_ALLOW_NO_PACKS=1` skips it. The device descrip
 | `CPIC_DEVICES` | folder of device `.toml` files to use instead of the built-in ones |
 | `CPIC_PICAS` | path to `pic-as` |
 | `CPIC_DFP` | the device pack's `xc8` folder |
+| `CPIC_PACKS` | folders that hold packs, as `<pack>/<version>/xc8`, separated as in `PATH` |
+| `CPIC_JOBS` | how many trial builds the optimiser may run at once (default: the processors, up to a limit) |
 | `CPIC_SIM` | the simulator used by the tests |
 | `CPIC_XC8`, `CPIC_ORACLE_DFP` | the oracle compiler and pack used by the tests |
 | `CPIC_ALLOW_NO_SIM`, `CPIC_ALLOW_NO_PACKS` | set to 1 to let the tests that need the simulator or the device packs be skipped |
@@ -243,7 +267,9 @@ address of every object.
 [`CONFORMANCE.md`](CONFORMANCE.md). Features that are accepted but have no effect: `restrict`, `inline`, `_Noreturn`, `register`.
 Features refused with a diagnostic that names what is missing: `_Thread_local`, `_Complex`, an `_Alignas` of more than 1, a
 variable length array that is not an automatic object with one run-time dimension. K&R parameter lists are not accepted, and a `()`
-declaration means "parameters not known" as in C99.
+declaration means "parameters not known" as in C99. Also refused: `__DATE__`, `__TIME__`, hexadecimal floating constants,
+universal character names in identifiers, and XC8's `__persistent`, `__eeprom`, `__near`, `__far`, `__section` and
+`__attribute__` other than the XC-DSC `interrupt` form.
 
 The C11 features added last are:
 
@@ -492,8 +518,8 @@ assignment and compound assignment, `++`, `--`, casts, `sizeof`, `_Alignof`, cal
 pointer difference). All statements are implemented: `if`, `while`, `do`, `for` (with a declaration), `switch`, `goto`, labels,
 `break`, `continue`, `return`. A `case` label inside a nested statement of the `switch` (Duff's device) is refused.
 
-Operands narrower than `int` become `int` (16 bits). The usual arithmetic conversions follow C99 6.3.1.8 on the widths 16 and
-32, so `-1 < 1u` is false. Operands are evaluated left to right, and an operand with side effects on the right of a binary
+Operands narrower than `int` become `int` (16 bits). The usual arithmetic conversions follow C99 6.3.1.8 on the widths 16, 24,
+32 and 64, so `-1 < 1u` is false. Operands are evaluated left to right, and an operand with side effects on the right of a binary
 operator makes the left operand be read first. See `DIALECT.md` for division by zero, shifts by too large a count and signed
 overflow, which wrap and never trap.
 
@@ -512,7 +538,7 @@ nesting exceeds the stack of the device. Recursive functions use a software stac
 
 ### 5.8 Functions
 
-* Parameters and results of integer, pointer and structure type are supported. A function cannot be variadic, except that
+* Parameters and results of integer, floating, pointer and structure type are supported. A function cannot be variadic, except that
   `printf` and `sprintf` are expanded at compile time (section 6.4).
 * Recursion, direct and indirect, is supported (section 8.4).
 * A function nothing calls is removed from the image.
@@ -548,7 +574,8 @@ See chapter 9.
 All C99 directives are supported: `#define` (object-like, function-like, variadic, `#`, `##`, and the GNU `, ##__VA_ARGS__`),
 `#undef`, `#if` family with `defined`, `#include` (quoted, angled, macro-expanded), `#error`, `#warning`, `#pragma`, `#pragma once`,
 `_Pragma`. Predefined: `__LINE__`, `__FILE__`, `__COUNTER__` and the macros of section 4.4. Expressions in `#if` are evaluated in
-64 bits. `#line`, `__DATE__` and `__TIME__` are not supported.
+64 bits. `#line N` and `#line N "file"` set what `__LINE__` and `__FILE__` say; diagnostics keep giving the place in the file
+as it is. `__DATE__` and `__TIME__` are not provided.
 
 ### 5.15 Linking programs
 
@@ -760,6 +787,9 @@ something else: it is refused with `E-UNSUPPORTED` and the message says what is 
 | `E-TYPE` | a type error: operand, conversion, member, assignment |
 | `E-LVALUE` | something that must be an object is not |
 | `E-CONST`, `E-STATIC-ASSERT` | a constant expression is needed or `_Static_assert` failed |
+| `E-ALIGN` | a bad or misplaced `_Alignas` |
+| `E-GENERIC` | a `_Generic` with no matching, or two matching, associations |
+| `E-VLA` | a variable length array that cannot be built |
 | `E-INIT` | an initialiser is wrong |
 | `E-ARGS` | the arguments of a call do not match |
 | `E-INDEX`, `E-CASE`, `E-LABEL`, `E-STMT` | statements: bad index, duplicate or misplaced `case`, label problems |
@@ -796,14 +826,14 @@ The table follows the order of C99 Annex J.3. The complete list with the tests i
 | Environment | freestanding; `main` is `int main(void)` or `void main(void)`; the program halts when it returns |
 | Identifiers | `$` is allowed; significant length is not limited; no universal character names |
 | Characters | `char` is 8 bits and unsigned by default; a multi-character constant gets a warning and has the value of its characters |
-| Integers | `short` and `int` 16 bits, `long` 32, `__int24` 24; signed overflow wraps; right shift of a negative value is arithmetic; conversion to a narrower type wraps |
+| Integers | `short` and `int` 16 bits, `long` 32, `long long` 64, `__int24` 24; signed overflow wraps; right shift of a negative value is arithmetic; conversion to a narrower type wraps |
 | Shift counts, division | a count of the width or more gives 0 (all ones for `>>` of a negative value); division by zero gives all ones with remainder equal to the dividend; neither traps |
 | Floating point | 32-bit IEEE 754 for `float`, `double`, `long double`; round to nearest even; denormals read as zero |
 | Pointers | 16-bit data, 24-bit generic (`const`), 8-bit function pointers; integer to pointer conversion by cast |
 | Arrays | up to the data memory size |
 | Structures | packed, no padding or alignment; bit-fields as in 5.3.4; a union overlaps its members |
 | Qualifiers | access to a `volatile` object is made exactly as written |
-| Preprocessing | integers in `#if` are 64-bit; `#pragma config` is the only pragma with an effect |
+| Preprocessing | integers in `#if` are 64-bit; `#pragma config` and `#pragma once` are the pragmas with an effect |
 | Library | section 6; `rand` differs from XC8's |
 
 ---
@@ -822,7 +852,7 @@ The table follows the order of C99 Annex J.3. The complete list with the tests i
 | Interrupt routines calling functions | allowed, the function is duplicated when also called from main | a function reached from an interrupt and from main is an error |
 | `const` structures | in program memory | in RAM |
 | `__delay_ms` argument | a floating-point constant expression is allowed | an integer expression; `_XTAL_FREQ` an integer |
-| `__persistent`, `__eeprom`, `__interrupt(__base/__irq/__flags)`, `__near`/`__far`, `__section`, `__attribute__` | accepted | not provided; `__eeprom` does not exist for PIC18 |
+| `__persistent`, `__eeprom`, `__interrupt(__base/__irq/__flags)`, `__near`/`__far`, `__section`, `__attribute__` other than `interrupt` | accepted | not provided; `__eeprom` does not exist for PIC18 |
 | `long long` | 64 bits | 64 bits, by a library ([ADR 0005](adr/0005-64-bit-integers.md)); see section 5.3.2a |
 | Diagnostics | numbered messages | codes such as `E-TYPE` with the position, the line and a hint |
 | Optimiser | levels with assembler-level passes | one default level, `-O0` for none |
@@ -834,7 +864,7 @@ results.
 
 ## 13. Limits and what is not built yet
 
-Refused with `E-UNSUPPORTED`, in the order they are planned:
+Refused with a diagnostic (`E-UNSUPPORTED` for most), in the order they are planned:
 
 | Feature | Notes |
 |---|---|
@@ -842,11 +872,15 @@ Refused with `E-UNSUPPORTED`, in the order they are planned:
 | `_Alignas` of more than 1, pointers to variable length arrays and variable inner dimensions, `<uchar.h>` conversion functions | |
 | Devices other than the PIC18 family | |
 | `__persistent`, other `__interrupt` forms | |
+| `__DATE__`, `__TIME__` | not planned |
 
 Hard limits: 255 functions with their address taken; structures passed by value up to 128 bytes and returned up to 255 bytes;
 a width of at most 255 in a `printf` conversion.
 
 ---
+
+*This guide is also built as one PDF, `docs/cpic-users-guide.pdf`, by `python3 tools/manual/build.py` (pandoc and
+WeasyPrint).*
 
 *This guide is a working document. When a feature changes, change it here, in `CHANGELOG.md` and in the table of
 `DIALECT.md` in the same commit.*

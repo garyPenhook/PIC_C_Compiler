@@ -317,7 +317,7 @@ pub fn resolve_dfp(cli: Option<&Path>, extra_roots: &[PathBuf], pack: &str, vers
             m.push_str("  (no pack folders found)\n");
         }
         m.push_str(&format!("Pack folders searched: {}\n", roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ")));
-        m.push_str(&format!("Install it with MPLAB X (Tools > Packs) or unpack it to <home>/.mchp_packs/Microchip/{pack}/{version}, pass --dfp DIR (the pack's xc8 folder), pass --packs DIR (a folder holding <pack>/<version>/xc8), or set CPIC_DFP / CPIC_PACKS."));
+        m.push_str(&format!("Install it with MPLAB X (Tools > Packs) or unpack it to <home>/.mchp_packs/Microchip/{pack}/{version}, pass --dfp DIR (the pack's xc8 folder), or set CPIC_DFP (the xc8 folder) or CPIC_PACKS (a folder holding <pack>/<version>/xc8), or `dfp` or `packs` in the settings file."));
         m
     })
 }

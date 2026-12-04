@@ -33,6 +33,9 @@ pub struct Token {
     pub ws: bool,
     /// First token of its line (so a `#` here starts a directive).
     pub bol: bool,
+    /// For the last token of a logical line, the line of the file its newline is on (past any comment or backslash that
+    /// carried the line on); 0 otherwise.
+    pub eol: u32,
     pub hide: Hide,
 }
 
@@ -44,6 +47,7 @@ impl Token {
             span,
             ws: false,
             bol: false,
+            eol: 0,
             hide: Rc::default(),
         }
     }
@@ -131,6 +135,9 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
         let (c, line, col) = cs[i];
         let span = Span { file, line, col };
         if c == '\n' {
+            if !bol && let Some(t) = out.last_mut() {
+                t.eol = line;
+            }
             bol = true;
             ws = true;
             i += 1;
@@ -238,6 +245,7 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
             span,
             ws,
             bol,
+            eol: 0,
             hide: Rc::default(),
         });
         ws = false;

@@ -1371,3 +1371,21 @@ fn nested_types_are_cheap() {
     }
     accepts(&(src + "struct s30 v;\nint main(void) { return 0; }"));
 }
+
+#[test]
+fn what_is_not_provided_says_so() {
+    for q in ["__persistent int x;", "__eeprom int x;", "__near int x;", "int __far x;", "int x __section(\"a\");", "int __section(\"a\") x;", "void __section(\"a\") f(void) {}"] {
+        errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
+    }
+    errors("const char *d = __DATE__;\nint main(void) { return 0; }", &["E-UNSUPPORTED"]);
+    errors("int main(void) { return sizeof __TIME__; }", &["E-UNSUPPORTED"]);
+    errors("const char d[] = __DATE__;\nint main(void) { return 0; }", &["E-UNSUPPORTED"]);
+    errors("const char *d = \"built \" __DATE__;\nint main(void) { return 0; }", &["E-UNSUPPORTED"]);
+    errors("#define ID(x) x\n#include <stdio.h>\nvoid putch(char c) {}\nint main(void) { printf(ID(__DATE__)); return 0; }", &["E-UNSUPPORTED"]);
+    let once = "#define _XTAL_FREQ (64000000L + (1 << 40) * 0)\n#include <cpic.h>\nint main(void) { __delay_ms(1); return 0; }";
+    let report = build(once).report;
+    assert!(report.matches("W-SHIFT").count() <= 1, "{report}");
+    errors("#include <cpic.h>\nint main(void) { __delay_ms(1); return 0; }", &["E-DELAY"]);
+    errors("#define _XTAL_FREQ 64000000.0\n#include <cpic.h>\nint main(void) { __delay_ms(1); return 0; }", &["E-DELAY"]);
+    accepts("#line 100 \"gen.y\"\n_Static_assert(__LINE__ == 100, \"line\");\nint main(void) { return 0; }");
+}

@@ -3,7 +3,7 @@
 use crate::ast::*;
 use crate::ctype::*;
 use crate::lower::*;
-use backend::diag::Span;
+use backend::diag::{Severity, Span};
 use backend::ir::*;
 use backend::types::Ty;
 
@@ -3646,6 +3646,24 @@ impl Lower<'_> {
             self.err("E-ARGS", span, "a delay takes one argument");
             return None;
         };
+        let before = self.diags.items.len();
+        let unusable = match &freq.k {
+            ExprK::Ident(n) if n == "_XTAL_FREQ" && self.lookup(n).is_none() => Some("_XTAL_FREQ is not defined"),
+            _ if self.quietly(|l| l.type_of(freq)) == Some(CTy::Float) => Some("_XTAL_FREQ is a floating-point value"),
+            _ => None,
+        };
+        // the look at the type is not the evaluation: its warnings come again below
+        let mut i = 0;
+        self.diags.items.retain(|d| {
+            i += 1;
+            i <= before || d.severity == Severity::Error
+        });
+        if let Some(what) = unusable {
+            let d = self.diags.error_with("E-DELAY", freq.span, what);
+            d.help("before the delay, #define _XTAL_FREQ as the clock in Hz, a whole number such as 64000000");
+            self.fail();
+            return None;
+        }
         let hz = self.const_expr(freq)?.k?;
         if hz < 1_000_000 || hz > 100_000_000 {
             self.err(

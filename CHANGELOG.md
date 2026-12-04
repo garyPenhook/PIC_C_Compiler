@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+* The manual builds as one PDF with cover, contents and bookmarks: `python3 tools/manual/build.py` (needs pandoc and
+  WeasyPrint) writes `docs/cpic-users-guide.pdf`.
+* A diagnostic on a very long source line shows the part around the place instead of the whole line.
+* `#line` is carried out: `__LINE__` and `__FILE__` follow it (it was silently ignored).
+* XC8's `__persistent`, `__eeprom`, `__near`, `__far`, `__section`, and `__DATE__`/`__TIME__`, are refused as not
+  supported rather than as syntax errors or undeclared names; a delay without a usable `_XTAL_FREQ` is `E-DELAY`.
+* Fixed: the message for a missing device pack named an option, `--packs`, that `cpic` does not have.
+* The manual describes the settings file and `CPIC_PACKS`.
 * Fixed: on the PIC18-Q41 a program with an interrupt routine did not turn the vector table off unless it said
   `#pragma config MVECEN = OFF`, so the routines at the fixed vectors were not what the part used. The compiler now writes
   it, and refuses `MVECEN = ON` in such a program.

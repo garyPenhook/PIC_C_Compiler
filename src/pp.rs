@@ -86,6 +86,9 @@ pub struct Pp {
     /// The text of `<cpic_device.h>`, written for the part being compiled for.
     pub device_header: String,
     once: HashSet<PathBuf>,
+    /// For each file, its `#line` directives: from which line of the text they count, what is added to the line number, and
+    /// the name given, if one was.
+    presumed: HashMap<u32, Vec<(u32, i64, Option<String>)>>,
     counter: u32,
     depth: u32,
 }
@@ -114,6 +117,7 @@ impl Pp {
             include_dirs,
             device_header: String::new(),
             once: HashSet::new(),
+            presumed: HashMap::new(),
             counter: 0,
             depth: 0,
         };
@@ -406,13 +410,46 @@ impl Pp {
                     self.pragmas.push((hash.span, text));
                 }
             }
-            "line" | "ident" | "sccs" => {}
+            "line" => self.do_line(rest, span),
+            "ident" | "sccs" => {}
             other => self.diags.error(
                 "E-PP",
                 span,
                 format!("invalid preprocessing directive #{other}"),
             ),
         }
+    }
+
+    /// `#line N ["file"]` (C99 6.10.4): what `__LINE__` and `__FILE__` say from the next line on. Diagnostics keep the place
+    /// in the file as it is.
+    fn do_line(&mut self, rest: &[Token], span: Span) {
+        let last = rest.last();
+        let next = last.map_or(span.line, |t| t.eol.max(t.span.line)) + 1;
+        let toks = self.expand_tokens(rest.to_vec());
+        let number = toks.first().filter(|t| t.k == Tk::Num && t.text.bytes().all(|b| b.is_ascii_digit()));
+        let n = number.and_then(|t| t.text.parse::<u32>().ok()).filter(|n| (1..=0x7FFF_FFFF).contains(n));
+        let name = match toks.get(1) {
+            None => Some(None),
+            Some(t) if t.k == Tk::Str && t.text.starts_with('"') && toks.len() == 2 => Some(Some(body_of(&t.text).to_string())),
+            _ => None,
+        };
+        let (Some(n), Some(name)) = (n, name) else {
+            return self.diags.error("E-PP", span, "#line needs a line number from 1 to 2147483647 and, if wanted, a \"file\"");
+        };
+        let known = self.presumed.entry(span.file).or_default();
+        // without a name the one given before stays
+        let name = name.or_else(|| known.last().and_then(|l| l.2.clone()));
+        known.push((next, i64::from(n) - i64::from(next), name));
+    }
+
+    /// The line number and file name `__LINE__` and `__FILE__` give at `span`. The name is as written between quotes.
+    fn presumed_place(&self, span: Span) -> (i64, String) {
+        let set = self.presumed.get(&span.file).and_then(|l| l.iter().rev().find(|l| l.0 <= span.line));
+        let line = i64::from(span.line) + set.map_or(0, |l| l.1);
+        let name = set.and_then(|l| l.2.clone()).unwrap_or_else(|| {
+            self.sm.name(span.file).replace('\\', "\\\\").replace('"', "\\\"")
+        });
+        (line, name)
     }
 
     fn current_path(&self) -> Option<PathBuf> {
@@ -643,6 +680,13 @@ impl Pp {
                 continue;
             }
             let Some(m) = self.macros.get(&t.text).cloned() else {
+                // refused here, wherever in the program it is written; an argument is looked at again once substituted
+                if self.sub == 0 && matches!(t.text.as_str(), "__DATE__" | "__TIME__") {
+                    self.diags.error("E-UNSUPPORTED", t.span, format!("'{}' is not supported", t.text));
+                    let mut empty = Token::new(Tk::Str, "\"\"", t.span);
+                    empty.ws = t.ws;
+                    return empty;
+                }
                 return t;
             };
             match self.invoke(&t, &m) {
@@ -674,17 +718,8 @@ impl Pp {
     fn invoke(&mut self, name: &Token, m: &Macro) -> Option<Vec<Token>> {
         if let Some(b) = m.builtin {
             let text = match b {
-                Builtin::Line => (Tk::Num, name.span.line.to_string()),
-                Builtin::File => (
-                    Tk::Str,
-                    format!(
-                        "\"{}\"",
-                        self.sm
-                            .name(name.span.file)
-                            .replace('\\', "\\\\")
-                            .replace('"', "\\\"")
-                    ),
-                ),
+                Builtin::Line => (Tk::Num, self.presumed_place(name.span).0.to_string()),
+                Builtin::File => (Tk::Str, format!("\"{}\"", self.presumed_place(name.span).1)),
                 Builtin::Counter => {
                     self.counter += 1;
                     (Tk::Num, (self.counter - 1).to_string())
@@ -1461,5 +1496,18 @@ mod tests {
     #[test]
     fn nested_function_macro_calls_in_arguments() {
         assert_eq!(ok("#define a(x) x\n#define b(x) a(x)+1\nb(a(2))"), "2 + 1");
+    }
+
+    #[test]
+    fn line_directives_set_line_and_file() {
+        assert_eq!(ok("__LINE__\n#line 100\n__LINE__\n\n__LINE__ __FILE__"), "1 100 102 \"t.c\"");
+        assert_eq!(ok("#define N 7\n#line N \"x.h\"\n__LINE__ __FILE__\n#line 20\n__LINE__ __FILE__"), "7 \"x.h\" 20 \"x.h\"");
+        assert_eq!(ok("#if 0\n#line 9\n#endif\n__LINE__"), "4");
+        assert_eq!(ok("#line 10 /* a\n b */\n__LINE__"), "10");
+        assert_eq!(ok("#line 10 \\\n\n__LINE__"), "10");
+        assert_eq!(ok("#line 10 // c\n\n__LINE__"), "11");
+        for bad in ["#line", "#line 0", "#line x", "#line 5 y", "#line 5 \"a\" 6", "#line 0x10"] {
+            assert!(run(bad).1.diags.has_errors(), "{bad}");
+        }
     }
 }

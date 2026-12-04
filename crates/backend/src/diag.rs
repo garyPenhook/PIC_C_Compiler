@@ -142,12 +142,39 @@ fn token_width(line: &str, col: u32) -> usize {
     1
 }
 
+/// A source line longer than this is shown only around the place.
+const LINE_SHOWN: usize = 96;
+
+/// The part of `line` to print, and the blanks and marks that go under the token at 1-based `col`.
+fn excerpt(line: &str, col: u32) -> (String, String) {
+    let chars: Vec<char> = line.trim_end().chars().collect();
+    let at = col.saturating_sub(1) as usize;
+    let mut marks = token_width(line, col).max(1);
+    let (mut shown, mut pad) = (String::new(), at);
+    if chars.len() <= LINE_SHOWN {
+        shown.extend(&chars);
+    } else {
+        // some of what leads up to the place, and the rest of the room after it
+        let start = at.min(chars.len()).saturating_sub(LINE_SHOWN / 2);
+        let end = (start + LINE_SHOWN).min(chars.len());
+        if start > 0 {
+            shown.push_str("...");
+            pad = at - start + 3;
+        }
+        shown.extend(&chars[start..end]);
+        if end < chars.len() {
+            shown.push_str("...");
+        }
+        marks = marks.min(end.saturating_sub(at).max(1));
+    }
+    (shown, format!("{}{}", " ".repeat(pad), "^".repeat(marks)))
+}
+
 fn source_line(f: &mut fmt::Formatter<'_>, sm: &SourceMap, span: Span) -> fmt::Result {
     if let Some(line) = sm.line_text(span) {
         let line = line.replace('\t', " ");
-        let pad = " ".repeat(span.col.saturating_sub(1) as usize);
-        let marks = "^".repeat(token_width(&line, span.col).max(1));
-        write!(f, "\n    {}\n    {pad}{marks}", line.trim_end())?;
+        let (shown, marks) = excerpt(&line, span.col);
+        write!(f, "\n    {shown}\n    {marks}")?;
     }
     Ok(())
 }
@@ -179,7 +206,20 @@ impl fmt::Display for Render<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::token_width;
+    use super::{LINE_SHOWN, excerpt, token_width};
+
+    #[test]
+    fn a_long_line_is_shown_around_the_place() {
+        assert_eq!(excerpt("a = bad;  ", 5), ("a = bad;".into(), "    ^^^".into()));
+        let long = format!("{}bad{}", "x + ".repeat(500), " + y".repeat(500));
+        for col in [1, 2001, long.len() as u32 - 2] {
+            let (shown, marks) = excerpt(&long, col);
+            assert!(shown.len() <= LINE_SHOWN + 6, "{shown}");
+            let under = marks.find('^').unwrap();
+            assert_eq!(shown.as_bytes()[under], long.as_bytes()[col as usize - 1], "{col}");
+        }
+        assert!(excerpt(&long, 2001).0.contains("bad"));
+    }
 
     #[test]
     fn token_widths() {

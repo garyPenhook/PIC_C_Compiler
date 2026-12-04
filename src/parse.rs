@@ -33,6 +33,9 @@ pub struct Parser<'a> {
 /// C99 5.2.4.1 asks for 63 levels of parentheses and 127 of blocks; this is more than either and far below the stack.
 const MAX_DEPTH: u32 = 400;
 
+/// Words of XC8 that are not read.
+const NOT_PROVIDED: &[&str] = &["__persistent", "__eeprom", "__near", "__far", "__section", "__attribute__"];
+
 const TYPE_KW: &[&str] = &[
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
     "_Complex", "struct", "union", "enum", "__bit", "__int24", "__uint24",
@@ -100,6 +103,19 @@ impl Parser<'_> {
         self.peek().is_ident(s)
     }
     fn err<T>(&mut self, span: Span, msg: impl Into<String>) -> R<T> {
+        // what XC8 would read here is not "not C": say that it is not provided
+        // (after a type, as in `int __far x`, the word was taken for the name and the error is at what follows it)
+        if self.peek().span == span {
+            let before = self.pos.checked_sub(1).and_then(|i| self.toks.get(i));
+            let word = [Some(self.peek()), before]
+                .into_iter()
+                .flatten()
+                .find(|t| t.k == Tk::Ident && NOT_PROVIDED.contains(&t.text.as_str()))
+                .map(|t| (t.span, format!("'{}'", t.text)));
+            if let Some((at, what)) = word {
+                return self.unsupported(at, &what);
+            }
+        }
         self.diags.error("E-SYNTAX", span, msg);
         Err(())
     }
@@ -455,6 +471,10 @@ impl Parser<'_> {
                 break;
             }
             let s = t.text.as_str();
+            if s != "__attribute__" && NOT_PROVIDED.contains(&s) {
+                let what = format!("'{s}'");
+                return self.unsupported(t.span, &what);
+            }
             match s {
                 "typedef" | "extern" | "static" | "auto" | "register" => {
                     if storage != Storage::None {

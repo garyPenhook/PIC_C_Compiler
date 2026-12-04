@@ -24,8 +24,9 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   --stack-size N  bytes of the software stack of recursive routines (default: the RAM the program leaves free)
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
-  --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, then pic-as on PATH, then the newest MPLAB XC8)
-  --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, then the installed pack)";
+  --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
+  --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
+                  for in $CPIC_PACKS)";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("cpic: {msg}");
