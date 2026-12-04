@@ -3,7 +3,7 @@
 use crate::lower::{Lower, Options};
 use crate::parse::parse;
 use crate::pp::{Pp, Std};
-use backend::diag::Render;
+use backend::diag::{Diagnostics, Render, SourceMap, Span};
 use backend::ir::Program;
 use std::path::{Path, PathBuf};
 
@@ -58,10 +58,15 @@ fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
 }
 
 pub fn compile_file(path: &Path, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
-    on_big_stack(|| compile_file_inner(path, dev, fo))
+    compile_files(&[path.to_path_buf()], dev, fo)
 }
 
-fn compile_file_inner(path: &Path, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
+/// Compiles the source files of one program, in the order given.
+pub fn compile_files(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptions) -> Output {
+    on_big_stack(|| compile_files_inner(paths, dev, fo))
+}
+
+fn compile_files_inner(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptions) -> Output {
     let mut defines = fo.defines.clone();
     let name = dev.device.name.trim_start_matches("PIC").to_string();
     for m in [
@@ -74,8 +79,8 @@ fn compile_file_inner(path: &Path, dev: &devdesc::Device, fo: &FrontOptions) -> 
     if fo.unsigned_char {
         defines.push(("__CHAR_UNSIGNED__".into(), "1".into()));
     }
-    let (toks, sm, diags, pragmas) = preprocess(fo, &defines, |pp| pp.run_file(path));
-    finish(toks, dev, fo, sm, diags, pragmas)
+    let pre = preprocess(fo, &defines, paths.len(), |pp, i| pp.run_file(&paths[i]));
+    finish(pre, dev, fo)
 }
 
 /// Compiles source text (the name is only used in messages).
@@ -88,17 +93,20 @@ fn compile_text_inner(name: &str, text: &str, dev: &devdesc::Device, fo: &FrontO
     if fo.unsigned_char {
         defines.push(("__CHAR_UNSIGNED__".into(), "1".into()));
     }
-    let (toks, sm, diags, pragmas) =
-        preprocess(fo, &defines, |pp| pp.run_text(name, text, PathBuf::new()));
-    finish(toks, dev, fo, sm, diags, pragmas)
+    let pre = preprocess(fo, &defines, 1, |pp, _| pp.run_text(name, text, PathBuf::new()));
+    finish(pre, dev, fo)
 }
 
-type Pre = (
-    Vec<crate::lex::Token>,
-    backend::diag::SourceMap,
-    backend::diag::Diagnostics,
-    Vec<(backend::diag::Span, String)>,
-);
+/// The preprocessed program.
+struct Pre {
+    /// The tokens of each source file.
+    units: Vec<Vec<crate::lex::Token>>,
+    sm: SourceMap,
+    diags: Diagnostics,
+    pragmas: Vec<(Span, String)>,
+    /// The number of pragmas up to the end of each file.
+    pragma_ends: Vec<usize>,
+}
 
 /// Whether the program can have a 64-bit integer: two `long` among the keywords of one declaration (`long long`,
 /// `long int long`), or a constant whose type is 64 bits (C99 6.4.4.1: a suffix `ll`, or a value no 32-bit type of its
@@ -129,70 +137,97 @@ fn names_long_long(toks: &[crate::lex::Token]) -> bool {
     })
 }
 
-/// Preprocesses the program. A program that names `float` or `double` or has a floating constant gets the floating-point
-/// library in front of it (the source is preprocessed again behind the library's own tokens); other programs do not see it.
+/// Preprocesses the `n` source files, each with macros of its own; `run` reads file `i`. A program that names `float` or
+/// `double` or has a floating constant gets the floating-point library in front of its files (they are preprocessed again
+/// behind the library's own tokens), and likewise the 64-bit library; other programs do not see them.
 fn preprocess(
     fo: &FrontOptions,
     defines: &[(String, String)],
-    run: impl Fn(&mut Pp) -> Vec<crate::lex::Token>,
+    n: usize,
+    run: impl Fn(&mut Pp, usize) -> Vec<crate::lex::Token>,
 ) -> Pre {
     use crate::lex::{Number, Tk, parse_number};
-    let mut pp = Pp::new(fo.std, fo.include_dirs.clone(), defines);
-    let mut toks = run(&mut pp);
-    let floats = toks.iter().any(|t| match t.k {
+    let pass = |floats: bool, longs: bool| {
+        let mut all = Pre {
+            units: vec![],
+            sm: SourceMap::default(),
+            diags: Diagnostics::default(),
+            pragmas: vec![],
+            pragma_ends: vec![],
+        };
+        for i in 0..n {
+            let sm = std::mem::take(&mut all.sm);
+            let mut pp = Pp::with_sources(sm, fo.std, fo.include_dirs.clone(), defines);
+            let mut toks = Vec::new();
+            // the 64-bit library converts to and from float, so it needs the float library when a program has both
+            for (wanted, name, text) in [
+                (floats, "<__float.h>", crate::pp::FLOAT_LIB),
+                (longs, "<__ll.h>", crate::pp::LL_LIB),
+            ] {
+                if wanted {
+                    let mut lib = pp.run_text(name, text, PathBuf::new());
+                    lib.pop();
+                    toks.extend(lib);
+                }
+            }
+            toks.extend(run(&mut pp, i));
+            all.units.push(toks);
+            all.sm = std::mem::take(&mut pp.sm);
+            all.diags.items.append(&mut pp.diags.items);
+            all.pragmas.append(&mut pp.pragmas);
+            all.pragma_ends.push(all.pragmas.len());
+        }
+        all
+    };
+    let plain = pass(false, false);
+    let floats = plain.units.iter().flatten().any(|t| match t.k {
         Tk::Ident => t.text == "float" || t.text == "double",
         Tk::Num => matches!(parse_number(&t.text), Ok(Number::Float(..))),
         _ => false,
     });
-    let longs = names_long_long(&toks);
-    if (floats || longs) && !pp.diags.has_errors() {
-        let mut pp2 = Pp::new(fo.std, fo.include_dirs.clone(), defines);
-        let mut lib = Vec::new();
-        if floats || longs {
-            // the 64-bit library converts to and from float, so it needs the float library when a program has both
-            if floats {
-                let mut f = pp2.run_text("<__float.h>", crate::pp::FLOAT_LIB, PathBuf::new());
-                f.pop();
-                lib.extend(f);
-            }
-            if longs {
-                let mut l = pp2.run_text("<__ll.h>", crate::pp::LL_LIB, PathBuf::new());
-                l.pop();
-                lib.extend(l);
-            }
-        }
-        lib.extend(run(&mut pp2));
-        toks = lib;
-        pp = pp2;
+    let longs = plain.units.iter().any(|u| names_long_long(u));
+    if (floats || longs) && !plain.diags.has_errors() {
+        pass(floats, longs)
+    } else {
+        plain
     }
-    let sm = std::mem::take(&mut pp.sm);
-    let diags = std::mem::take(&mut pp.diags);
-    let pragmas = std::mem::take(&mut pp.pragmas);
-    (toks, sm, diags, pragmas)
 }
 
-fn finish(
-    toks: Vec<crate::lex::Token>,
-    dev: &devdesc::Device,
-    fo: &FrontOptions,
-    sm: backend::diag::SourceMap,
-    mut diags: backend::diag::Diagnostics,
-    pragmas: Vec<(backend::diag::Span, String)>,
-) -> Output {
+fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
+    let Pre {
+        units,
+        sm,
+        mut diags,
+        pragmas,
+        pragma_ends,
+    } = pre;
     let mut program = None;
-    if !diags.has_errors()
-        && let Some(items) = parse(toks, &mut diags)
-    {
-        let opts = Options {
-            std: fo.std,
-            unsigned_char: fo.unsigned_char,
-            sfr_fallback: fo.sfr_fallback,
-            vla_size: fo.vla_size,
-        };
-        let mut lower = Lower::new(dev, &opts, &mut diags);
-        lower.pragmas = pragmas;
-        lower.run(&items);
-        program = lower.finish(&dev.device.name);
+    if !diags.has_errors() {
+        // every file is parsed, so that a syntax error in one does not hide those of the others
+        let parsed: Vec<_> = units.into_iter().map(|u| parse(u, &mut diags)).collect();
+        if let Some(files) = parsed.into_iter().collect::<Option<Vec<_>>>() {
+            let opts = Options {
+                std: fo.std,
+                unsigned_char: fo.unsigned_char,
+                sfr_fallback: fo.sfr_fallback,
+                vla_size: fo.vla_size,
+            };
+            let mut lower = Lower::new(dev, &opts, &mut diags);
+            lower.pragmas = pragmas;
+            lower.pragma_ends = pragma_ends;
+            // the headers built into the compiler are named `<...>`
+            lower.builtin_files = sm
+                .names()
+                .enumerate()
+                .filter(|(_, n)| n.starts_with('<'))
+                .map(|(i, _)| i as u32)
+                .collect();
+            for items in &files {
+                lower.begin_unit();
+                lower.run(items);
+            }
+            program = lower.finish(&dev.device.name);
+        }
     }
     let mut report = String::new();
     for d in &diags.items {

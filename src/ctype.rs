@@ -112,6 +112,92 @@ impl AggTy {
     }
 }
 
+/// Whether two declarations of one object or function agree (C99 6.2.7). Within a file this is nearly equality; each
+/// source file has its own structure types, so across files they are compared member by member.
+pub fn compatible(a: &CTy, b: &CTy) -> bool {
+    compat(a, b, false, &mut Vec::new())
+}
+
+/// The same declaration in another file: compatible, and leaving open nothing the other gives (an incomplete structure, an
+/// array size, a prototype). Unlike compatibility this is transitive.
+pub fn equivalent(a: &CTy, b: &CTy) -> bool {
+    compat(a, b, true, &mut Vec::new())
+}
+
+/// Whether a later declaration in the same file agrees with an earlier one: the same type, but for an array size that only
+/// one of them gives.
+pub fn redeclares(a: &CTy, b: &CTy) -> bool {
+    match (a, b) {
+        (CTy::Array(x, n), CTy::Array(y, m)) => x == y && (n.is_none() || m.is_none() || n == m),
+        _ => a == b,
+    }
+}
+
+/// Whether calls through pointers of types `a` and `b` can share one dispatcher.
+pub fn equivalent_signature(a: &FnTy, b: &FnTy) -> bool {
+    equivalent(&a.ret, &b.ret)
+        && a.params.len() == b.params.len()
+        && a.params.iter().zip(&b.params).all(|(p, q)| equivalent(p, q))
+}
+
+/// Whether a function of type `a` can be the one a call through a pointer to `b` reaches.
+pub fn same_signature(a: &FnTy, b: &FnTy) -> bool {
+    compatible(&a.ret, &b.ret)
+        && a.params.len() == b.params.len()
+        && a.params.iter().zip(&b.params).all(|(p, q)| compatible(p, q))
+}
+
+/// Qualified types are compatible only when identically qualified (C99 6.7.3p9).
+pub fn same_quals(a: Quals, b: Quals) -> bool {
+    a.is_const == b.is_const && a.is_volatile == b.is_volatile
+}
+
+/// `seen`: the pairs of structures being compared, taken as compatible while their members are (a list node points to its
+/// own type).
+fn compat(a: &CTy, b: &CTy, strict: bool, seen: &mut Vec<(usize, usize)>) -> bool {
+    match (a, b) {
+        (CTy::Array(x, n), CTy::Array(y, m)) => {
+            (n == m || !strict && (n.is_none() || m.is_none())) && compat(x, y, strict, seen)
+        }
+        (CTy::Ptr(x, p), CTy::Ptr(y, q)) => same_quals(*p, *q) && compat(x, y, strict, seen),
+        (CTy::Func(x), CTy::Func(y)) => {
+            x.variadic == y.variadic
+                && compat(&x.ret, &y.ret, strict, seen)
+                && (!strict && (x.unspecified || y.unspecified)
+                    || x.unspecified == y.unspecified
+                        && x.params.len() == y.params.len()
+                        && x.params.iter().zip(&y.params).all(|(p, q)| compat(p, q, strict, seen)))
+        }
+        (CTy::Agg(x), CTy::Agg(y)) => {
+            if x.id == y.id {
+                return true;
+            }
+            if x.ll != y.ll || x.is_union != y.is_union || x.tag != y.tag {
+                return false;
+            }
+            let (dx, dy) = (x.def.borrow(), y.def.borrow());
+            // an incomplete type is compatible with any definition of its tag
+            let (Some(dx), Some(dy)) = (dx.as_ref(), dy.as_ref()) else {
+                return !strict || dx.is_none() && dy.is_none();
+            };
+            if seen.contains(&(x.id, y.id)) {
+                return true;
+            }
+            seen.push((x.id, y.id));
+            dx.size == dy.size
+                && dx.members.len() == dy.members.len()
+                && dx.members.iter().zip(&dy.members).all(|(m, n)| {
+                    m.name == n.name
+                        && m.off == n.off
+                        && m.bits == n.bits
+                        && same_quals(m.q, n.q)
+                        && compat(&m.ty, &n.ty, strict, seen)
+                })
+        }
+        _ => a == b,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct FnTy {
     pub ret: CTy,

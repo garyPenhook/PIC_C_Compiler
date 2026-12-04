@@ -7,6 +7,7 @@
 use crate::ast::*;
 use crate::ctype::*;
 use crate::expr::{LVal, Val, wide_ty};
+use crate::link::{Linkage, Linked, Links};
 use crate::pp::Std;
 use backend::diag::{Diagnostics, Span};
 use backend::ir::*;
@@ -93,6 +94,13 @@ pub(crate) struct FuncInfo {
     pub called: bool,
     pub span: Span,
     pub asm: String,
+    /// The latest prototype any file gave; `ty` is the type as the file being lowered declares it.
+    pub proto: Option<Rc<FnTy>>,
+    /// The type of the definition and the source file it is in. For a plain `inline` one, of which every file that includes
+    /// it has a copy: the definition's text (see `fingerprint`), and whether the file also made it an external one.
+    pub def_ty: Option<Rc<FnTy>>,
+    pub def_unit: usize,
+    pub inline_def: Option<(String, bool)>,
 }
 
 /// What `break` and `continue` mean at this point of the statement being lowered.
@@ -133,6 +141,8 @@ pub struct Lower<'a> {
     pub(crate) dispatchers: Vec<(Rc<FnTy>, FuncId)>,
     /// The `#pragma` lines of the translation (`config` is read, the others are ignored as C99 6.10.6 allows).
     pub pragmas: Vec<(Span, String)>,
+    /// How many of `pragmas` the first file, the first two, ... have.
+    pub pragma_ends: Vec<usize>,
     /// The clock the program's `__delay_ms`/`__delay_us` calls were written for (`_XTAL_FREQ`), in Hz.
     pub(crate) clock_hz: Option<u64>,
     /// Objects placed with `__at` outside data memory (configuration words, ID locations, device ID): declared by the device
@@ -141,6 +151,16 @@ pub struct Lower<'a> {
     pub(crate) next_agg: usize,
     pub(crate) label_names: Vec<String>,
     names: HashSet<String>,
+    /// The number of the source file being lowered, the names with linkage the files share, the names this file declares
+    /// `static`, and the file numbers of the compiler's own headers (see `link.rs`).
+    pub(crate) unit: usize,
+    pub(crate) links: Links,
+    pub(crate) internal: HashSet<String>,
+    /// Functions this file has declared without `inline`, or with `extern`.
+    pub(crate) not_inline: HashSet<FuncId>,
+    /// A `static main`, taken when no file has an external one.
+    pub(crate) static_main: Option<FuncId>,
+    pub builtin_files: HashSet<u32>,
     pub(crate) startup: Vec<S>,
     // the function being lowered
     pub(crate) cur: Vec<S>,
@@ -202,11 +222,18 @@ impl<'a> Lower<'a> {
             fn_ids: Vec::new(),
             dispatchers: Vec::new(),
             pragmas: Vec::new(),
+            pragma_ends: Vec::new(),
             clock_hz: None,
             off_data: std::collections::HashMap::new(),
             next_agg: 0,
             label_names: Vec::new(),
             names: HashSet::new(),
+            unit: 0,
+            links: Links::default(),
+            internal: HashSet::new(),
+            not_inline: HashSet::new(),
+            static_main: None,
+            builtin_files: HashSet::new(),
             startup: Vec::new(),
             cur: Vec::new(),
             fid: None,
@@ -982,15 +1009,21 @@ impl<'a> Lower<'a> {
         fty: &Rc<FnTy>,
         span: Span,
         pnames: &[Option<String>],
+        link: Linkage,
     ) -> Option<FuncId> {
+        if !self.import_func(name, fty, span, link) {
+            return None;
+        }
+        self.links
+            .declared(link, name, CTy::Func(fty.clone()), Quals::default(), span);
         if let Some(sym) = self.scopes[0].get(name).cloned() {
             return match sym {
                 Sym::Func(id) => {
                     let old = self.fsyms[id].ty.clone();
                     // an old-style `()` declaration is compatible with any prototype that returns the same type (C99 6.7.5.3p15)
-                    let compatible = old.ret == fty.ret
+                    let agrees = old.ret == fty.ret
                         && (old.unspecified || fty.unspecified || old.params == fty.params);
-                    if !compatible {
+                    if !agrees {
                         let prev = self.fsyms[id].span;
                         let d = self.diags.error_with(
                             "E-REDECL",
@@ -1001,7 +1034,24 @@ impl<'a> Lower<'a> {
                         self.failed = true;
                         None
                     } else {
-                        if old.unspecified && !fty.unspecified {
+                        if !fty.unspecified
+                            && let Some(p) = &self.fsyms[id].proto
+                            && !compatible(&CTy::Func(p.clone()), &CTy::Func(fty.clone()))
+                        {
+                            let prev = self.fsyms[id].span;
+                            let d = self.diags.error_with(
+                                "E-REDECL",
+                                span,
+                                format!("conflicting types for function '{name}'"),
+                            );
+                            d.note(prev, "previous declaration is here");
+                            self.failed = true;
+                            return None;
+                        }
+                        // another file's prototype already made the parameters
+                        if old.unspecified && !fty.unspecified && !self.fsyms[id].params.is_empty() {
+                            self.fsyms[id].ty = fty.clone();
+                        } else if old.unspecified && !fty.unspecified {
                             // the prototype arrives after the `()` declaration: the function now has its parameters
                             let asm = self.fsyms[id].asm.clone();
                             let mut params = Vec::new();
@@ -1022,6 +1072,9 @@ impl<'a> Lower<'a> {
                             }
                             self.fsyms[id].params = params;
                             self.fsyms[id].ty = fty.clone();
+                        }
+                        if !fty.unspecified {
+                            self.fsyms[id].proto = Some(fty.clone());
                         }
                         Some(id)
                     }
@@ -1085,8 +1138,16 @@ impl<'a> Lower<'a> {
             called: false,
             span,
             asm,
+            proto: (!fty.unspecified).then(|| fty.clone()),
+            def_ty: None,
+            def_unit: 0,
+            inline_def: None,
         });
         self.scopes[0].insert(name.to_string(), Sym::Func(id));
+        self.links.set(link, name, Linked::Func(id));
+        if name == "main" && link == Linkage::Internal {
+            self.static_main = Some(id);
+        }
         Some(id)
     }
 
@@ -1115,10 +1176,22 @@ impl<'a> Lower<'a> {
         };
         let (name, nspan) = f.decl.name.clone().unwrap();
         let pnames = Self::param_names(&f.decl);
-        let Some(id) = self.declare_func(&name, &fty, nspan, &pnames) else {
+        let link = self.function_linkage(f.spec.storage, nspan);
+        let inline = (f.spec.inline && f.spec.storage == Storage::None).then(|| fingerprint(f));
+        let Some(id) = self.declare_func(&name, &fty, nspan, &pnames, link) else {
             return;
         };
+        // a declaration without `inline`, or with `extern`, makes the file's definition an external one (C99 6.7.4p6)
+        let inline = inline.map(|text| (text, self.not_inline.contains(&id)));
         if self.fsyms[id].defined {
+            // a header's definition met again in another file: the program has it already
+            let copy = match (&inline, &self.fsyms[id].inline_def) {
+                (Some((a, x)), Some((b, y))) => a == b && !(*x && *y),
+                _ => false,
+            };
+            if self.fsyms[id].def_unit != self.unit && (link == Linkage::Library || copy) {
+                return;
+            }
             let prev = self.fsyms[id].span;
             let d = self.diags.error_with(
                 "E-REDECL",
@@ -1131,6 +1204,19 @@ impl<'a> Lower<'a> {
         }
         self.fsyms[id].defined = true;
         self.fsyms[id].span = nspan;
+        self.fsyms[id].def_ty = Some(fty.clone());
+        self.fsyms[id].def_unit = self.unit;
+        self.fsyms[id].inline_def = inline;
+        // an earlier declaration may have named a structure that was not complete yet
+        for (i, pt) in fty.params.iter().enumerate() {
+            let v = self.fsyms[id].params[i];
+            self.vars[v].ty = pt.ir();
+            self.vars[v].bytes = pt.size().unwrap_or(0);
+        }
+        if let Some(r) = self.fsyms[id].result {
+            self.vars[r].ty = fty.ret.ir();
+            self.vars[r].bytes = fty.ret.size().unwrap_or(0);
+        }
         if let Some(prio) = f.spec.isr {
             if !fty.params.is_empty() || fty.ret != CTy::Void || fty.variadic {
                 self.unsupported(
@@ -1263,7 +1349,46 @@ impl<'a> Lower<'a> {
         r
     }
 
+    /// Declares an object, sharing it with the other source files when its name has linkage.
     pub(crate) fn declare_object(
+        &mut self,
+        name: &str,
+        span: Span,
+        ty: CTy,
+        q: Quals,
+        storage: Storage,
+        init: Option<&Init>,
+    ) {
+        let global = self.fid.is_none();
+        let link = if global || storage == Storage::Extern {
+            self.object_linkage(name, storage, span)
+        } else {
+            Linkage::Internal
+        };
+        if global && storage == Storage::Static {
+            if link == Linkage::Internal && !self.internal.contains(name) {
+                if self.scopes[0].contains_key(name) {
+                    self.err(
+                        "E-REDECL",
+                        span,
+                        format!("'{name}' is declared 'static' after a declaration without it"),
+                    );
+                    return;
+                }
+                self.internal.insert(name.to_string());
+            }
+        }
+        let defines = !(storage == Storage::Extern && init.is_none());
+        if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
+            return;
+        }
+        self.declare_object_here(name, span, ty, q, storage, init);
+        if link != Linkage::Internal {
+            self.publish_object(name, span, link);
+        }
+    }
+
+    fn declare_object_here(
         &mut self,
         name: &str,
         span: Span,
@@ -1287,30 +1412,60 @@ impl<'a> Lower<'a> {
             );
             return;
         }
+        if storage == Storage::Extern
+            && !global
+            && let Some(Sym::Func(_) | Sym::Typedef(..)) = self.scopes[0].get(name)
+        {
+            self.err(
+                "E-REDECL",
+                span,
+                format!("'{name}' redeclared as a different kind of symbol"),
+            );
+            return;
+        }
         if storage == Storage::Extern && init.is_none() {
             // a declaration only: an earlier definition of the same object satisfies it
             let scope = if global { 0 } else { self.scopes.len() - 1 };
             if let Some(Sym::Obj(o)) = self.scopes[0].get(name).cloned() {
-                if o.ty != ty && !(o.ty.is_array() && ty.is_array()) {
+                let mut o = o;
+                if !redeclares(&o.ty, &ty) || !same_quals(o.q, q) {
                     self.err("E-REDECL", span, format!("conflicting types for '{name}'"));
+                } else if o.ty.size().is_none() && ty.size().is_some() {
+                    if let Loc::Var(v) = o.loc {
+                        self.vars[v].bytes = ty.size().unwrap_or(0);
+                    }
+                    o.ty = ty;
+                    self.scopes[0].insert(name.to_string(), Sym::Obj(o.clone()));
                 }
                 if scope != 0 {
                     self.define(name, Sym::Obj(o));
                 }
                 return;
             }
-            let v = self.new_var(
-                format!("C_{name}"),
-                name,
-                &ty,
-                VarKind::Global,
-                None,
-                q.is_volatile || ty.has_union(),
-            );
+            // a `const` table is in program memory wherever it is defined, so a declaration of it already says so; the
+            // definition fills in the bytes
+            let loc = if q.is_const && !q.is_volatile && is_static_flash_ok(&ty) {
+                let asm = self.unique(format!("C_{name}"));
+                self.flash.push(FlashObj {
+                    asm,
+                    bytes: vec![],
+                    alias: None,
+                });
+                Loc::Flash(self.flash.len() - 1)
+            } else {
+                Loc::Var(self.new_var(
+                    format!("C_{name}"),
+                    name,
+                    &ty,
+                    VarKind::Global,
+                    None,
+                    q.is_volatile || ty.has_union(),
+                ))
+            };
             let ob = Obj {
                 ty,
                 q,
-                loc: Loc::Var(v),
+                loc,
                 defined: false,
                 has_init: false,
                 bits: None,
@@ -1337,9 +1492,7 @@ impl<'a> Lower<'a> {
             None
         };
         if let Some(o) = &prior {
-            if o.ty != ty
-                && !(o.ty.is_array() && ty.is_array() && o.ty.base_elem() == ty.base_elem())
-            {
+            if !redeclares(&o.ty, &ty) || !same_quals(o.q, q) {
                 let d = self.diags.error_with(
                     "E-REDECL",
                     span,
@@ -1350,12 +1503,33 @@ impl<'a> Lower<'a> {
                 return;
             }
             if init.is_none() {
-                // a tentative definition: the declaration becomes a definition
-                if !o.defined {
-                    let mut o2 = o.clone();
-                    o2.defined = true;
-                    self.scopes[0].insert(name.to_string(), Sym::Obj(o2));
+                // a tentative definition: the declaration becomes a definition, and its type may complete the object's
+                let mut o2 = o.clone();
+                if ty.size().is_some() {
+                    o2.ty = ty;
                 }
+                let Some(bytes) = o2.ty.size() else {
+                    self.err(
+                        "E-TYPE",
+                        span,
+                        format!("'{name}' has incomplete type '{}'", o2.ty.name()),
+                    );
+                    return;
+                };
+                match o2.loc {
+                    Loc::Var(v) => {
+                        self.vars[v].ty = o2.ty.ir();
+                        self.vars[v].bytes = bytes;
+                        self.vars[v].volatile |= q.is_volatile || o2.ty.has_union();
+                    }
+                    Loc::Flash(t) if !o.defined => self.flash[t].bytes = vec![0; bytes as usize],
+                    _ => {}
+                }
+                if !o.defined {
+                    o2.defined = true;
+                    o2.span = span;
+                }
+                self.scopes[0].insert(name.to_string(), Sym::Obj(o2));
                 return;
             }
             if matches!(o.loc, Loc::Abs(..)) {
@@ -1382,8 +1556,14 @@ impl<'a> Lower<'a> {
             );
             return;
         }
-        // an incomplete array takes its size from the initialiser
+        // an array declared before with a size keeps it (the composite type, C99 6.2.7); otherwise an incomplete array takes
+        // its size from the initialiser
         let mut ty = ty;
+        if let (CTy::Array(_, None), Some(o)) = (&ty, &prior)
+            && matches!(o.ty, CTy::Array(_, Some(_)))
+        {
+            ty = o.ty.clone();
+        }
         if let (CTy::Array(e, None), Some(i)) = (&ty, init) {
             let Some(n) = self.infer_len(e, i) else {
                 return;
@@ -1396,6 +1576,25 @@ impl<'a> Lower<'a> {
                 span,
                 format!("'{name}' has incomplete type '{}'", ty.name()),
             );
+            return;
+        }
+        // declared `const` before: its table in program memory is there to be filled in
+        if let Some(o) = &prior
+            && let Loc::Flash(t) = o.loc
+            && let Some(init) = init
+        {
+            let Some(vals) = self.flat_init(&ty, init, span, false) else {
+                return;
+            };
+            self.flash[t].bytes = flash_bytes(&ty, &vals);
+            let ob = Obj {
+                ty,
+                defined: true,
+                has_init: true,
+                span,
+                ..o.clone()
+            };
+            self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
             return;
         }
         // a `const` table that is not volatile and is initialised with constants lives in program memory (a static
@@ -1471,17 +1670,7 @@ impl<'a> Lower<'a> {
     }
 
     fn new_flash_obj(&mut self, name: &str, span: Span, ty: CTy, q: Quals, vals: &[Option<Slot>]) {
-        let esz = ty.base_elem().size().unwrap_or(1) as usize;
-        let mut bytes = Vec::with_capacity(vals.len() * esz);
-        for v in vals {
-            let v = match v {
-                Some(Slot::Const(k)) => *k,
-                _ => 0,
-            };
-            for i in 0..esz {
-                bytes.push((v >> (8 * i)) as u8);
-            }
-        }
+        let bytes = flash_bytes(&ty, vals);
         let asm = self.unique(if self.fid.is_none() {
             format!("C_{name}")
         } else {
@@ -2614,10 +2803,14 @@ impl<'a> Lower<'a> {
                     continue;
                 }
                 let pn = Self::param_names(&it.decl);
-                if let Some(id) = self.declare_func(&name, fty, nspan, &pn)
-                    && self.fid.is_some()
-                {
-                    self.define(&name, Sym::Func(id));
+                let link = self.function_linkage(d.spec.storage, nspan);
+                if let Some(id) = self.declare_func(&name, fty, nspan, &pn, link) {
+                    if !d.spec.inline || d.spec.storage == Storage::Extern {
+                        self.not_inline.insert(id);
+                    }
+                    if self.fid.is_some() {
+                        self.define(&name, Sym::Func(id));
+                    }
                 }
                 continue;
             }
@@ -2665,6 +2858,33 @@ impl<'a> Lower<'a> {
     /// and takes no start-up code; it is the same memory under every name that gives the same address.
     #[allow(clippy::too_many_arguments)]
     fn declare_at(
+        &mut self,
+        name: &str,
+        span: Span,
+        ty: CTy,
+        q: Quals,
+        storage: Storage,
+        is_bit: bool,
+        at: &Expr,
+        has_init: bool,
+    ) {
+        let link = if self.fid.is_none() {
+            self.object_linkage(name, storage, span)
+        } else {
+            Linkage::Internal
+        };
+        // any number of files may declare the same register
+        if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, false) {
+            return;
+        }
+        self.declare_at_here(name, span, ty, q, storage, is_bit, at, has_init);
+        if link != Linkage::Internal {
+            self.publish_object(name, span, link);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn declare_at_here(
         &mut self,
         name: &str,
         span: Span,
@@ -2745,6 +2965,9 @@ impl<'a> Lower<'a> {
                     format!("'{name}' is redeclared with a different type or address"),
                 );
                 d.note(o.span, "previous declaration is here");
+                if matches!(o.loc, Loc::Var(_) | Loc::Flash(_)) {
+                    d.help("write '__at' on the earlier declaration too (in the header the files share)");
+                }
                 self.failed = true;
             }
             return;
@@ -2812,7 +3035,7 @@ impl<'a> Lower<'a> {
         if let Some((_, d)) = self
             .dispatchers
             .iter()
-            .find(|(t, _)| t.ret == fty.ret && t.params == fty.params)
+            .find(|(t, _)| equivalent_signature(t, fty))
         {
             return *d;
         }
@@ -2864,6 +3087,10 @@ impl<'a> Lower<'a> {
             called: true,
             span,
             asm,
+            proto: None,
+            def_ty: None,
+            def_unit: 0,
+            inline_def: None,
         });
         self.dispatchers.push((fty.clone(), id));
         id
@@ -2952,7 +3179,7 @@ impl<'a> Lower<'a> {
             let mut tail: Vec<S> = vec![];
             for (k, &fid) in self.fn_ids.iter().enumerate().rev() {
                 let c = &self.fsyms[fid];
-                if c.ty.ret != fty.ret || c.ty.params != fty.params {
+                if !same_signature(&c.ty, &fty) {
                     continue;
                 }
                 let args: Vec<(Place, Ex)> = c
@@ -3053,7 +3280,13 @@ impl<'a> Lower<'a> {
 
     /// The finished program, or `None` when anything was reported.
     pub fn finish(mut self, device: &str) -> Option<Program> {
-        let Some(Sym::Func(main_id)) = self.scopes[0].get("main").cloned() else {
+        // from here on a function has the type of its definition, not of whatever the last file declared
+        for f in &mut self.fsyms {
+            if let Some(t) = &f.def_ty {
+                f.ty = t.clone();
+            }
+        }
+        let Some(main_id) = self.main_function() else {
             self.err(
                 "E-MAIN",
                 Span::default(),
@@ -3072,16 +3305,22 @@ impl<'a> Lower<'a> {
             if f.called && !f.defined {
                 let sp = f.span;
                 let name = f.name.clone();
-                self.diags.error("E-UNDEF", sp, format!("function '{name}' is called but never defined (the whole program is compiled at once)"));
+                let d = self.diags.error_with("E-UNDEF", sp, format!("function '{name}' is called but never defined (the whole program is compiled at once)"));
+                d.help("define it, or add the source file that does to the command line");
                 self.failed = true;
             }
+        }
+        if !self.failed {
+            self.check_declarations();
         }
         self.check_struct_results();
         self.check_vla_interrupts();
         self.build_dispatchers();
+        self.check_undefined_objects();
         let isrs = self.interrupt_levels();
         let pragmas = std::mem::take(&mut self.pragmas);
-        let config = self.config_words(&pragmas);
+        let ends = std::mem::take(&mut self.pragma_ends);
+        let config = self.config_words(&pragmas, &ends);
         if self.failed || self.diags.has_errors() {
             return None;
         }
@@ -3713,6 +3952,42 @@ impl<'a> Lower<'a> {
             _ => {}
         }
     }
+}
+
+/// What a function definition says, without its places in the source and the numbering of its `struct` and `enum`
+/// specifiers: equal for the one definition of a header that two files include, under the same macros.
+fn fingerprint(f: &FuncDef) -> String {
+    let text = format!("{:?} {:?}", f.decl, f.body);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    // `Span { file: N, line: N, col: N }` and `id: N`
+    while let Some(at) = ["file: ", "line: ", "col: ", "id: "]
+        .iter()
+        .filter_map(|k| rest.find(k))
+        .min()
+    {
+        let digits = at + rest[at..].find(' ').unwrap_or(0) + 1;
+        out.push_str(&rest[..digits]);
+        rest = rest[digits..].trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The bytes of a table of integers in program memory.
+fn flash_bytes(ty: &CTy, vals: &[Option<Slot>]) -> Vec<u8> {
+    let esz = ty.base_elem().size().unwrap_or(1) as usize;
+    let mut bytes = Vec::with_capacity(vals.len() * esz);
+    for v in vals {
+        let v = match v {
+            Some(Slot::Const(k)) => *k,
+            _ => 0,
+        };
+        for i in 0..esz {
+            bytes.push((v >> (8 * i)) as u8);
+        }
+    }
+    bytes
 }
 
 fn is_static_flash_ok(ty: &CTy) -> bool {

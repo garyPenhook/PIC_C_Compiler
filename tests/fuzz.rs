@@ -485,6 +485,7 @@ fn random_integer_expressions_match_the_c99_rules() {
             expect: vec![],
             oracle: true,
             skip: vec![],
+            also: vec![],
         };
         let ours = match common::run_cpic(&path, &spec, &format!("fuzz{seed}")) {
             Ok(g) => g,
@@ -847,6 +848,7 @@ fn random_side_effects_follow_the_documented_order() {
             expect: vec![],
             oracle: false,
             skip: vec![],
+            also: vec![],
         };
         let ours = match common::run_cpic(&path, &spec, &format!("sfuzz{seed}")) {
             Ok(g) => g,

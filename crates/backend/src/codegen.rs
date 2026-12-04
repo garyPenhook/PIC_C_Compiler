@@ -7077,7 +7077,8 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
         g.items.push(Item::Data(bytes));
     }
     // Constant tables, padded to a whole word (a view of a merged table is in that table).
-    for f in p.flash.iter().filter(|f| f.alias.is_none()) {
+    // a table without bytes is a declaration nothing defines and nothing reads
+    for f in p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()) {
         let mut bytes = f.bytes.clone();
         if bytes.len() % 2 == 1 {
             bytes.push(0);

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+* Several source files on one command line, linked as C says (ADR 0011).
+* Fixed: an array declared `extern` with no size and then defined without an initialiser (`extern int a[]; int a[4];`) was
+  given no RAM, so that it overlapped other variables.
+* Fixed: an `extern` object that was used and never defined became a variable of zeros; it is now `E-UNDEF`.
+* A `const` table declared `extern` before its definition is now in program memory like any other (it was copied to RAM).
+* Declarations that disagree about `const`, `volatile` or an array's size, and `static` after a declaration without it, are
+  now `E-REDECL`.
+
 ## 0.1.0
 * First version of `cpic` as a self-contained compiler: C99/C11 front end, its own back end and device loader, device
   descriptions built into the program.

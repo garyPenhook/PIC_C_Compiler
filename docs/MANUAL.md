@@ -162,17 +162,18 @@ program and data memory. Add `--report` to see the words used by each function a
 ### 4.1 Invoking the compiler
 
 ```
-cpic <file.c> --device NAME [options]
+cpic <file.c>... --device NAME [options]
 ```
 
-Exactly one source file is accepted (whole-program build, [ADR 0002](adr/0002-whole-program-compilation.md)).
+The source files named are one program, compiled together (whole-program build,
+[ADR 0002](adr/0002-whole-program-compilation.md)); see section 5.15. The options apply to all of them.
 
 ### 4.2 Option descriptions
 
 | Option | Meaning |
 |---|---|
 | `--device NAME` | the target, for example `18F27Q10` (a leading `PIC` is accepted). Required |
-| `-o FILE` | the hex file to write (default: the source name with `.hex`); the `.S` and `.map` files are written beside it |
+| `-o FILE` | the hex file to write (default: the first source name with `.hex`); the `.S` and `.map` files are written beside it |
 | `-S` | stop after writing the assembly; do not run the assembler |
 | `-std=c99`, `-std=c11` | the language standard (default `c11`); sets `__STDC_VERSION__` |
 | `-I DIR`, `-IDIR` | add `DIR` to the folders `#include` searches |
@@ -517,8 +518,24 @@ All C99 directives are supported: `#define` (object-like, function-like, variadi
 
 ### 5.15 Linking programs
 
-There is one translation unit and no object files or libraries: `#include` the headers and the compiler does the rest. The
+Name every source file of the program on one command line:
+
+```
+cpic main.c uart.c lcd.c --device 18F27Q10 -o app.hex
+```
+
+Each file is a translation unit of its own, with its own macros, `static` names, tags and typedefs; `extern` names and
+functions are shared, as in C ([ADR 0011](adr/0011-linkage-in-the-front-end.md)). There are no object files and no libraries
+to link: all the files are compiled each time, so that variables are overlaid and unused functions removed across them. The
 `pic-as` step assembles the single assembly file and places it.
+
+* Declarations of one name in different files must agree, structures member by member; a name is defined in one file only
+  (`E-REDECL`). `int x;` in two files is two definitions: write `extern int x;` in the header and define `x` in one file.
+* A name that is used and defined nowhere is `E-UNDEF`.
+* The routines and data of the built-in headers are in the program once, however many files include them.
+* `#pragma config` lines and `_XTAL_FREQ` are the program's: put the configuration in one file. Two files that set one
+  configuration bit differently are `E-CONFIG`.
+* A fixed address (`__at`) belongs on the declaration the files share.
 
 ---
 
@@ -749,7 +766,7 @@ The table follows the order of C99 Annex J.3. The complete list with the tests i
 
 | Topic | MPLAB XC8 | `cpic` |
 |---|---|---|
-| Programs | several `.c` files and libraries, linked | one translation unit, no object files |
+| Programs | `.c` files and libraries, compiled separately and linked | the `.c` files are compiled together each time; no object files or libraries |
 | Compiler options | `-mcpu`, `-Wl,...`, `-O1/-O2/-O3/-Os`, ... | the options of section 4.2 |
 | Pointers to functions | 2 or 3 bytes holding an address | 1 byte holding the function's number |
 | `printf` | a variadic library function | expanded at compile time from a literal format; `%f` but no `%e` or `%g` |
@@ -776,7 +793,6 @@ Refused with `E-UNSUPPORTED`, in the order they are planned:
 |---|---|
 | `<math.h>`, `printf` `%e`/`%g`, hexadecimal floating constants, floating `_XTAL_FREQ` | after the floating-point library, which is done |
 | `_Alignas` of more than 1, pointers to variable length arrays and variable inner dimensions, `<uchar.h>` conversion functions | |
-| Several source files on one command line | |
 | Devices other than the PIC18 family | |
 | `__persistent`, other `__interrupt` forms | |
 

@@ -14,43 +14,99 @@ fn number(s: &str) -> Option<u32> {
     }
 }
 
+/// What the pragmas of a file, or of the files so far, set: each register's value and which of its bits were named, and
+/// the ID locations.
+struct Settings {
+    vals: Vec<Option<u32>>,
+    masks: Vec<u32>,
+    ids: std::collections::BTreeMap<u32, u32>,
+}
+
+impl Settings {
+    fn new(registers: usize) -> Settings {
+        Settings {
+            vals: vec![None; registers],
+            masks: vec![0; registers],
+            ids: Default::default(),
+        }
+    }
+}
+
 impl Lower<'_> {
-    /// The configuration words named by the program's `#pragma config` lines, as `(register, address, value)`.
-    pub(crate) fn config_words(&mut self, pragmas: &[(Span, String)]) -> Vec<(String, u32, u16)> {
+    /// The configuration words named by the program's `#pragma config` lines, as `(register, address, value)`. `ends` is the
+    /// number of pragmas up to the end of each source file: within a file a later line wins, and two files may not give one
+    /// bit different values.
+    pub(crate) fn config_words(
+        &mut self,
+        pragmas: &[(Span, String)],
+        ends: &[usize],
+    ) -> Vec<(String, u32, u16)> {
         let dev = self.dev;
-        let mut vals: Vec<Option<u32>> = vec![None; dev.config.len()];
-        let mut ids: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
-        for (span, text) in pragmas {
-            let Some(rest) = text.trim_start().strip_prefix("config") else {
-                continue;
-            };
-            if !rest.starts_with(char::is_whitespace) && !rest.starts_with(['"', '\'']) {
-                continue;
-            }
-            // quotes only protect the words from macro expansion
-            let plain: String = rest.chars().filter(|c| *c != '"' && *c != '\'').collect();
-            for item in plain.split(',') {
-                let Some((name, value)) = item.split_once('=') else {
-                    self.err(
-                        "E-CONFIG",
-                        *span,
-                        format!("'{}' is not 'setting = value'", item.trim()),
-                    );
+        let mut all = Settings::new(dev.config.len());
+        let mut start = 0;
+        for &end in ends {
+            let mut file = Settings::new(dev.config.len());
+            let mut last = Span::default();
+            for (span, text) in &pragmas[start..end] {
+                let Some(rest) = text.trim_start().strip_prefix("config") else {
                     continue;
                 };
-                let (name, value) = (name.trim(), value.trim());
-                self.config_item(&mut vals, &mut ids, *span, name, value);
+                if !rest.starts_with(char::is_whitespace) && !rest.starts_with(['"', '\'']) {
+                    continue;
+                }
+                last = *span;
+                // quotes only protect the words from macro expansion
+                let plain: String = rest.chars().filter(|c| *c != '"' && *c != '\'').collect();
+                for item in plain.split(',') {
+                    let Some((name, value)) = item.split_once('=') else {
+                        self.err(
+                            "E-CONFIG",
+                            *span,
+                            format!("'{}' is not 'setting = value'", item.trim()),
+                        );
+                        continue;
+                    };
+                    let (name, value) = (name.trim(), value.trim());
+                    self.config_item(&mut file, *span, name, value);
+                }
+            }
+            start = end;
+            for (i, v) in file.vals.iter().enumerate() {
+                let Some(v) = *v else { continue };
+                let (m, old) = (file.masks[i], all.vals[i].unwrap_or(dev.config[i].default));
+                if (old ^ v) & m & all.masks[i] != 0 {
+                    self.err(
+                        "E-CONFIG",
+                        last,
+                        format!(
+                            "two source files set the configuration register {} differently",
+                            dev.config[i].name
+                        ),
+                    );
+                }
+                all.vals[i] = Some((old & !m) | (v & m));
+                all.masks[i] |= m;
+            }
+            for (n, v) in file.ids {
+                if all.ids.insert(n, v).is_some_and(|old| old != v) {
+                    self.err(
+                        "E-CONFIG",
+                        last,
+                        format!("two source files set IDLOC{n} differently"),
+                    );
+                }
             }
         }
         let mut words: Vec<(String, u32, u16)> = dev
             .config
             .iter()
-            .zip(vals)
+            .zip(all.vals)
             .filter_map(|(r, v)| v.map(|v| (r.name.clone(), r.addr, v as u16)))
             .collect();
         // each ID location is a word at 200000h + 2n (XC8 DS-50002737L 5.2.6)
         words.extend(
-            ids.into_iter()
+            all.ids
+                .into_iter()
                 .map(|(n, v)| (format!("IDLOC{n}"), 0x20_0000 + 2 * n, v as u16)),
         );
         words
@@ -58,8 +114,7 @@ impl Lower<'_> {
 
     fn config_item(
         &mut self,
-        vals: &mut [Option<u32>],
-        ids: &mut std::collections::BTreeMap<u32, u32>,
+        set: &mut Settings,
         span: Span,
         name: &str,
         value: &str,
@@ -101,7 +156,7 @@ impl Lower<'_> {
                     ),
                 );
             }
-            ids.insert(n, v & 0xFFFF);
+            set.ids.insert(n, v & 0xFFFF);
             return;
         }
         if let Some(i) = dev
@@ -128,7 +183,8 @@ impl Lower<'_> {
                 );
                 return;
             }
-            vals[i] = Some(v);
+            set.vals[i] = Some(v);
+            set.masks[i] = 0xFF;
             return;
         }
         let found = dev.config.iter().enumerate().find_map(|(i, r)| {
@@ -190,8 +246,9 @@ impl Lower<'_> {
                 }
             },
         };
-        let cur = vals[i].unwrap_or(dev.config[i].default);
-        vals[i] = Some((cur & !(mask << f.pos)) | (v << f.pos));
+        let cur = set.vals[i].unwrap_or(dev.config[i].default);
+        set.vals[i] = Some((cur & !(mask << f.pos)) | (v << f.pos));
+        set.masks[i] |= mask << f.pos;
     }
 }
 

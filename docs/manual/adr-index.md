@@ -10,7 +10,7 @@ code, the code and the manual are right and the record has a note saying what wa
 | ADR | Decision | Status | In this manual |
 |---|---|---|---|
 | [0001](../adr/0001-own-backend.md) | The compiler owns its back end, a crate in this repository | accepted, in use | 1.1, 1.3 |
-| [0002](../adr/0002-whole-program-compilation.md) | One translation unit, no object files | accepted, in use | 1.1, 4.1, 5.15 |
+| [0002](../adr/0002-whole-program-compilation.md) | Whole-program build, no object files | accepted, in use | 1.1, 4.1, 5.15 |
 | [0003](../adr/0003-pointer-kinds.md) | Pointer kinds: data (16 bits), generic `const` (24 bits) | accepted; part built | 5.3.3 |
 | [0004](../adr/0004-frame-model.md) | Static overlaid frames; software stack for recursion | accepted, in use | 5.4, 8.3, 8.4 |
 | [0005](../adr/0005-64-bit-integers.md) | `long long` is an eight-byte object whose arithmetic is a library; the back end is unchanged | accepted, in use | 5.3.1, 13 |
@@ -19,6 +19,7 @@ code, the code and the manual are right and the record has a note saying what wa
 | [0008](../adr/0008-software-return-stack.md) | Recursive routines keep return addresses on the software stack | accepted, in use | 8.4 |
 | [0009](../adr/0009-address-taken-is-volatile.md) | An object whose address is taken is volatile | accepted, interim | 5.3.5, 9 |
 | [0010](../adr/0010-variable-length-arrays.md) | Variable length arrays come from a RAM pool used as a stack; the back end is unchanged | accepted, in use | 5.3.7 |
+| [0011](../adr/0011-linkage-in-the-front-end.md) | Several source files are linked in the front end | accepted, in use | 4.1, 5.15 |
 
 ---
 
@@ -39,10 +40,10 @@ assembler's. The C library is C source that is compiled with the program.
 
 **What it means for you.** The compiler knows every call, so it can overlay the variables of functions that are never active
 at the same time, prove how deep the hardware return stack gets, remove functions nothing calls, and inline a function called
-once. In return you cannot link a precompiled library, and you cannot split a program over several `.c` files on the command line
-(you `#include` them).
+once. In return you cannot link a precompiled library: every source file of the program is named on the command line and compiled
+each time.
 
-**Status.** In use. Several source files on one command line is planned.
+**Status.** In use.
 
 ## ADR 0003: pointer kinds
 
@@ -138,3 +139,13 @@ every access is made, none is merged or removed. If you need a table to be fast,
 pointer in the hot path.
 
 **Status.** Accepted as an interim rule; the audit is on the list of open work.
+
+## ADR 0011: several source files are linked in the front end
+
+**Decision.** Each source file is preprocessed and parsed on its own and lowered into the one program; names with external
+linkage are shared, and so is one copy of everything the built-in headers define.
+
+**What it means for you.** Ordinary C projects of several files work: headers with `extern` declarations, `static` names that
+are each file's own. See manual 5.15.
+
+**Status.** In use.

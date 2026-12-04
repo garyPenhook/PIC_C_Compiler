@@ -36,7 +36,7 @@ These are reported by the driver after the front end has accepted the program, o
 | `cpic: warning: device pack ... is not installed; using ...` | the pack version the device description names is missing, a newer or older one is used |
 | `pic-as: ::: warning: (1311) missing configuration setting for config word 0x...; using default` | a configuration word has no `#pragma config` for it. The device default is used. Name every setting your hardware depends on (section 5.2.4) |
 | `pic-as: ...` | any other message from the assembler or linker |
-| `cpic: no --device given`, `cpic: unknown option ...`, `cpic: only one source file is accepted ...` | command-line mistakes (chapter 4) |
+| `cpic: no --device given`, `cpic: unknown option ...` | command-line mistakes (chapter 4) |
 
 ## Index
 
@@ -206,7 +206,7 @@ cpic: 1 error; nothing was written
 
 ### E-REDECL
 
-**Conflicting redeclaration.** A name is declared twice with different types, a function is defined twice, a name is declared in the same scope twice, or a name is redeclared as a different kind of symbol. The message gives the position of the first declaration as a note.
+**Conflicting redeclaration.** A name is declared twice with different types (in one file or in two), a function or object is defined twice (also once in each of two files), a name is declared in the same scope twice, a name is declared `static` after a declaration without it, or a name is redeclared as a different kind of symbol. The message gives the position of the first declaration as a note.
 
 Example:
 
@@ -232,7 +232,7 @@ cpic: 1 error; nothing was written
 
 ### E-UNDEF
 
-**Function called but not defined.** A function is declared and called, but no definition exists anywhere in the program. Because the whole program is one translation unit there is no linker to find it elsewhere.
+**Used but not defined.** A function is declared and called, or an `extern` object is declared and used, but no source file of the program defines it. There is no library or later link step to find it elsewhere.
 
 Example:
 
@@ -247,10 +247,11 @@ The compiler says:
 example.c:1:5: error[E-UNDEF]: function 'helper' is called but never defined (the whole program is compiled at once)
     int helper(int);
         ^^^^^^
+  = help: define it, or add the source file that does to the command line
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Write the function, include the header that defines it (library functions of the built-in headers are defined in the headers), or remove the call.
+**What to do.** Define it, add the source file that does to the command line, include the header that defines it (library functions of the built-in headers are defined in the headers), or remove the use.
 
 ### E-TYPE
 

@@ -8,6 +8,8 @@ cargo build --release
 target/release/cpic examples/blink.c --device 18F27Q10 -o blink.hex
 ```
 
+A program of several source files names them all on the command line: `cpic main.c uart.c --device 18F27Q10`.
+
 * [User's guide](docs/MANUAL.md)
 * [Implementation-defined behaviour](docs/DIALECT.md) and [conformance table](docs/CONFORMANCE.md)
 * [Plan](PLAN.md)

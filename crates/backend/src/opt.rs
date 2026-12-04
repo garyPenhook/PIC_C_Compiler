@@ -27,6 +27,43 @@ enum Acc {
     Both,
 }
 
+/// The variables and flash tables (`Program::flash` indices) that these statements refer to in any way.
+pub fn referenced<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> (HashSet<VarId>, HashSet<usize>) {
+    struct Refs(HashSet<VarId>, HashSet<usize>);
+    impl Visit for Refs {
+        fn ex(&mut self, e: &Ex) {
+            match &e.k {
+                ExK::Load(p) | ExK::Addr(p) => self.place(p, Acc::Read),
+                ExK::FlashAddr(t, _) => {
+                    self.1.insert(*t);
+                }
+                _ => {}
+            }
+        }
+        fn place(&mut self, p: &Place, _: Acc) {
+            match p.base {
+                Base::Var(v) | Base::Ptr(v) => {
+                    self.0.insert(v);
+                }
+                Base::Flash(t) | Base::FlashNext(t) => {
+                    self.1.insert(t);
+                }
+                Base::Abs { .. } => {}
+            }
+        }
+        fn stmt(&mut self, s: &S) {
+            if let St::FlashSeek(t, ..) = s.st {
+                self.1.insert(t);
+            }
+        }
+    }
+    let mut r = Refs(HashSet::new(), HashSet::new());
+    for b in blocks {
+        w_block(&mut r, b);
+    }
+    (r.0, r.1)
+}
+
 /// Read-only walk over statements and expressions.
 trait Visit {
     fn ex(&mut self, _: &Ex) {}

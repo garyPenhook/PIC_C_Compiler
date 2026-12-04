@@ -1,6 +1,6 @@
 //! `cpic`: C compiler for PIC microcontrollers.
 //!
-//! usage: cpic file.c [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
+//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
 
 use cpic::{front, pp};
 
@@ -10,13 +10,13 @@ use backend::toolchain;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cpic <file.c> --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
+const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
   -std=c99|c11    the language standard (default c11)
   -I DIR          add DIR to the folders searched by #include
   -D NAME[=VAL]   define a macro (VAL defaults to 1)
   -fsigned-char   plain char is signed (default: unsigned, as in the target's own compiler)
-  -o FILE         write the hex file to FILE (default: the source name with .hex)
+  -o FILE         write the hex file to FILE (default: the first source name with .hex)
   -S              stop after writing the assembly
   --report        print words per routine and every RAM object
   --ir            print the intermediate representation handed to the back end
@@ -45,8 +45,8 @@ fn main() -> ExitCode {
 
 fn real_main() -> ExitCode {
     let mut args = std::env::args().skip(1);
-    let (mut file, mut out, mut device, mut devices, mut pic_as, mut dfp) = (
-        None::<PathBuf>,
+    let (mut files, mut out, mut device, mut devices, mut pic_as, mut dfp) = (
+        Vec::<PathBuf>::new(),
         None::<PathBuf>,
         None::<String>,
         None::<PathBuf>,
@@ -137,19 +137,16 @@ fn real_main() -> ExitCode {
             }),
             "-O1" | "-O2" | "-Os" => Ok(()),
             s if s.starts_with('-') => Err(format!("unknown option {s}\n{USAGE}")),
-            _ if file.is_none() => {
-                file = Some(a.into());
+            _ => {
+                files.push(a.into());
                 Ok(())
             }
-            _ => Err(
-                "only one source file is accepted for now (whole-program build, ADR 0002)".into(),
-            ),
         };
         if let Err(e) = r {
             return fail(e);
         }
     }
-    let Some(file) = file else {
+    let Some(file) = files.first().cloned() else {
         return fail(format!("no source file\n{USAGE}"));
     };
     let Some(device) = device else {
@@ -182,7 +179,7 @@ fn real_main() -> ExitCode {
             }
         }
     }
-    let compiled = front::compile_file(&file, &dev, &fo);
+    let compiled = front::compile_files(&files, &dev, &fo);
     eprint!("{}", compiled.report);
     let Some(program) = compiled.program else {
         return fail(format!(
@@ -282,7 +279,11 @@ fn real_main() -> ExitCode {
     }
     eprintln!(
         "cpic: {} -> {} ({} words)",
-        file.display(),
+        files
+            .iter()
+            .map(|f| f.display().to_string())
+            .collect::<Vec<_>>()
+            .join(" "),
         hex.display(),
         generated.out.words
     );

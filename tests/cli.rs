@@ -151,17 +151,29 @@ fn the_ir_can_be_printed() {
 }
 
 #[test]
-fn unknown_options_and_extra_files_are_refused() {
+fn unknown_options_are_refused() {
     assert!(
         cpic(&["--frobnicate", "--device", "18F27Q10"])
             .1
             .contains("unknown option")
     );
-    assert!(
-        cpic(&["a.c", "b.c", "--device", "18F27Q10"])
-            .1
-            .contains("only one source file")
-    );
+}
+
+#[test]
+fn several_source_files_make_one_program() {
+    let dir = scratch("two");
+    let (a, b) = (dir.join("a.c"), dir.join("b.c"));
+    std::fs::write(&a, "int twice(int); volatile int x; int main(void) { x = twice(x); return 0; }").unwrap();
+    std::fs::write(&b, "int twice(int v) { return v + v; }").unwrap();
+    let args = |out: &str| {
+        [a.to_str().unwrap(), b.to_str().unwrap(), "--device", "18F27Q10", "-S", out].map(String::from)
+    };
+    let (ok, err) = cpic(&args("--report").iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(ok, "{err}");
+    // without `-o` the output is named after the first file
+    assert!(dir.join("a.S").exists(), "{err}");
+    let (ok, err) = cpic(&[a.to_str().unwrap(), "missing.c", "--device", "18F27Q10", "-S"]);
+    assert!(!ok && err.contains("cannot read missing.c"), "{err}");
 }
 
 #[test]

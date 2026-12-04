@@ -73,6 +73,8 @@ pub struct Spec {
     pub oracle: bool,
     /// Results the oracle compiler is known to get wrong or hang on.
     pub skip: Vec<String>,
+    /// Further source files of the program (`// also: b.c c.c`), beside the first one.
+    pub also: Vec<String>,
 }
 
 pub fn spec_of(src: &str) -> Spec {
@@ -81,6 +83,7 @@ pub fn spec_of(src: &str) -> Spec {
         expect: vec![],
         oracle: true,
         skip: vec![],
+        also: vec![],
     };
     for line in src.lines().take(12) {
         if let Some(r) = line.strip_prefix("// results:") {
@@ -110,6 +113,8 @@ pub fn spec_of(src: &str) -> Spec {
                 spec.expect
                     .push((name.to_string(), off, width, v.parse().unwrap()));
             }
+        } else if let Some(r) = line.strip_prefix("// also:") {
+            spec.also.extend(r.split_whitespace().map(String::from));
         } else if line.starts_with("// no-oracle") {
             spec.oracle = false;
         } else if let Some(r) = line.strip_prefix("// oracle-skip:") {
@@ -167,7 +172,13 @@ fn run_sim(image: &Path, dump: &str, extra: &[&str]) -> Vec<Vec<u8>> {
 /// The bytes of each result variable after the program has run, built by cpic.
 pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>, String> {
     let dir = scratch(name);
-    let hex = cpic_build(src_path, &dir, &[])?;
+    let also: Vec<String> = spec
+        .also
+        .iter()
+        .map(|f| src_path.with_file_name(f).display().to_string())
+        .collect();
+    let also: Vec<&str> = also.iter().map(String::as_str).collect();
+    let hex = cpic_build(src_path, &dir, &also)?;
     let dump = spec
         .results
         .iter()
@@ -210,6 +221,8 @@ pub fn try_oracle(
         .args(["-mcpu=18F27Q10", "-std=c99", "-O1"])
         .arg(format!("-mdfp={}", dfp.display()))
         .arg(&wrapped)
+        .arg(format!("-I{}", src_path.parent().unwrap().display()))
+        .args(spec.also.iter().map(|f| src_path.with_file_name(f)))
         .arg("-o")
         .arg(dir.join("o.hex"))
         .output()

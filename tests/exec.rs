@@ -68,5 +68,26 @@ exec_tests!(
     ll_const,
     ll,
     ll2,
-    ll_rec
+    ll_rec,
+    extern_complete
 );
+
+#[test]
+fn several_source_files() {
+    common::check_path("several_source_files", &common::root().join("tests/c/multi/main.c"));
+}
+
+#[test]
+fn an_inline_function_of_a_shared_header() {
+    common::check_path("multi_inline", &common::root().join("tests/c/multi_inline/main.c"));
+}
+
+#[test]
+fn two_files_with_the_device_header_and_an_interrupt_routine() {
+    common::check_path("multi_xc", &common::root().join("tests/c/multi_xc/main.c"));
+}
+
+#[test]
+fn function_pointers_across_files_with_their_own_structures() {
+    common::check_path("multi_fnptr", &common::root().join("tests/c/multi_fnptr/main.c"));
+}

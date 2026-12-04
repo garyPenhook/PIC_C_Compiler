@@ -89,8 +89,18 @@ pub struct Pp {
 
 impl Pp {
     pub fn new(std: Std, include_dirs: Vec<PathBuf>, defines: &[(String, String)]) -> Pp {
+        Pp::with_sources(SourceMap::default(), std, include_dirs, defines)
+    }
+
+    /// A preprocessor that adds its files to `sm`, so that places in several source files can be told apart.
+    pub fn with_sources(
+        sm: SourceMap,
+        std: Std,
+        include_dirs: Vec<PathBuf>,
+        defines: &[(String, String)],
+    ) -> Pp {
         let mut pp = Pp {
-            sm: SourceMap::default(),
+            sm,
             diags: Diagnostics::default(),
             pragmas: Vec::new(),
             macros: HashMap::new(),

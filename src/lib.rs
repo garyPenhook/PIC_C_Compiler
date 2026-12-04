@@ -7,6 +7,7 @@ pub mod devices;
 pub mod expr;
 pub mod front;
 pub mod lex;
+mod link;
 pub mod ll;
 pub mod lower;
 pub mod parse;
