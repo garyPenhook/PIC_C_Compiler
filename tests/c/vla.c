@@ -58,14 +58,14 @@ static int in_switch(int k, int n)
     int keep[3];
     keep[0] = 5;
     switch (k) {
-    case 1:
+    case 2:
+        r = 2;
+        break;
+    case 1:                             // the last label: no jump may enter the scope of the array below
         ;
         int a[n];                       // the case label is before the declaration: the jump skips the start of the block
         a[0] = 4;
         r = a[0];
-        break;
-    case 2:
-        r = 2;
         break;
     }
     {

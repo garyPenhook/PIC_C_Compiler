@@ -1292,7 +1292,7 @@ fn stringify(arg: &[Token], span: Span) -> Token {
                 s.push(c);
             }
         } else {
-            s.push_str(&t.text);
+            s.push_str(t.spelling());
         }
     }
     s.push('"');

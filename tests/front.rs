@@ -1389,3 +1389,116 @@ fn what_is_not_provided_says_so() {
     errors("#define _XTAL_FREQ 64000000.0\n#include <cpic.h>\nint main(void) { __delay_ms(1); return 0; }", &["E-DELAY"]);
     accepts("#line 100 \"gen.y\"\n_Static_assert(__LINE__ == 100, \"line\");\nint main(void) { return 0; }");
 }
+
+/// The rows of docs/CONFORMANCE.md: what the table calls refused is refused, and by name where the table says so.
+#[test]
+fn what_the_conformance_table_refuses_is_refused() {
+    let named = [
+        "_Atomic int x;",
+        "_Atomic(int) x;",
+        "int _Imaginary x;",
+        "float _Imaginary x;",
+        "double _Complex x;",
+        "_Thread_local int x;",
+        "_Alignas(2) int x;",
+        "int f(int n, ...) { return n; }",
+        "void f(int a[static 3]) { }",
+        "void f(int a[const]) { }",
+        "const char *d = __TIME__;",
+    ];
+    for q in named {
+        errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
+    }
+    rejects(&main_of("int i = 0; switch (i) { case 0: if (i) { case 1: i++; } }"), "E-UNSUPPORTED");
+    // flexible array members, K&R parameter lists, hexadecimal floating constants, universal character names
+    rejects("struct s { int n; char d[]; } *p; int main(void) { return 0; }", "E-TYPE");
+    rejects("int f(a) int a; { return a; } int main(void) { return 0; }", "E-SYNTAX");
+    rejects("float x = 0x1.8p1f; int main(void) { return 0; }", "E-SYNTAX");
+    rejects("int caf\\u00e9; int main(void) { return 0; }", "E-SYNTAX");
+    for header in ["float.h", "stdarg.h", "math.h", "assert.h", "inttypes.h", "setjmp.h"] {
+        rejects(&format!("#include <{header}>\nint main(void) {{ return 0; }}"), "E-PP-INCLUDE");
+    }
+}
+
+#[test]
+fn constraints_the_conformance_check_found_unchecked() {
+    rejects(&main_of("register int r = 0; int *p = &r;"), "E-LVALUE");
+    rejects(&main_of("register struct { int a; } s; int *p = &s.a;"), "E-LVALUE");
+    rejects("int f(register int r) { return *&r; } int main(void) { return f(1); }", "E-LVALUE");
+    rejects("register int r; int main(void) { return 0; }", "E-DECL");
+    accepts(&main_of("register int r = 1; return r;"));
+    for body in [
+        "int n = 3; goto l; { int a[n]; l: a[0] = 0; }",
+        "int n = 3; { int a[n]; a[0] = 0; l: ; } goto l;",
+        "int n = 3; switch (n) { int a[n]; case 3: a[0] = 1; }",
+    ] {
+        rejects(&main_of(body), "E-VLA");
+    }
+    accepts(&main_of("int n = 3, i = 0; { int a[n]; l: a[0] = i; if (i++ < 2) goto l; if (i) goto out; } out: ;"));
+    accepts(&main_of("int n = 3, i = 0; again: ; int a[n]; a[0] = i; if (i++ < 2) goto again;"));
+    accepts(&main_of("int n = 3; switch (n) { case 3: { int a[n]; a[0] = 1; } break; default: break; }"));
+    for lit in ["1lL", "1Ll", "1uLl"] {
+        rejects(&main_of(&format!("long long v = {lit};")), "E-SYNTAX");
+    }
+    rejects("struct s { int a; _Static_assert(0, \"no\"); }; int main(void) { return 0; }", "E-STATIC-ASSERT");
+    rejects("int main(void) { return 0; } const char *n = __func__;", "E-DECL");
+    rejects("char s[2] = {\"abc\"}; int main(void) { return 0; }", "E-INIT");
+}
+
+#[test]
+fn stdio_alone_needs_no_putch() {
+    accepts("#include <stdio.h>\nint main(void) { return 0; }");
+    for body in ["puts(\"a\");", "putchar('a');", "printf(\"a\");", "void (*p)(char) = putch; p(1);"] {
+        rejects(&format!("#include <stdio.h>\nint main(void) {{ {body} return 0; }}"), "E-UNDEF");
+    }
+    rejects("#include <stdio.h>\nint (*p)(const char *) = puts; int main(void) { return p(\"a\"); }", "E-UNDEF");
+    rejects("#include <stdio.h>\nvoid unused(void) { puts(\"a\"); } int main(void) { return 0; }", "E-UNDEF");
+}
+
+#[test]
+fn a_byte_order_mark_is_passed_over() {
+    accepts("\u{feff}int main(void) { return 0; }");
+}
+
+#[test]
+fn a_variable_length_array_is_not_reached_from_an_interrupt() {
+    let array = "#include <cpic.h>\n#include <stdio.h>\nvoid f(void) { int n = 3; int a[n]; a[0] = 1; }\n";
+    for q in [
+        "void putch(char c) {} void __interrupt() isr(void) { f(); }",
+        "void putch(char c) {} void (*volatile p)(void) = f; void __interrupt() isr(void) { p(); }",
+        "void putch(char c) { f(); } void __interrupt() isr(void) { printf(\"x\"); }",
+    ] {
+        rejects(&format!("{array}{q}\nint main(void) {{ return 0; }}"), "E-VLA");
+    }
+}
+
+#[test]
+fn a_call_that_is_not_evaluated_is_no_call() {
+    // through a pointer, in `sizeof` and in the controlling expression of `_Generic`
+    for q in ["sizeof((q(), 1))", "_Generic((q(), 1), int: 1)"] {
+        accepts(&format!(
+            "void f(void) {{ int n = 3; int a[n]; a[0] = 1; }} void (*volatile q)(void) = f;\nvoid __interrupt() isr(void) {{ volatile int s = {q}; }}\nint main(void) {{ f(); return 0; }}"
+        ));
+    }
+    accepts("#include <stdio.h>\nint main(void) { return sizeof((putchar(1), 1)); }");
+}
+
+#[test]
+fn storage_classes_addresses_of_literals_and_trigraph_warnings() {
+    for q in ["register void f(void) {}", "auto void f(void) {}", "auto int x;"] {
+        rejects(&format!("{q}\nint main(void) {{ return 0; }}"), "E-DECL");
+    }
+    accepts("const char (*p)[3] = &\"ab\"; _Static_assert(sizeof *&\"ab\" == 3, \"\"); int main(void) { return (*p)[1] + sizeof *&__func__; }");
+    warns("const char *s = \"what??!\"; int main(void) { return 0; }", "W-TRIGRAPH");
+    warns("// why??/\nint x;\nint main(void) { return 0; }", "W-TRIGRAPH");
+    let quiet = build("??=define A 1\nconst char *s = \"?\\?!\"; int main(void) { return A; }");
+    assert!(!quiet.codes.contains(&"W-TRIGRAPH"), "{}", quiet.report);
+    accepts("#include <stdint.h>\n_Static_assert(_Generic(WINT_MIN, unsigned: 1, default: 0), \"\"); int main(void) { return 0; }");
+}
+
+#[test]
+fn a_pointer_to_a_const_array_keeps_the_const() {
+    let o = build("const int a[3] = {1, 2, 3}; int main(void) { const int (*p)[3] = &a; return (*p)[1]; }");
+    assert!(o.errors == 0 && o.codes.is_empty(), "{}", o.report);
+    rejects("const int a[3] = {1}; int main(void) { const int (*p)[3] = &a; (*p)[0] = 2; return 0; }", "E-LVALUE");
+}

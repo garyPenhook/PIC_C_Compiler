@@ -264,11 +264,13 @@ address of every object.
 ### 5.1 C standard compliance
 
 `cpic` implements C99 and C11 for a freestanding environment. Clause by clause status is in
-[`CONFORMANCE.md`](CONFORMANCE.md). Features that are accepted but have no effect: `restrict`, `inline`, `_Noreturn`, `register`.
+[`CONFORMANCE.md`](CONFORMANCE.md). Features that are accepted but have no effect: `restrict`, `inline`, `_Noreturn`, and
+`register` apart from its rule that the address of such an object cannot be taken.
 Features refused with a diagnostic that names what is missing: `_Thread_local`, `_Complex`, an `_Alignas` of more than 1, a
 variable length array that is not an automatic object with one run-time dimension. K&R parameter lists are not accepted, and a `()`
 declaration means "parameters not known" as in C99. Also refused: `__DATE__`, `__TIME__`, hexadecimal floating constants,
-universal character names in identifiers, and XC8's `__persistent`, `__eeprom`, `__near`, `__far`, `__section` and
+universal character names in identifiers, `_Atomic`, `_Imaginary`, flexible array members, bit-fields wider than 8 bits,
+`static` or a qualifier inside the brackets of an array parameter, and XC8's `__persistent`, `__eeprom`, `__near`, `__far`, `__section` and
 `__attribute__` other than the XC-DSC `interrupt` form.
 
 The C11 features added last are:
@@ -467,7 +469,8 @@ to a pointer to a different function type, and `sizeof` of one is 1 (XC8 gives 2
 
 * `static`, `extern` and plain declarations work as in C. A function's locals and parameters live at fixed addresses
   (section 8.3); `static` locals do too, and keep their value between calls.
-* `register` and `inline` are accepted and ignored. `auto` is the default.
+* `register` and `inline` are accepted and change nothing in the code; `&` on a `register` object is an error, as the
+  standard says. `auto` is the default.
 * Static objects are zero-filled at start-up and then initialised by constants or address constants. Automatic objects are not
   cleared.
 * A file-scope declaration with neither `extern` nor an initialiser is a tentative definition (C99 6.9.2), and its type may be
@@ -571,9 +574,10 @@ See chapter 9.
 
 ### 5.14 Preprocessing
 
-All C99 directives are supported: `#define` (object-like, function-like, variadic, `#`, `##`, and the GNU `, ##__VA_ARGS__`),
+Trigraphs are replaced, as the standard requires (`"??("` is `"["`; write `"?\?("` to keep the three characters), and
+digraphs are read. A trigraph in a literal, or one that joins two lines, is warned about (`W-TRIGRAPH`). All C99 directives are supported: `#define` (object-like, function-like, variadic, `#`, `##`, and the GNU `, ##__VA_ARGS__`),
 `#undef`, `#if` family with `defined`, `#include` (quoted, angled, macro-expanded), `#error`, `#warning`, `#pragma`, `#pragma once`,
-`_Pragma`. Predefined: `__LINE__`, `__FILE__`, `__COUNTER__` and the macros of section 4.4. Expressions in `#if` are evaluated in
+`_Pragma`. Predefined: `__LINE__`, `__FILE__`, `__COUNTER__` and the macros of section 4.4; in a function, `__func__` is its name. Expressions in `#if` are evaluated in
 64 bits. `#line N` and `#line N "file"` set what `__LINE__` and `__FILE__` say; diagnostics keep giving the place in the file
 as it is. `__DATE__` and `__TIME__` are not provided.
 
@@ -664,7 +668,7 @@ printf("t=%d.%02u V\n", whole, frac);
 | Precision | `%f` only: `.0` to `.9`, default 6, rounded to nearest with ties to even (`printf("%.1f", 2.25)` prints `2.2`); `inf`, `-inf` and `nan` print as words |
 | Not supported | `%e %g %a`, a precision on any other conversion, `*`, `ll`, `%p`, `%n`, a format that is not a string literal, input functions |
 
-`sprintf(buf, "...", ...)` writes to `buf` and ends it with a null. `puts` and `putchar` call `putch`. A mismatch between the
+`sprintf(buf, "...", ...)` writes to `buf` and ends it with a null. `puts` and `putchar` call `putch`, which only a program that writes output has to define. A mismatch between the
 number of conversions and the number of arguments is an error. The routines share their output state, so do not call `printf`
 from an interrupt routine and from the main line. `%f` needs a floating argument (an integer is `E-PRINTF`, since C leaves it undefined); every digit printed is that of the float's exact value.
 
@@ -872,6 +876,7 @@ Refused with a diagnostic (`E-UNSUPPORTED` for most), in the order they are plan
 | `_Alignas` of more than 1, pointers to variable length arrays and variable inner dimensions, `<uchar.h>` conversion functions | |
 | Devices other than the PIC18 family | |
 | `__persistent`, other `__interrupt` forms | |
+| `<float.h>`, `<stdarg.h>` and variadic functions, flexible array members, bit-fields wider than 8 bits | |
 | `__DATE__`, `__TIME__` | not planned |
 
 Hard limits: 255 functions with their address taken; structures passed by value up to 128 bytes and returned up to 255 bytes;

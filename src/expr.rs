@@ -779,6 +779,7 @@ impl Lower<'_> {
         let mark = self.cur.len();
         // sizeof does not evaluate its operand, so it must not count as a call either
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
+        let edges = self.call_edges.len();
         let t = if matches!(
             e.k,
             ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _)
@@ -802,6 +803,7 @@ impl Lower<'_> {
         for (f, c) in self.fsyms.iter_mut().zip(called) {
             f.called = c;
         }
+        self.call_edges.truncate(edges);
         t
     }
 
@@ -1173,6 +1175,47 @@ impl Lower<'_> {
             k: None,
             boolean: false,
         })
+    }
+
+    /// The address of an object named from a constant pointer, as `offsetof` writes it: `((T *)0)->member`, with further
+    /// members and constant indexes. It is a constant, and no code makes it. `None` for anything else. The last value says
+    /// that the address came from a pointer to `const`, so it is in the 24-bit form already.
+    fn constant_address(&mut self, e: &Expr) -> Option<(i128, CTy, Quals, bool)> {
+        let literal = |p: &Expr| matches!(&p.k, ExprK::Cast(_, x) if matches!(x.k, ExprK::Int(..)));
+        let pointer = |l: &mut Self, p: &Expr| {
+            let v = l.quietly(|l| l.rv(p))?;
+            match v.ty {
+                CTy::Ptr(t, q) => Some((v.k?, *t, q, q.is_const)),
+                _ => None,
+            }
+        };
+        match &e.k {
+            ExprK::Member(b, name, arrow) => {
+                let (at, ty, q, generic) = if !*arrow {
+                    self.constant_address(b)?
+                } else if literal(b) {
+                    pointer(self, b)?
+                } else {
+                    return None;
+                };
+                let CTy::Agg(a) = ty else { return None };
+                let (off, mty, mq, bits) = a.find(name)?;
+                if bits.is_some() {
+                    return None;
+                }
+                let q = Quals { is_const: q.is_const || mq.is_const, is_volatile: q.is_volatile || mq.is_volatile, ..q };
+                Some((at + i128::from(off), mty, q, generic))
+            }
+            ExprK::Index(a, i) => {
+                let (at, ty, q, generic) = self.constant_address(a)?;
+                let CTy::Array(el, _) = ty else { return None };
+                let k = self.quietly(|l| l.const_expr(i))?.k?;
+                let size = i128::from(el.size()?);
+                Some((at + k * size, *el, q, generic))
+            }
+            ExprK::Unary(UnOp::Deref, p) if literal(p) => pointer(self, p),
+            _ => None,
+        }
     }
 
     /// The address of an lvalue as a 16-bit value. The object becomes volatile for every pass: any pointer may reach it
@@ -1977,6 +2020,7 @@ impl Lower<'_> {
         }
         let mark = self.cur.len();
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
+        let edges = self.call_edges.len();
         let is_obj = match &e.k {
             ExprK::Ident(n) => matches!(self.lookup(n), Some(Sym::Obj(_))),
             ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _) => true,
@@ -2006,6 +2050,7 @@ impl Lower<'_> {
         for (f, c) in self.fsyms.iter_mut().zip(called) {
             f.called = c;
         }
+        self.call_edges.truncate(edges);
         let (ty, q) = r?;
         Some(match ty {
             CTy::Array(el, _) => CTy::Ptr(el, Quals { is_restrict: false, ..q }),
@@ -2237,9 +2282,34 @@ impl Lower<'_> {
             UnOp::AddrOf if matches!(&x.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) => {
                 self.rv(x)
             }
+            UnOp::AddrOf if matches!(x.k, ExprK::Str(_) | ExprK::WStr(..)) => {
+                // `&"ab"`, and so `&__func__`: a pointer to the whole array
+                let n = match &x.k {
+                    ExprK::Str(b) => b.len(),
+                    ExprK::WStr(u, _) => u.len(),
+                    _ => unreachable!(),
+                } as u32 + 1;
+                let v = self.rv(x)?;
+                let CTy::Ptr(el, q) = v.ty.clone() else { unreachable!() };
+                Some(Val { ty: CTy::Ptr(Box::new(CTy::Array(el, Some(n))), q), ..v })
+            }
             UnOp::AddrOf => {
+                if let Some((at, ty, q, generic)) = self.constant_address(x) {
+                    // a pointer to `const` is 24 bits wide; a data address in that form has bit 23 set, and null stays null
+                    let at = if q.is_const && !generic && at != 0 { at | 0x80_0000 } else { at };
+                    return Some(Val {
+                        ty: CTy::Ptr(Box::new(ty), q),
+                        ex: konst(at, if q.is_const { 24 } else { 16 }, false),
+                        k: Some(at),
+                        boolean: false,
+                    });
+                }
                 // `&*p` is `p`, and `&a[i]` and `&x` are the addresses of those lvalues
                 let lv = self.assign_target(x)?;
+                if matches!(lv.loc, Loc::Var(v) if self.register_vars.contains(&v)) {
+                    self.err("E-LVALUE", span, format!("the address of '{}' cannot be taken: it is declared register", lv.name));
+                    return None;
+                }
                 if matches!(lv.ty, CTy::Array(_, None))
                     && matches!(lv.loc, Loc::Deref(p) if self.vla_sizes.contains_key(&p))
                 {
@@ -3610,6 +3680,9 @@ impl Lower<'_> {
             return None;
         };
         self.fsyms[id].called = true;
+        if let Some(fid) = self.fid {
+            self.call_edges.push((fid, id, span));
+        }
         let (fty, params) = (self.fsyms[id].ty.clone(), self.fsyms[id].params.clone());
         let mut out = Vec::new();
         for (i, v) in vals.into_iter().enumerate() {
@@ -4090,6 +4163,9 @@ impl Lower<'_> {
             return None;
         }
         let did = self.dispatcher_for(&fty, span);
+        if let Some(fid) = self.fid {
+            self.call_edges.push((fid, did, span));
+        }
         let params = self.fsyms[did].params.clone();
         let refs: Vec<&Expr> = std::iter::once(f).chain(args.iter()).collect();
         let _ = refs;

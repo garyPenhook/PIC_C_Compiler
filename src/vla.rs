@@ -16,7 +16,7 @@
 //!
 //! `goto` out of a scope leaves its arrays in the pool until the scope that holds the label ends, and a `goto` back to a
 //! label before a declaration allocates again without giving back: the pool runs short, but nothing in use is ever given
-//! back. (A jump into the scope of an array, past its declaration, is not valid C.)
+//! back. A jump into the scope of an array, past its declaration, is not valid C and is refused.
 
 use crate::ast::*;
 use crate::ctype::*;
@@ -71,11 +71,13 @@ impl Lower<'_> {
     pub(crate) fn is_runtime_dim(&mut self, e: &Expr) -> bool {
         let mark = self.cur.len();
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
+        let edges = self.call_edges.len();
         let r = self.quietly(|l| l.rv(e));
         self.cur.truncate(mark);
         for (f, c) in self.fsyms.iter_mut().zip(called) {
             f.called = c;
         }
+        self.call_edges.truncate(edges);
         matches!(r, Some(v) if v.ty.is_integer() && v.k.is_none())
     }
 
@@ -83,7 +85,9 @@ impl Lower<'_> {
     /// position is saved on entry and restored at the end.
     pub(crate) fn vla_scope(&mut self, f: impl FnOnce(&mut Self)) {
         self.vla_save.push(None);
+        let vm = self.vm_live.len();
         let ((), body) = self.capture(f);
+        self.vm_live.truncate(vm);
         let save = self.vla_save.pop().flatten();
         match (save, self.vla_pool) {
             (Some(sv), Some((_, top))) => {
@@ -242,6 +246,8 @@ impl Lower<'_> {
         );
         self.emit(St::Assign(var_place(top, 16), next));
         self.vla_sizes.insert(p, n);
+        self.vm_next += 1;
+        self.vm_live.push(self.vm_next);
         let ob = Obj {
             ty: CTy::Array(Box::new(elem), None),
             q,

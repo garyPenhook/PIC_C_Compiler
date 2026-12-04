@@ -9,6 +9,18 @@ macro_rules! exec_tests {
 
 exec_tests!(
     smoke,
+    // one program for each row of docs/CONFORMANCE.md
+    conf_lex,
+    conf_limits,
+    conf_types,
+    conf_consts,
+    conf_expr,
+    conf_constexpr,
+    conf_decl,
+    conf_stmt,
+    conf_func,
+    conf_pp,
+    conf_c11,
     vla_pool,
     vla_trap,
     vla_trap_long,

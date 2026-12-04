@@ -36,6 +36,8 @@ pub struct Token {
     /// For the last token of a logical line, the line of the file its newline is on (past any comment or backslash that
     /// carried the line on); 0 otherwise.
     pub eol: u32,
+    /// A punctuator written as a digraph: `text` is the usual spelling, but `#` gives back the one written.
+    pub digraph: bool,
     pub hide: Hide,
 }
 
@@ -48,7 +50,20 @@ impl Token {
             ws: false,
             bol: false,
             eol: 0,
+            digraph: false,
             hide: Rc::default(),
+        }
+    }
+    /// The token as it was written.
+    pub fn spelling(&self) -> &str {
+        match self.text.as_str() {
+            "[" if self.digraph => "<:",
+            "]" if self.digraph => ":>",
+            "{" if self.digraph => "<%",
+            "}" if self.digraph => "%>",
+            "#" if self.digraph => "%:",
+            "##" if self.digraph => "%:%:",
+            t => t,
         }
     }
     pub fn is(&self, p: &str) -> bool {
@@ -79,21 +94,55 @@ pub fn canonical(p: &str) -> &str {
     }
 }
 
-/// Source text after phases 1 and 2: backslash-newline removed, each character with the position it had in the file.
-fn splice(src: &str) -> Vec<(char, u32, u32)> {
+#[derive(Default)]
+struct Trigraphs {
+    at: HashSet<usize>,
+    splices: Vec<(u32, u32)>,
+}
+
+/// The character a trigraph `??c` stands for (C99 5.2.1.1).
+fn trigraph(c: char) -> Option<char> {
+    Some(match c {
+        '=' => '#',
+        '(' => '[',
+        '/' => '\\',
+        ')' => ']',
+        '\'' => '^',
+        '<' => '{',
+        '!' => '|',
+        '>' => '}',
+        '-' => '~',
+        _ => return None,
+    })
+}
+
+/// Source text after phases 1 and 2: trigraphs replaced and backslash-newline removed, each character with the position it
+/// had in the file. A byte order mark at the start is dropped.
+/// `changed` is given the places where a trigraph alters what the source seems to say: in a literal (by the index of the
+/// character in the result), or as a backslash that takes the next line along.
+fn splice(src: &str, changed: &mut Trigraphs) -> Vec<(char, u32, u32)> {
     let mut out = Vec::with_capacity(src.len());
     let (mut line, mut col) = (1u32, 1u32);
     let chars: Vec<char> = src.chars().collect();
-    let mut i = 0;
+    let mut i = usize::from(chars.first() == Some(&'\u{feff}'));
     while i < chars.len() {
-        let c = chars[i];
+        let (mut c, mut len) = (chars[i], 1);
+        if c == '?'
+            && chars.get(i + 1) == Some(&'?')
+            && let Some(t) = chars.get(i + 2).copied().and_then(trigraph)
+        {
+            (c, len) = (t, 3);
+        }
         if c == '\\' {
             // a backslash, optional spaces are not allowed by the standard but are common after a stray edit: only the exact form splices
-            let mut j = i + 1;
+            let mut j = i + len;
             if chars.get(j) == Some(&'\r') {
                 j += 1;
             }
             if chars.get(j) == Some(&'\n') {
+                if len == 3 {
+                    changed.splices.push((line, col));
+                }
                 i = j + 1;
                 line += 1;
                 col = 1;
@@ -104,14 +153,17 @@ fn splice(src: &str) -> Vec<(char, u32, u32)> {
             i += 1;
             continue;
         }
+        if len == 3 {
+            changed.at.insert(out.len());
+        }
         out.push((c, line, col));
         if c == '\n' {
             line += 1;
             col = 1;
         } else {
-            col += 1;
+            col += len as u32;
         }
-        i += 1;
+        i += len;
     }
     out
 }
@@ -125,7 +177,11 @@ fn is_id(c: char) -> bool {
 
 /// Splits `src` into tokens. Newlines are not tokens; `bol` marks the first token of each line.
 pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
-    let cs = splice(src);
+    let mut trigraphs = Trigraphs::default();
+    let cs = splice(src, &mut trigraphs);
+    for &(line, col) in &trigraphs.splices {
+        diags.warn("W-TRIGRAPH", Span { file, line, col }, "the trigraph '??/' is a backslash: the next line is joined to this one");
+    }
     let mut out: Vec<Token> = Vec::new();
     let mut i = 0;
     let mut ws = false;
@@ -233,7 +289,11 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
                 }
             }
         }
+        if matches!(k, Tk::Str | Tk::Char) && !trigraphs.at.is_empty() && (start..i).any(|j| trigraphs.at.contains(&j)) {
+            diags.warn("W-TRIGRAPH", span, "a trigraph is replaced in this literal (write '?\\?' to keep the two question marks)");
+        }
         let raw: String = cs[start..i].iter().map(|x| x.0).collect();
+        let digraph = k == Tk::Punct && canonical(&raw) != raw;
         let text = if k == Tk::Punct {
             canonical(&raw).to_string()
         } else {
@@ -246,6 +306,7 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
             ws,
             bol,
             eol: 0,
+            digraph,
             hide: Rc::default(),
         });
         ws = false;
@@ -545,6 +606,11 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
         if !(radix == 8) {
             return Err(format!("invalid integer constant '{t}'"));
         }
+    }
+    // `ll` and `LL`, never `lL` (the lower-cased copy has the same length)
+    let written = &t[t.len() - suffix.len()..];
+    if written.contains("lL") || written.contains("Ll") {
+        return Err(format!("invalid suffix on integer constant '{t}'"));
     }
     let (mut unsigned, mut longs) = (false, 0u8);
     let sfx: Vec<char> = suffix.chars().collect();

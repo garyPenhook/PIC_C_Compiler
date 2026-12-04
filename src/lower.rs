@@ -118,6 +118,8 @@ pub(crate) struct Breakable {
 
 pub(crate) struct SwitchCtx {
     pub labels: VecDeque<LabelId>,
+    /// How many variable length arrays were in scope at the `switch`.
+    pub vm: usize,
 }
 
 pub struct Lower<'a> {
@@ -200,6 +202,14 @@ pub struct Lower<'a> {
     /// The scopes being lowered, innermost last: the hidden variable that holds the pool position on entry, once one of
     /// them has declared a variable length array (see `vla.rs`).
     pub(crate) vla_save: Vec<Option<VarId>>,
+    /// The variable length arrays in scope, by number; the labels of the function with the ones in scope there, and its
+    /// `goto`s with theirs. No jump may enter the scope of one (C99 6.8.6.1p1, 6.8.4.2p2).
+    pub(crate) vm_live: Vec<u32>,
+    pub(crate) vm_next: u32,
+    vm_labels: HashMap<String, Vec<u32>>,
+    vm_gotos: Vec<(String, Vec<u32>, Span)>,
+    /// Objects declared `register`: their address cannot be taken.
+    pub(crate) register_vars: HashSet<VarId>,
     /// The size of the array the declarator being resolved has, when it is a variable length one.
     pub(crate) vla_dim: Option<Expr>,
     /// Whether the declarator being resolved may have a run-time size (an automatic object); or is a parameter's.
@@ -269,6 +279,11 @@ impl<'a> Lower<'a> {
             rdepth: 0,
             failed: false,
             vla_save: Vec::new(),
+            vm_live: Vec::new(),
+            vm_next: 0,
+            vm_labels: HashMap::new(),
+            vm_gotos: Vec::new(),
+            register_vars: HashSet::new(),
             vla_dim: None,
             vla_allowed: false,
             param_ctx: false,
@@ -635,6 +650,9 @@ impl<'a> Lower<'a> {
                 }
             }
         }
+        for (e, m, s) in &a.asserts {
+            self.static_assert(e, m, *s);
+        }
         self.defining.remove(&rc.id);
         // a type that holds a broken one is broken: settled here, once, so that asking never walks the members
         if members.iter().any(|m| self.is_broken(&m.ty)) {
@@ -963,8 +981,8 @@ impl<'a> Lower<'a> {
                         ..*pq
                     };
                 }
+                // the qualifiers of an array are those of its elements, so a `*` before the brackets points to them too
                 Derive::Array(n) => {
-                    cq = Quals::default();
                     if matches!(ty, CTy::Void | CTy::Func(_))
                         || ty.size().is_none() && !ty.is_array()
                     {
@@ -1279,6 +1297,7 @@ impl<'a> Lower<'a> {
         };
         let (name, nspan) = f.decl.name.clone().unwrap();
         let pnames = Self::param_names(&f.decl);
+        self.file_scope_storage(f.spec.storage, nspan);
         let link = self.function_linkage(f.spec.storage, nspan);
         let inline = (f.spec.inline && f.spec.storage == Storage::None).then(|| fingerprint(f));
         let Some(id) = self.declare_func(&name, &fty, nspan, &pnames, link) else {
@@ -1384,6 +1403,11 @@ impl<'a> Lower<'a> {
         for (i, pn) in pnames.iter().enumerate() {
             if let Some(pn) = pn {
                 let v = self.fsyms[id].params[i];
+                if matches!(f.decl.derive.first(), Some(Derive::Func { params, .. })
+                    if params.get(i).is_some_and(|p| p.spec.storage == Storage::Register))
+                {
+                    self.register_vars.insert(v);
+                }
                 let q = Quals {
                     is_restrict: false,
                     ..pquals.get(i).copied().unwrap_or_default()
@@ -1402,12 +1426,24 @@ impl<'a> Lower<'a> {
             }
         }
         self.vla_save.clear();
+        self.vm_live.clear();
+        self.vm_labels.clear();
+        self.vm_gotos.clear();
         self.vla_scope(|l| {
             for item in &f.body {
                 l.block_item(item);
             }
         });
         self.scopes.pop();
+        for (name, from, span) in std::mem::take(&mut self.vm_gotos) {
+            if self.vm_labels.get(&name).is_some_and(|at| !from.starts_with(at)) {
+                self.err(
+                    "E-VLA",
+                    span,
+                    format!("this goto jumps to '{name}', into the scope of a variable length array"),
+                );
+            }
+        }
         for (n, (_, def)) in std::mem::take(&mut self.labels) {
             if def.is_none() {
                 self.err(
@@ -1786,6 +1822,7 @@ impl<'a> Lower<'a> {
             && let Some(init) = init
             && is_static_flash_ok(&ty)
             && !matches!(ty.base_elem(), CTy::Agg(_))
+            && storage != Storage::Register
             && (is_static || ty.is_array())
             && let Some(vals) = self.quietly(|l| l.flat_init(&ty, init, span, false))
         {
@@ -1817,6 +1854,9 @@ impl<'a> Lower<'a> {
                 self.new_var(asm, name, &ty, kind, owner, q.is_volatile || ty.has_union())
             }
         };
+        if storage == Storage::Register {
+            self.register_vars.insert(v);
+        }
         let ob = Obj {
             ty: ty.clone(),
             q,
@@ -1925,7 +1965,7 @@ impl<'a> Lower<'a> {
 
     /// The `n` of `T name[] = ...`.
     pub(crate) fn infer_len(&mut self, elem: &CTy, init: &Init) -> Option<u32> {
-        match init {
+        match unbraced(elem, init) {
             Init::Expr(Expr {
                 k: ExprK::Str(s), ..
             }) if matches!(elem, CTy::Int(8, _)) => Some(s.len() as u32 + 1),
@@ -1986,6 +2026,10 @@ impl<'a> Lower<'a> {
         let n = ty.scalar_count() as usize;
         let mut out: Vec<Option<Slot>> = vec![None; n];
         let elem = ty.base_elem().clone();
+        let init = match ty {
+            CTy::Array(el, _) => unbraced(el, init),
+            _ => init,
+        };
         match (ty, init) {
             (
                 CTy::Array(..),
@@ -2124,7 +2168,11 @@ impl<'a> Lower<'a> {
                 break;
             }
             let slot = at + k * per;
-            match (&**elem, &item.init) {
+            let given = match &**elem {
+                CTy::Array(el, _) => unbraced(el, &item.init),
+                _ => &item.init,
+            };
+            match (&**elem, given) {
                 (CTy::Array(..), Init::List(sub, _)) => {
                     let mut p = 0;
                     self.fill(elem, sub, &mut p, out, slot, true, rt)?;
@@ -2709,8 +2757,12 @@ impl<'a> Lower<'a> {
         name: &str,
     ) -> Option<()> {
         let item = &items[*pos];
+        let given = match ty {
+            CTy::Array(el, _) => unbraced(el, &item.init),
+            _ => &item.init,
+        };
         match ty {
-            CTy::Array(..) | CTy::Agg(_) if !ty.is_ll() => match &item.init {
+            CTy::Array(..) | CTy::Agg(_) if !ty.is_ll() => match given {
                 Init::List(sub, sp) => {
                     let mut p = 0;
                     self.init_into(ty, sub, &mut p, off, true, rt, out)?;
@@ -2961,6 +3013,9 @@ impl<'a> Lower<'a> {
                 continue;
             };
             self.span = nspan;
+            if self.fid.is_none() {
+                self.file_scope_storage(d.spec.storage, nspan);
+            }
             if !d.spec.align.is_empty()
                 && !align_refused
                 && (d.spec.storage == Storage::Typedef
@@ -3312,6 +3367,31 @@ impl<'a> Lower<'a> {
         false
     }
 
+    /// `<stdio.h>` has functions that call `putch`, which the program defines only if it writes something: that none of
+    /// them is used is no call of a missing function.
+    fn only_unused_output(&self, name: &str) -> bool {
+        let Some(putch) = self.fsyms.iter().position(|f| f.name == name && name == "putch") else {
+            return false;
+        };
+        let of_header = |n: &str| n.starts_with("__pf_") || n == "puts" || n == "putchar";
+        // its address taken is a use of it, and so is a call with no function around it to record
+        !self.fn_ids.contains(&putch)
+            && self.call_edges.iter().any(|e| e.1 == putch)
+            && !(0..self.fsyms.len()).any(|g| {
+                g != putch && (!of_header(&self.fsyms[g].name) || self.fn_ids.contains(&g)) && self.reaches(g, putch)
+            })
+    }
+
+    /// A declaration at file scope has neither of the storage classes of automatic objects (C99 6.9p2).
+    fn file_scope_storage(&mut self, storage: Storage, span: Span) {
+        let word = match storage {
+            Storage::Register => "register",
+            Storage::Auto => "auto",
+            _ => return,
+        };
+        self.err("E-DECL", span, format!("'{word}' is not allowed at file scope (C99 6.9p2)"));
+    }
+
     fn check_struct_results(&mut self) {
         let n = self.fsyms.len();
         // a 64-bit result is copied out of its variable straight after the call; in a cycle that variable must not be one of
@@ -3391,6 +3471,7 @@ impl<'a> Lower<'a> {
                 } else {
                     St::Call(fid, args)
                 };
+                self.call_edges.push((did, fid, info.span));
                 let id_ex = load(
                     var(info.params[0], &CTy::Int(8, false)),
                     &CTy::Int(8, false),
@@ -3496,7 +3577,7 @@ impl<'a> Lower<'a> {
             );
         }
         for f in &self.fsyms {
-            if f.called && !f.defined && !self.rejected.contains(&f.name) {
+            if f.called && !f.defined && !self.rejected.contains(&f.name) && !self.only_unused_output(&f.name) {
                 let sp = f.span;
                 let name = f.name.clone();
                 let d = self.diags.error_with("E-UNDEF", sp, format!("function '{name}' is called but never defined (the whole program is compiled at once)"));
@@ -3508,8 +3589,9 @@ impl<'a> Lower<'a> {
             self.check_declarations();
         }
         self.check_struct_results();
-        self.check_vla_interrupts();
         self.build_dispatchers();
+        // after the dispatchers: a routine reached through a pointer counts as well
+        self.check_vla_interrupts();
         self.check_undefined_objects();
         let isrs = self.interrupt_levels();
         let pragmas = std::mem::take(&mut self.pragmas);
@@ -3620,6 +3702,9 @@ impl<'a> Lower<'a> {
             StmtK::For(i, c, st, b) => self.for_stmt(i, c.as_ref(), st.as_ref(), b),
             StmtK::Switch(e, b) => self.switch_stmt(e, b),
             StmtK::Case(_, inner) | StmtK::Default(inner) => {
+                if self.switches.last().is_some_and(|w| self.vm_live.len() > w.vm) {
+                    self.err("E-VLA", s.span, "the switch jumps to this label, into the scope of a variable length array");
+                }
                 match self.switches.last_mut().and_then(|s| s.labels.pop_front()) {
                     Some(l) => self.emit(St::Label(l)),
                     None => self.err("E-STMT", s.span, "a case or default label outside a switch"),
@@ -3639,12 +3724,14 @@ impl<'a> Lower<'a> {
                     self.failed = true;
                 } else {
                     e.1 = Some(s.span);
+                    self.vm_labels.insert(name.clone(), self.vm_live.clone());
                 }
                 self.emit(St::Label(id));
                 self.stmt(inner);
             }
             StmtK::Goto(name) => {
                 let id = self.label_id(name);
+                self.vm_gotos.push((name.clone(), self.vm_live.clone(), s.span));
                 self.emit(St::Goto(id));
             }
             StmtK::Break => match self.brk.last() {
@@ -3903,6 +3990,7 @@ impl<'a> Lower<'a> {
 
     fn for_stmt(&mut self, init: &ForInit, c: Option<&Expr>, step: Option<&Expr>, b: &Stmt) {
         let span = b.span;
+        let vm = self.vm_live.len();
         self.scopes.push(HashMap::new());
         match init {
             ForInit::None => {}
@@ -3937,6 +4025,7 @@ impl<'a> Lower<'a> {
         let mut body = self.body(b);
         self.brk.pop();
         self.scopes.pop();
+        self.vm_live.truncate(vm);
         self.span = span;
         if let Some(l) = cont {
             body.push(S {
@@ -4076,6 +4165,7 @@ impl<'a> Lower<'a> {
         }
         self.switches.push(SwitchCtx {
             labels: cases.iter().map(|c| c.1).collect(),
+            vm: self.vm_live.len(),
         });
         self.brk.push(Breakable {
             vla: self.vla_save.len(),
@@ -4308,4 +4398,20 @@ fn automatic_address(ex: &Ex, vars: &[Var]) -> Option<String> {
         }
         _ => None,
     }
+}
+
+/// `char s[] = {"abc"}`: the braces around the string that initialises a character array are optional (C99 6.7.8p14-15).
+fn unbraced<'a>(elem: &CTy, init: &'a Init) -> &'a Init {
+    if let Init::List(items, _) = init
+        && let [InitItem { desig, init: inner @ Init::Expr(e) }] = items.as_slice()
+        && desig.is_empty()
+        && match &e.k {
+            ExprK::Str(_) => matches!(elem, CTy::Int(8, _)),
+            ExprK::WStr(_, w) => *elem == wide_ty(*w),
+            _ => false,
+        }
+    {
+        return inner;
+    }
+    init
 }

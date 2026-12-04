@@ -5,6 +5,10 @@ typedef unsigned int size_t;
 typedef int ptrdiff_t;
 /* 32 bits, signed: the type of L'x' and the element of L"x" (as in XC8) */
 typedef long wchar_t;
+#if __STDC_VERSION__ >= 201112L
+/* nothing is aligned to more than a byte */
+typedef char max_align_t;
+#endif
 #define NULL ((void *)0)
 #define offsetof(type, member) ((size_t)&(((type *)0)->member))
 #endif

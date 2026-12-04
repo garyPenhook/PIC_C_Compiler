@@ -51,6 +51,8 @@ pub struct AggSpec {
     pub tag: Option<String>,
     /// `None` for a reference to a tag defined elsewhere.
     pub body: Option<Vec<MemberDecl>>,
+    /// The `_Static_assert`s of the body (C11 6.7.2.1).
+    pub asserts: Vec<(Expr, String, Span)>,
     pub span: Span,
 }
 

@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+* The conformance table was checked again, a program for each area (`tests/c/conf_*.c`), and corrected.
+* Added what the check found missing: trigraphs (with `W-TRIGRAPH` where one changes a literal or joins two lines),
+  `&` on a string literal and so on `__func__`, `__func__`, `_Static_assert` among the members of a structure, braces around
+  the string that initialises a character array, `offsetof` with a subscript or as a constant in more places, `WINT_MIN`,
+  `WINT_MAX` and `max_align_t`; a UTF-8 byte order mark is passed over.
+* Fixed: `#` on a digraph gave the usual spelling instead of the one written; `1lL` was taken as a constant; `&` on a
+  `register` object, `auto` or `register` at file scope, and a `goto` or `switch` into the scope of a variable length array were not reported; `_Atomic` and
+  `_Imaginary` were syntax errors instead of being named as unsupported.
+* Fixed: a variable length array in a function that an interrupt routine reaches through a function pointer or `printf` was
+  not refused, though the array pool is shared with the main line.
+* Fixed: `const T (*p)[n]` lost its `const`, so it could not point at a `const` array.
+* Fixed: a program that included `<stdio.h>` and wrote nothing had to define `putch`.
 * The manual builds as one PDF with cover, contents and bookmarks: `python3 tools/manual/build.py` (needs pandoc and
   WeasyPrint) writes `docs/cpic-users-guide.pdf`.
 * A diagnostic on a very long source line shows the part around the place instead of the whole line.

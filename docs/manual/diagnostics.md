@@ -673,7 +673,7 @@ cpic: 1 error; nothing was written
 
 ### E-VLA
 
-**A variable length array that cannot be built.** What is supported is an automatic object whose first dimension is a run-time value: `T a[n];` with `T` of a constant size (`int a[n][3]` is fine, `int a[3][n]` is not). It cannot be initialised, `static`, `extern`, a member, a typedef or a pointer target (`int (*p)[n]`), it cannot be declared in a function an interrupt routine can run, and one element must fit the pool (`--vla-size`, 256 bytes by default). A parameter `int a[n]` is a pointer and is never an error.
+**A variable length array that cannot be built.** What is supported is an automatic object whose first dimension is a run-time value: `T a[n];` with `T` of a constant size (`int a[n][3]` is fine, `int a[3][n]` is not). It cannot be initialised, `static`, `extern`, a member, a typedef or a pointer target (`int (*p)[n]`), it cannot be declared in a function an interrupt routine can run, and one element must fit the pool (`--vla-size`, 256 bytes by default). A parameter `int a[n]` is a pointer and is never an error. No `goto` or `switch` may jump into its scope.
 
 Example:
 
@@ -1045,6 +1045,27 @@ example.c:1:9: warning[W-MULTICHAR]: multi-character character constant
 ```
 
 **What to do.** Use a string, or one character.
+
+### W-TRIGRAPH
+
+**A trigraph changed the source.** The standard replaces `??=`, `??(`, `??/`, `??)`, `??'`, `??<`, `??!`, `??>` and `??-` before anything else is read. The warning is given where that is easily unintended: in a string or character literal, and where `??/` at the end of a line joins the next line to it, even inside a comment.
+
+Example:
+
+```c
+const char *s = "what??!";
+int main(void) { return s[0]; }
+```
+
+The compiler says:
+
+```
+example.c:1:17: warning[W-TRIGRAPH]: a trigraph is replaced in this literal (write '?\?' to keep the two question marks)
+    const char *s = "what??!";
+                    ^^^^^^^^^
+```
+
+**What to do.** Write `"what?\?!"` to keep the characters.
 
 ### W-CONFIG
 

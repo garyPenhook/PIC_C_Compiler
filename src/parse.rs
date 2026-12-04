@@ -28,17 +28,20 @@ pub struct Parser<'a> {
     ladder: u32,
     /// Numbers the `struct`, `union` and `enum` specifiers as they are met.
     next_tag: usize,
+    /// The function whose body is being read: what `__func__` says.
+    func_name: Option<String>,
 }
 
 /// C99 5.2.4.1 asks for 63 levels of parentheses and 127 of blocks; this is more than either and far below the stack.
 const MAX_DEPTH: u32 = 400;
 
-/// Words of XC8 that are not read.
-const NOT_PROVIDED: &[&str] = &["__persistent", "__eeprom", "__near", "__far", "__section", "__attribute__"];
+/// Words of XC8 and of C11 that are not read.
+const NOT_PROVIDED: &[&str] =
+    &["__persistent", "__eeprom", "__near", "__far", "__section", "__attribute__", "_Atomic", "_Imaginary"];
 
 const TYPE_KW: &[&str] = &[
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
-    "_Complex", "struct", "union", "enum", "__bit", "__int24", "__uint24",
+    "_Complex", "_Atomic", "_Imaginary", "struct", "union", "enum", "__bit", "__int24", "__uint24",
 ];
 const QUAL_KW: &[&str] = &["const", "volatile", "restrict", "__restrict"];
 const STORAGE_KW: &[&str] = &[
@@ -60,6 +63,7 @@ pub fn parse(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Item>> {
         depth: 0,
         ladder: 0,
         next_tag: 0,
+        func_name: None,
     };
     let mut items = Vec::new();
     while !p.at_eof() {
@@ -351,6 +355,7 @@ impl Parser<'_> {
             None
         };
         let mut body = None;
+        let mut asserts = Vec::new();
         if self.eat("{") {
             self.enter()?;
             let mut members = Vec::new();
@@ -358,6 +363,12 @@ impl Parser<'_> {
                 if self.at_eof() {
                     let sp = self.peek().span;
                     return self.err(sp, "the structure body is not closed");
+                }
+                if self.is_kw("_Static_assert") {
+                    if let Item::StaticAssert(e, m, s) = self.static_assert_item()? {
+                        asserts.push((e, m, s));
+                    }
+                    continue;
                 }
                 let mspan = self.peek().span;
                 let spec = self.decl_specs()?;
@@ -401,6 +412,7 @@ impl Parser<'_> {
             id,
             is_union,
             tag,
+            asserts,
             body,
             span,
         })
@@ -897,7 +909,9 @@ impl Parser<'_> {
                 }
             }
         }
+        self.func_name = decl.name.as_ref().map(|n| n.0.clone());
         let r = self.block();
+        self.func_name = None;
         self.scopes.pop();
         r
     }
@@ -1547,10 +1561,12 @@ impl Parser<'_> {
                     );
                 }
                 self.next();
-                Ok(Expr {
-                    k: ExprK::Ident(t.text),
-                    span,
-                })
+                // `__func__` is a `char` array holding the name of the function (C99 6.4.2.2)
+                let k = match &self.func_name {
+                    Some(name) if t.text == "__func__" => ExprK::Str(name.clone().into_bytes()),
+                    _ => ExprK::Ident(t.text),
+                };
+                Ok(Expr { k, span })
             }
             Tk::Punct if t.is("(") => {
                 self.next();
