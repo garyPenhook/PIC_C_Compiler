@@ -1366,7 +1366,8 @@ impl Lower<'_> {
                 None
             }
             Some(Sym::Tag(_)) => None,
-            None => {
+            // no name has this symbol: it is kept under a key of its own
+            Some(Sym::Refused) | None => {
                 if self.opts.sfr_fallback {
                     if let Some(s) = self.dev.sfr.iter().find(|s| s.name == name && (s.width == 8 || s.width == 16)) {
                         // the dsPIC33's registers are 16 bits wide
@@ -1410,6 +1411,9 @@ impl Lower<'_> {
                             "reading '{name}' (program-memory address {a:#X}, outside data memory)"
                         )
                     );
+                    return None;
+                }
+                if self.refused(name) {
                     return None;
                 }
                 let near = self.nearest(name);
@@ -1530,10 +1534,14 @@ impl Lower<'_> {
                 let indexable = |t: Option<CTy>| matches!(t, Some(CTy::Array(..) | CTy::Ptr(..)));
                 // `i[a]` is `a[i]`: the operand of pointer or array type is the one indexed, whatever kind of expression it is
                 let kind_of = |s: &mut Self, x: &Expr| s.lvalue_type(x).or_else(|| s.type_of(x));
+                // working a type out reports what is wrong with the operand; using it again would report it again
+                let errors = self.diags.error_count();
                 let first = kind_of(self, a);
-                let (arr, idx) = if indexable(first) {
-                    (&**a, &**i)
-                } else if indexable(kind_of(self, i)) {
+                let second = if indexable(first.clone()) { None } else { kind_of(self, i) };
+                if self.diags.error_count() > errors {
+                    return None;
+                }
+                let (arr, idx) = if !indexable(first) && indexable(second) {
                     (&**i, &**a)
                 } else {
                     (&**a, &**i)
@@ -1721,6 +1729,10 @@ impl Lower<'_> {
                     return None;
                 }
                 let Some((off, mty, mq, mbits)) = agg.find(name) else {
+                    if self.broken_aggs.contains(&agg.id) {
+                        self.fail();
+                        return None;
+                    }
                     self.err(
                         "E-TYPE",
                         e.span,
@@ -2092,6 +2104,10 @@ impl Lower<'_> {
                 span,
                 format!("a compound literal cannot have type '{}'", ty.name()),
             );
+            return None;
+        }
+        if self.is_broken(&ty) {
+            self.fail();
             return None;
         }
         let name = self.unique("__cl".to_string());
@@ -3345,6 +3361,9 @@ impl Lower<'_> {
                 return None;
             }
             None => {
+                if self.refused(name) {
+                    return None;
+                }
                 let d = self.diags.error_with(
                     "E-DECL",
                     f.span,

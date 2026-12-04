@@ -1,6 +1,7 @@
 //! `#pragma config` (XC8 user's guide DS-50002737L 5.2.4): `setting = value` for a configuration field, with the value a name
 //! of the device description or a number, and `register = literal` for a whole configuration register. The words of
-//! the registers the pragmas touch are the device's defaults with the given fields replaced.
+//! the registers the pragmas touch are the device's defaults with the given fields replaced. Two settings the generated code
+//! depends on are looked after: `XINST` and, in a program with an interrupt routine, `MVECEN` must be off.
 
 use crate::lower::Lower;
 use backend::diag::Span;
@@ -13,6 +14,32 @@ fn number(s: &str) -> Option<u32> {
         None => s.parse().ok(),
     }
 }
+
+/// A configuration field the generated code needs to be `OFF`.
+struct Needed {
+    field: &'static str,
+    /// Only a program with an interrupt routine needs it.
+    for_interrupts: bool,
+    why: &'static str,
+}
+
+const NEEDED_OFF: [Needed; 2] = [
+    // the vectored interrupt controller is on when unprogrammed; the handlers sit at the two fixed vectors, which is
+    // what it does with the bit off (DS40002214G p.46 and p.114)
+    Needed {
+        field: "MVECEN",
+        for_interrupts: true,
+        why: "MVECEN = ON gives each interrupt its own vector table entry, which the compiler does not generate; \
+              use MVECEN = OFF (what a program with an interrupt routine gets when it does not say)",
+    },
+    // with it on, Access Bank addresses below 60h are FSR2-relative (DS40001412H 5.7.1 p.87)
+    Needed {
+        field: "XINST",
+        for_interrupts: false,
+        why: "XINST = ON (the extended instruction set) makes the Access Bank addresses below 60h FSR2-relative, which \
+              the compiler's code does not expect; use XINST = OFF (the default)",
+    },
+];
 
 /// What the pragmas of a file, or of the files so far, set: each register's value and which of its bits were named, and
 /// the ID locations.
@@ -35,18 +62,33 @@ impl Settings {
 impl Lower<'_> {
     /// The configuration words named by the program's `#pragma config` lines, as `(register, address, value)`. `ends` is the
     /// number of pragmas up to the end of each source file: within a file a later line wins, and two files may not give one
-    /// bit different values.
+    /// bit different values. `interrupts` says that the program has an interrupt routine.
     pub(crate) fn config_words(
         &mut self,
         pragmas: &[(Span, String)],
         ends: &[usize],
+        interrupts: bool,
     ) -> Vec<(String, u32, u16)> {
         let dev = self.dev;
         let mut all = Settings::new(dev.config.len());
+        // the fields that must be off: register, bit mask, the value of `OFF` in place, and why
+        let needed: Vec<(usize, u32, u32, &str)> = NEEDED_OFF
+            .iter()
+            .filter(|n| interrupts || !n.for_interrupts)
+            .filter_map(|n| {
+                dev.config.iter().enumerate().find_map(|(i, r)| {
+                    let f = r.fields.iter().find(|f| f.name == n.field)?;
+                    let off = f.settings.iter().find(|s| s.name == "OFF")?.value;
+                    Some((i, ((1u32 << f.width) - 1) << f.pos, off << f.pos, n.why))
+                })
+            })
+            .collect();
         let mut start = 0;
         for &end in ends {
             let mut file = Settings::new(dev.config.len());
             let mut last = Span::default();
+            // for each needed field, the line of this file that leaves it on
+            let mut on: Vec<Option<Span>> = vec![None; needed.len()];
             for (span, text) in &pragmas[start..end] {
                 let Some(rest) = text.trim_start().strip_prefix("config") else {
                     continue;
@@ -68,6 +110,15 @@ impl Lower<'_> {
                     };
                     let (name, value) = (name.trim(), value.trim());
                     self.config_item(&mut file, *span, name, value);
+                    for (at, &(i, mask, off, _)) in on.iter_mut().zip(&needed) {
+                        let wrong = file.vals[i].is_some_and(|v| file.masks[i] & mask != 0 && v & mask != off);
+                        *at = wrong.then(|| at.unwrap_or(*span));
+                    }
+                }
+            }
+            for (at, &(.., why)) in on.iter().zip(&needed) {
+                if let Some(span) = at {
+                    self.err("E-CONFIG", *span, why.to_string());
                 }
             }
             start = end;
@@ -95,6 +146,13 @@ impl Lower<'_> {
                         format!("two source files set IDLOC{n} differently"),
                     );
                 }
+            }
+        }
+        for &(i, mask, off, _) in &needed {
+            // unprogrammed it may be on
+            if all.masks[i] & mask == 0 && dev.config[i].default & mask != off {
+                let v = all.vals[i].unwrap_or(dev.config[i].default);
+                all.vals[i] = Some((v & !mask) | off);
             }
         }
         let mut words: Vec<(String, u32, u16)> = dev

@@ -52,7 +52,7 @@ int main(void)
   Without it, `TRISBbits` would not be declared.
 * `#pragma config ...` writes the configuration words into the hex file. `FEXTOSC = OFF` says no external oscillator is used,
   `RSTOSC = HFINTOSC_64MHZ` starts the chip on its internal high-frequency oscillator at 64 MHz, `WDTE = OFF` leaves the
-  watchdog timer off. The names and values are the ones in the device header; a wrong name is an error with the closest names
+  watchdog timer off. The names and values are the ones of the device description; a wrong name is an error with the closest names
   suggested (`E-CONFIG`). Only the words you name are changed; the assembler warns (message 1311) for each configuration word you
   leave out, and uses the device default for it.
 * `#define _XTAL_FREQ 64000000` tells the delay macros how fast the chip runs. **It does not set the clock**: that is the
@@ -149,7 +149,7 @@ use it.
 
 * Declare a `volatile unsigned char last;` and make the LED toggle only when the button goes from low to high.
 * Read the whole port at once: `LATB = PORTB;` copies all eight pins. `volatile` is already part of every register
-  declaration in the device header, so each access is really made.
+  declaration in `<cpic.h>`, so each access is really made.
 
 ---
 
@@ -221,9 +221,10 @@ interrupt at the moment of enabling.
 **Sharing `ticks`.** `ticks` is written by the interrupt routine and read by `main`, so it is `volatile`. It is also two bytes
 wide, and the processor reads one byte at a time: if the interrupt came between the two byte reads, `main` could get the low
 byte of one value and the high byte of another. The program reads it with interrupts off (`di(); ...; ei();`). This is the
-pattern for any object wider than a byte that both sides use. (A one-byte object can be read without it.)
+pattern for any object wider than a byte that both sides use. (`di()` clears the enable until it stays clear, since an
+interrupt arriving at that moment would set it again: manual 7.3.) (A one-byte object can be read without it.)
 
-**Build and size.** 59 words (118 bytes) and 10 bytes of RAM. (`--report` lists every object; two of the bytes are
+**Build and size.** 61 words (122 bytes) and 10 bytes of RAM. (`--report` lists every object; two of the bytes are
 `ticks`.)
 
 **Run it.** The simulator models the timer, so you can check the count:
@@ -303,8 +304,8 @@ V=3.30 mV=3300 hex=0CE4
 followed by a newline: 24 characters, which is what `printf` returned (`n[0] = 24`). The `sprintf` writes `[  -42|42   ]`, 13
 characters (`n[1] = 13`).
 
-**Size.** 540 words (1080 bytes) and 142 bytes of RAM: the routines for `%u`, `%X`, the padding code and the 32-byte buffers.
-Take out the `sprintf` and the `%X` and the program is 435 words: the compiler includes only what the formats you wrote
+**Size.** 544 words (1088 bytes) and 142 bytes of RAM: the routines for `%u`, `%X`, the padding code and the 32-byte buffers.
+Take out the `sprintf` and the `%X` and the program is 439 words: the compiler includes only what the formats you wrote
 need. That is the benefit of expanding the format at compile time.
 
 **Run it.**

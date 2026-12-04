@@ -38,17 +38,25 @@ decision records in [`adr/`](adr/). [`../CHANGELOG.md`](../CHANGELOG.md) lists w
 
 ### 1.1 What cpic is
 
-`cpic` is a whole-program compiler: it reads one C source file (and everything it includes), checks it, turns it into the
-intermediate representation of its back end (`crates/backend`), and has the back end produce PIC18
-assembly. The assembler and linker of MPLAB XC8 (`pic-as`) then make the hex file. Because the program is one translation
-unit, the compiler sees every call: it works out the exact call graph, shares RAM between functions that are never active
+`cpic` is a whole-program compiler: it reads the C source files of a program (and everything they include), checks them, turns
+them into the one intermediate representation of its back end (`crates/backend`), and has the back end produce PIC18
+assembly. The assembler and linker of MPLAB XC8 (`pic-as`) then make the hex file. Because the whole program is compiled at
+once, the compiler sees every call: it works out the exact call graph, shares RAM between functions that are never active
 together, removes functions nothing calls, and gives every function its parameters and locals in fixed RAM, with no run-time
 stack except for recursion (section 8.4). See [ADR 0002](adr/0002-whole-program-compilation.md).
 
 ### 1.2 Supported devices
 
-The PIC18F27Q10 is the device the compiler is built and tested for. A device is selected with `--device` and described by a
-device file; `cpic` accepts the PIC18 family only and refuses other cores with a message.
+A device is selected with `--device` and described by a device file (generated from Microchip's device pack:
+[`DEVICE-FORMAT.md`](DEVICE-FORMAT.md)). Descriptions of these PIC18 parts are built in:
+
+* PIC18F27Q10
+* PIC18F04Q41, 05Q41, 06Q41, 14Q41, 15Q41, 16Q41
+* PIC18F23K22, 24K22, 25K22, 26K22, 43K22, 44K22, 45K22, 46K22 and their PIC18LF versions
+
+The test suite runs its programs in the simulator on the PIC18F27Q10. On the PIC18F46K22 and 16Q41 it runs the tests of
+interrupts (`ei()`, `di()`, one and two priorities), and for every part it checks the register declarations of `<cpic.h>`. Parts differ in which registers they have (the PIC18F04Q41,
+05Q41 and 06Q41 have no port B, for example). `cpic` accepts the PIC18 family only and refuses other cores with a message.
 
 ### 1.3 The compilation sequence
 
@@ -58,15 +66,16 @@ file.c ── preprocessor ── lexer ── parser ── checker and lowerin
            #include)                 tree)      conversions)            code gen)                and linker)
 ```
 
-With `-S` the sequence stops at the assembly file. Nothing is written when there is an error.
+With several source files, each is preprocessed and parsed on its own and all are lowered into the one program (section
+5.15). With `-S` the sequence stops at the assembly file. Nothing is written when there is an error.
 
 ### 1.4 Conventions in this guide
 
 * `monospace` is source text, a command, or a file name.
 * "XC8" means MPLAB XC8 C Compiler v4.00, the target vendor's compiler, which `cpic` uses as a reference and as an oracle in
   its test suite: a test program is built by both compilers, run in a simulator, and the results compared.
-* "The device pack" is the Microchip device family pack (for the PIC18F-Q series, `PIC18F-Q_DFP`) that supplies the device
-  header files and the assembler's device data.
+* "The device pack" is the Microchip device family pack (`PIC18F-Q_DFP`, `PIC18F-K_DFP`) that supplies the assembler's
+  device data and Microchip's own C headers. The device descriptions built into `cpic` are generated from it.
 
 ---
 
@@ -89,12 +98,14 @@ is an error only when the program includes one of its files, or when the assembl
 ```
 cd PIC_C_Compiler
 cargo build --release          # target/release/cpic
-cargo test                     # the whole test suite
+cargo test --release --workspace   # the whole test suite
 ```
 
 The execution tests run programs in the `basil-sim` simulator (the `picsim` folder next to this one; `CPIC_SIM` names
 another one) and, when XC8 is installed, compare every result with XC8's. Without the simulator the execution tests fail
-unless `CPIC_ALLOW_NO_SIM=1` says that is expected.
+unless `CPIC_ALLOW_NO_SIM=1` says that is expected. The test that compares `<cpic.h>` with Microchip's device headers
+needs the device packs, and `CPIC_ALLOW_NO_PACKS=1` skips it. The device descriptions are made from the packs by
+`tools/devgen` ([`DEVICE-FORMAT.md`](DEVICE-FORMAT.md)).
 
 ### 2.3 Environment variables
 
@@ -105,6 +116,7 @@ unless `CPIC_ALLOW_NO_SIM=1` says that is expected.
 | `CPIC_DFP` | the device pack's `xc8` folder |
 | `CPIC_SIM` | the simulator used by the tests |
 | `CPIC_XC8`, `CPIC_ORACLE_DFP` | the oracle compiler and pack used by the tests |
+| `CPIC_ALLOW_NO_SIM`, `CPIC_ALLOW_NO_PACKS` | set to 1 to let the tests that need the simulator or the device packs be skipped |
 | `NO_COLOR` | switches off colour in the memory summary |
 
 ---
@@ -140,7 +152,8 @@ program and data memory. Add `--report` to see the words used by each function a
 
 ### 3.2 Writing source code
 
-* The program is one `.c` file. Put everything else in headers and `#include` them (section 5.14).
+* The program is one or more `.c` files, all named on the command line (section 5.15). Declarations they share go in headers
+  (section 5.14).
 * `main` is `int main(void)` or `void main(void)`. When it returns, the program halts (section 8.1).
 * Include `<cpic.h>` for the special function registers, bit names and the macros of section 6.2.
 * Say how the device is configured with `#pragma config` (section 5.2.4); the compiler does not choose oscillator or watchdog
@@ -182,6 +195,7 @@ The source files named are one program, compiled together (whole-program build,
 | `--ir` | print the intermediate representation |
 | `-O0` | no optimisation. `-O1`, `-O2`, `-Os` are accepted and mean the default |
 | `--stack-size N` | bytes of the software stack used by recursive functions (default: the RAM the program leaves free) |
+| `--vla-size N` | bytes of RAM set aside for variable length arrays (default 256; used only by a program that has one) |
 | `--devices DIR` | a folder of device descriptions to use instead of the built-in ones |
 | `--pic-as PATH` | the assembler |
 | `--dfp DIR` | the device pack's `xc8` folder |
@@ -190,8 +204,9 @@ The source files named are one program, compiled together (whole-program build,
 ### 4.3 Include search order
 
 For `#include "x.h"` the folder of the including file is searched first. Then, for both forms: the `-I` folders in the order
-given, then the device pack's `pic/include` and `pic/include/proc` folders, then the headers built into the compiler
-(section 6.1). A folder you name therefore overrides a built-in header of the same name.
+given, then the device pack's `pic/include` and `pic/include/proc` folders (when the pack is found), then the headers built
+into the compiler (section 6.1), among them the register declarations that `<cpic.h>` includes. A folder you name therefore
+overrides a built-in header of the same name.
 
 ### 4.4 Predefined macros
 
@@ -199,8 +214,11 @@ given, then the device pack's `pic/include` and `pic/include/proc` folders, then
 |---|---|
 | `__STDC__`, `__STDC_VERSION__` | 1; `199901L` or `201112L` |
 | `__STDC_HOSTED__` | 0 (a freestanding environment) |
-| `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__`, `__STDC_NO_COMPLEX__` | 1 |
+| `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__`, `__STDC_NO_COMPLEX__` | 1, with `-std=c11` |
 | `__PIC18__`, `_<DEVICE>`, `__<DEVICE>` | 1 (for example `_18F27Q10`, `__18F27Q10`) |
+| `__CPIC__` | 1 |
+| `__SIZEOF_SHORT__`, `__SIZEOF_INT__`, `__SIZEOF_LONG__` | 2, 2, 4 |
+| `__STDC_UTF_16__`, `__STDC_UTF_32__` | 1, with `-std=c11` |
 | `__CHAR_UNSIGNED__` | 1 unless `-fsigned-char` |
 | `__XC8`, `__PICC18__`, `_XC8_VERSION` | defined by `<xc.h>` only; `_XC8_VERSION` is 4000 |
 
@@ -241,7 +259,7 @@ The C11 features added last are:
   UTF-16), `U'x'` and `U"x"` (`char32_t`, `unsigned long`), `u8"x"` (UTF-8 `char`), universal character names `\u00e9` and
   `\U0001F600`, and a string next to a wide one takes its kind. `<uchar.h>` has the two types; there are no conversion
   functions. Each element of a wide string takes 2 or 4 bytes of program memory.
-* **Variable length arrays** are taken from a pool of RAM (section 5.3.6).
+* **Variable length arrays** are taken from a pool of RAM (section 5.3.7).
 
 ### 5.2 Device-related features
 
@@ -263,8 +281,8 @@ numbers); `tests/device_header.rs` compares them for every PIC18 part. Not provi
 #### 5.2.2 Absolute placement: `__at`
 
 ```c
-extern volatile unsigned char PORTB __at(0xF81);
-extern volatile __bit RB0 __at(0xF81 * 8 + 0);
+extern volatile unsigned char port __at(0xF8D);   /* PORTB of the PIC18F27Q10 (DS40002043F, register summary) */
+extern volatile __bit pin __at(0xF8D * 8 + 0);    /* its bit 0 */
 ```
 
 `__at(address)` after a file-scope declarator places the object at that data-memory address. The object is not allocated and
@@ -289,9 +307,13 @@ function register of the target is that register: `volatile unsigned char`, or `
 
 * `setting = value`: the setting is named as the device description names it, the value is a name or a number.
 * `register = number`: the whole configuration register.
-* Only the registers you name are written, starting from their default value; other registers keep the device's default.
+* Only the registers you name are written (and `CONFIG3` for `MVECEN`, below), starting from their default value; other
+  registers keep the device's default.
 * `IDLOCn = value` writes the ID location `n` (0 to 127); an ID location is a 16-bit word, and a value that does not fit 16 bits is cut to its low 16 bits with a warning `W-CONFIG`.
   The values appear in the hex file at 0x200000 + 2n.
+* Two settings the generated code depends on are looked after. In a program with an interrupt routine `MVECEN` (the vector
+  table of the PIC18-Q41, on when unprogrammed) is written `OFF` without being asked, and `MVECEN = ON` is refused. `XINST = ON`
+  (the extended instruction set) is refused in any program. Both are `E-CONFIG`.
 * A name that is not a setting of the device is an error `E-CONFIG` with the closest names suggested. Pragmas other than
   `config` are ignored, as C99 6.10.6 allows.
 
@@ -422,6 +444,10 @@ to a pointer to a different function type, and `sizeof` of one is 1 (XC8 gives 2
 * `register` and `inline` are accepted and ignored. `auto` is the default.
 * Static objects are zero-filled at start-up and then initialised by constants or address constants. Automatic objects are not
   cleared.
+* A file-scope declaration with neither `extern` nor an initialiser is a tentative definition (C99 6.9.2), and its type may be
+  completed later in the same file: `int a[];` takes the size a later declaration gives, or one element, and
+  `struct s x;` may come before `struct s` is defined, which it must be by the end of the file. With `static` the type has to
+  be complete at once.
 
 #### 5.3.7 Variable length arrays
 
@@ -509,9 +535,9 @@ See chapter 6.
 ### 5.12 Mixing C and assembly
 
 `asm("instruction");` inside a function inserts the instruction. Examples are `asm("nop")`, `asm("clrwdt")` and `asm("sleep")`.
-At file scope the only form accepted is the `equ` directive that the device header uses, which is dropped. Inline assembly
-is passed through to `pic-as`; the compiler does not look at it, so a function that contains it is not optimised across the
-`asm` and the registers it uses are your concern.
+At file scope the only form accepted is `asm("NAME equ VALUE");`, which Microchip's device headers use and which is
+dropped. Inline assembly is passed through to `pic-as`; the compiler does not look at it, so a function that contains it is
+not optimised across the `asm` and the registers it uses are your concern.
 
 ### 5.13 Optimisations
 
@@ -538,7 +564,8 @@ to link: all the files are compiled each time, so that variables are overlaid an
 `pic-as` step assembles the single assembly file and places it.
 
 * Declarations of one name in different files must agree, structures member by member; a name is defined in one file only
-  (`E-REDECL`). `int x;` in two files is two definitions: write `extern int x;` in the header and define `x` in one file.
+  (`E-REDECL`). `int x;` in two files is two definitions, also when one of them declares `x` `extern` first: write
+  `extern int x;` in the header and define `x` in one file.
 * A name that is used and defined nowhere is `E-UNDEF`.
 * The routines and data of the built-in headers are in the program once, however many files include them.
 * `#pragma config` lines and `_XTAL_FREQ` are the program's: put the configuration in one file. Two files that set one
@@ -558,7 +585,8 @@ a program calls take space.
 |---|---|
 | `<cpic.h>` | the registers of the part, `NOP()`, `CLRWDT()`, `SLEEP()`, `RESET()`, `ei()`, `di()`, `__delay_ms`, `__delay_us` |
 | `<xc.h>` | `<cpic.h>` and the macros `__XC8`, `__PICC18__`, `_XC8_VERSION`, for source written for XC8 |
-| `<stdint.h>` | fixed-width types up to 32 bits, limits |
+| `<stdint.h>` | fixed-width types up to 64 bits, limits |
+| `<uchar.h>` | `char16_t`, `char32_t`; no conversion functions |
 | `<stdbool.h>`, `<stddef.h>`, `<limits.h>`, `<stdalign.h>`, `<stdnoreturn.h>`, `<iso646.h>` | as in the standard (`<stddef.h>` has `NULL`, `size_t`, `ptrdiff_t`, `offsetof`) |
 | `<string.h>` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr` |
 | `<ctype.h>` | `isalnum` ... `isxdigit`, `tolower`, `toupper`, in the C locale |
@@ -573,7 +601,7 @@ and `ldiv`, and no `<time.h>`, `<setjmp.h>` or `<signal.h>`.
 | Macro | Does |
 |---|---|
 | `NOP()`, `CLRWDT()`, `SLEEP()`, `RESET()` | the instruction of that name |
-| `ei()`, `di()` | set or clear the global interrupt enable bit `INTCONbits.GIE` |
+| `ei()`, `di()` | set or clear the global interrupt enable bit: `INTCONbits.GIE`, or `INTCON0bits.GIE` on the PIC18-Q41 parts. With two priorities it is GIEH, which holds off both (section 7.3) |
 | `__delay_ms(n)`, `__delay_us(n)` | section 5.2.5 |
 
 ### 6.3 Departures in `<string.h>` and `<stdlib.h>`
@@ -592,6 +620,7 @@ string literal, the compiler expands the call into calls of small routines, one 
 conversion that no call uses costs nothing. The program supplies the output routine, as with XC8:
 
 ```c
+#include <cpic.h>
 #include <stdio.h>
 void putch(char c) { while (!PIR3bits.TX1IF) ; TX1REG = c; }
 
@@ -635,6 +664,8 @@ void __interrupt() isr(void)
   interrupt bit IPEN is set at start-up. A routine with no priority is high priority when another names one. There is one
   routine per vector.
 * The compiler saves and restores what the routine uses. For the high-priority vector the device's shadow registers are used.
+* On the PIC18-Q41 parts the routines are at the same two vectors, which needs the configuration bit `MVECEN` off; the
+  compiler sets it (section 5.2.4).
 
 The vector addresses and the IPEN behaviour are from the device data sheet (DS40002043, interrupt chapter).
 
@@ -649,6 +680,11 @@ variables of a call that the main line was making. A function that is reached fr
 An object that an interrupt routine and the main line both use must be `volatile`. A multi-byte object is not read or written
 atomically: disable interrupts (`di()`), copy it, and enable them again (`ei()`), or compare two reads. A bit-field store is a
 read-modify-write of its byte.
+
+On the PIC18F27Q10 and the K22 parts an interrupt that arrives as `GIE` is being cleared can still be taken (seen in
+simulation, not tried on a part), and the return from it sets the bit again. `di()` therefore clears the bit until it reads back clear; use it rather than a single
+`INTCONbits.GIE = 0;`. On the Q41 parts one write is enough. With two priorities `ei()` sets only GIEH: the low priority also
+needs its own enable, GIEL, set once.
 
 ---
 
@@ -681,9 +717,9 @@ has its own place for the whole run.
 
 A function that can call itself (directly or through others) saves its variables and its return address on a software stack
 before the recursive call and restores them after it ([ADR 0008](adr/0008-software-return-stack.md)). The stack takes the RAM the
-program leaves free, or `--stack-size N` bytes. The depth is bounded by that RAM, not by the 31-level hardware stack. A call that
-would overflow the stack sets the stack-overflow flag and executes RESET, as a hardware stack overflow does with the reset
-enabled. The compiler cannot prove the depth of a recursive function.
+program leaves free, or `--stack-size N` bytes. The depth is bounded by that RAM, not by the hardware return stack (31 levels
+on the PIC18F27Q10 and the K22 parts, 127 on the Q41 parts). A call that would overflow the stack sets the stack-overflow flag
+and executes RESET, as a hardware stack overflow does with the reset enabled. The compiler cannot prove the depth of a recursive function.
 
 Because the caller's variables are restored after a recursive call:
 
@@ -743,7 +779,8 @@ something else: it is refused with `E-UNSUPPORTED` and the message says what is 
 | `W-CONFIG` | a configuration value was cut to fit |
 | `W-PP-WARNING`, `W-PP-REDEF` | `#warning`; a macro redefined differently |
 
-The device header and the assembler can add their own messages; assembler messages are shown with the prefix `pic-as:`.
+A header of the device pack that a program includes by name, and the assembler, can add their own messages; assembler messages
+are shown with the prefix `pic-as:`.
 
 The full reference, with one real example of every code, the meaning of each and what to do about it, is
 [manual/diagnostics.md](manual/diagnostics.md).
@@ -776,6 +813,7 @@ The table follows the order of C99 Annex J.3. The complete list with the tests i
 | Topic | MPLAB XC8 | `cpic` |
 |---|---|---|
 | Programs | `.c` files and libraries, compiled separately and linked | the `.c` files are compiled together each time; no object files or libraries |
+| Device header | `<xc.h>`, from the compiler and the device pack | `<cpic.h>`, from the compiler's device descriptions; `<xc.h>` is accepted. What is not declared: section 5.2.1 |
 | Compiler options | `-mcpu`, `-Wl,...`, `-O1/-O2/-O3/-Os`, ... | the options of section 4.2 |
 | Pointers to functions | 2 or 3 bytes holding an address | 1 byte holding the function's number |
 | `printf` | a variadic library function | expanded at compile time from a literal format; `%f` but no `%e` or `%g` |

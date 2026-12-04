@@ -1286,3 +1286,88 @@ fn variable_length_arrays_are_checked() {
     rejects("void __interrupt() isr(void) { int n = 2; int a[n]; a[0] = 1; } int main(void) { return 0; }", "E-VLA");
     rejects("void h(int n) { int a[n]; a[0] = 1; } void __interrupt() isr(void) { h(2); } int main(void) { h(3); return 0; }", "E-VLA");
 }
+
+/// The source is rejected with exactly these errors: what follows from a refused declaration is not reported again.
+fn errors(src: &str, codes: &[&str]) {
+    let o = build(src);
+    let got: Vec<_> = o.codes.iter().filter(|c| c.starts_with("E-")).copied().collect();
+    assert!(o.program.is_none() && got == codes, "{src}\nexpected {codes:?}, got {got:?}\n{}", o.report);
+}
+
+#[test]
+fn one_fault_is_one_error() {
+    errors("_Alignas(4) int x;\nint main(void) { return x; }", &["E-UNSUPPORTED"]);
+    errors("typedef int T[-1]; T t;\nint main(void) { return t[0]; }", &["E-TYPE"]);
+    errors("int n; int a[n];\nint main(void) { return a[0]; }", &["E-CONST"]);
+    errors("int f(void x, int y) { return y; }\nint main(void) { return f(1, 2); }", &["E-TYPE"]);
+    // a structure that loses a member is still complete, and its initialisers are left alone
+    errors("struct s { int v; int v; }; struct s x = { 1, 2 };\nint main(void) { return x.v; }", &["E-DECL"]);
+    errors("struct s { void bad; int w; }; struct s x = { .bad = 1 };\nint main(void) { return x.w + x.bad; }", &["E-TYPE"]);
+    errors("struct s { int a : 20; int b; } x = { 1, 2 };\nint main(void) { return x.a + x.b; }", &["E-TYPE"]);
+    errors("struct t; struct s { struct t in; int b; }; struct o { struct s s; int z; };\nstruct o x = { { 1, 2 }, 3 };\nint main(void) { return x.z + x.s.in.q; }", &["E-TYPE"]);
+    // a refused case value: the label is still in its switch, and the others still match their statements
+    errors("int main(void) { int n = 3; switch (n) { case 1: return 4; case n: return 1; default: return 2; } return 0; }", &["E-CONST"]);
+    errors("enum e { A = 1 / 0, B, B, C };\nint main(void) { return A + B + C; }", &["E-CONST", "E-DECL"]);
+    errors("int main(void) { int y; y = x[0]; return y; }", &["E-DECL"]);
+    errors("int main(void) { return 0[x]; }", &["E-DECL"]);
+    // what a declaration got wrong is told also when it is met while trying something that is then given up
+    errors("int main(void) { int n = 3; int a[n + sizeof(struct { int x; int x; })]; return a[0]; }", &["E-DECL"]);
+    errors("int main(void) { int n = 3; int a[n + sizeof(enum { A, A })]; return a[0]; }", &["E-DECL"]);
+    errors("volatile int n; int main(void) { int a[2] = { n + sizeof(enum { A, A }), 0 }; return a[0]; }", &["E-DECL"]);
+    errors("volatile int n; int main(void) { return n + sizeof(struct { void bad; int a; }); }", &["E-TYPE"]);
+    // a tag defined again inside its own body
+    errors("struct s { struct s { int x; } in; }; struct s v;\nint main(void) { return 0; }", &["E-DECL"]);
+    // unsized arrays and compound literals of a type that lost a member
+    errors("struct s { int v; int v; }; struct s x[] = { { 1, 2 } };\nint main(void) { struct s w = (struct s){ 1, 2 }; return x[0].v; }", &["E-DECL"]);
+    // a refused alignment, and one in the wrong place: the name is declared all the same
+    errors("_Alignas(4) typedef int T; T t;\nint main(void) { return t; }", &["E-UNSUPPORTED"]);
+    errors("_Alignas(1) typedef int T; T t;\nint main(void) { return t; }", &["E-ALIGN"]);
+    // a refused name is silenced only where it would have been visible
+    errors("void f(void) { int x[-1]; }\nint main(void) { return x; }", &["E-TYPE", "E-DECL"]);
+    // a name that was never declared is still told
+    errors("int v[-1];\nint main(void) { v[0] = 1; return w; }", &["E-TYPE", "E-DECL"]);
+}
+
+#[test]
+fn settings_the_code_depends_on() {
+    let build_for = |part: &str, src: &str| {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("devices/{part}.toml"));
+        compile_text("t.c", src, &devdesc::Device::load(&path).unwrap(), &FrontOptions::default())
+    };
+    let config = |part: &str, src: &str, register: &str| {
+        let o = build_for(part, src);
+        let p = o.program.unwrap_or_else(|| panic!("{src}\n{}", o.report));
+        p.config.iter().find(|c| c.0 == register).map(|c| c.2)
+    };
+    let isr = "void __interrupt() i(void) { }\nint main(void) { return 0; }";
+    let plain = "int main(void) { return 0; }";
+    // MVECEN (CONFIG3 bit 3) is on when unprogrammed (DS40002214G p.46): a program with a handler turns it off
+    assert_eq!(config("18F16Q41", isr, "CONFIG3"), Some(0xF7));
+    assert_eq!(config("18F16Q41", &format!("#pragma config MCLRE = INTMCLR\n{isr}"), "CONFIG3").map(|v| v & 8), Some(0));
+    assert_eq!(config("18F16Q41", plain, "CONFIG3"), None);
+    // nothing is added where the part has no such bit
+    assert_eq!(config("18F27Q10", isr, "CONFIG3"), None);
+    for (part, src) in [
+        ("18F16Q41", format!("#pragma config MVECEN = ON\n{isr}")),
+        ("18F16Q41", format!("#pragma config CONFIG3 = 0xFF\n{isr}")),
+        ("18F27Q10", format!("#pragma config XINST = ON\n{plain}")),
+        ("18F46K22", format!("#pragma config XINST = ON\n{plain}")),
+        ("18F16Q41", format!("#pragma config XINST = ON\n{plain}")),
+    ] {
+        let o = build_for(part, &src);
+        assert!(o.program.is_none() && o.codes == ["E-CONFIG"], "{part}\n{src}\n{:?}\n{}", o.codes, o.report);
+    }
+    // the last line of a file wins, and without a handler the vector table is the program's business
+    assert!(build_for("18F46K22", &format!("#pragma config XINST = ON\n#pragma config XINST = OFF\n{plain}")).program.is_some());
+    assert!(build_for("18F16Q41", &format!("#pragma config MVECEN = ON\n{plain}")).program.is_some());
+}
+
+#[test]
+fn nested_types_are_cheap() {
+    // asking whether a type lost a member must not walk the members: thirty levels would be 2^30 visits
+    let mut src = String::from("struct s0 { char a; };\n");
+    for n in 1..=30 {
+        src += &format!("struct s{n} {{ union {{ struct s{m} a; struct s{m} b; }} u; }};\n", m = n - 1);
+    }
+    accepts(&(src + "struct s30 v;\nint main(void) { return 0; }"));
+}

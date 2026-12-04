@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+* Fixed: on the PIC18-Q41 a program with an interrupt routine did not turn the vector table off unless it said
+  `#pragma config MVECEN = OFF`, so the routines at the fixed vectors were not what the part used. The compiler now writes
+  it, and refuses `MVECEN = ON` in such a program.
+* Fixed: `ei()` and `di()` did not compile on the PIC18-Q41, which has `INTCON0` in place of `INTCON`.
+* Fixed: on the other parts `di()` could leave interrupts on, when one arrived as the bit was cleared; it now clears the
+  bit until it stays clear (`di()` is a statement, no longer an expression).
+* Fixed: `#pragma config XINST = ON` was accepted, although the generated code cannot run with it.
+* Fixed: one mistake gave several errors: a refused declaration (`_Alignas(4) int x;`) also reported the name as not
+  declared, a refused structure member left the structure "incomplete", and a `case` with a value that is not constant was
+  also said to be outside a `switch`.
+* Fixed: indexing an undeclared name (`x[0]`) reported it twice.
+* Fixed: a structure or union defined again inside its own body (`struct s { struct s { int x; } in; };`) was accepted; it
+  is `E-DECL`.
 * `<cpic.h>`: the compiler's own header. It declares the registers of the part from the device description, so no header of
   the device pack is read. `<xc.h>` is now `<cpic.h>` with XC8's identifying macros.
 * The device descriptions keep every view of a register's bits (`INTCONbits.GIEH`), and `tools/devgen`, which generates

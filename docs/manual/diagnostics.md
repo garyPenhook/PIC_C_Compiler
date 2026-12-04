@@ -138,7 +138,7 @@ example.c:1:2: error[E-PP-INCLUDE]: cannot find the include file 'missing.h'
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Check the spelling; add the folder with `-I`; for a device header make sure the device pack is installed or pass `--dfp`.
+**What to do.** Check the spelling; add the folder with `-I`; a header of the device pack included by name needs the pack (or `--dfp`); `<cpic.h>` and `<xc.h>` are built in and need none.
 
 ### E-PP-ERROR
 
@@ -196,8 +196,8 @@ The compiler says:
 
 ```
 example.c:4:12: error[E-DECL]: 'conter' is not declared
-    return conter;
-           ^^^^^^
+        return conter;
+               ^^^^^^
   = help: did you mean 'counter'?
 cpic: 1 error; nothing was written
 ```
@@ -314,22 +314,22 @@ Example:
 int main(void)
 {
     int n = 3;
-    int a[n];
-    return 0;
+    static int s = n;
+    return s;
 }
 ```
 
 The compiler says:
 
 ```
-example.c:4:11: error[E-CONST]: this expression is not a constant
-        int a[n];
-              ^
+example.c:4:20: error[E-CONST]: this expression is not a constant
+        static int s = n;
+                       ^
   = help: a constant expression uses only literals, sizeof and operators
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Use a literal, an enumeration constant, `sizeof` or a `#define`. A variable-length array is not supported (section 13 of the manual).
+**What to do.** Use a literal, an enumeration constant, `sizeof` or a `#define`. (An automatic array may have a size known only at run time: manual 5.3.7.)
 
 ### E-STATIC-ASSERT
 
@@ -553,7 +553,7 @@ cpic: 1 error; nothing was written
 
 ### E-CONFIG
 
-**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested.
+**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for `MVECEN = ON` in a program with an interrupt routine (manual 5.2.4).
 
 Example:
 
@@ -653,11 +653,14 @@ int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
 The compiler says:
 
 ```
-example.c:1:48: error[E-GENERIC]: two associations of _Generic name the same type 'float'
+example.c:1:47: error[E-GENERIC]: two associations of _Generic name the same type 'float'
     int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
-                                                  ^^^^^^^^^
-  = note: the first one is here
+                                                  ^^^^^^
   = help: this compiler has one type for char and unsigned char, for short and int, and for float, double and long double
+example.c:1:37: note: the first one is here
+    int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
+                                        ^^^^^
+cpic: 1 error; nothing was written
 ```
 
 **What to do.** Name one type of each pair, or select on something else (a pointer type, a structure, `long`).
@@ -681,13 +684,14 @@ int main(void) { int n = 3; static int a[n]; return 0; }
 The compiler says:
 
 ```
-example.c:1:39: error[E-VLA]: a variable length array is not allowed here
+example.c:1:42: error[E-VLA]: a variable length array is not allowed here
     int main(void) { int n = 3; static int a[n]; return 0; }
-                                          ^
+                                             ^
   = help: only an automatic object may have one, with a run-time size for its first (outermost) dimension; a parameter `int a[n]` is a pointer
+cpic: 1 error; nothing was written
 ```
 
-**What to do.** Use a fixed size, or declare the array in a block without `static`. At run time an array too large for what is left of the pool resets the part (see section 5.3.6 of the manual).
+**What to do.** Use a fixed size, or declare the array in a block without `static`. At run time an array too large for what is left of the pool resets the part (see section 5.3.7 of the manual).
 
 ### E-UNSUPPORTED
 
@@ -703,7 +707,7 @@ int main(void) { return x; }
 The compiler says:
 
 ```
-example.c:1:1: error[E-UNSUPPORTED]: _Alignas(4) is not supported: this target aligns nothing, and data is placed at the next free address (later)
+example.c:1:1: error[E-UNSUPPORTED]: _Alignas(4) is not supported: this target aligns nothing, and data is placed at the next free address
     _Alignas(4) int x;
     ^^^^^^^^
   = help: an alignment of 0 or 1 is accepted; so is the alignment of a type, which is always 1

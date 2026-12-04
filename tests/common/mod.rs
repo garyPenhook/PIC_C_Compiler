@@ -129,10 +129,14 @@ pub fn spec_of(src: &str) -> Spec {
 }
 
 pub fn cpic_build(src_path: &Path, out_dir: &Path, extra: &[&str]) -> Result<PathBuf, String> {
+    cpic_build_for("18F27Q10", src_path, out_dir, extra)
+}
+
+pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&str]) -> Result<PathBuf, String> {
     let hex = out_dir.join("cb.hex");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cpic"));
     cmd.arg(src_path)
-        .args(["--device", "18F27Q10", "-o"])
+        .args(["--device", device, "-o"])
         .arg(&hex)
         .args(extra);
     let r = cmd.output().expect("run cpic");
@@ -154,8 +158,9 @@ fn run_sim(image: &Path, dump: &str, extra: &[&str]) -> Vec<Vec<u8>> {
         String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
     let mut out = Vec::new();
     for line in text.lines() {
-        // `NAME = value  (01 02 03)`
-        if let (Some(a), Some(b)) = (line.find('('), line.rfind(')'))
+        // `NAME = value  (01 02 03)`; a `note:` of the simulator may look like it
+        if !line.starts_with("note:")
+            && let (Some(a), Some(b)) = (line.find('('), line.rfind(')'))
             && line.contains(" = ")
         {
             out.push(
@@ -171,6 +176,10 @@ fn run_sim(image: &Path, dump: &str, extra: &[&str]) -> Vec<Vec<u8>> {
 
 /// The bytes of each result variable after the program has run, built by cpic.
 pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>, String> {
+    run_cpic_on(src_path, spec, name, "18F27Q10")
+}
+
+pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Result<Vec<Vec<u8>>, String> {
     let dir = scratch(name);
     let also: Vec<String> = spec
         .also
@@ -178,14 +187,14 @@ pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>
         .map(|f| src_path.with_file_name(f).display().to_string())
         .collect();
     let also: Vec<&str> = also.iter().map(String::as_str).collect();
-    let hex = cpic_build(src_path, &dir, &also)?;
+    let hex = cpic_build_for(device, src_path, &dir, &also)?;
     let dump = spec
         .results
         .iter()
         .map(|(n, s, _)| format!("C_{n}:{s}"))
         .collect::<Vec<_>>()
         .join(",");
-    let got = run_sim(&hex, &dump, &[]);
+    let got = run_sim(&hex, &dump, &["--device", device]);
     assert_eq!(
         got.len(),
         spec.results.len(),
@@ -267,18 +276,21 @@ pub fn check(name: &str) {
     check_path(name, &root().join("tests/c").join(format!("{name}.c")));
 }
 
-/// The same for a program anywhere: `name` is only used in messages and scratch folders.
-pub fn check_path(name: &str, path: &Path) {
+/// Builds `tests/c/<name>.c` for another part and compares its results with the expected values (no oracle).
+pub fn check_on(name: &str, device: &str) {
     if !require_sim(name) {
         return;
     }
-    let path = path.to_path_buf();
-    let src = std::fs::read_to_string(&path).unwrap();
-    let spec = spec_of(&src);
-    let got = match run_cpic(&path, &spec, name) {
-        Ok(g) => g,
-        Err(e) => panic!("cpic failed on {name}:\n{e}"),
-    };
+    let path = root().join("tests/c").join(format!("{name}.c"));
+    let spec = spec_of(&std::fs::read_to_string(&path).unwrap());
+    let got = run_cpic_on(&path, &spec, &format!("{name}-{device}"), device)
+        .unwrap_or_else(|e| panic!("cpic failed on {name} for {device}:\n{e}"));
+    let problems = unexpected(&spec, &got);
+    assert!(problems.is_empty(), "{name} on {device}:\n  {}", problems.join("\n  "));
+}
+
+/// The expected values the results do not have.
+fn unexpected(spec: &Spec, got: &[Vec<u8>]) -> Vec<String> {
     let mut problems = Vec::new();
     for (n, off, width, want) in &spec.expect {
         let i = spec.results.iter().position(|(r, _, _)| r == n).unwrap();
@@ -291,6 +303,22 @@ pub fn check_path(name: &str, path: &Path) {
             ));
         }
     }
+    problems
+}
+
+/// The same for a program anywhere: `name` is only used in messages and scratch folders.
+pub fn check_path(name: &str, path: &Path) {
+    if !require_sim(name) {
+        return;
+    }
+    let path = path.to_path_buf();
+    let src = std::fs::read_to_string(&path).unwrap();
+    let spec = spec_of(&src);
+    let got = match run_cpic(&path, &spec, name) {
+        Ok(g) => g,
+        Err(e) => panic!("cpic failed on {name}:\n{e}"),
+    };
+    let mut problems = unexpected(&spec, &got);
     if spec.oracle {
         match run_oracle(&path, &spec, name) {
             Some(theirs) => {

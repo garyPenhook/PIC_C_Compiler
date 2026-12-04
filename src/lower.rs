@@ -9,7 +9,7 @@ use crate::ctype::*;
 use crate::expr::{LVal, Val, wide_ty};
 use crate::link::{Linkage, Linked, Links};
 use crate::pp::Std;
-use backend::diag::{Diagnostics, Span};
+use backend::diag::{Diagnostic, Diagnostics, Severity, Span};
 use backend::ir::*;
 use backend::types::Ty;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -80,6 +80,8 @@ pub(crate) enum Sym {
     EnumConst(i128),
     /// A `struct`, `union` or `enum` tag (the name is kept as `tag:<name>`, apart from ordinary names).
     Tag(CTy),
+    /// Marks, under a key of its own, that a declaration in this scope was refused (see `refuse`).
+    Refused,
 }
 
 #[derive(Clone)]
@@ -158,6 +160,12 @@ pub struct Lower<'a> {
     pub(crate) internal: HashSet<String>,
     /// Names a declaration of which was refused: that they are then without a definition is no second error.
     pub(crate) rejected: HashSet<String>,
+    /// Structure and union types (by number) with a member that was refused.
+    pub(crate) broken_aggs: HashSet<usize>,
+    /// Structure and union types whose members are being read.
+    defining: HashSet<usize>,
+    /// Errors of structure, union and enumeration declarations (see `keep_errors`).
+    declaration_errors: Vec<Diagnostic>,
     /// File-scope tentative definitions whose type was still incomplete (an array without a size, a structure or union not
     /// yet defined), to be settled at the end of the file.
     open_objects: Vec<(String, Span)>,
@@ -237,6 +245,9 @@ impl<'a> Lower<'a> {
             links: Links::default(),
             internal: HashSet::new(),
             rejected: HashSet::new(),
+            broken_aggs: HashSet::new(),
+            defining: HashSet::new(),
+            declaration_errors: Vec::new(),
             open_objects: Vec::new(),
             not_inline: HashSet::new(),
             static_main: None,
@@ -276,6 +287,24 @@ impl<'a> Lower<'a> {
     pub(crate) fn fail(&mut self) {
         self.failed = true;
     }
+    /// Notes that a declaration of `name` in the current scope was refused.
+    pub(crate) fn refuse(&mut self, name: &str) {
+        self.rejected.insert(name.to_string());
+        if self.lookup(name).is_none() {
+            // under a key no C name has, so that only `refused` finds it; it ends with the scope
+            self.define(&refused_key(name), Sym::Refused);
+        }
+    }
+
+    /// Whether a declaration of `name` visible here was refused, so that finding it undeclared is no second error.
+    pub(crate) fn refused(&mut self, name: &str) -> bool {
+        let refused = self.lookup(&refused_key(name)).is_some() && self.diags.has_errors();
+        if refused {
+            self.fail();
+        }
+        refused
+    }
+
     pub(crate) fn unsupported(&mut self, span: Span, what: &str) {
         self.failed = true;
         self.diags.error_with(
@@ -368,14 +397,14 @@ impl<'a> Lower<'a> {
     /// `_Alignas` (C11 6.7.5). Every type here has alignment 1, so a request for 0 or 1, or for the alignment of a type, changes
     /// nothing. A larger power of two is an extended alignment, which the data layout does not support (C11 6.2.8p4 lets an
     /// implementation refuse it), so it is an error and the object is never placed unaligned.
-    fn check_align(&mut self, spec: &DeclSpec) -> bool {
-        let mut ok = true;
+    fn check_align(&mut self, spec: &DeclSpec) {
         for a in &spec.align {
             match a {
-                AlignAs::Type(t, _) => ok &= self.type_name(t).is_some(),
+                AlignAs::Type(t, _) => {
+                    self.type_name(t);
+                }
                 AlignAs::Expr(e, sp) => {
                     let Some(v) = self.const_expr(e) else {
-                        ok = false;
                         continue;
                     };
                     let n = v.k.unwrap_or(0);
@@ -385,7 +414,6 @@ impl<'a> Lower<'a> {
                             e.span,
                             format!("{n} is not a valid alignment: it must be zero or a power of two"),
                         );
-                        ok = false;
                     } else if n > 1 {
                         let d = self.diags.error_with(
                             "E-UNSUPPORTED",
@@ -394,18 +422,15 @@ impl<'a> Lower<'a> {
                         );
                         d.help("an alignment of 0 or 1 is accepted; so is the alignment of a type, which is always 1");
                         self.failed = true;
-                        ok = false;
                     }
                 }
             }
         }
-        ok
     }
 
     pub(crate) fn base_type(&mut self, spec: &DeclSpec) -> Option<(CTy, Quals)> {
-        if !spec.align.is_empty() && !self.check_align(spec) {
-            return None;
-        }
+        // a refused alignment is an error, but the declaration still stands, so that its names are known further on
+        self.check_align(spec);
         let sp = spec.span;
         let ty = match &spec.base {
             BaseTy::Void => CTy::Void,
@@ -431,6 +456,9 @@ impl<'a> Lower<'a> {
                     ));
                 }
                 _ => {
+                    if self.refused(n) {
+                        return None;
+                    }
                     self.err("E-TYPE", sp, format!("'{n}' is not a type"));
                     return None;
                 }
@@ -450,6 +478,13 @@ impl<'a> Lower<'a> {
     /// The type of a `struct` or `union` specifier. A definition enters its tag (before the members are read, so the body
     /// can point to its own type) and fills in the members; a reference finds the tag, or declares an incomplete type.
     fn agg_type(&mut self, a: &AggSpec) -> Option<CTy> {
+        let from = self.diags.items.len();
+        let ty = self.agg_type_here(a);
+        self.keep_errors(from);
+        ty
+    }
+
+    fn agg_type_here(&mut self, a: &AggSpec) -> Option<CTy> {
         if let Some(t) = self.agg_types.get(&a.id) {
             return Some(t.clone());
         }
@@ -511,7 +546,7 @@ impl<'a> Lower<'a> {
         let ty = CTy::Agg(rc.clone());
         self.agg_types.insert(a.id, ty.clone());
         let Some(body) = &a.body else { return Some(ty) };
-        if rc.def.borrow().is_some() {
+        if rc.def.borrow().is_some() || self.defining.contains(&rc.id) {
             self.err(
                 "E-DECL",
                 a.span,
@@ -524,70 +559,86 @@ impl<'a> Lower<'a> {
         // the byte that holds the bit-fields being laid out and the bits of it already taken
         let mut unit: Option<(u32, u8)> = None;
         let mut has_union = a.is_union;
+        self.defining.insert(rc.id);
+        // a member that is refused is left out and the others are laid out, so that the type is not also "incomplete"
         for md in body {
             if md.items.is_empty() {
                 // an anonymous structure or union: its members are the enclosing type's
-                let (mty, mq) = self.base_type(&md.spec)?;
-                match &mty {
-                    CTy::Agg(inner) if inner.tag.is_none() => {}
-                    _ => {
-                        self.err("E-DECL", md.span, "this declaration declares no member");
-                        return None;
+                let added = (|| {
+                    let (mty, mq) = self.base_type(&md.spec)?;
+                    match &mty {
+                        CTy::Agg(inner) if inner.tag.is_none() => {}
+                        _ => {
+                            self.err("E-DECL", md.span, "this declaration declares no member");
+                            return None;
+                        }
                     }
-                }
-                unit = None;
-                self.add_member(
-                    &mut members,
-                    &mut off,
-                    &mut size,
-                    &mut has_union,
-                    a.is_union,
-                    None,
-                    mty,
-                    mq,
-                    md.span,
-                )?;
-                continue;
-            }
-            for item in &md.items {
-                if let Some(bits) = &item.bits {
-                    self.add_bitfield(
+                    unit = None;
+                    self.add_member(
                         &mut members,
                         &mut off,
                         &mut size,
-                        &mut unit,
+                        &mut has_union,
                         a.is_union,
-                        md,
-                        item,
-                        bits,
-                    )?;
-                    continue;
+                        None,
+                        mty,
+                        mq,
+                        md.span,
+                    )
+                })();
+                if added.is_none() {
+                    self.member_refused(&rc, md.span);
                 }
-                let Some((name, nspan)) = item.decl.name.clone() else {
-                    self.err("E-DECL", md.span, "a member needs a name");
-                    return None;
-                };
-                let (mty, mq) = self.resolve(&md.spec, &item.decl)?;
-                if members
-                    .iter()
-                    .any(|m| m.name.as_deref() == Some(name.as_str()))
-                {
-                    self.err("E-DECL", nspan, format!("duplicate member '{name}'"));
-                    return None;
-                }
-                unit = None;
-                self.add_member(
-                    &mut members,
-                    &mut off,
-                    &mut size,
-                    &mut has_union,
-                    a.is_union,
-                    Some(name),
-                    mty,
-                    mq,
-                    nspan,
-                )?;
+                continue;
             }
+            for item in &md.items {
+                let added = (|| {
+                    if let Some(bits) = &item.bits {
+                        return self.add_bitfield(
+                            &mut members,
+                            &mut off,
+                            &mut size,
+                            &mut unit,
+                            a.is_union,
+                            md,
+                            item,
+                            bits,
+                        );
+                    }
+                    let Some((name, nspan)) = item.decl.name.clone() else {
+                        self.err("E-DECL", md.span, "a member needs a name");
+                        return None;
+                    };
+                    let (mty, mq) = self.resolve(&md.spec, &item.decl)?;
+                    if members
+                        .iter()
+                        .any(|m| m.name.as_deref() == Some(name.as_str()))
+                    {
+                        self.err("E-DECL", nspan, format!("duplicate member '{name}'"));
+                        return None;
+                    }
+                    unit = None;
+                    self.add_member(
+                        &mut members,
+                        &mut off,
+                        &mut size,
+                        &mut has_union,
+                        a.is_union,
+                        Some(name),
+                        mty,
+                        mq,
+                        nspan,
+                    )
+                })();
+                if added.is_none() {
+                    self.member_refused(&rc, md.span);
+                }
+            }
+        }
+        self.defining.remove(&rc.id);
+        // a type that holds a broken one is broken: settled here, once, so that asking never walks the members
+        if members.iter().any(|m| self.is_broken(&m.ty)) {
+            self.broken_aggs.insert(rc.id);
         }
         if size > 0xFFFF {
             self.err(
@@ -604,6 +655,21 @@ impl<'a> Lower<'a> {
         });
         self.complete_objects(&ty);
         Some(ty)
+    }
+
+    /// A member of `t` was refused: that it is then not found is no second error.
+    fn member_refused(&mut self, t: &AggTy, span: Span) {
+        // the member is missing from the layout, so there must be an error that stops the compilation
+        if !self.diags.has_errors() {
+            self.err("E-TYPE", span, "this member cannot be compiled");
+        }
+        self.failed = true;
+        self.broken_aggs.insert(t.id);
+    }
+
+    /// Whether `ty` is, or holds, a structure or union with a refused member.
+    pub(crate) fn is_broken(&self, ty: &CTy) -> bool {
+        matches!(ty.base_elem(), CTy::Agg(t) if self.broken_aggs.contains(&t.id))
     }
 
     /// A structure or union was just defined: the variables of the file-scope objects declared while it was incomplete get
@@ -766,6 +832,13 @@ impl<'a> Lower<'a> {
     /// As in XC8 (DS-50002737L 11.10) the type is `char` when the values fit, otherwise `int`; it is signed when
     /// any value is negative.
     fn enum_type(&mut self, e: &EnumSpec) -> Option<CTy> {
+        let from = self.diags.items.len();
+        let ty = self.enum_type_here(e);
+        self.keep_errors(from);
+        ty
+    }
+
+    fn enum_type_here(&mut self, e: &EnumSpec) -> Option<CTy> {
         if let Some(t) = self.enum_types.get(&e.id) {
             return Some(t.clone());
         }
@@ -812,9 +885,13 @@ impl<'a> Lower<'a> {
         let (mut lo, mut hi) = (0i128, 0i128);
         let mut consts = Vec::new();
         for item in body {
+            // a refused value or name is an error, but the other enumerators are still declared
             if let Some(v) = &item.value {
-                let c = self.const_expr(v)?;
-                next = c.k?;
+                match self.const_expr(v).and_then(|c| c.k) {
+                    Some(k) => next = k,
+                    None if self.diags.has_errors() => self.failed = true,
+                    None => return None,
+                }
             }
             if next < i128::from(i32::MIN) || next > i128::from(i32::MAX) {
                 self.err(
@@ -822,7 +899,7 @@ impl<'a> Lower<'a> {
                     item.span,
                     format!("the value {next} of '{}' does not fit an int", item.name),
                 );
-                return None;
+                next = 0;
             }
             if self
                 .scopes
@@ -834,7 +911,7 @@ impl<'a> Lower<'a> {
                     item.span,
                     format!("'{}' is already declared in this scope", item.name),
                 );
-                return None;
+                continue;
             }
             // later enumerators may use this one
             self.define(&item.name, Sym::EnumConst(next));
@@ -1186,6 +1263,9 @@ impl<'a> Lower<'a> {
 
     fn function(&mut self, f: &FuncDef) {
         let Some((CTy::Func(fty), _)) = self.resolve(&f.spec, &f.decl) else {
+            if let Some((name, _)) = &f.decl.name {
+                self.refuse(name);
+            }
             return;
         };
         // a definition with `()` takes no parameters and, from here on, has a prototype
@@ -1202,7 +1282,7 @@ impl<'a> Lower<'a> {
         let link = self.function_linkage(f.spec.storage, nspan);
         let inline = (f.spec.inline && f.spec.storage == Storage::None).then(|| fingerprint(f));
         let Some(id) = self.declare_func(&name, &fty, nspan, &pnames, link) else {
-            self.rejected.insert(name);
+            self.refuse(&name);
             return;
         };
         // a declaration without `inline`, or with `extern`, makes the file's definition an external one (C99 6.7.4p6)
@@ -1362,13 +1442,27 @@ impl<'a> Lower<'a> {
 
     // ---- declarations ---------------------------------------------------------------------------
 
+    /// Remembers the errors reported since there were `from` diagnostics as those of a type declaration. The type is not
+    /// declared a second time, so `quietly` must not take them back: nothing would report them again.
+    fn keep_errors(&mut self, from: usize) {
+        for d in self.diags.items[from.min(self.diags.items.len())..].iter() {
+            let seen = |k: &Diagnostic| k.code == d.code && k.span == d.span && k.msg == d.msg;
+            if d.severity == Severity::Error && !self.declaration_errors.iter().any(seen) {
+                self.declaration_errors.push(d.clone());
+            }
+        }
+    }
+
     /// Runs `f`; when it fails, takes back what it reported (used to try a constant initialiser before falling back).
+    /// What was wrong with a type declared on the way stays.
     pub(crate) fn quietly<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
         let (n, failed) = (self.diags.items.len(), self.failed);
+        let kept = self.declaration_errors.len();
         let r = f(self);
         if r.is_none() {
             self.diags.items.truncate(n);
-            self.failed = failed;
+            self.failed = failed || self.declaration_errors.len() > kept;
+            self.diags.items.extend_from_slice(&self.declaration_errors[kept..]);
         }
         r
     }
@@ -1418,7 +1512,7 @@ impl<'a> Lower<'a> {
         let errors = self.diags.error_count();
         self.declare_linked_object(name, span, ty, q, storage, init);
         if self.diags.error_count() > errors {
-            self.rejected.insert(name.to_string());
+            self.refuse(name);
         }
     }
 
@@ -2857,14 +2951,18 @@ impl<'a> Lower<'a> {
                 && matches!(d.spec.storage, Storage::None | Storage::Auto)
                 && d.spec.base != BaseTy::Bit;
             self.vla_dim = None;
+            let errors = self.diags.error_count();
             let resolved = self.resolve(&d.spec, &it.decl);
+            let align_refused = self.diags.error_count() > errors;
             self.vla_allowed = false;
             let vla = self.vla_dim.take();
             let Some((ty, q)) = resolved else {
+                self.refuse(&name);
                 continue;
             };
             self.span = nspan;
             if !d.spec.align.is_empty()
+                && !align_refused
                 && (d.spec.storage == Storage::Typedef
                     || d.spec.storage == Storage::Register
                     || matches!(ty, CTy::Func(_)))
@@ -2874,7 +2972,6 @@ impl<'a> Lower<'a> {
                     d.spec.span,
                     "_Alignas cannot be used on a typedef, a register object or a function",
                 );
-                continue;
             }
             if d.spec.storage == Storage::Typedef {
                 if it.init.is_some() {
@@ -2899,7 +2996,7 @@ impl<'a> Lower<'a> {
                         self.define(&name, Sym::Func(id));
                     }
                 } else {
-                    self.rejected.insert(name);
+                    self.refuse(&name);
                 }
                 continue;
             }
@@ -2938,7 +3035,15 @@ impl<'a> Lower<'a> {
                 self.declare_vla(&name, nspan, *elem, q, &dim);
                 continue;
             }
-            self.declare_object(&name, nspan, ty, q, d.spec.storage, it.init.as_ref());
+            // the initialiser of a type that lost a member would only be told that it does not fit
+            let broken = it.init.is_some() && self.is_broken(&ty);
+            let ty = match ty {
+                // without its initialiser an array of such a type still needs a length
+                CTy::Array(e, None) if broken => CTy::Array(e, Some(1)),
+                t => t,
+            };
+            let init = it.init.as_ref().filter(|_| !broken);
+            self.declare_object(&name, nspan, ty, q, d.spec.storage, init);
         }
     }
 
@@ -3409,7 +3514,7 @@ impl<'a> Lower<'a> {
         let isrs = self.interrupt_levels();
         let pragmas = std::mem::take(&mut self.pragmas);
         let ends = std::mem::take(&mut self.pragma_ends);
-        let config = self.config_words(&pragmas, &ends);
+        let config = self.config_words(&pragmas, &ends, !isrs.is_empty());
         if self.failed || self.diags.has_errors() {
             return None;
         }
@@ -3913,18 +4018,19 @@ impl<'a> Lower<'a> {
             Ex::new(ExK::Load(place), subject.w, subject.signed)
         };
         // every case label in the body, in order
-        let mut cases: Vec<(Option<i128>, LabelId, Span)> = Vec::new();
+        let mut cases: Vec<(Case, LabelId, Span)> = Vec::new();
         self.scan_cases(body, true, &pt, &mut cases);
         let mut seen = HashSet::new();
         let mut default = None;
         for (val, l, sp) in &cases {
             match val {
-                Some(k) => {
+                Case::Refused => {}
+                Case::Value(k) => {
                     if !seen.insert(*k) {
                         self.err("E-CASE", *sp, format!("duplicate case value {k}"));
                     }
                 }
-                None => {
+                Case::Default => {
                     if default.is_some() {
                         self.err("E-CASE", *sp, "more than one default label in a switch");
                     }
@@ -3938,7 +4044,8 @@ impl<'a> Lower<'a> {
         let arms: Vec<(Ex, Vec<S>)> = cases
             .iter()
             .filter_map(|(v, l, _)| {
-                v.map(|k| {
+                let Case::Value(k) = *v else { return None };
+                Some({
                     let low = if wide { i128::from(k as u32) } else { k };
                     let test = compare(
                         CmpKind::Eq,
@@ -3991,7 +4098,7 @@ impl<'a> Lower<'a> {
         s: &Stmt,
         top: bool,
         pt: &CTy,
-        out: &mut Vec<(Option<i128>, LabelId, Span)>,
+        out: &mut Vec<(Case, LabelId, Span)>,
     ) {
         match &s.k {
             StmtK::Case(e, inner) => {
@@ -4002,11 +4109,13 @@ impl<'a> Lower<'a> {
                     );
                 }
                 self.span = s.span;
-                if let Some(v) = self.const_expr(e) {
-                    let k = wrap(v.k.unwrap(), pt.width(), pt.signed());
-                    let l = self.new_label();
-                    out.push((Some(k), l, s.span));
-                }
+                // a refused value keeps its place, so that the labels still match their statements
+                let case = match self.const_expr(e) {
+                    Some(v) => Case::Value(wrap(v.k.unwrap(), pt.width(), pt.signed())),
+                    None => Case::Refused,
+                };
+                let l = self.new_label();
+                out.push((case, l, s.span));
                 self.scan_cases(inner, top, pt, out);
             }
             StmtK::Default(inner) => {
@@ -4017,7 +4126,7 @@ impl<'a> Lower<'a> {
                     );
                 }
                 let l = self.new_label();
-                out.push((None, l, s.span));
+                out.push((Case::Default, l, s.span));
                 self.scan_cases(inner, top, pt, out);
             }
             StmtK::Label(_, inner) => self.scan_cases(inner, top, pt, out),
@@ -4041,6 +4150,19 @@ impl<'a> Lower<'a> {
             _ => {}
         }
     }
+}
+
+fn refused_key(name: &str) -> String {
+    format!("refused:{name}")
+}
+
+/// A `case` or `default` label of a switch.
+#[derive(Clone, Copy)]
+enum Case {
+    Value(i128),
+    Default,
+    /// A `case` whose value was refused.
+    Refused,
 }
 
 /// What a function definition says, without its places in the source and the numbering of its `struct` and `enum`

@@ -71,7 +71,8 @@ exec_tests!(
     ll_rec,
     extern_complete,
     tentative_array,
-    tentative_struct
+    tentative_struct,
+    di_race
 );
 
 #[test]
@@ -92,4 +93,13 @@ fn two_files_with_the_device_header_and_an_interrupt_routine() {
 #[test]
 fn function_pointers_across_files_with_their_own_structures() {
     common::check_path("multi_fnptr", &common::root().join("tests/c/multi_fnptr/main.c"));
+}
+
+/// Programs on each kind of interrupt controller: the Q10's, the K22's (IPEN in RCON) and the Q41's.
+#[test]
+fn ei_and_di() {
+    for device in ["18F27Q10", "18F46K22", "18F16Q41"] {
+        common::check_on("eidi", device);
+        common::check_on("priorities", device);
+    }
 }

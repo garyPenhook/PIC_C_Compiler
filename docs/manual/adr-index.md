@@ -14,7 +14,7 @@ code, the code and the manual are right and the record has a note saying what wa
 | [0003](../adr/0003-pointer-kinds.md) | Pointer kinds: data (16 bits), generic `const` (24 bits) | accepted; part built | 5.3.3 |
 | [0004](../adr/0004-frame-model.md) | Static overlaid frames; software stack for recursion | accepted, in use | 5.4, 8.3, 8.4 |
 | [0005](../adr/0005-64-bit-integers.md) | `long long` is an eight-byte object whose arithmetic is a library; the back end is unchanged | accepted, in use | 5.3.1, 13 |
-| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; no varargs | accepted, in use (no `%f` yet) | 6.4 |
+| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; no varargs | accepted, in use | 6.4 |
 | [0007](../adr/0007-dialect-documented-first.md) | Implementation-defined behaviour is written down and tested | accepted, in use | 11, DIALECT.md |
 | [0008](../adr/0008-software-return-stack.md) | Recursive routines keep return addresses on the software stack | accepted, in use | 8.4 |
 | [0009](../adr/0009-address-taken-is-volatile.md) | An object whose address is taken is volatile | accepted, interim | 5.3.5, 9 |
@@ -102,7 +102,7 @@ variadic.
 **What it means for you.** Smaller code than a run-time format interpreter, and format mistakes are found when you compile.
 The price is that a format cannot be chosen at run time. See manual 6.4 and tutorial lesson 4.
 
-**Status.** In use for integers, characters and strings. `%f` waits for floating point.
+**Status.** In use for integers, characters, strings and `%f`.
 
 ## ADR 0007: the dialect is written down first
 
@@ -139,6 +139,16 @@ every access is made, none is merged or removed. If you need a table to be fast,
 pointer in the hot path.
 
 **Status.** Accepted as an interim rule; the audit is on the list of open work.
+
+## ADR 0010: variable length arrays come from a RAM pool
+
+**Decision.** An automatic array whose size is known only at run time takes its bytes from a pool of RAM that is used like a
+stack; the back end is unchanged.
+
+**What it means for you.** `int a[n];` works in a function. You choose the size of the pool with `--vla-size`, and an array
+that does not fit resets the part. See manual 5.3.7.
+
+**Status.** In use.
 
 ## ADR 0011: several source files are linked in the front end
 
