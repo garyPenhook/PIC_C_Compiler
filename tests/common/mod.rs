@@ -222,6 +222,7 @@ pub fn try_oracle(
         .arg(format!("-mdfp={}", dfp.display()))
         .arg(&wrapped)
         .arg(format!("-I{}", src_path.parent().unwrap().display()))
+        .arg(format!("-I{}", root().join("tests/oracle").display()))
         .args(spec.also.iter().map(|f| src_path.with_file_name(f)))
         .arg("-o")
         .arg(dir.join("o.hex"))

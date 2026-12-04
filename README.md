@@ -10,6 +10,9 @@ target/release/cpic examples/blink.c --device 18F27Q10 -o blink.hex
 
 A program of several source files names them all on the command line: `cpic main.c uart.c --device 18F27Q10`.
 
+Programs include `<cpic.h>` for the registers of the part. The compiler writes those declarations from `devices/*.toml`,
+which `tools/devgen` generates from the device packs (`cargo run -p devgen -- gen <pack>/edc/<PART>.PIC devices/<part>.toml`).
+
 * [User's guide](docs/MANUAL.md)
 * [Implementation-defined behaviour](docs/DIALECT.md) and [conformance table](docs/CONFORMANCE.md)
 * [Plan](PLAN.md)

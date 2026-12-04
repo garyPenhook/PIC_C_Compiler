@@ -1,5 +1,5 @@
 [workspace]
-members = [".", "crates/devdesc", "crates/backend"]
+members = [".", "crates/devdesc", "crates/backend", "tools/devgen"]
 
 [package]
 name = "cpic"

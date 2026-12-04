@@ -1106,6 +1106,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG0"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG1"
@@ -1121,6 +1122,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG1"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG2"
@@ -1136,6 +1138,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG2"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG3"
@@ -1151,6 +1154,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG3"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG4"
@@ -1166,6 +1170,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG4"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG5"
@@ -1181,6 +1186,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG5"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG6"
@@ -1196,6 +1202,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG6"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG7"
@@ -1211,6 +1218,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG7"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG8"
@@ -1226,6 +1234,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG8"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG9"
@@ -1241,6 +1250,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG9"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG10"
@@ -1256,6 +1266,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG10"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG11"
@@ -1271,6 +1282,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG11"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG12"
@@ -1286,6 +1298,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG12"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG13"
@@ -1301,6 +1314,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG13"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG14"
@@ -1316,6 +1330,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG14"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "WREG15"
@@ -1331,6 +1346,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "WREG15"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "SPLIM"
@@ -1346,6 +1362,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "SPLIM"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "ACCAL"
@@ -1361,6 +1378,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "ACCAL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "ACCAH"
@@ -1376,6 +1394,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "ACCAH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "ACCAU"
@@ -1391,11 +1410,13 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "ACCAU"
 pos = 0
 width = 8
+hidden = true
 
 [[sfr.fields]]
 name = "ACCA39"
 pos = 8
 width = 8
+hidden = true
 
 [[sfr]]
 name = "ACCBL"
@@ -1411,6 +1432,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "ACCBL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "ACCBH"
@@ -1426,6 +1448,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "ACCBH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "ACCBU"
@@ -1441,11 +1464,13 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "ACCBU"
 pos = 0
 width = 8
+hidden = true
 
 [[sfr.fields]]
 name = "ACCB39"
 pos = 8
 width = 8
+hidden = true
 
 [[sfr]]
 name = "PCL"
@@ -1461,6 +1486,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "PCL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PCH"
@@ -1476,6 +1502,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "PCH"
 pos = 0
 width = 8
+hidden = true
 
 [[sfr]]
 name = "DSRPAG"
@@ -1521,6 +1548,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "RCOUNT"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DCOUNT"
@@ -1536,6 +1564,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "DCOUNT"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DOSTARTL"
@@ -1551,6 +1580,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "DOSTARTL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DOSTARTH"
@@ -1566,6 +1596,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "DOSTARTH"
 pos = 0
 width = 7
+hidden = true
 
 [[sfr]]
 name = "DOENDL"
@@ -1581,6 +1612,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "DOENDL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DOENDH"
@@ -1596,6 +1628,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "DOENDH"
 pos = 0
 width = 7
+hidden = true
 
 [[sfr]]
 name = "SR"
@@ -1896,6 +1929,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "XS"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "XMODEND"
@@ -1911,6 +1945,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "XE"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "YMODSRT"
@@ -1926,6 +1961,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "YS"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "YMODEND"
@@ -1941,6 +1977,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "YE"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "XBREV"
@@ -2051,6 +2088,7 @@ module = "DOS-02551_cpu_16bit_v7"
 name = "DISICNT"
 pos = 0
 width = 14
+hidden = true
 
 [[sfr]]
 name = "TBLPAG"
@@ -2450,6 +2488,13 @@ width = 1
 [[sfr.legacy]]
 name = "NIB2"
 pos = 6
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TXEN"
+pos = 0
 width = 1
 
 [[sfr]]
@@ -4882,6 +4927,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "POSCNTL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "POS1CNTH"
@@ -4897,6 +4943,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "POSCNTH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "POS1HLD"
@@ -4972,6 +5019,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "INTTMRL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "INT1TMRH"
@@ -4987,6 +5035,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "INTTMRH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "INT1HLDL"
@@ -5002,6 +5051,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "INTHLDL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "INT1HLDH"
@@ -5017,6 +5067,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "INTHLDH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "INDX1CNTL"
@@ -5032,6 +5083,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "INDXCNTL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "INDX1CNTH"
@@ -5047,6 +5099,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "INDXCNTH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "INDX1HLD"
@@ -5078,6 +5131,7 @@ aliases = ["QEI1ICL"]
 name = "QEIGECL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "QEI1GECH"
@@ -5094,6 +5148,7 @@ aliases = ["QEI1ICH"]
 name = "QEIGECH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "QEI1LECL"
@@ -5109,6 +5164,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "QEILECL"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "QEI1LECH"
@@ -5124,6 +5180,7 @@ module = "DOS-01494_qei_32b_upb_v1_16bit"
 name = "QEILECH"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "I2C1CONL"
@@ -6337,6 +6394,13 @@ name = "P323"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "P3"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "U1TXCHK"
 addr = 596
@@ -6445,6 +6509,13 @@ width = 1
 [[sfr.legacy]]
 name = "TXRPT1"
 pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PRTCL"
+pos = 1
 width = 1
 
 [[sfr]]
@@ -7407,6 +7478,13 @@ name = "P323"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "P3"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "U2TXCHK"
 addr = 636
@@ -7515,6 +7593,13 @@ width = 1
 [[sfr.legacy]]
 name = "TXRPT1"
 pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PRTCL"
+pos = 1
 width = 1
 
 [[sfr]]
@@ -8866,6 +8951,7 @@ module = "DOS-01483_pwm_16bit"
 name = "MDC"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "MPER"
@@ -13621,6 +13707,7 @@ width = 1
 name = "ICDIF"
 pos = 13
 width = 1
+hidden = true
 
 [[sfr.fields]]
 name = "JTAGIF"
@@ -14241,6 +14328,7 @@ width = 1
 name = "ICDIE"
 pos = 13
 width = 1
+hidden = true
 
 [[sfr.fields]]
 name = "JTAGIE"
@@ -15888,6 +15976,7 @@ module = "DOS-02316_nvm_ctrl_v1_16bit"
 name = "NVMKEY"
 pos = 0
 width = 8
+hidden = true
 
 [[sfr]]
 name = "NVMSRCADRL"
@@ -16210,6 +16299,13 @@ name = "PTGEN"
 pos = 15
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PTGWDTO"
+pos = 6
+width = 1
+
 [[sfr]]
 name = "PTGCON"
 addr = 2306
@@ -16434,6 +16530,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGHOLD"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGT0LIM"
@@ -16449,6 +16546,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGT0LIM"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGT1LIM"
@@ -16464,6 +16562,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGT1LIM"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGSDLIM"
@@ -16479,6 +16578,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGSDLIM"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGC0LIM"
@@ -16494,6 +16594,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGC0LIM"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGC1LIM"
@@ -16509,6 +16610,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGC1LIM"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGADJ"
@@ -16524,6 +16626,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGADJ"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGL0"
@@ -16539,6 +16642,7 @@ module = "DOS-01459_ptg_pc_upb_v1_16bit"
 name = "PTGL0"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "PTGQPTR"
@@ -16980,6 +17084,35 @@ name = "CLKSEL2"
 pos = 10
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD"
+pos = 0
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD3"
+pos = 3
+width = 1
+
 [[sfr]]
 name = "CCP1CON1H"
 addr = 2386
@@ -17073,6 +17206,35 @@ width = 1
 [[sfr.legacy]]
 name = "OPSRC"
 pos = 15
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS"
+pos = 8
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS0"
+pos = 8
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS1"
+pos = 9
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS2"
+pos = 10
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS3"
+pos = 11
 width = 1
 
 [[sfr]]
@@ -17213,6 +17375,30 @@ width = 1
 [[sfr.legacy]]
 name = "ICGSM1"
 pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL"
+pos = 0
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL2"
+pos = 2
 width = 1
 
 [[sfr]]
@@ -17593,6 +17779,35 @@ name = "CLKSEL2"
 pos = 10
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD"
+pos = 0
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD3"
+pos = 3
+width = 1
+
 [[sfr]]
 name = "CCP2CON1H"
 addr = 2422
@@ -17686,6 +17901,35 @@ width = 1
 [[sfr.legacy]]
 name = "OPSRC"
 pos = 15
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS"
+pos = 8
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS0"
+pos = 8
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS1"
+pos = 9
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS2"
+pos = 10
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS3"
+pos = 11
 width = 1
 
 [[sfr]]
@@ -17826,6 +18070,30 @@ width = 1
 [[sfr.legacy]]
 name = "ICGSM1"
 pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL"
+pos = 0
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL2"
+pos = 2
 width = 1
 
 [[sfr]]
@@ -18206,6 +18474,35 @@ name = "CLKSEL2"
 pos = 10
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD"
+pos = 0
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD3"
+pos = 3
+width = 1
+
 [[sfr]]
 name = "CCP3CON1H"
 addr = 2458
@@ -18299,6 +18596,35 @@ width = 1
 [[sfr.legacy]]
 name = "OPSRC"
 pos = 15
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS"
+pos = 8
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS0"
+pos = 8
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS1"
+pos = 9
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS2"
+pos = 10
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS3"
+pos = 11
 width = 1
 
 [[sfr]]
@@ -18439,6 +18765,30 @@ width = 1
 [[sfr.legacy]]
 name = "ICGSM1"
 pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL"
+pos = 0
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL2"
+pos = 2
 width = 1
 
 [[sfr]]
@@ -18819,6 +19169,35 @@ name = "CLKSEL2"
 pos = 10
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD"
+pos = 0
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCPMOD0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCPMOD3"
+pos = 3
+width = 1
+
 [[sfr]]
 name = "CCP4CON1H"
 addr = 2494
@@ -18912,6 +19291,35 @@ width = 1
 [[sfr.legacy]]
 name = "OPSRC"
 pos = 15
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS"
+pos = 8
+width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "IOPS0"
+pos = 8
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS1"
+pos = 9
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS2"
+pos = 10
+width = 1
+
+[[sfr.views.fields]]
+name = "IOPS3"
+pos = 11
 width = 1
 
 [[sfr]]
@@ -19052,6 +19460,30 @@ width = 1
 [[sfr.legacy]]
 name = "ICGSM1"
 pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL"
+pos = 0
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ICSEL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ICSEL2"
+pos = 2
 width = 1
 
 [[sfr]]
@@ -19361,6 +19793,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "DMABUF"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMAL"
@@ -19376,6 +19809,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "LADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMAH"
@@ -19391,6 +19825,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "HADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACH0"
@@ -19571,6 +20006,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "SADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMADST0"
@@ -19586,6 +20022,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "DADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACNT0"
@@ -19601,6 +20038,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "CNT"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACH1"
@@ -19781,6 +20219,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "SADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMADST1"
@@ -19796,6 +20235,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "DADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACNT1"
@@ -19811,6 +20251,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "CNT"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACH2"
@@ -19991,6 +20432,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "SADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMADST2"
@@ -20006,6 +20448,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "DADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACNT2"
@@ -20021,6 +20464,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "CNT"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACH3"
@@ -20201,6 +20645,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "SADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMADST3"
@@ -20216,6 +20661,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "DADDR"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "DMACNT3"
@@ -20231,6 +20677,7 @@ module = "DOS-02519_dma_sfr_16bit_v2"
 name = "CNT"
 pos = 0
 width = 16
+hidden = true
 
 [[sfr]]
 name = "ADCON1L"
@@ -22162,6 +22609,33 @@ name = "TRGSRC14"
 pos = 12
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC00"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC01"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC02"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC03"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC04"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "ADTRIG0H"
 addr = 2946
@@ -22230,6 +22704,33 @@ width = 1
 [[sfr.legacy]]
 name = "TRGSRC34"
 pos = 12
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC20"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC21"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC22"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC23"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC24"
+pos = 4
 width = 1
 
 [[sfr]]
@@ -22302,6 +22803,33 @@ name = "TRGSRC54"
 pos = 12
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC40"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC41"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC42"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC43"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC44"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "ADTRIG1H"
 addr = 2950
@@ -22370,6 +22898,33 @@ width = 1
 [[sfr.legacy]]
 name = "TRGSRC74"
 pos = 12
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC60"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC61"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC62"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC63"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC64"
+pos = 4
 width = 1
 
 [[sfr]]
@@ -22442,6 +22997,33 @@ name = "TRGSRC94"
 pos = 12
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC80"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC81"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC82"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC83"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC84"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "ADTRIG2H"
 addr = 2954
@@ -22510,6 +23092,33 @@ width = 1
 [[sfr.legacy]]
 name = "TRGSRC114"
 pos = 12
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC100"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC101"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC102"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC103"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC104"
+pos = 4
 width = 1
 
 [[sfr]]
@@ -22582,6 +23191,33 @@ name = "TRGSRC134"
 pos = 12
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC120"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC121"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC122"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC123"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC124"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "ADTRIG3H"
 addr = 2958
@@ -22652,6 +23288,33 @@ name = "TRGSRC154"
 pos = 12
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC140"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC141"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC142"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC143"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC144"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "ADTRIG4L"
 addr = 2960
@@ -22720,6 +23383,33 @@ width = 1
 [[sfr.legacy]]
 name = "TRGSRC174"
 pos = 12
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TRGSRC160"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC161"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC162"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC163"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TRGSRC164"
+pos = 4
 width = 1
 
 [[sfr]]
@@ -24047,6 +24737,68 @@ name = "DACDATL"
 pos = 0
 width = 12
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "DACDATL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL7"
+pos = 7
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL8"
+pos = 8
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL9"
+pos = 9
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL10"
+pos = 10
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATL11"
+pos = 11
+width = 1
+
 [[sfr]]
 name = "DAC1DATH"
 addr = 3214
@@ -24066,6 +24818,68 @@ width = 12
 name = "DACDATH"
 pos = 0
 width = 12
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "DACDATH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH7"
+pos = 7
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH8"
+pos = 8
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH9"
+pos = 9
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH10"
+pos = 10
+width = 1
+
+[[sfr.views.fields]]
+name = "DACDATH11"
+pos = 11
+width = 1
 
 [[sfr]]
 name = "SLP1CONL"
@@ -24316,6 +25130,7 @@ module = "DOS-03994_WAC07"
 name = "VREG1OV"
 pos = 0
 width = 2
+hidden = true
 
 [[sfr.fields]]
 name = "LPWREN"
@@ -28772,6 +29587,13 @@ name = "P323"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "P3"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "U3TXCHK"
 addr = 3868
@@ -28880,6 +29702,13 @@ width = 1
 [[sfr.legacy]]
 name = "TXRPT1"
 pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PRTCL"
+pos = 1
 width = 1
 
 [[sfr]]

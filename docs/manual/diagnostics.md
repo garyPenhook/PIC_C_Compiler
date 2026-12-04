@@ -580,7 +580,7 @@ cpic: 1 error; nothing was written
 Example:
 
 ```c
-#include <xc.h>
+#include <cpic.h>
 #define _XTAL_FREQ 500
 int main(void) { __delay_ms(1); return 0; }
 ```

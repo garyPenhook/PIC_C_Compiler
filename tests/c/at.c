@@ -3,7 +3,7 @@
 // XC8 extensions that Microchip's device headers use: `__at(address)` on extern declarations, `__bit` objects placed by
 // bit address, and `__uint24`. Two names for the same address are the same memory.
 #ifdef __XC8
-#include <xc.h>
+#include <cpic.h>
 #endif
 typedef union {
     struct { unsigned int LO : 4; unsigned int HI : 4; };

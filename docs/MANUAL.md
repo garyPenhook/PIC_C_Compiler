@@ -79,11 +79,10 @@ With `-S` the sequence stops at the assembly file. Nothing is written when there
 | The `cpic` program | the compiler | built with `cargo build --release` in the source folder |
 | Device descriptions (`.toml`) | memory sizes, registers, configuration settings | built into the compiler; `--devices DIR` or `$CPIC_DEVICES` names a folder to use instead |
 | `pic-as` (from MPLAB XC8) | assembling and linking | `--pic-as PATH`, then `$CPIC_PICAS`, then `pic-as` on the path, then the newest MPLAB XC8 installed |
-| The device pack | device headers (`<xc.h>` includes the one for the part) and assembler device data | `--dfp DIR`, then `$CPIC_DFP`, then the installed pack |
+| The device pack | assembler device data (and its C headers, for a program that includes one by name) | `--dfp DIR`, then `$CPIC_DFP`, then the installed pack |
 
-Without the device pack the compiler still compiles programs that do not include a device header (the special function
-registers of the target are known by name, see 5.2.3). A missing pack is an error only when the program includes one of its
-files, or when the assembler is run.
+The compiler needs no device pack for the C it reads: `<cpic.h>` is built from its own device descriptions. A missing pack
+is an error only when the program includes one of its files, or when the assembler is run.
 
 ### 2.2 Building the compiler
 
@@ -116,7 +115,7 @@ unless `CPIC_ALLOW_NO_SIM=1` says that is expected.
 
 ```c
 // blink.c
-#include <xc.h>
+#include <cpic.h>
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 
 int main(void)
@@ -143,7 +142,7 @@ program and data memory. Add `--report` to see the words used by each function a
 
 * The program is one `.c` file. Put everything else in headers and `#include` them (section 5.14).
 * `main` is `int main(void)` or `void main(void)`. When it returns, the program halts (section 8.1).
-* Include `<xc.h>` for the special function registers, bit names and the macros of section 6.2.
+* Include `<cpic.h>` for the special function registers, bit names and the macros of section 6.2.
 * Say how the device is configured with `#pragma config` (section 5.2.4); the compiler does not choose oscillator or watchdog
   settings for you.
 
@@ -203,7 +202,7 @@ given, then the device pack's `pic/include` and `pic/include/proc` folders, then
 | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__`, `__STDC_NO_COMPLEX__` | 1 |
 | `__PIC18__`, `_<DEVICE>`, `__<DEVICE>` | 1 (for example `_18F27Q10`, `__18F27Q10`) |
 | `__CHAR_UNSIGNED__` | 1 unless `-fsigned-char` |
-| `__XC8`, `__PICC18__`, `_XC8_VERSION` | defined by `<xc.h>`; `_XC8_VERSION` is 4000 |
+| `__XC8`, `__PICC18__`, `_XC8_VERSION` | defined by `<xc.h>` only; `_XC8_VERSION` is 4000 |
 
 ### 4.5 Compiler output
 
@@ -248,9 +247,18 @@ The C11 features added last are:
 
 #### 5.2.1 Device header files
 
-`#include <xc.h>` brings in `__XC8`, the macros of section 6.2 and the device's own header
-(`pic18f27q10.h` for the PIC18F27Q10) from the device pack. The device header declares every special function register as a
-variable placed with `__at`, every named bit as a structure of bit-fields (`LATBbits.LATB0`), and the bit-position macros.
+`#include <cpic.h>` brings in the macros of section 6.2 and the registers of the part named with `--device`. The compiler
+writes these declarations from its device description: every special function register as a variable placed with `__at`,
+its named bits as a union of bit-fields (`LATBbits.LATB0`), the registers of several bytes (`TMR1`), the bits whose name
+means one bit of the part as `__bit` objects (`RB0`), and the `_REG_FIELD_POSN`, `_MASK` and related macros. The names and
+places are those of Microchip's device headers, and so are their other macros (`IDLOC0_ADDRESS`, `BANKMASK`, the `IRQ_`
+numbers); `tests/device_header.rs` compares them for every PIC18 part. Not provided: the `const` objects of program memory
+(`_CONFIG1L`, `_CONFIG1Lbits`, `_DIA_MUI`: reading them was never supported), the `_bit` operands of inline assembly
+(`ACC0_bit`, which need XC8's own headers) and `_DEPRECATED`. A file may include the pack's header for the part besides
+`<cpic.h>`, in either order; two files of one program, one with each, disagree about the types of some `REGbits`
+(`E-REDECL`).
+
+`<xc.h>`, for source written for MPLAB XC8, is `<cpic.h>` with `__XC8`, `__PICC18__` and `_XC8_VERSION` defined.
 
 #### 5.2.2 Absolute placement: `__at`
 
@@ -266,7 +274,7 @@ cannot be read from C.
 
 #### 5.2.3 Special function registers
 
-With `<xc.h>` the registers come from the device header. Without it, an identifier that is not declared and names a special
+With `<cpic.h>` the registers are declared. Without it, an identifier that is not declared and names a special
 function register of the target is that register: `volatile unsigned char`, or `volatile unsigned int` for the joined pairs
 (`FSR0`, `TMR1`, ...). The address of a register may be taken (`&PORTB`).
 
@@ -295,7 +303,7 @@ __delay_ms(10);
 __delay_us(25);
 ```
 
-`__delay_ms(n)` and `__delay_us(n)` (from `<xc.h>`) wait that long at the clock `_XTAL_FREQ`, an integer number of hertz from
+`__delay_ms(n)` and `__delay_us(n)` (from `<cpic.h>`) wait that long at the clock `_XTAL_FREQ`, an integer number of hertz from
 1 MHz to 100 MHz that you define before the call. The back end counts instruction cycles, four clocks each, so a constant delay
 is exact. A variable `n` must be 8 or 16 bits and needs a clock at which one unit is a whole number of cycles. `_XTAL_FREQ` is
 what you tell the compiler; it is not checked against the oscillator configuration. A floating-point value for `_XTAL_FREQ`
@@ -548,7 +556,8 @@ a program calls take space.
 
 | Header | Content |
 |---|---|
-| `<xc.h>` | the device header, `NOP()`, `CLRWDT()`, `SLEEP()`, `RESET()`, `ei()`, `di()`, `__delay_ms`, `__delay_us` |
+| `<cpic.h>` | the registers of the part, `NOP()`, `CLRWDT()`, `SLEEP()`, `RESET()`, `ei()`, `di()`, `__delay_ms`, `__delay_us` |
+| `<xc.h>` | `<cpic.h>` and the macros `__XC8`, `__PICC18__`, `_XC8_VERSION`, for source written for XC8 |
 | `<stdint.h>` | fixed-width types up to 32 bits, limits |
 | `<stdbool.h>`, `<stddef.h>`, `<limits.h>`, `<stdalign.h>`, `<stdnoreturn.h>`, `<iso646.h>` | as in the standard (`<stddef.h>` has `NULL`, `size_t`, `ptrdiff_t`, `offsetof`) |
 | `<string.h>` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr` |
@@ -559,7 +568,7 @@ a program calls take space.
 `<math.h>` is not provided, and `printf` has `%f` only. There is no `malloc` and no heap, no `div`
 and `ldiv`, and no `<time.h>`, `<setjmp.h>` or `<signal.h>`.
 
-### 6.2 `<xc.h>` macros
+### 6.2 `<cpic.h>` macros
 
 | Macro | Does |
 |---|---|

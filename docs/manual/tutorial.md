@@ -27,7 +27,7 @@ resistor for your LED and supply; the program does not depend on it.
 
 ```c
 /* Tutorial 1: blink an LED on RB0 */
-#include <xc.h>
+#include <cpic.h>
 
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 
@@ -47,8 +47,8 @@ int main(void)
 
 **Line by line.**
 
-* `#include <xc.h>` makes the device's registers available. The compiler's own `xc.h` includes the header for the part you chose
-  with `--device` (`pic18f27q10.h`) from the device pack, and defines `__delay_ms`, `__delay_us`, `ei()` and `di()`.
+* `#include <cpic.h>` makes the device's registers available: those of the part you chose with `--device`, which the compiler
+  declares from its own device description. It also defines `__delay_ms`, `__delay_us`, `ei()` and `di()`.
   Without it, `TRISBbits` would not be declared.
 * `#pragma config ...` writes the configuration words into the hex file. `FEXTOSC = OFF` says no external oscillator is used,
   `RSTOSC = HFINTOSC_64MHZ` starts the chip on its internal high-frequency oscillator at 64 MHz, `WDTE = OFF` leaves the
@@ -117,7 +117,7 @@ RB0. (The pins have optional weak pull-ups too, controlled by the `WPUB` registe
 
 ```c
 /* Tutorial 2: the LED on RB0 follows a button on RB1 */
-#include <xc.h>
+#include <cpic.h>
 
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 
@@ -160,7 +160,7 @@ use it.
 **The program** (`examples/tutorial/lesson3_timer.c`):
 
 ```c
-#include <xc.h>
+#include <cpic.h>
 
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 

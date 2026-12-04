@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+* `<cpic.h>`: the compiler's own header. It declares the registers of the part from the device description, so no header of
+  the device pack is read. `<xc.h>` is now `<cpic.h>` with XC8's identifying macros.
+* The device descriptions keep every view of a register's bits (`INTCONbits.GIEH`), and `tools/devgen`, which generates
+  them from the device packs, is in this repository.
+* No longer declared by `<xc.h>`: the `const` objects of program memory (`_CONFIG1Lbits`, `_DIA_MUI` and the like), which
+  could not be read; the `_bit` operands of inline assembly, which never expanded; and `_DEPRECATED`. A program whose
+  files include some `<xc.h>` and some the pack's header by name can now be refused (`E-REDECL`).
 * Several source files on one command line, linked as C says (ADR 0011).
 * Fixed: an array declared `extern` with no size and then defined without an initialiser (`extern int a[]; int a[4];`) was
   given no RAM, so that it overlapped other variables.

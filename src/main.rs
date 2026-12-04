@@ -164,7 +164,7 @@ fn real_main() -> ExitCode {
         ));
     }
 
-    // the device pack's headers (`<xc.h>` includes the one for the part), searched after the user's -I folders; a missing
+    // the device pack's headers, for a program that includes one by name, searched after the user's -I folders; a missing
     // pack is only an error when the program then includes one of them
     if let Ok(d) = toolchain::resolve_dfp(
         dfp.as_deref(),

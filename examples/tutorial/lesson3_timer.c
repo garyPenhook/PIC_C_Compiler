@@ -2,7 +2,7 @@
 // expect: ticks=5
 // no-oracle
 /* Tutorial 3: Timer0 interrupt counts overflows */
-#include <xc.h>
+#include <cpic.h>
 
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 

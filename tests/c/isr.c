@@ -2,7 +2,7 @@
 // expect: res[0]=1 res[1]=1 res[2]=2 res[3]=0 res[4]=1 res[5]=2
 // Dual priority (IPEN = 1): Timer1 is the low-priority source, Timer0 the high one. A flag is set by software (a flag is
 // set whatever its enable, DS40002043F p.194); the vectors are 0008h and 0018h.
-#include <xc.h>
+#include <cpic.h>
 volatile long res[6];
 volatile unsigned char hi, lo, order;
 

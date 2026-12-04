@@ -79,7 +79,7 @@ fn compile_files_inner(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptio
     if fo.unsigned_char {
         defines.push(("__CHAR_UNSIGNED__".into(), "1".into()));
     }
-    let pre = preprocess(fo, &defines, paths.len(), |pp, i| pp.run_file(&paths[i]));
+    let pre = preprocess(fo, dev, &defines, paths.len(), |pp, i| pp.run_file(&paths[i]));
     finish(pre, dev, fo)
 }
 
@@ -93,7 +93,7 @@ fn compile_text_inner(name: &str, text: &str, dev: &devdesc::Device, fo: &FrontO
     if fo.unsigned_char {
         defines.push(("__CHAR_UNSIGNED__".into(), "1".into()));
     }
-    let pre = preprocess(fo, &defines, 1, |pp, _| pp.run_text(name, text, PathBuf::new()));
+    let pre = preprocess(fo, dev, &defines, 1, |pp, _| pp.run_text(name, text, PathBuf::new()));
     finish(pre, dev, fo)
 }
 
@@ -142,11 +142,13 @@ fn names_long_long(toks: &[crate::lex::Token]) -> bool {
 /// behind the library's own tokens), and likewise the 64-bit library; other programs do not see them.
 fn preprocess(
     fo: &FrontOptions,
+    dev: &devdesc::Device,
     defines: &[(String, String)],
     n: usize,
     run: impl Fn(&mut Pp, usize) -> Vec<crate::lex::Token>,
 ) -> Pre {
     use crate::lex::{Number, Tk, parse_number};
+    let device_header = crate::devheader::header(dev);
     let pass = |floats: bool, longs: bool| {
         let mut all = Pre {
             units: vec![],
@@ -158,6 +160,7 @@ fn preprocess(
         for i in 0..n {
             let sm = std::mem::take(&mut all.sm);
             let mut pp = Pp::with_sources(sm, fo.std, fo.include_dirs.clone(), defines);
+            pp.device_header.clone_from(&device_header);
             let mut toks = Vec::new();
             // the 64-bit library converts to and from float, so it needs the float library when a program has both
             for (wanted, name, text) in [

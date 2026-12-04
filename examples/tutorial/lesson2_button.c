@@ -1,5 +1,5 @@
 /* Tutorial 2: the LED on RB0 follows a button on RB1 */
-#include <xc.h>
+#include <cpic.h>
 
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 

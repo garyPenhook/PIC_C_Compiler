@@ -1,7 +1,7 @@
 // results: res:24/4
 // expect: res[0]=1 res[1]=1 res[2]=3 res[3]=3 res[4]=170 res[5]=4
 // The address of a device register or of an object placed with __at: a pointer to it reads and writes the register.
-#include <xc.h>
+#include <cpic.h>
 volatile long res[6];
 
 static void set(volatile unsigned char *r, unsigned char v)

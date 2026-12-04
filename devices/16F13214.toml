@@ -1145,6 +1145,18 @@ name = "nTO"
 pos = 4
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CARRY"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ZERO"
+pos = 2
+width = 1
+
 [[sfr]]
 name = "FSR0L"
 addr = 4
@@ -2173,6 +2185,65 @@ name = "WDTPS"
 pos = 1
 width = 5
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "WDTSEN"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PS0"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PS1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "PS2"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "PS3"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "PS4"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "WDTPS0"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTPS1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTPS2"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTPS3"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTPS4"
+pos = 5
+width = 1
+
 [[sfr]]
 name = "WDTCON1"
 addr = 397
@@ -2213,6 +2284,60 @@ name = "WDTCS"
 pos = 4
 width = 3
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "WDTWINDOW"
+pos = 0
+width = 3
+
+[[sfr.views.fields]]
+name = "CS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CS2"
+pos = 6
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "WDTWINDOW0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTWINDOW1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTWINDOW2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTCS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTCS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "WDTCS2"
+pos = 6
+width = 1
+
 [[sfr]]
 name = "WDTPSL"
 addr = 398
@@ -2233,6 +2358,48 @@ name = "WDTPSCNTL"
 pos = 0
 width = 8
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PSCNT0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "WDTPSH"
 addr = 399
@@ -2252,6 +2419,48 @@ width = 8
 name = "WDTPSCNTH"
 pos = 0
 width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PSCNT8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "PSCNT15"
+pos = 7
+width = 1
 
 [[sfr]]
 name = "WDTTMR"
@@ -2322,6 +2531,13 @@ width = 1
 name = "WDTTMR4"
 pos = 7
 width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "WDTTMR"
+pos = 3
+width = 5
 
 [[sfr]]
 name = "BORCON"
@@ -2517,6 +2733,55 @@ name = "TMR0H7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T0PR0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "T0PR7"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T0PR"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "T0CON0"
 addr = 414
@@ -2565,6 +2830,55 @@ width = 1
 [[sfr.legacy]]
 name = "T0EN"
 pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "OUTPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T016BIT"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T0OUTPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T0OUTPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T0OUTPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T0OUTPS3"
+pos = 3
 width = 1
 
 [[sfr]]
@@ -2629,6 +2943,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "CS2"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T0CKPS"
+pos = 0
+width = 4
+
+[[sfr.views.fields]]
+name = "T0CS"
+pos = 5
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T0CKPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T0CKPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T0CKPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T0CKPS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T0CS0"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "T0CS1"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "T0CS2"
 pos = 7
 width = 1
 
@@ -3328,6 +3691,90 @@ name = "TMR1L7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TMR10"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR11"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR12"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR13"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR14"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR15"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR16"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR17"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CAL01"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL11"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL21"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL31"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL41"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL51"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL61"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL71"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "TMR1H"
 addr = 781
@@ -3380,6 +3827,48 @@ width = 1
 
 [[sfr.legacy]]
 name = "TMR1H7"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TMR18"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR19"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR110"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR111"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR112"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR113"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR114"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR115"
 pos = 7
 width = 1
 
@@ -3436,6 +3925,25 @@ width = 1
 [[sfr.legacy]]
 name = "T1CKPS1"
 pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CKPS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RD161"
+pos = 1
 width = 1
 
 [[sfr]]
@@ -3509,6 +4017,13 @@ name = "T1GE"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T1GGO"
+pos = 3
+width = 1
+
 [[sfr]]
 name = "T1GATE"
 addr = 784
@@ -3550,6 +4065,33 @@ name = "GSS4"
 pos = 4
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T1GSS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T1GSS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T1GSS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T1GSS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T1GSS4"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "T1CLK"
 addr = 785
@@ -3588,6 +4130,33 @@ width = 1
 
 [[sfr.legacy]]
 name = "T1CS4"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CS4"
 pos = 4
 width = 1
 
@@ -3646,6 +4215,90 @@ name = "TMR3L7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TMR30"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR31"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR32"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR33"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR34"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR35"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR36"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR37"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CAL03"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL13"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL23"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL33"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL43"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL53"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL63"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "CAL73"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "TMR3H"
 addr = 787
@@ -3698,6 +4351,48 @@ width = 1
 
 [[sfr.legacy]]
 name = "TMR3H7"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TMR38"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR39"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR310"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR311"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR312"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR313"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR314"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR315"
 pos = 7
 width = 1
 
@@ -3754,6 +4449,25 @@ width = 1
 [[sfr.legacy]]
 name = "T3CKPS1"
 pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CKPS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RD163"
+pos = 1
 width = 1
 
 [[sfr]]
@@ -3827,6 +4541,13 @@ name = "T3GE"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T3GGO"
+pos = 3
+width = 1
+
 [[sfr]]
 name = "T3GATE"
 addr = 790
@@ -3868,6 +4589,33 @@ name = "GSS4"
 pos = 4
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T3GSS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T3GSS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T3GSS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T3GSS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T3GSS4"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "T3CLK"
 addr = 791
@@ -3906,6 +4654,33 @@ width = 1
 
 [[sfr.legacy]]
 name = "T3CS4"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CS4"
 pos = 4
 width = 1
 
@@ -3991,6 +4766,85 @@ name = "T2ON"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2OUTPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T2OUTPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T2OUTPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T2OUTPS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CKPS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CKPS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CKPS2"
+pos = 6
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "OUTPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS2"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR2ON"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "T2HLT"
 addr = 911
@@ -4056,6 +4910,55 @@ name = "CKPOL"
 pos = 6
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2MODE"
+pos = 0
+width = 5
+
+[[sfr.views.fields]]
+name = "T2CSYNC"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CPOL"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "T2PSYNC"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2MODE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T2MODE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T2MODE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T2MODE3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T2MODE4"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "T2CLKCON"
 addr = 912
@@ -4097,6 +5000,40 @@ name = "CS4"
 pos = 4
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2CS"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2CS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T2CS4"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "T2RST"
 addr = 913
@@ -4134,6 +5071,40 @@ width = 1
 
 [[sfr.legacy]]
 name = "RSEL4"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2RSEL"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T2RSEL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T2RSEL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T2RSEL2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T2RSEL3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T2RSEL4"
 pos = 4
 width = 1
 
@@ -4219,6 +5190,85 @@ name = "T4ON"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4OUTPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T4OUTPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T4OUTPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T4OUTPS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CKPS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CKPS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CKPS2"
+pos = 6
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "OUTPS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "OUTPS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CKPS2"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "TMR4ON"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "T4HLT"
 addr = 917
@@ -4284,6 +5334,55 @@ name = "CKPOL"
 pos = 6
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4MODE"
+pos = 0
+width = 5
+
+[[sfr.views.fields]]
+name = "T4CSYNC"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CPOL"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "T4PSYNC"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4MODE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T4MODE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T4MODE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T4MODE3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T4MODE4"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "T4CLKCON"
 addr = 918
@@ -4325,6 +5424,40 @@ name = "CS4"
 pos = 4
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4CS"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4CS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T4CS4"
+pos = 4
+width = 1
+
 [[sfr]]
 name = "T4RST"
 addr = 919
@@ -4362,6 +5495,40 @@ width = 1
 
 [[sfr.legacy]]
 name = "RSEL4"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4RSEL"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "T4RSEL0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "T4RSEL1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "T4RSEL2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "T4RSEL3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "T4RSEL4"
 pos = 4
 width = 1
 
@@ -4445,6 +5612,57 @@ name = "CCP1EN"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "MODE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "MODE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "MODE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "MODE3"
+pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCP1MODE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP1MODE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP1MODE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP1MODE3"
+pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "P1M1"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "CCP1CAP"
 addr = 1039
@@ -4464,6 +5682,50 @@ width = 6
 name = "CCP1CTS"
 pos = 0
 width = 6
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CTS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CTS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CTS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CTS3"
+pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCP1CTS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP1CTS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP1CTS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP1CTS3"
+pos = 3
+width = 1
 
 [[sfr]]
 name = "CCPR2L"
@@ -4545,6 +5807,57 @@ name = "CCP2EN"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "MODE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "MODE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "MODE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "MODE3"
+pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCP2MODE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP2MODE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP2MODE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP2MODE3"
+pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "P2M1"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "CCP2CAP"
 addr = 1043
@@ -4564,6 +5877,50 @@ width = 6
 name = "CCP2CTS"
 pos = 0
 width = 6
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CTS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CTS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CTS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CTS3"
+pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CCP2CTS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP2CTS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP2CTS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CCP2CTS3"
+pos = 3
+width = 1
 
 [[sfr]]
 name = "CCPTMRS0"
@@ -4894,6 +6251,13 @@ name = "P1L"
 pos = 0
 width = 8
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P1L"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "PWM1S1P1H"
 addr = 1176
@@ -4906,6 +6270,13 @@ module = "DOS-03855_pwm_cmp_v1_1Slice_A2_59B0G"
 
 [[sfr.fields]]
 name = "P1H"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P1H"
 pos = 0
 width = 8
 
@@ -4924,6 +6295,13 @@ name = "P2L"
 pos = 0
 width = 8
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P2L"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "PWM1S1P2H"
 addr = 1178
@@ -4936,6 +6314,13 @@ module = "DOS-03855_pwm_cmp_v1_1Slice_A2_59B0G"
 
 [[sfr.fields]]
 name = "P2H"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P2H"
 pos = 0
 width = 8
 
@@ -5747,6 +7132,13 @@ name = "P1L"
 pos = 0
 width = 8
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P1L"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "PWM2S1P1H"
 addr = 1432
@@ -5759,6 +7151,13 @@ module = "DOS-03855_pwm_cmp_v1_1Slice_A2_59B0G"
 
 [[sfr.fields]]
 name = "P1H"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P1H"
 pos = 0
 width = 8
 
@@ -5777,6 +7176,13 @@ name = "P2L"
 pos = 0
 width = 8
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P2L"
+pos = 0
+width = 8
+
 [[sfr]]
 name = "PWM2S1P2H"
 addr = 1434
@@ -5789,6 +7195,13 @@ module = "DOS-03855_pwm_cmp_v1_1Slice_A2_59B0G"
 
 [[sfr.fields]]
 name = "P2H"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "S1P2H"
 pos = 0
 width = 8
 
@@ -6762,6 +8175,90 @@ name = "SSPADD"
 pos = 0
 width = 8
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "MSK0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK7"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "MSK01"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK11"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK21"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK31"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK41"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK51"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK61"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "MSK71"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "SSP1MSK"
 addr = 1934
@@ -6877,6 +8374,232 @@ name = "D_A"
 pos = 5
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "nW"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "nA"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "nWRITE"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "nADDRESS"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "READ_WRITE"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "DATA_ADDRESS"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "I2C_READ"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "I2C_START"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "I2C_STOP"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "I2C_DAT"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "BF1"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "UA1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "R"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "START"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "STOP"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "D"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CKE1"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "SMP1"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RW"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "START1"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "STOP1"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "DA"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RW1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "I2C_START1"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "I2C_STOP2"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "DA1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "I2C_READ1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "S2"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "P2"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "DATA_ADDRESS1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "READ_WRITE1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "D_A1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "R_W1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "D_nA1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "R_nW1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "I2C_DAT1"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "nW2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "nA2"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "nWRITE1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "nADDRESS1"
+pos = 5
+width = 1
+
 [[sfr]]
 name = "SSP1CON1"
 addr = 1936
@@ -6930,6 +8653,48 @@ width = 1
 [[sfr.legacy]]
 name = "SSPM3"
 pos = 3
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "SSPM01"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "SSPM11"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "SSPM21"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "SSPM31"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CKP1"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "SSPEN1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "SSPOV1"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "WCOL1"
+pos = 7
 width = 1
 
 [[sfr]]
@@ -6986,6 +8751,102 @@ width = 1
 name = "ADMSK"
 pos = 1
 width = 5
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADMSK1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK5"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "SEN1"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK11"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK21"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK31"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ACKEN1"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ACKDT1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ACKSTAT1"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "GCEN1"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RSEN1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PEN1"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "RCEN1"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK41"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ADMSK51"
+pos = 5
+width = 1
 
 [[sfr]]
 name = "SSP1CON3"
@@ -7167,6 +9028,23 @@ name = "C1NCH2"
 pos = 2
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "NCH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "NCH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "NCH2"
+pos = 2
+width = 1
+
 [[sfr]]
 name = "CM1PCH"
 addr = 2063
@@ -7194,6 +9072,23 @@ width = 1
 
 [[sfr.legacy]]
 name = "C1PCH2"
+pos = 2
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PCH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PCH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PCH2"
 pos = 2
 width = 1
 
@@ -7327,6 +9222,23 @@ name = "C2NCH2"
 pos = 2
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "NCH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "NCH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "NCH2"
+pos = 2
+width = 1
+
 [[sfr]]
 name = "CM2PCH"
 addr = 2067
@@ -7354,6 +9266,23 @@ width = 1
 
 [[sfr.legacy]]
 name = "C2PCH2"
+pos = 2
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PCH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PCH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PCH2"
 pos = 2
 width = 1
 
@@ -8953,6 +10882,55 @@ name = "ADLTH7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADLTH"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "LTH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADLTHH"
 addr = 7437
@@ -9005,6 +10983,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADLTH15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADLTH"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "LTH8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "LTH15"
 pos = 7
 width = 1
 
@@ -9063,6 +11090,55 @@ name = "ADUTH7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADUTH"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "UTH0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADUTHH"
 addr = 7439
@@ -9115,6 +11191,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADUTH15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADUTH"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "UTH8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "UTH15"
 pos = 7
 width = 1
 
@@ -9173,6 +11298,55 @@ name = "ADERR7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADERR"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ERR0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADERRH"
 addr = 7441
@@ -9225,6 +11399,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADERR15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADERR"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ERR8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "ERR15"
 pos = 7
 width = 1
 
@@ -9283,6 +11506,55 @@ name = "ADSTPT7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADSTPT"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "STPT0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADSTPTH"
 addr = 7443
@@ -9335,6 +11607,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADSTPT15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADSTPT"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "STPT8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT15"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "STPT16"
 pos = 7
 width = 1
 
@@ -9393,6 +11714,55 @@ name = "ADFLTR7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADFLTR"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "FLTR0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADFLTRH"
 addr = 7445
@@ -9445,6 +11815,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADFLTR15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADFLTR"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "FLTR8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "FLTR15"
 pos = 7
 width = 1
 
@@ -9503,6 +11922,55 @@ name = "ADACC7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADACC"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ACC0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADACCH"
 addr = 7447
@@ -9558,6 +12026,55 @@ name = "ADACC15"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADACC"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ACC8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC15"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADACCU"
 addr = 7448
@@ -9580,6 +12097,25 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADACC17"
+pos = 1
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADACC"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ACC16"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ACC17"
 pos = 1
 width = 1
 
@@ -9638,6 +12174,55 @@ name = "ADCNT7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADCNT"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CNT0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "CNT7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADRPT"
 addr = 7450
@@ -9690,6 +12275,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADRPT7"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADRPT"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RPT0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "RPT7"
 pos = 7
 width = 1
 
@@ -9748,6 +12382,55 @@ name = "ADPREV7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPREV"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PREV0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADPREVH"
 addr = 7452
@@ -9800,6 +12483,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADPREV15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPREV"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PREV8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "PREV15"
 pos = 7
 width = 1
 
@@ -9858,6 +12590,55 @@ name = "ADRES7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADRES"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RES0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "RES1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "RES2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "RES3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "RES4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "RES5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "RES6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "RES7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADRESH"
 addr = 7454
@@ -9872,6 +12653,7 @@ module = "DOS-03191_adc_sarcore_mp_ctrl_v5"
 name = "RES"
 pos = 0
 width = 8
+hidden = true
 
 [[sfr.legacy]]
 name = "ADRES8"
@@ -9910,6 +12692,55 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADRES15"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADRES"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "RES8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "RES9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "RES10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "RES11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "RES12"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "RES13"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "RES14"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "RES15"
 pos = 7
 width = 1
 
@@ -10013,6 +12844,55 @@ name = "ADACQ7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADACQ"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ACQ0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADACQH"
 addr = 7458
@@ -10050,6 +12930,40 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADACQ12"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADACQ"
+pos = 0
+width = 5
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ACQ8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ACQ12"
 pos = 4
 width = 1
 
@@ -10148,6 +13062,55 @@ name = "PRE7"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPRE"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPRE0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE5"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE6"
+pos = 6
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE7"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADPREH"
 addr = 7461
@@ -10185,6 +13148,40 @@ width = 1
 
 [[sfr.legacy]]
 name = "PRE12"
+pos = 4
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPRE"
+pos = 0
+width = 5
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPRE8"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE9"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE10"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE11"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPRE12"
 pos = 4
 width = 1
 
@@ -10246,6 +13243,30 @@ width = 1
 [[sfr.legacy]]
 name = "ADON"
 pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "DONE"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "FM0"
+pos = 2
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "GO_nDONE"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ADFM0"
+pos = 2
 width = 1
 
 [[sfr]]
@@ -10373,6 +13394,50 @@ name = "ADPSIS"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADMD"
+pos = 0
+width = 3
+
+[[sfr.views.fields]]
+name = "ADCRS"
+pos = 4
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "MD0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "MD1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "MD2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CRS0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CRS1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CRS2"
+pos = 6
+width = 1
+
 [[sfr]]
 name = "ADCON3"
 addr = 7465
@@ -10430,6 +13495,50 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADCALC2"
+pos = 6
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADTMD"
+pos = 0
+width = 3
+
+[[sfr.views.fields]]
+name = "ADCALC"
+pos = 4
+width = 3
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "TMD0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "TMD1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "TMD2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CALC0"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CALC1"
+pos = 5
+width = 1
+
+[[sfr.views.fields]]
+name = "CALC2"
 pos = 6
 width = 1
 
@@ -10503,6 +13612,40 @@ name = "ADAOV"
 pos = 7
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADSTAT"
+pos = 0
+width = 3
+
+[[sfr.views.fields]]
+name = "ADOV"
+pos = 7
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "STAT0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "STAT1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "STAT2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "OV"
+pos = 7
+width = 1
+
 [[sfr]]
 name = "ADREF"
 addr = 7467
@@ -10522,6 +13665,30 @@ width = 4
 name = "ADPREF"
 pos = 0
 width = 4
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "PREF0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "PREF1"
+pos = 1
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADPREF0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ADPREF1"
+pos = 1
+width = 1
 
 [[sfr]]
 name = "ADACT"
@@ -10568,6 +13735,45 @@ name = "ADACT5"
 pos = 5
 width = 1
 
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADACT"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ACT0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "ACT1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "ACT2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "ACT3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "ACT4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "ACT5"
+pos = 5
+width = 1
+
 [[sfr]]
 name = "ADCLK"
 addr = 7469
@@ -10610,6 +13816,45 @@ width = 1
 
 [[sfr.legacy]]
 name = "ADCS5"
+pos = 5
+width = 1
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "ADCS"
+pos = 0
+width = 8
+
+[[sfr.views]]
+
+[[sfr.views.fields]]
+name = "CS0"
+pos = 0
+width = 1
+
+[[sfr.views.fields]]
+name = "CS1"
+pos = 1
+width = 1
+
+[[sfr.views.fields]]
+name = "CS2"
+pos = 2
+width = 1
+
+[[sfr.views.fields]]
+name = "CS3"
+pos = 3
+width = 1
+
+[[sfr.views.fields]]
+name = "CS4"
+pos = 4
+width = 1
+
+[[sfr.views.fields]]
+name = "CS5"
 pos = 5
 width = 1
 
@@ -11977,8 +15222,9 @@ members = ["CRCDATAL", "CRCDATAH", "CRCDATAU", "CRCDATAT"]
 [[joined]]
 name = "CRCOUT"
 addr = 7329
-bytes = 3
-members = ["CRCOUTL", "CRCOUTH", "CRCOUTU"]
+bytes = 4
+members = ["CRCOUTL", "CRCOUTH", "CRCOUTU", "CRCOUTT"]
+aliases = ["CRCSHFT", "CRCXOR"]
 
 [[joined]]
 name = "ADLTH"

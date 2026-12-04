@@ -1,7 +1,7 @@
 // results: res:20/4
 // expect: res[0]=3 res[1]=1 res[2]=2 res[3]=51 res[4]=65
 // also: isr.c
-// A program in two files that both include <xc.h> and <stdio.h>: one set of registers, one `printf`, the interrupt
+// A program in two files that both include <cpic.h> and <stdio.h>: one set of registers, one `printf`, the interrupt
 // routine and the table in the second file, and `extern` names that nothing defines or uses.
 #include "board.h"
 #pragma config WDTE = OFF

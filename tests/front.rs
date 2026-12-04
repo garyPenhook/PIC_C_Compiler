@@ -407,6 +407,25 @@ fn device_registers_are_known_until_xc_h_compiles() {
 }
 
 #[test]
+fn cpic_h_declares_the_registers_of_every_part() {
+    // names the part's description gives, with no device pack and no look-up of registers by name
+    let src = "#include <cpic.h>\nint main(void) { WREG = PORTA; PORTAbits.RA0 = 1; return PORTAbits.RA0; }";
+    for (part, _) in cpic::devices::DEVICES.iter().filter(|(n, _)| n.starts_with("18")) {
+        let dev = cpic::devices::load(part, None).unwrap();
+        let o = compile_text("t.c", src, &dev, &FrontOptions { sfr_fallback: false, ..Default::default() });
+        assert!(o.program.is_some() && o.errors == 0, "{part}\n{}", o.report);
+    }
+}
+
+#[test]
+fn cpic_h_and_xc_h() {
+    accepts("#include <cpic.h>\n#ifdef __XC8\n#error not for <cpic.h>\n#endif\nint main(void) { NOP(); INTCONbits.GIEH = 1; GIEL = 0; return TMR1; }");
+    accepts("#include <xc.h>\n#ifndef __XC8\n#error missing\n#endif\n#include <cpic.h>\nint main(void) { NOP(); return LATBbits.LATB0 + _LATB_LATB0_MASK; }");
+    accepts("#include <cpic.h>\nint main(void) { return BANKMASK(0xF83) + (IDLOC1_ADDRESS > 0); }");
+    rejects("#include <cpic.h>\nint main(void) { LATBbits.NOT_A_BIT = 1; return 0; }", "E-TYPE");
+}
+
+#[test]
 fn a_defined_name_hides_a_register() {
     accepts("int LATB; int main(void) { LATB = 3; return LATB; }");
 }

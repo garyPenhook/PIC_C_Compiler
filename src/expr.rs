@@ -3619,7 +3619,7 @@ impl Lower<'_> {
         }
     }
 
-    /// `__delay_ms(x)` and `__delay_us(x)` (`<xc.h>` makes them `__builtin_delay_*(x, _XTAL_FREQ)`): the back end counts the
+    /// `__delay_ms(x)` and `__delay_us(x)` (`<cpic.h>` makes them `__builtin_delay_*(x, _XTAL_FREQ)`): the back end counts the
     /// instruction cycles, four clocks each. `_XTAL_FREQ` must be an integer constant; it is the clock the program was written
     /// for and is not checked against the configuration bits, as in the target's own compiler.
     fn call_delay(&mut self, ms: bool, args: &[Expr], span: Span) -> Option<Val> {

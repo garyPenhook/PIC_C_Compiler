@@ -1,5 +1,5 @@
 /* Tutorial 1: blink an LED on RB0 */
-#include <xc.h>
+#include <cpic.h>
 
 #pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
 

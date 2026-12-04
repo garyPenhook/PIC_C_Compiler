@@ -2,7 +2,7 @@
 // expect: res[0]=3 res[1]=0 res[2]=7
 // Single vector (IPEN = 0, all interrupts at 0008h): the routine checks its source, clears the flag and counts.
 // Peripheral interrupts need PEIE as well as GIE in this mode (DS40002043F p.193, 15.6).
-#include <xc.h>
+#include <cpic.h>
 volatile long res[3];
 volatile unsigned char ticks;
 

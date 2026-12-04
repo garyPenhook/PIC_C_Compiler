@@ -1,6 +1,6 @@
 // results: res:12/4
 // expect: res[0]=1 res[1]=0 res[2]=7
-// The instruction macros of <xc.h>: NOP, CLRWDT, ei and di.
+// The instruction macros through <xc.h>, which source written for XC8 includes: NOP, CLRWDT, ei and di.
 #include <xc.h>
 volatile long res[3];
 int main(void)

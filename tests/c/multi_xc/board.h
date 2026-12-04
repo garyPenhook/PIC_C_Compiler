@@ -1,6 +1,6 @@
 #ifndef BOARD_H
 #define BOARD_H
-#include <xc.h>
+#include <cpic.h>
 #include <stdio.h>
 #define _XTAL_FREQ 64000000
 extern volatile unsigned char ticks;

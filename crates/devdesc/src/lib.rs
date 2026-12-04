@@ -20,6 +20,17 @@ pub struct Device {
     pub sfr: Vec<Sfr>,
     #[serde(default)]
     pub joined: Vec<Joined>,
+    /// The constants and macros of the pack's C header that are not register or bit-field names (`IDLOC0_ADDRESS`,
+    /// `BANKMASK`, the `IRQ_` numbers).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub macros: Vec<Macro>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Macro {
+    /// The name, with the parameter list of a function-like macro (`BANKMASK(addr)`).
+    pub name: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -146,6 +157,9 @@ pub struct Field {
     pub name: String,
     pub pos: u8,
     pub width: u8,
+    /// The pack marks the field as not to be declared in a header (`ishidden`, `islanghidden`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -181,6 +195,15 @@ pub struct Sfr {
     /// Bit fields using the legacy names (e.g. `TMR1ON`), when the pack provides them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub legacy: Vec<Field>,
+    /// Further views of the register's bits the pack gives (e.g. `GIEH`, `GIEL` of `INTCON`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub views: Vec<View>,
+}
+
+/// One view of a register's bits: fields that do not overlap.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    pub fields: Vec<Field>,
 }
 
 /// A multi-byte register made of consecutive byte registers, least significant byte first
@@ -192,8 +215,11 @@ pub struct Joined {
     /// Address of the least significant byte.
     pub addr: u32,
     pub bytes: u8,
-    /// Byte registers, least significant first; member `i` is at `addr + i`.
+    /// Byte registers, least significant first; member `i` is at `addr + i`. A register the pack declares as joined with
+    /// a single byte (`DAC1DAT`) has one: it is another name of that byte.
     pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -313,7 +339,8 @@ impl Device {
             {
                 errs.push(format!("SFR {} implemented mask {m:#x} is wider than {} bits", s.name, s.width));
             }
-            for (label, fields) in [("fields", &s.fields), ("legacy", &s.legacy)] {
+            let views = s.views.iter().map(|v| ("view", &v.fields));
+            for (label, fields) in [("fields", &s.fields), ("legacy", &s.legacy)].into_iter().chain(views) {
                 let mut used: u64 = 0;
                 for f in fields.iter() {
                     if f.width == 0 || u32::from(f.pos) + u32::from(f.width) > u32::from(s.width) {
@@ -329,7 +356,7 @@ impl Device {
             }
         }
         for j in &self.joined {
-            if j.members.len() != usize::from(j.bytes) || j.members.len() < 2 {
+            if j.members.len() != usize::from(j.bytes) || j.members.is_empty() {
                 errs.push(format!("joined register {} has {} members but declares {} bytes", j.name, j.members.len(), j.bytes));
             }
             // Members follow one another by their own size: bytes on the 8-bit parts, words on the dsPIC.
@@ -414,10 +441,12 @@ mod tests {
                 implemented: Some(0xFF),
                 module: "port".into(),
                 aliases: vec![],
-                fields: vec![Field { name: "RB0".into(), pos: 0, width: 1 }],
+                fields: vec![Field { name: "RB0".into(), pos: 0, width: 1, hidden: false }],
                 legacy: vec![],
+                views: vec![],
             }],
             joined: vec![],
+            macros: vec![],
         }
     }
 
@@ -447,9 +476,9 @@ mod tests {
     fn detects_field_outside_register_and_overlap() {
         let mut d = tiny();
         d.sfr[0].fields = vec![
-            Field { name: "A".into(), pos: 0, width: 4 },
-            Field { name: "B".into(), pos: 3, width: 2 },
-            Field { name: "C".into(), pos: 7, width: 2 },
+            Field { name: "A".into(), pos: 0, width: 4, hidden: false },
+            Field { name: "B".into(), pos: 3, width: 2, hidden: false },
+            Field { name: "C".into(), pos: 7, width: 2, hidden: false },
         ];
         let errs = d.validate();
         assert!(errs.iter().any(|e| e.contains("B overlaps")), "{errs:?}");
@@ -472,7 +501,7 @@ mod tests {
             s.addr = a;
             d.sfr.push(s);
         }
-        d.joined = vec![Joined { name: "TMR".into(), addr: 0xF90, bytes: 2, members: vec!["TMRL".into(), "TMRH".into()] }];
+        d.joined = vec![Joined { name: "TMR".into(), addr: 0xF90, bytes: 2, members: vec!["TMRL".into(), "TMRH".into()], aliases: vec![] }];
         assert_eq!(d.validate(), Vec::<String>::new());
         d.joined[0].members = vec!["TMRH".into(), "TMRL".into()];
         assert!(d.validate().iter().any(|e| e.contains("expected")));

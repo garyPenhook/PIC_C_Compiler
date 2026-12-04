@@ -63,6 +63,7 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("uchar.h", include_str!("../include/uchar.h")),
     ("stdnoreturn.h", include_str!("../include/stdnoreturn.h")),
     ("iso646.h", include_str!("../include/iso646.h")),
+    ("cpic.h", include_str!("../include/cpic.h")),
     ("xc.h", include_str!("../include/xc.h")),
     ("string.h", include_str!("../include/string.h")),
     ("ctype.h", include_str!("../include/ctype.h")),
@@ -82,6 +83,8 @@ pub struct Pp {
     /// Nonzero while a token list is being expanded on its own (a macro argument, a `#if` line).
     sub: u32,
     include_dirs: Vec<PathBuf>,
+    /// The text of `<cpic_device.h>`, written for the part being compiled for.
+    pub device_header: String,
     once: HashSet<PathBuf>,
     counter: u32,
     depth: u32,
@@ -109,6 +112,7 @@ impl Pp {
             pending: VecDeque::new(),
             sub: 0,
             include_dirs,
+            device_header: String::new(),
             once: HashSet::new(),
             counter: 0,
             depth: 0,
@@ -589,6 +593,9 @@ impl Pp {
             && let Some((_, text)) = BUILTIN_HEADERS.iter().find(|(n, _)| *n == name)
         {
             found = Some((PathBuf::from(format!("<{name}>")), text.to_string()));
+        }
+        if found.is_none() && name == crate::devheader::NAME && !self.device_header.is_empty() {
+            found = Some((PathBuf::from(format!("<{name}>")), self.device_header.clone()));
         }
         let Some((path, text)) = found else {
             let d = self.diags.error_with(

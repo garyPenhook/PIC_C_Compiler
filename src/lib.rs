@@ -3,6 +3,7 @@
 pub mod ast;
 pub mod config;
 pub mod ctype;
+pub mod devheader;
 pub mod devices;
 pub mod expr;
 pub mod front;

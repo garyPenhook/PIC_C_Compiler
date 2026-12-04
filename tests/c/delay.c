@@ -1,6 +1,6 @@
 // results: res:4/2
 // no-oracle
-#include <xc.h>
+#include <cpic.h>
 #define _XTAL_FREQ 64000000
 volatile unsigned res[2];
 int main(void)

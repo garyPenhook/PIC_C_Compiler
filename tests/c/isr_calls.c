@@ -3,7 +3,7 @@
 // An interrupt routine that calls functions. What it reaches has storage of its own and nothing else overlays it; the
 // registers those functions use (FSR0, the multiplier, TBLPTR through a program-memory table, the scratch bytes) are saved.
 // The main line runs similar code while interrupts arrive.
-#include <xc.h>
+#include <cpic.h>
 volatile long res[6];
 volatile unsigned int total;
 volatile unsigned char ticks;

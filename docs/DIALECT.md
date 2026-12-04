@@ -28,7 +28,7 @@ The XC8 user's guide is not installed on this machine; where a row says **TO VER
 | Static storage | zero-initialised at start-up, then initialised | C99 6.7.8p10 | `tests/c/init.c` |
 | Several source files | each has its own macros, tags and `static` names; declarations of an external name must be compatible and it is defined once, tentative definitions included; the `static` definitions of the built-in headers and a plain `inline` one of a shared header are in the program once | C99 6.2.2, 6.2.7, 6.9p5; ADR 0011. XC8 v4.00 refuses the plain `inline` case | `tests/c/multi`, `tests/link.rs` |
 | Automatic variables | not zeroed: reading one before it is written is undefined, as the standard says | C99 6.7.8p10 | — |
-| Device registers | until `xc.h` compiles (M4), an identifier that is not declared and names a special function register of the target is that register, `volatile unsigned char` (`unsigned int` for the joined pairs such as `FSR0`) | PLAN §3 | `tests/c/blink.c` |
+| Device registers | `<cpic.h>` declares them, from the device description; without it, an identifier that is not declared and names a special function register of the target is that register, `volatile unsigned char` (`unsigned int` for the joined pairs such as `FSR0`) | PLAN §3 | `tests/c/blink.c` |
 | Names in the assembly | `C_<name>` for a global or function, `C_<function>__<name>` for a local; the report and the simulator use these | ABI §4 | `tests/exec.rs` |
 | Preprocessor integers | 64-bit (`intmax_t`/`uintmax_t` of the translation, C99 6.10.1p4) | C99 | `src/pp.rs::tests::pp_arithmetic` |
 | Standard selection | `-std=c99` or `-std=c11` (default `c11`); `__STDC_VERSION__` is `199901L` or `201112L` | C99 6.10.8, C11 6.10.8 | `tests/front.rs::std_macros` |

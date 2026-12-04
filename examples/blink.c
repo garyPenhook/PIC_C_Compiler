@@ -1,7 +1,7 @@
 /* Blinks the LED on RB0: PIC18F27Q10, any clock.
    Build:  cpic examples/blink.c --device 18F27Q10 -o blink.hex
    The register names come from the device header. */
-#include <xc.h>
+#include <cpic.h>
 
 static void wait(unsigned int n)
 {

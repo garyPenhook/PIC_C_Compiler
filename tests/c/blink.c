@@ -2,7 +2,7 @@
 // expect: seen_tris=0 seen_lat=160 toggles=8 lat_after=161 done=1
 // Device registers (TRISB, LATB) through the compatibility fallback of docs/DIALECT.md; a blink loop with a busy-wait delay.
 #ifdef __XC8
-#include <xc.h>
+#include <cpic.h>
 #endif
 volatile unsigned char seen_tris, seen_lat, toggles, lat_after, done;
 
