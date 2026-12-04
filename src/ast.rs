@@ -113,6 +113,8 @@ pub struct DeclSpec {
     pub isr: Option<IsrPrio>,
     /// `_Alignas(...)` specifiers, in the order written.
     pub align: Vec<AlignAs>,
+    /// The word `signed` is written: a bit-field of type `signed int` is signed, one of plain `int` unsigned (DIALECT.md).
+    pub signed_kw: bool,
     pub span: Span,
 }
 
@@ -134,14 +136,24 @@ pub enum IsrPrio {
 #[derive(Clone, Debug)]
 pub enum Derive {
     Ptr(Quals),
-    /// Element count; `None` for `[]`.
-    Array(Option<Box<Expr>>),
+    /// Element count (`None` for `[]`), and what is written before it inside the brackets of an array parameter.
+    Array(Option<Box<Expr>>, ArrayParam),
     /// Parameters, and whether the list ends in `...`. `unspecified` is an empty `()` list (K&R style, no prototype).
     Func {
         params: Vec<Param>,
         variadic: bool,
         unspecified: bool,
     },
+}
+
+/// `int a[static const 4]` (C99 6.7.5.2, 6.7.5.3p7): the qualifiers inside the brackets qualify the pointer the parameter
+/// becomes; `static` promises at least that many elements. Only in the outermost array of a parameter.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ArrayParam {
+    pub q: Quals,
+    pub is_static: bool,
+    /// Where the first of them is written, when there is one.
+    pub span: Option<Span>,
 }
 
 #[derive(Clone, Debug)]

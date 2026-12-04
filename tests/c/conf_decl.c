@@ -18,6 +18,9 @@ const int rows[2][3] = {{1, 2, 3}, {4, 5, 6}};
 int cells[2][3] = {{7, 8, 9}, {10, 11, 12}};
 int cell(const int (*p)[3], int i, int j) { return p[i][j]; }
 int counter(void) { static int n = 10; return ++n; }
+int first(const int p[static 2], int q[const]) { return p[1] + q[0]; }
+struct flex { char n; int d[]; };
+static int fbuf[3];
 int main(void)
 {
     register int r = 3; auto int au = 4; int local = counter(); arr3 t = {1}; binop op = 0;
@@ -38,6 +41,8 @@ int main(void)
     { int x = r + 1, y = x * 2; int z[2] = {x, y}; CHECK(z[1] == 8); }
     { const int (*p)[3] = &rows[1]; volatile int one = 1; CHECK((*p)[one] == 5 && sizeof *p == 6); }
     CHECK(cell(rows, 1, 2) == 6 && cell((const int (*)[3])cells, 1, 0) == 10);
+    CHECK(first(a + 1, a + 2) == 6);
+    CHECK(sizeof(struct flex) == 1 && ((struct flex *)fbuf)->d == (int *)((char *)fbuf + 1));
     done = 1;
     return 0;
 }

@@ -72,13 +72,21 @@ impl Lower<'_> {
         let mark = self.cur.len();
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
         let edges = self.call_edges.len();
+        // the size is lowered again where it is used, and gives its warnings there
+        let said = self.diags.items.len();
         let r = self.quietly(|l| l.rv(e));
+        let mut i = 0;
+        self.diags.items.retain(|d| {
+            i += 1;
+            i <= said || d.severity == backend::diag::Severity::Error
+        });
         self.cur.truncate(mark);
         for (f, c) in self.fsyms.iter_mut().zip(called) {
             f.called = c;
         }
         self.call_edges.truncate(edges);
-        matches!(r, Some(v) if v.ty.is_integer() && v.k.is_none())
+        // a size with a comma operator is not a constant expression (C99 6.6p3), whatever its value
+        matches!(r, Some(v) if v.ty.is_integer() && (v.k.is_none() || self.not_constant_for_comma(e)))
     }
 
     /// Lowers the statements `f` emits as one scope. If a variable length array is declared directly in it, the pool

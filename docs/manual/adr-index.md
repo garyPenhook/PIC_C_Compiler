@@ -14,12 +14,13 @@ code, the code and the manual are right and the record has a note saying what wa
 | [0003](../adr/0003-pointer-kinds.md) | Pointer kinds: data (16 bits), generic `const` (24 bits) | accepted; part built | 5.3.3 |
 | [0004](../adr/0004-frame-model.md) | Static overlaid frames; software stack for recursion | accepted, in use | 5.4, 8.3, 8.4 |
 | [0005](../adr/0005-64-bit-integers.md) | `long long` is an eight-byte object whose arithmetic is a library; the back end is unchanged | accepted, in use | 5.3.1, 13 |
-| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; no varargs | accepted, in use | 6.4 |
+| [0006](../adr/0006-printf-and-varargs.md) | `printf` expanded at compile time; variable arguments in an area of the callee | accepted, in use | 5.8, 6.4 |
 | [0007](../adr/0007-dialect-documented-first.md) | Implementation-defined behaviour is written down and tested | accepted, in use | 11, DIALECT.md |
 | [0008](../adr/0008-software-return-stack.md) | Recursive routines keep return addresses on the software stack | accepted, in use | 8.4 |
 | [0009](../adr/0009-address-taken-is-volatile.md) | An object whose address is taken is volatile | accepted, interim | 5.3.5, 9 |
 | [0010](../adr/0010-variable-length-arrays.md) | Variable length arrays come from a RAM pool used as a stack; the back end is unchanged | accepted, in use | 5.3.7 |
 | [0011](../adr/0011-linkage-in-the-front-end.md) | Several source files are linked in the front end | accepted, in use | 4.1, 5.15 |
+| [0012](../adr/0012-wide-and-signed-bit-fields.md) | Bit-fields up to the width of their type, and signed ones | accepted, in use | 5.3.4 |
 
 ---
 
@@ -96,13 +97,16 @@ back end.
 ## ADR 0006: printf and varargs
 
 **Decision.** A call of `printf` or `sprintf` with a string-literal format is expanded at compile time into calls of one routine
-per conversion. A format that is not a literal is an error with a suggested remedy. A function you declare yourself cannot be
-variadic.
+per conversion. A format that is not a literal is an error with a suggested remedy. A function you write yourself may be
+variadic (amended 2026-12-04): each call stores its variable arguments, promoted, in an area of the called function, and
+`<stdarg.h>` reads them from there.
 
 **What it means for you.** Smaller code than a run-time format interpreter, and format mistakes are found when you compile.
-The price is that a format cannot be chosen at run time. See manual 6.4 and tutorial lesson 4.
+The price is that a format cannot be chosen at run time. Your own variadic functions work as in C, except that one cannot be
+called through a function pointer; each takes RAM for the most variable arguments any call passes. See manual 5.8, 6.4 and
+tutorial lesson 4.
 
-**Status.** In use for integers, characters, strings and `%f`.
+**Status.** In use for integers, characters, strings and `%f`, and for variadic functions.
 
 ## ADR 0007: the dialect is written down first
 
@@ -157,5 +161,16 @@ linkage are shared, and so is one copy of everything the built-in headers define
 
 **What it means for you.** Ordinary C projects of several files work: headers with `extern` declarations, `static` names that
 are each file's own. See manual 5.15.
+
+**Status.** In use.
+
+## ADR 0012: wide and signed bit-fields
+
+**Decision.** A bit-field may be as wide as its type. One of up to 8 bits is laid out as XC8 does, inside one byte; a wider one
+starts a byte and takes as many as it needs. A field of plain `int` is unsigned, as in XC8; any other field has the signedness
+of its type, so `signed int x : 4` holds -8 to 7.
+
+**What it means for you.** Source written for XC8 compiles to the same layout. Fields XC8 refuses, wider than 8 bits or
+signed, work as the standard says. See manual 5.3.4.
 
 **Status.** In use.

@@ -43,6 +43,9 @@ pub struct AggDef {
     pub members: Vec<Member>,
     /// Some part of the object is a union, so differently-sized accesses overlap.
     pub has_union: bool,
+    /// A structure that ends in a flexible array member, or a union with such a structure among its members (C99
+    /// 6.7.2.1p2, p16): it is no array element and no member of a structure. The member is not counted in `size`.
+    pub flexible: bool,
 }
 
 #[derive(Clone)]
@@ -225,6 +228,7 @@ fn ll_type(signed: bool) -> CTy {
             size: 8,
             members: vec![],
             has_union: false,
+            flexible: false,
         })),
         ll: Some(signed),
     }))
@@ -251,6 +255,10 @@ impl CTy {
     }
     pub fn is_float(&self) -> bool {
         matches!(self, CTy::Float)
+    }
+    /// A structure with a flexible array member, or a union holding one.
+    pub fn has_flexible(&self) -> bool {
+        matches!(self, CTy::Agg(a) if a.def.borrow().as_ref().is_some_and(|d| d.flexible))
     }
     pub fn is_array(&self) -> bool {
         matches!(self, CTy::Array(..))
@@ -410,6 +418,30 @@ pub fn wrap(k: i128, w: u8, signed: bool) -> i128 {
     let m = 1i128 << w;
     let v = k.rem_euclid(m);
     if signed && v >= m / 2 { v - m } else { v }
+}
+
+/// The width in bits of the bytes that hold a bit-field starting at bit `shift` of its first byte: what is read and written
+/// to reach it.
+pub fn field_storage(shift: u8, width: u8) -> u8 {
+    (shift + width).div_ceil(8) * 8
+}
+
+/// The type of the value read from a bit-field of `width` bits whose member type is `ty` (ADR 0012): one of up to 8 bits
+/// is a `char` of its signedness, one narrower than `int` is an `int` (it holds every value, as C99 6.3.1.1p2 wants), a
+/// wider one has its own type, `unsigned int` for 16 unsigned bits.
+pub fn field_value_ty(ty: &CTy, width: u8) -> CTy {
+    match ty {
+        CTy::Int(_, s) if width <= 8 => CTy::Int(8, *s),
+        CTy::Int(..) if width < 16 => CTy::Int(16, true),
+        CTy::Int(_, s) if width == 16 => CTy::Int(16, *s),
+        t => t.clone(),
+    }
+}
+
+/// Whether the constant `k` is a value of a bit-field of `width` bits.
+pub fn fits_field(k: i128, width: u8, signed: bool) -> bool {
+    let (lo, hi) = range_of(width, signed);
+    (lo..=hi).contains(&k)
 }
 
 pub fn range_of(w: u8, signed: bool) -> (i128, i128) {

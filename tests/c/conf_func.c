@@ -1,6 +1,7 @@
 // results: fail:2 count:2 done:2
 // expect: fail=0 done=1
 // no-oracle (XC8 refuses recursion on this part)
+#include <stdarg.h>
 #include "conf.h"
 struct s { int a; char b[3]; };
 struct s bump(struct s v) { v.a++; v.b[2]++; return v; }
@@ -15,6 +16,7 @@ int later();
 int use(void) { return 1; }
 int later(int x) { return x + 1; }
 void nothing(void) { return; }
+long vsum(int n, ...) { va_list ap; long t = 0; va_start(ap, n); while (n--) t += va_arg(ap, long); va_end(ap); return t; }
 #ifdef __XC8
 int vm(int n, int a[]) { return a[n - 1]; }
 #else
@@ -31,6 +33,7 @@ int main(void)
     CHECK(wide(1LL << 33, 2.7f, 'a') == (1LL << 33) + 99);
     CHECK(later(use()) == 2);
     nothing();
+    CHECK(vsum(3, 1L, 2L, 100000L) == 100003L && vsum(0) == 0);
     done = 1;
     return 0;
 }

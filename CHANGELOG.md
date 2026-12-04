@@ -1,6 +1,20 @@
 # Changelog
 
 ## Unreleased
+* The last C99 items the conformance table listed as open are built:
+  * `<float.h>`, for IEEE single precision (`double` and `long double` are the same, with no subnormals).
+  * Variadic functions and `<stdarg.h>` (ADR 0006, amended): a call stores its variable arguments, promoted, in an area of the
+    called function; `va_arg` checks that the type is a promoted one. Calls through a function pointer are refused.
+  * Flexible array members.
+  * Bit-fields as wide as their type, and signed bit-fields (ADR 0012). A field of up to 8 bits keeps XC8's layout and plain
+    `int` fields stay unsigned; `signed int`, `signed char`, `short`, `long` and the other signed types now give signed fields.
+  * `static` and qualifiers inside the brackets of an array parameter.
+  * `__DATE__` and `__TIME__`, in UTC, or from `SOURCE_DATE_EPOCH` (a value that cannot be used is an error).
+  * A comma operator in a constant expression is reported (`E-CONST`); in a function, an array size with one makes a variable
+    length array, as the standard says.
+* Fixed: `sizeof` of an enumeration constant was refused as not a variable.
+* Fixed: a warning in the size of a variable length array was given twice.
+* The manual said an enumeration has type `int`; it has the smallest character or `int` type that holds its constants, as in XC8.
 * The conformance table was checked again, a program for each area (`tests/c/conf_*.c`), and corrected.
 * Added what the check found missing: trigraphs (with `W-TRIGRAPH` where one changes a literal or joins two lines),
   `&` on a string literal and so on `__func__`, `__func__`, `_Static_assert` among the members of a structure, braces around

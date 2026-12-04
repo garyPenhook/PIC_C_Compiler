@@ -103,6 +103,9 @@ pub(crate) struct FuncInfo {
     pub def_ty: Option<Rc<FnTy>>,
     pub def_unit: usize,
     pub inline_def: Option<(String, bool)>,
+    /// A variadic function: the hidden parameter its calls store their variable arguments in, one after the other with the
+    /// default promotions (ADR 0006); as large as the most any call passes.
+    pub va: Option<VarId>,
 }
 
 /// What `break` and `continue` mean at this point of the statement being lowered.
@@ -576,7 +579,9 @@ impl<'a> Lower<'a> {
         let mut has_union = a.is_union;
         self.defining.insert(rc.id);
         // a member that is refused is left out and the others are laid out, so that the type is not also "incomplete"
-        for md in body {
+        // an anonymous structure or union after the array counts: the array would not be last
+        let last = body.len().checked_sub(1);
+        for (mi, md) in body.iter().enumerate() {
             if md.items.is_empty() {
                 // an anonymous structure or union: its members are the enclosing type's
                 let added = (|| {
@@ -606,7 +611,8 @@ impl<'a> Lower<'a> {
                 }
                 continue;
             }
-            for item in &md.items {
+            for (ii, item) in md.items.iter().enumerate() {
+                let is_last = Some(mi) == last && ii + 1 == md.items.len();
                 let added = (|| {
                     if let Some(bits) = &item.bits {
                         return self.add_bitfield(
@@ -633,6 +639,26 @@ impl<'a> Lower<'a> {
                         return None;
                     }
                     unit = None;
+                    if let CTy::Array(_, None) = mty {
+                        // C99 6.7.2.1p16: the last member of a structure with another member may be an array without a
+                        // size; it starts where the structure ends and adds nothing to its size
+                        if a.is_union || !is_last || members.is_empty() {
+                            self.err(
+                                "E-TYPE",
+                                nspan,
+                                format!("the array '{name}' has no size: only the last member of a structure with other members may be a flexible array member"),
+                            );
+                            return None;
+                        }
+                        members.push(Member {
+                            name: Some(name),
+                            ty: mty,
+                            q: mq,
+                            off,
+                            bits: None,
+                        });
+                        return Some(());
+                    }
                     self.add_member(
                         &mut members,
                         &mut off,
@@ -666,10 +692,13 @@ impl<'a> Lower<'a> {
             );
             return None;
         }
+        let flexible = members.iter().any(|m| matches!(m.ty, CTy::Array(_, None)))
+            || a.is_union && members.iter().any(|m| m.ty.has_flexible());
         *rc.def.borrow_mut() = Some(AggDef {
             size,
             members,
             has_union,
+            flexible,
         });
         self.complete_objects(&ty);
         Some(ty)
@@ -705,9 +734,12 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// A bit-field (XC8, DS-50002737L 5.3.5.2 and 11.10): taken from the low bit of a byte upwards, never across a byte, so
-    /// one that does not fit in what is left of the byte starts the next one. Only unsigned fields exist: a plain or
-    /// `signed` `int` field is unsigned too. A width of 0 ends the byte; a field without a name takes its bits and is no member.
+    /// A bit-field (XC8, DS-50002737L 5.3.5.2 and 11.10, for those of up to 8 bits): taken from the low bit of a byte upwards,
+    /// never across a byte, so one that does not fit in what is left of the byte starts the next one. A wider field (ADR
+    /// 0012) starts a byte and takes as many as it needs; what it leaves of its last byte is there for the next field. A field
+    /// of plain `int` is unsigned; any other has the signedness of its type (`signed int`, `signed char`, `short`, `long`, a
+    /// typedef name are signed; an enumerated type is signed only when it has a negative constant). A width of 0 ends the byte; a field without a name takes its bits and
+    /// is no member. The member's type is that of the field, `char` for one of up to 8 bits.
     #[allow(clippy::too_many_arguments)]
     fn add_bitfield(
         &mut self,
@@ -731,16 +763,20 @@ impl<'a> Lower<'a> {
         }
         let k = self.const_expr(bits)?.k?;
         let name = item.decl.name.clone();
-        if k < 0 || k > 8 {
+        let most = mty.width();
+        if k < 0 || k > i128::from(most) {
             self.err(
                 "E-TYPE",
                 bits.span,
                 format!(
-                    "a bit-field of {k} bits does not fit: at most 8 (one byte), and not negative"
+                    "a bit-field of {k} bits does not fit its type '{}': at most {most}, and not negative",
+                    mty.name()
                 ),
             );
             return None;
         }
+        // plain `int` is unsigned (C99 6.7.2p5 leaves it open); every other type keeps its signedness
+        let signed = mty.signed() && (md.spec.signed_kw || !matches!(md.spec.base, BaseTy::Int(_)));
         if mty == CTy::Bool && k > 1 {
             self.err("E-TYPE", bits.span, "a _Bool bit-field is one bit wide");
             return None;
@@ -758,8 +794,9 @@ impl<'a> Lower<'a> {
             return Some(());
         }
         let w = k as u8;
+        let bytes = u32::from(w).div_ceil(8);
         let (at, shift) = if union {
-            *size = (*size).max(1);
+            *size = (*size).max(bytes);
             (0, 0)
         } else {
             match *unit {
@@ -768,10 +805,11 @@ impl<'a> Lower<'a> {
                     (o, used)
                 }
                 _ => {
-                    *unit = Some((*off, w));
-                    *off += 1;
+                    // the bits a wide field leaves in its last byte are open to the next field
+                    *unit = Some((*off + bytes - 1, (w - 1) % 8 + 1));
+                    *off += bytes;
                     *size = *off;
-                    (*off - 1, 0)
+                    (*off - bytes, 0)
                 }
             }
         };
@@ -785,8 +823,10 @@ impl<'a> Lower<'a> {
             }
             let ty = if mty == CTy::Bool {
                 CTy::Bool
+            } else if w <= 8 {
+                CTy::Int(8, signed)
             } else {
-                CTy::Int(8, false)
+                CTy::Int(most, signed)
             };
             members.push(Member {
                 name: Some(n),
@@ -828,6 +868,14 @@ impl<'a> Lower<'a> {
             );
             return None;
         };
+        if !union && ty.has_flexible() {
+            self.err(
+                "E-TYPE",
+                span,
+                format!("'{}' ends in a flexible array member, so it cannot be a member of a structure", ty.name()),
+            );
+            return None;
+        }
         *has_union |= ty.has_union();
         let at = if union { 0 } else { *off };
         members.push(Member {
@@ -982,7 +1030,26 @@ impl<'a> Lower<'a> {
                     };
                 }
                 // the qualifiers of an array are those of its elements, so a `*` before the brackets points to them too
-                Derive::Array(n) => {
+                Derive::Array(n, ap) => {
+                    // C99 6.7.5.2p1: only the outermost array of a parameter takes `static` or a qualifier
+                    if let Some(sp) = ap.span
+                        && !(self.param_ctx && i == 0)
+                    {
+                        self.err(
+                            "E-DECL",
+                            sp,
+                            "'static' or a qualifier inside brackets belongs only to the outermost array of a function parameter",
+                        );
+                        return None;
+                    }
+                    if ty.has_flexible() {
+                        self.err(
+                            "E-TYPE",
+                            span,
+                            format!("'{}' ends in a flexible array member, so there are no arrays of it", ty.name()),
+                        );
+                        return None;
+                    }
                     if matches!(ty, CTy::Void | CTy::Func(_))
                         || ty.size().is_none() && !ty.is_array()
                     {
@@ -1049,14 +1116,9 @@ impl<'a> Lower<'a> {
                         );
                         return None;
                     }
-                    if *variadic {
-                        let dd = self.diags.error_with(
-                            "E-UNSUPPORTED",
-                            span,
-                            "variadic functions are not supported (ADR 0006)",
-                        );
-                        dd.help("take a fixed number of parameters");
-                        self.failed = true;
+                    if *variadic && params.is_empty() {
+                        // C99 6.7.5.3: `...` follows at least one parameter (va_start names the last of them)
+                        self.err("E-DECL", span, "a variadic function needs a named parameter before '...'");
                         return None;
                     }
                     let mut ps = Vec::new();
@@ -1081,7 +1143,8 @@ impl<'a> Lower<'a> {
                                 );
                                 return None;
                             }
-                            // C99 6.7.5.3p7: a parameter of array type is adjusted to a pointer to the element
+                            // C99 6.7.5.3p7: a parameter of array type is adjusted to a pointer to the element (the
+                            // qualifiers inside its brackets are the pointer's own, which the parameter's type does not show)
                             CTy::Array(e, _) => ps.push(CTy::Ptr(
                                 e,
                                 obj_quals(p.decl.derive.get(1..).unwrap_or(&[]), bq),
@@ -1095,7 +1158,7 @@ impl<'a> Lower<'a> {
                         ret: ty,
                         unspecified: *unspecified && ps.is_empty(),
                         params: ps,
-                        variadic: false,
+                        variadic: *variadic,
                     }));
                 }
             }
@@ -1139,8 +1202,11 @@ impl<'a> Lower<'a> {
                 Sym::Func(id) => {
                     let old = self.fsyms[id].ty.clone();
                     // an old-style `()` declaration is compatible with any prototype that returns the same type (C99 6.7.5.3p15)
+                    // C99 6.7.5.3p15: nor is it compatible with one that ends in `...`
                     let agrees = old.ret == fty.ret
-                        && (old.unspecified || fty.unspecified || old.params == fty.params);
+                        && (old.unspecified && !fty.variadic
+                            || fty.unspecified && !old.variadic
+                            || old.params == fty.params && old.variadic == fty.variadic);
                     if !agrees {
                         let prev = self.fsyms[id].span;
                         let d = self.diags.error_with(
@@ -1245,6 +1311,7 @@ impl<'a> Lower<'a> {
                 false,
             )
         });
+        let va = fty.variadic.then(|| self.va_area(&asm, id));
         self.funcs.push(None);
         self.fsyms.push(FuncInfo {
             name: name.to_string(),
@@ -1260,6 +1327,7 @@ impl<'a> Lower<'a> {
             def_ty: None,
             def_unit: 0,
             inline_def: None,
+            va,
         });
         self.scopes[0].insert(name.to_string(), Sym::Func(id));
         self.links.set(link, name, Linked::Func(id));
@@ -1267,6 +1335,27 @@ impl<'a> Lower<'a> {
             self.static_main = Some(id);
         }
         Some(id)
+    }
+
+    /// The hidden parameter of the variadic function `id` that holds its variable arguments. Calls make it larger.
+    fn va_area(&mut self, asm: &str, id: FuncId) -> VarId {
+        self.new_var(
+            format!("{asm}__VA"),
+            "(variable arguments)",
+            &CTy::Array(Box::new(CTy::Int(8, false)), Some(1)),
+            VarKind::Param,
+            Some(id),
+            false,
+        )
+    }
+
+    /// The variable arguments of a call of `id` take `bytes`: its area grows to hold them.
+    pub(crate) fn va_need(&mut self, va: VarId, bytes: u32) {
+        let v = &mut self.vars[va];
+        if bytes > v.bytes {
+            v.bytes = bytes;
+            v.ty = Ty::Array(Box::new(Ty::Int(8, false)), bytes);
+        }
     }
 
     fn param_names(d: &Declarator) -> Vec<Option<String>> {
@@ -1389,8 +1478,8 @@ impl<'a> Lower<'a> {
             Some(Derive::Func { params, .. }) => params
                 .iter()
                 .map(|p| {
-                    if matches!(p.decl.derive.first(), Some(Derive::Array(_))) {
-                        Quals::default()
+                    if let Some(Derive::Array(_, ap)) = p.decl.derive.first() {
+                        ap.q
                     } else {
                         self.quietly(|l| l.resolve(&p.spec, &p.decl))
                             .map(|b| b.1)
@@ -2492,8 +2581,10 @@ impl<'a> Lower<'a> {
                 match &l.slot {
                     Slot::Const(k) => {
                         if let Some((shift, width)) = l.bits {
-                            image[l.off as usize] |=
-                                ((*k as u32 & ((1 << width) - 1)) << shift) as u8;
+                            let v = (*k as u64 & ((1u64 << width) - 1)) << shift;
+                            for i in 0..u32::from(field_storage(shift, width) / 8) {
+                                image[(l.off + i) as usize] |= (v >> (8 * i)) as u8;
+                            }
                         } else {
                             for i in 0..l.ty.size().unwrap_or(1) {
                                 image[(l.off + i) as usize] = (*k >> (8 * i)) as u8;
@@ -2757,6 +2848,19 @@ impl<'a> Lower<'a> {
         name: &str,
     ) -> Option<()> {
         let item = &items[*pos];
+        if let CTy::Array(_, None) = ty {
+            // C99 6.7.8p3 via 6.7.2.1p16: the member has no size, so there is nothing to initialise
+            let sp = match &item.init {
+                Init::Expr(e) => e.span,
+                Init::List(_, sp) => *sp,
+            };
+            self.err(
+                "E-INIT",
+                sp,
+                format!("the flexible array member '{name}' cannot be initialised"),
+            );
+            return None;
+        }
         let given = match ty {
             CTy::Array(el, _) => unbraced(el, &item.init),
             _ => &item.init,
@@ -2876,9 +2980,10 @@ impl<'a> Lower<'a> {
                     let s = self.scalar_slot(e, ty, rt)?;
                     if let Slot::Const(k) = &s
                         && *ty != CTy::Bool
-                        && (*k < 0 || *k >> width != 0)
+                        && !fits_field(*k, width, ty.signed())
                     {
-                        self.diags.warn("W-OVERFLOW", e.span, format!("the constant {k} does not fit the {width}-bit field '{name}' and is cut to {}", *k & ((1 << width) - 1)));
+                        let cut = wrap(*k, width, ty.signed());
+                        self.diags.warn("W-OVERFLOW", e.span, format!("the constant {k} does not fit the {width}-bit field '{name}' and is cut to {cut}"));
                     }
                     s
                 } else {
@@ -3340,6 +3445,7 @@ impl<'a> Lower<'a> {
             def_ty: None,
             def_unit: 0,
             inline_def: None,
+            va: None,
         });
         self.dispatchers.push((fty.clone(), id));
         id
@@ -4349,7 +4455,7 @@ fn contains_label(s: &Stmt) -> bool {
 fn obj_quals(derive: &[Derive], base: Quals) -> Quals {
     for d in derive {
         match d {
-            Derive::Array(_) => continue,
+            Derive::Array(..) => continue,
             Derive::Ptr(pq) => {
                 return Quals {
                     is_const: pq.is_const,

@@ -681,6 +681,7 @@ impl Parser<'_> {
             noreturn,
             isr,
             align,
+            signed_kw: signed,
             span,
         })
     }
@@ -804,17 +805,33 @@ impl Parser<'_> {
         let mut suffix = Vec::new();
         loop {
             if self.eat("[") {
-                if self.is_kw("static")
-                    || self.is_kw("const")
-                    || self.is_kw("restrict")
-                    || self.is_kw("volatile")
-                {
+                let mut ap = ArrayParam::default();
+                loop {
                     let sp = self.peek().span;
-                    return self.unsupported(sp, "a qualifier inside an array parameter");
+                    if self.is_kw("static") {
+                        if ap.is_static {
+                            return self.err(sp, "'static' twice inside the brackets");
+                        }
+                        ap.is_static = true;
+                    } else if self.is_kw("const") {
+                        ap.q.is_const = true;
+                    } else if self.is_kw("volatile") {
+                        ap.q.is_volatile = true;
+                    } else if self.is_kw("restrict") {
+                        ap.q.is_restrict = true;
+                    } else {
+                        break;
+                    }
+                    ap.span.get_or_insert(sp);
+                    self.next();
                 }
                 let n = if self.is("]") {
+                    if ap.is_static {
+                        let sp = self.peek().span;
+                        return self.err(sp, "'static' inside the brackets needs the number of elements after it");
+                    }
                     None
-                } else if self.is("*") && self.peek_at(1).is("]") {
+                } else if self.is("*") && self.peek_at(1).is("]") && !ap.is_static {
                     // `int a[*]` in a prototype: a parameter of unspecified size, which is a pointer
                     self.next();
                     None
@@ -822,7 +839,7 @@ impl Parser<'_> {
                     Some(Box::new(self.assign_expr()?))
                 };
                 self.expect("]")?;
-                suffix.push(Derive::Array(n));
+                suffix.push(Derive::Array(n, ap));
             } else if self.is("(") {
                 self.next();
                 suffix.push(self.param_list()?);
@@ -1683,7 +1700,7 @@ mod tests {
         // a: array of 3, of pointers
         assert!(matches!(
             get(0).as_slice(),
-            [Derive::Array(_), Derive::Ptr(_)]
+            [Derive::Array(..), Derive::Ptr(_)]
         ));
         // f: pointer to function
         assert!(matches!(
@@ -1693,7 +1710,7 @@ mod tests {
         // m[2][3]: array 2 of array 3
         assert!(matches!(
             get(2).as_slice(),
-            [Derive::Array(Some(_)), Derive::Array(Some(_))]
+            [Derive::Array(Some(_), _), Derive::Array(Some(_), _)]
         ));
     }
 

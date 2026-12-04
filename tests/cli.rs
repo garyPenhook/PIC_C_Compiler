@@ -344,3 +344,27 @@ fn builds_from_another_folder_with_the_built_in_devices() {
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     assert!(dir.join("a.S").exists());
 }
+
+/// `SOURCE_DATE_EPOCH` fixes `__DATE__` and `__TIME__`; a value that cannot be used is one error, however many files there are.
+#[test]
+fn source_date_epoch_fixes_the_date() {
+    let dir = scratch("epoch");
+    let a = dir.join("a.c");
+    let b = dir.join("b.c");
+    std::fs::write(&a, "int f(void);\nint main(void) { return f(); }\n").unwrap();
+    std::fs::write(&b, "const char when[] = __DATE__ \" \" __TIME__;\n_Static_assert(sizeof when == 21, \"\");\nint f(void) { return when[0]; }\n").unwrap();
+    let run = |epoch: &str| {
+        let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
+            .args([a.to_str().unwrap(), b.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o"])
+            .arg(dir.join("o.hex"))
+            .env("SOURCE_DATE_EPOCH", epoch)
+            .output()
+            .expect("run cpic");
+        (r.status.success(), String::from_utf8_lossy(&r.stderr).into_owned())
+    };
+    // the text for a given moment is checked in `pp::tests::date_and_time_of_translation`
+    let (ok, err) = run("1796428799");
+    assert!(ok, "{err}");
+    let (ok, err) = run("tomorrow");
+    assert!(!ok && err.matches("SOURCE_DATE_EPOCH").count() == 1, "{err}");
+}

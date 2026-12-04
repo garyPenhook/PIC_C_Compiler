@@ -26,7 +26,8 @@ pub(crate) struct LVal {
     pub ty: CTy,
     pub q: Quals,
     pub name: String,
-    /// A bit-field: its first bit in the byte at `off`, and its width. `ty` is `unsigned char` or `_Bool`.
+    /// A bit-field: its first bit in the byte at `off`, and its width. `ty` is the member's type (`field_value_ty` gives the
+    /// type of a value read from it).
     pub bits: Option<(u8, u8)>,
 }
 
@@ -48,31 +49,44 @@ fn flush(f: f32) -> f32 {
     if f.is_subnormal() { 0.0 * f } else { f }
 }
 
-/// The bits of a bit-field out of the byte that holds them: shifted down and cut to the width.
-fn cut_bits(mut ex: Ex, shift: u8, width: u8) -> Ex {
+/// Whether a comma operator is written anywhere in `e` (outside type names), evaluated or not: the cheap test that comes
+/// before the one that looks at what is evaluated.
+fn has_comma(e: &Expr) -> bool {
+    match &e.k {
+        ExprK::Comma(..) => true,
+        ExprK::Unary(_, x)
+        | ExprK::PreInc(x)
+        | ExprK::PreDec(x)
+        | ExprK::PostInc(x)
+        | ExprK::PostDec(x)
+        | ExprK::Member(x, ..)
+        | ExprK::Cast(_, x)
+        | ExprK::SizeofExpr(x) => has_comma(x),
+        ExprK::Binary(_, a, b) | ExprK::Assign(_, a, b) | ExprK::Index(a, b) => has_comma(a) || has_comma(b),
+        ExprK::Cond(c, a, b) => has_comma(c) || has_comma(a) || has_comma(b),
+        ExprK::Call(f, args) => has_comma(f) || args.iter().any(has_comma),
+        ExprK::Generic(c, assocs) => has_comma(c) || assocs.iter().any(|a| has_comma(&a.expr)),
+        _ => false,
+    }
+}
+
+/// The value of a bit-field out of the bytes that hold it (`ex`, unsigned, as wide as they are): shifted down, cut to the
+/// width and, for a signed field, extended from its top bit.
+fn cut_bits(mut ex: Ex, shift: u8, width: u8, signed: bool) -> Ex {
+    let sw = ex.w;
+    let bin = |op, a: Ex, b: Ex, s: bool| Ex::new(ExK::Bin(op, Box::new(a), Box::new(b)), sw, s);
     if shift > 0 {
-        ex = Ex::new(
-            ExK::Bin(
-                BinKind::Shr,
-                Box::new(ex),
-                Box::new(Ex::konst(u32::from(shift), 8, false)),
-            ),
-            8,
-            false,
-        );
+        ex = bin(BinKind::Shr, ex, Ex::konst(u32::from(shift), 8, false), false);
     }
-    if u32::from(shift) + u32::from(width) < 8 {
-        ex = Ex::new(
-            ExK::Bin(
-                BinKind::And,
-                Box::new(ex),
-                Box::new(konst((1 << width) - 1, 8, false)),
-            ),
-            8,
-            false,
-        );
+    if shift + width < sw {
+        ex = bin(BinKind::And, ex, konst((1i128 << width) - 1, sw, false), false);
     }
-    ex
+    if signed && width < sw {
+        // (v ^ s) - s with s the sign bit of the field: the field's value in the wider type
+        let top = konst(1i128 << (width - 1), sw, false);
+        ex = bin(BinKind::Sub, bin(BinKind::Xor, ex, top.clone(), false), top, true);
+    }
+    conv(ex, sw, signed)
 }
 
 fn binkind(op: BinOp) -> BinKind {
@@ -727,6 +741,17 @@ impl Lower<'_> {
     }
 
     fn const_val(&mut self, e: &Expr, floats: bool) -> Option<Val> {
+        // C99 6.6p3; an assignment, `++`, `--` or a call is caught below by what it emits
+        if has_comma(e)
+            && let Some(sp) = self.evaluated_comma(e)
+        {
+            self.err(
+                "E-CONST",
+                sp,
+                "a comma operator is not allowed in a constant expression",
+            );
+            return None;
+        }
         let mark = self.cur.len();
         let v = self.rv(e)?;
         if self.cur.len() != mark {
@@ -746,6 +771,69 @@ impl Lower<'_> {
             return None;
         }
         Some(v)
+    }
+
+    /// Whether `e` is no constant expression only because of a comma operator it evaluates.
+    pub(crate) fn not_constant_for_comma(&mut self, e: &Expr) -> bool {
+        has_comma(e) && self.evaluated_comma(e).is_some()
+    }
+
+    /// A comma operator `e` would evaluate (C99 6.6p3 allows one only where it is not evaluated: in the operand of `sizeof`,
+    /// the arm of a constant `?:` not taken, the right of `&&` or `||` decided by the left, an association `_Generic` does not
+    /// select).
+    fn evaluated_comma(&mut self, e: &Expr) -> Option<Span> {
+        let known = |l: &mut Self, c: &Expr| l.quietly(|l| l.const_expr(c)).and_then(|v| v.k);
+        match &e.k {
+            ExprK::Comma(..) => Some(e.span),
+            ExprK::Int(..)
+            | ExprK::Float(..)
+            | ExprK::Char(_)
+            | ExprK::WChar(..)
+            | ExprK::Str(_)
+            | ExprK::WStr(..)
+            | ExprK::Ident(_)
+            | ExprK::SizeofExpr(_)
+            | ExprK::SizeofType(_)
+            | ExprK::AlignofType(_)
+            | ExprK::CompoundLit(..) => None,
+            ExprK::Generic(c, assocs) => {
+                let pick = self.quietly(|l| l.generic_pick(c, assocs, e.span))?;
+                self.evaluated_comma(pick)
+            }
+            ExprK::Cond(c, a, b) => {
+                if let Some(s) = self.evaluated_comma(c) {
+                    return Some(s);
+                }
+                match known(self, c) {
+                    Some(0) => self.evaluated_comma(b),
+                    Some(_) => self.evaluated_comma(a),
+                    None => self.evaluated_comma(a).or_else(|| self.evaluated_comma(b)),
+                }
+            }
+            ExprK::Binary(op @ (BinOp::LogAnd | BinOp::LogOr), a, b) => {
+                if let Some(s) = self.evaluated_comma(a) {
+                    return Some(s);
+                }
+                match known(self, a) {
+                    Some(0) if *op == BinOp::LogAnd => None,
+                    Some(k) if k != 0 && *op == BinOp::LogOr => None,
+                    _ => self.evaluated_comma(b),
+                }
+            }
+            ExprK::Unary(_, x)
+            | ExprK::PreInc(x)
+            | ExprK::PreDec(x)
+            | ExprK::PostInc(x)
+            | ExprK::PostDec(x)
+            | ExprK::Member(x, ..)
+            | ExprK::Cast(_, x) => self.evaluated_comma(x),
+            ExprK::Binary(_, a, b) | ExprK::Assign(_, a, b) | ExprK::Index(a, b) => {
+                self.evaluated_comma(a).or_else(|| self.evaluated_comma(b))
+            }
+            ExprK::Call(f, args) => std::iter::once(&**f)
+                .chain(args)
+                .find_map(|x| self.evaluated_comma(x)),
+        }
     }
 
     /// The type an expression has, without keeping anything it emitted.
@@ -780,10 +868,14 @@ impl Lower<'_> {
         // sizeof does not evaluate its operand, so it must not count as a call either
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
         let edges = self.call_edges.len();
-        let t = if matches!(
-            e.k,
-            ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _)
-        ) {
+        // an object is looked at as an lvalue (an array stays an array); an enumeration constant is an `int` value
+        let enum_const = matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(_))));
+        let t = if !enum_const
+            && matches!(
+                e.k,
+                ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _)
+            )
+        {
             self.lval(e).and_then(|l| {
                 if l.bits.is_some() {
                     self.err(
@@ -959,28 +1051,25 @@ impl Lower<'_> {
             return None;
         }
         if let Loc::DerefGen(v) = lv.loc {
-            // a bit-field of a structure in either kind of memory: the byte is read whole, then cut
+            let Some((shift, width)) = lv.bits else {
+                return self.read_generic(v, lv, span);
+            };
+            // a bit-field of a structure in either kind of memory: its bytes are read whole, then cut
             let mut val = self.read_generic(
                 v,
                 &LVal {
                     bits: None,
+                    ty: CTy::Int(field_storage(shift, width), false),
                     ..lv.clone()
                 },
                 span,
             )?;
-            if let Some((shift, width)) = lv.bits {
-                val.ex = cut_bits(val.ex, shift, width);
-            }
-            return Some(val);
+            val.ex = cut_bits(val.ex, shift, width, lv.ty.signed());
+            return Some(self.field_value(lv, width, val.ex));
         }
         if let Some((shift, width)) = lv.bits {
             let ex = self.load_bits(lv, shift, width);
-            return Some(Val {
-                ty: lv.ty.clone(),
-                ex,
-                k: None,
-                boolean: false,
-            });
+            return Some(self.field_value(lv, width, ex));
         }
         let place = self.place_of(lv);
         let ex = Ex::new(ExK::Load(place), lv.ty.width(), lv.ty.signed());
@@ -1009,52 +1098,67 @@ impl Lower<'_> {
         })
     }
 
-    /// The bits of a bit-field as an 8-bit unsigned value: the byte shifted down and cut to the width.
-    fn load_bits(&self, lv: &LVal, shift: u8, width: u8) -> Ex {
-        if let Some(p) = self.bit_place(lv, shift, width) {
-            return Ex::new(ExK::Load(p), 8, false);
+    /// The value read from a bit-field, `ex` (as `cut_bits` gives it), in the type such a value has.
+    fn field_value(&self, lv: &LVal, width: u8, ex: Ex) -> Val {
+        let ty = field_value_ty(&lv.ty, width);
+        let ex = if ty == CTy::Bool { ex } else { conv(ex, ty.width(), ty.signed()) };
+        Val {
+            ty,
+            ex,
+            k: None,
+            boolean: false,
         }
-        let mut p = self.place_of(lv);
-        p.ty = Ty::Int(8, false);
-        cut_bits(Ex::new(ExK::Load(p), 8, false), shift, width)
     }
 
-    /// Stores `val` (any width; the low bits are kept) into a bit-field, leaving its neighbours in the byte as they were.
+    /// The bits of a bit-field: its bytes shifted down, cut to the width and, for a signed field, extended.
+    fn load_bits(&self, lv: &LVal, shift: u8, width: u8) -> Ex {
+        if !lv.ty.signed()
+            && let Some(p) = self.bit_place(lv, shift, width)
+        {
+            return Ex::new(ExK::Load(p), 8, false);
+        }
+        let sw = field_storage(shift, width);
+        let mut p = self.place_of(lv);
+        p.ty = Ty::Int(sw, false);
+        cut_bits(Ex::new(ExK::Load(p), sw, false), shift, width, lv.ty.signed())
+    }
+
+    /// Stores `val` (any width; the low bits are kept) into a bit-field, leaving its neighbours in its bytes as they were.
     pub(crate) fn store_bits(&mut self, lv: &LVal, shift: u8, width: u8, val: Ex) {
-        let m: u32 = (1 << width) - 1;
-        let val = conv(val, 8, false);
-        let bin = |op, a: Ex, b: Ex| Ex::new(ExK::Bin(op, Box::new(a), Box::new(b)), 8, false);
         if let Some(p) = self.bit_place(lv, shift, width) {
+            let val = conv(val, 8, false);
             let v = if const_value(&val).is_some() {
                 val
             } else {
-                bin(BinKind::And, val, konst(1, 8, false))
+                Ex::new(ExK::Bin(BinKind::And, Box::new(val), Box::new(konst(1, 8, false))), 8, false)
             };
             self.emit(St::Assign(p, v));
             return;
         }
+        let sw = field_storage(shift, width);
+        let all = (1i128 << sw) - 1;
+        let m = (1i128 << width) - 1;
+        let val = conv(val, sw, false);
+        let bin = |op, a: Ex, b: Ex| Ex::new(ExK::Bin(op, Box::new(a), Box::new(b)), sw, false);
         let mut p = self.place_of(lv);
-        p.ty = Ty::Int(8, false);
-        if width == 8 {
+        p.ty = Ty::Int(sw, false);
+        if width == sw {
             self.emit(St::Assign(p, val));
             return;
         }
-        let old = Ex::new(ExK::Load(p.clone()), 8, false);
-        let keep = bin(
-            BinKind::And,
-            old,
-            konst(i128::from(!(m << shift) & 0xFF), 8, false),
-        );
-        let mut put = if const_value(&val).is_some() {
-            conv(val, 8, false)
-        } else {
-            bin(BinKind::And, val, konst(i128::from(m), 8, false))
+        let old = Ex::new(ExK::Load(p.clone()), sw, false);
+        let keep = bin(BinKind::And, old, konst(!(m << shift) & all, sw, false));
+        let put = match const_value(&val) {
+            Some(k) => konst((k & m) << shift, sw, false),
+            None => {
+                let v = bin(BinKind::And, val, konst(m, sw, false));
+                if shift > 0 {
+                    bin(BinKind::Shl, v, konst(i128::from(shift), 8, false))
+                } else {
+                    v
+                }
+            }
         };
-        if let Some(k) = const_value(&put) {
-            put = konst(i128::from((k as u32 & m) << shift), 8, false);
-        } else if shift > 0 {
-            put = bin(BinKind::Shl, put, konst(i128::from(shift), 8, false));
-        }
         self.emit(St::Assign(p, bin(BinKind::Or, keep, put)));
     }
 
@@ -3219,7 +3323,8 @@ impl Lower<'_> {
         self.span = span;
         if let (None, Some(k)) = (op, rhs.k)
             && lv.ty != CTy::Bool
-            && (k < 0 || k >> width != 0)
+            && (rhs.ty.is_integer() || rhs.ty.is_ll())
+            && !fits_field(k, width, lv.ty.signed())
         {
             self.diags.warn(
                 "W-OVERFLOW",
@@ -3227,7 +3332,7 @@ impl Lower<'_> {
                 format!(
                     "the constant {k} does not fit the {width}-bit field '{}' and is cut to {}",
                     lv.name,
-                    k & ((1 << width) - 1)
+                    wrap(k, width, lv.ty.signed())
                 ),
             );
         }
@@ -3236,21 +3341,22 @@ impl Lower<'_> {
             Some(bop) => {
                 let mut old = self.read(&lv, span)?;
                 if emitted && old.k.is_none() {
-                    let t = self.temp(8, false);
+                    let (w, s) = (old.ex.w, old.ex.signed);
+                    let t = self.temp(w, s);
                     let tp = Place {
                         base: Base::Var(t),
                         off: 0,
                         bit: None,
                         idx: None,
                         dbit: None,
-                        ty: Ty::Int(8, false),
+                        ty: Ty::Int(w, s),
                     };
                     let st = S {
                         st: St::Assign(tp.clone(), old.ex.clone()),
                         span,
                     };
                     self.cur.insert(at, st);
-                    old.ex = Ex::new(ExK::Load(tp), 8, false);
+                    old.ex = Ex::new(ExK::Load(tp), w, s);
                 }
                 let res = self.arith(bop, old, rhs, span)?;
                 self.convert(res, &lv.ty, span, false)?
@@ -3282,22 +3388,21 @@ impl Lower<'_> {
     ) -> Option<Val> {
         self.span = span;
         let old = if post && want {
-            let t = self.temp(8, false);
+            let v = self.read(&lv, span)?;
+            let (w, s) = (v.ex.w, v.ex.signed);
+            let t = self.temp(w, s);
             let tp = Place {
                 base: Base::Var(t),
                 off: 0,
                 bit: None,
                 idx: None,
                 dbit: None,
-                ty: Ty::Int(8, false),
+                ty: Ty::Int(w, s),
             };
-            let v = self.load_bits(&lv, shift, width);
-            self.emit(St::Assign(tp.clone(), v));
+            self.emit(St::Assign(tp.clone(), v.ex));
             Some(Val {
-                ty: lv.ty.clone(),
-                ex: Ex::new(ExK::Load(tp), 8, false),
-                k: None,
-                boolean: false,
+                ex: Ex::new(ExK::Load(tp), w, s),
+                ..v
             })
         } else {
             None
@@ -3410,6 +3515,16 @@ impl Lower<'_> {
             return self.call_delay(n == "__builtin_delay_ms", args, span);
         }
         if let ExprK::Ident(n) = &f.k
+            && (n == "__builtin_va_start" || n == "__builtin_va_arg")
+            && self.lookup(n).is_none()
+        {
+            return if n == "__builtin_va_start" {
+                self.va_start(args, span)
+            } else {
+                self.va_arg(args, span)
+            };
+        }
+        if let ExprK::Ident(n) = &f.k
             && (n == "printf" || n == "sprintf")
             && self.lookup(n).is_none()
             && matches!(self.lookup("__pf_begin"), Some(Sym::Func(_)))
@@ -3459,12 +3574,13 @@ impl Lower<'_> {
             self.fail();
             return None;
         }
-        if args.len() != fty.params.len() {
+        if args.len() != fty.params.len() && !(fty.variadic && args.len() > fty.params.len()) {
             let d = self.diags.error_with(
                 "E-ARGS",
                 span,
                 format!(
-                    "'{name}' takes {} argument{}, but {} {} given",
+                    "'{name}' takes {}{} argument{}, but {} {} given",
+                    if fty.variadic { "at least " } else { "" },
                     fty.params.len(),
                     if fty.params.len() == 1 { "" } else { "s" },
                     args.len(),
@@ -3503,6 +3619,62 @@ impl Lower<'_> {
             pieces.push(own);
             vals.push(val);
         }
+        // the variable arguments, promoted (C99 6.5.2.2p7), one after the other in the callee's area
+        let mut va_vals: Vec<(u32, Val, Span)> = Vec::new();
+        if let Some(va) = self.fsyms[id].va {
+            let mut at = 0u32;
+            for a in &args[fty.params.len()..] {
+                let mark = self.cur.len();
+                let mut own = Vec::new();
+                let before = self.diags.items.len();
+                // a bit-field has no type `sizeof` can take; its value is a small integer, so it goes the scalar way
+                let mut ty = self.quietly(|l| l.type_of(a)).unwrap_or(INT);
+                // the look at the type is not the evaluation: its warnings come again below
+                let mut i = 0;
+                self.diags.items.retain(|d| {
+                    i += 1;
+                    i <= before || d.severity == Severity::Error
+                });
+                let mut val = None;
+                if ty.is_ll() {
+                    self.ll_arg(a, &ty, va, &mut own)?;
+                } else if matches!(ty, CTy::Agg(_)) {
+                    self.agg_arg(a, &ty, va, &mut own)?;
+                } else {
+                    // a value as an operand has it: arrays and functions are pointers, small integers `int`
+                    let v = self.rv(a)?;
+                    if v.ty == CTy::Void {
+                        self.err("E-TYPE", a.span, "a void expression is no argument");
+                        return None;
+                    }
+                    ty = promote(&v.ty);
+                    val = Some(v);
+                }
+                for (p, _) in &mut own {
+                    p.off += at;
+                }
+                if self.cur.len() > mark {
+                    let mut m = mark;
+                    for (_, ex) in pieces.iter_mut().flatten() {
+                        self.freeze_ex(ex, &mut m);
+                    }
+                    for v in vals.iter_mut().flatten() {
+                        self.freeze_val(v, &mut m);
+                    }
+                    for (_, v, _) in &mut va_vals {
+                        self.freeze_val(v, &mut m);
+                    }
+                }
+                pieces.push(own);
+                let size = ty.size()?;
+                if let Some(v) = val {
+                    let v = self.convert(v, &ty, a.span, false)?;
+                    va_vals.push((at, v, a.span));
+                }
+                at += size;
+            }
+            self.va_need(va, at.max(1));
+        }
         if let Some(fid) = self.fid {
             self.call_edges.push((fid, id, span));
         }
@@ -3520,6 +3692,19 @@ impl Lower<'_> {
                 ty: pt.ir(),
             };
             out.push((place, self.full(&v)));
+        }
+        if let Some(va) = self.fsyms[id].va {
+            for (off, v, _) in va_vals {
+                let place = Place {
+                    base: Base::Var(va),
+                    off,
+                    bit: None,
+                    idx: None,
+                    dbit: None,
+                    ty: v.ty.ir(),
+                };
+                out.push((place, self.full(&v)));
+            }
         }
         self.span = span;
         if let (CTy::Agg(_), Some(rp)) = (&fty.ret, self.fsyms[id].ret_ptr) {
@@ -3714,6 +3899,110 @@ impl Lower<'_> {
     /// `__delay_ms(x)` and `__delay_us(x)` (`<cpic.h>` makes them `__builtin_delay_*(x, _XTAL_FREQ)`): the back end counts the
     /// instruction cycles, four clocks each. `_XTAL_FREQ` must be an integer constant; it is the clock the program was written
     /// for and is not checked against the configuration bits, as in the target's own compiler.
+    /// `va_start(ap, last)` of `<stdarg.h>` is `ap = __builtin_va_start(last)`: the address of the variable arguments of the
+    /// function being compiled, as an `unsigned char *` (ADR 0006).
+    fn va_start(&mut self, args: &[Expr], span: Span) -> Option<Val> {
+        let Some(va) = self.fid.and_then(|f| self.fsyms[f].va) else {
+            self.err("E-VA", span, "va_start is used only in a function whose parameters end in '...'");
+            return None;
+        };
+        let fid = self.fid?;
+        let last = self.fsyms[fid].params.last().map(|v| self.vars[*v].name.clone());
+        match args {
+            [Expr { k: ExprK::Ident(n), .. }] if Some(n) == last.as_ref() => {}
+            [a] => self.diags.warn(
+                "W-VA",
+                a.span,
+                format!("the second argument of va_start is not the last named parameter, '{}'", last.unwrap_or_default()),
+            ),
+            _ => {
+                self.err("E-ARGS", span, "va_start takes a va_list and the last named parameter");
+                return None;
+            }
+        }
+        let lv = LVal {
+            loc: Loc::Var(va),
+            off: 0,
+            idx: None,
+            ty: CTy::Int(8, false),
+            q: Quals::default(),
+            name: "(variable arguments)".into(),
+            bits: None,
+        };
+        let ex = self.addr_of(&lv, span)?;
+        Some(Val {
+            ty: CTy::Ptr(Box::new(CTy::Int(8, false)), Quals::default()),
+            ex,
+            k: None,
+            boolean: false,
+        })
+    }
+
+    /// `va_arg(ap, T)` is `*__builtin_va_arg(&ap, (T *)0)`: the address of the next variable argument, as a `T *`, with `ap`
+    /// moved past it. `T` is a type an argument has after the default promotions (C99 7.15.1.1p2).
+    fn va_arg(&mut self, args: &[Expr], span: Span) -> Option<Val> {
+        let [ap, tp] = args else {
+            self.err("E-ARGS", span, "va_arg takes a va_list and a type");
+            return None;
+        };
+        let CTy::Ptr(t, _) = self.type_of(tp)? else {
+            self.err("E-ARGS", tp.span, "va_arg takes a type as its second argument");
+            return None;
+        };
+        let t = *t;
+        if matches!(t, CTy::Void | CTy::Func(_) | CTy::Array(..)) || t.size().is_none() {
+            self.err("E-TYPE", tp.span, format!("va_arg cannot take '{}': no argument has that type", t.name()));
+            return None;
+        }
+        if promote(&t) != t {
+            let d = self.diags.error_with(
+                "E-TYPE",
+                tp.span,
+                format!("va_arg cannot take '{}': an argument of that type is passed as 'int'", t.name()),
+            );
+            d.help("take an int and convert it");
+            self.fail();
+            return None;
+        }
+        let pv = self.rv(ap)?;
+        let list = CTy::Ptr(Box::new(CTy::Int(8, false)), Quals::default());
+        if !matches!(&pv.ty, CTy::Ptr(p, _) if **p == list) {
+            self.err("E-TYPE", ap.span, "va_arg takes a va_list");
+            return None;
+        }
+        let lv = self.deref_lval(pv, ap.span)?;
+        if !self.modifiable(&lv, ap.span) {
+            return None;
+        }
+        self.span = span;
+        let old = self.read(&lv, span)?;
+        let t16 = self.temp(16, false);
+        let tplace = Place {
+            base: Base::Var(t16),
+            off: 0,
+            bit: None,
+            idx: None,
+            dbit: None,
+            ty: Ty::Int(16, false),
+        };
+        let at = self.full(&old);
+        self.emit(St::Assign(tplace.clone(), at));
+        let cur = Ex::new(ExK::Load(tplace), 16, false);
+        let next = Ex::new(
+            ExK::Bin(BinKind::Add, Box::new(cur.clone()), Box::new(konst(i128::from(t.size()?), 16, false))),
+            16,
+            false,
+        );
+        let place = self.place_of(&lv);
+        self.emit(St::Assign(place, next));
+        Some(Val {
+            ty: CTy::Ptr(Box::new(t), Quals::default()),
+            ex: cur,
+            k: None,
+            boolean: false,
+        })
+    }
+
     fn call_delay(&mut self, ms: bool, args: &[Expr], span: Span) -> Option<Val> {
         let [x, freq] = args else {
             self.err("E-ARGS", span, "a delay takes one argument");
@@ -4131,6 +4420,10 @@ impl Lower<'_> {
             return None;
         };
         let fty = fty.clone();
+        if fty.variadic {
+            self.unsupported(span, "a call through a pointer to a variadic function (call it by name)");
+            return None;
+        }
         if fty.ret_or_param_is_agg() {
             self.unsupported(
                 span,

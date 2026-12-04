@@ -218,8 +218,8 @@ fn unsupported_features_are_named() {
             "variable length array",
         ),
         (
-            "int f(int a, ...); int main(void) { return 0; }",
-            "ADR 0006",
+            "int f(int a, ...); int (*p)(int, ...) = f; int main(void) { return p(1, 2); } int f(int a, ...) { return a; }",
+            "variadic function",
         ),
     ] {
         let o = build(src);
@@ -834,10 +834,18 @@ fn bit_fields() {
         "union u { unsigned char b; struct { unsigned lo : 4; unsigned hi : 4; }; } v; int main(void) { v.hi = 3; return v.b; }",
     );
     accepts("enum { N = 4 }; struct s { unsigned a : N; }; int main(void) { return 0; }");
-    rejects(
-        "struct s { unsigned a : 9; }; int main(void) { return 0; }",
-        "E-TYPE",
-    );
+    // a field is as wide as its type at most (ADR 0012)
+    accepts("struct s { unsigned a : 16; long b : 32; unsigned char c : 8; signed d : 9; }; int main(void) { struct s v; v.a = 1; return v.d; }");
+    for wide in ["unsigned a : 17", "unsigned char a : 9", "long a : 33", "signed char a : 9"] {
+        rejects(&format!("struct s {{ {wide}; }}; int main(void) {{ return 0; }}"), "E-TYPE");
+    }
+    // a constant that a signed field cannot hold is cut, with a warning; one it can is not
+    warns(&main_of("struct { signed a : 4; } v; v.a = 8;"), "W-OVERFLOW");
+    warns("struct { signed a : 4; } v = { -9 }; int main(void) { return v.a; }", "W-OVERFLOW");
+    let ll = build(&main_of("struct { unsigned u : 4; } m; m.u = 300LL;"));
+    assert!(ll.report.contains("the 4-bit field 'm.u' and is cut to 12"), "{}", ll.report);
+    let quiet = build(&main_of("struct { signed a : 4; unsigned b : 12; } v = { -8, 4095 }; v.a = -1; v.b = 4000;"));
+    assert!(!quiet.codes.contains(&"W-OVERFLOW"), "{}", quiet.report);
     rejects(
         "struct s { unsigned a : -1; }; int main(void) { return 0; }",
         "E-TYPE",
@@ -878,6 +886,8 @@ fn bit_fields() {
 
 #[test]
 fn enumerations() {
+    // an enumeration constant is an int value, whatever the type of its enumeration
+    accepts("enum e { A }; _Static_assert(sizeof(A) == 2 && sizeof A == sizeof(int) && sizeof(enum e) == 1, \"\");\nint main(void) { return _Generic(A, int: 0, default: 1); }");
     accepts("enum e { A, B = 4, C }; enum e v = C; int main(void) { return v + A + B; }");
     accepts("typedef enum { X = -3, Y } t; int main(void) { t v = Y; return v; }");
     accepts("enum { A = 2, B = A * 3 }; int t[B]; int main(void) { return sizeof(t); }");
@@ -1377,11 +1387,9 @@ fn what_is_not_provided_says_so() {
     for q in ["__persistent int x;", "__eeprom int x;", "__near int x;", "int __far x;", "int x __section(\"a\");", "int __section(\"a\") x;", "void __section(\"a\") f(void) {}"] {
         errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
     }
-    errors("const char *d = __DATE__;\nint main(void) { return 0; }", &["E-UNSUPPORTED"]);
-    errors("int main(void) { return sizeof __TIME__; }", &["E-UNSUPPORTED"]);
-    errors("const char d[] = __DATE__;\nint main(void) { return 0; }", &["E-UNSUPPORTED"]);
-    errors("const char *d = \"built \" __DATE__;\nint main(void) { return 0; }", &["E-UNSUPPORTED"]);
-    errors("#define ID(x) x\n#include <stdio.h>\nvoid putch(char c) {}\nint main(void) { printf(ID(__DATE__)); return 0; }", &["E-UNSUPPORTED"]);
+    // the moment of translation: "Mmm dd yyyy" and "hh:mm:ss" (C99 6.10.8)
+    accepts("_Static_assert(sizeof __DATE__ == 12 && sizeof __TIME__ == 9, \"\");\nconst char d[] = \"built \" __DATE__;\nint main(void) { return 0; }");
+    accepts("#define ID(x) x\n#include <stdio.h>\nvoid putch(char c) {}\nint main(void) { printf(ID(__DATE__)); printf(__TIME__); return 0; }");
     let once = "#define _XTAL_FREQ (64000000L + (1 << 40) * 0)\n#include <cpic.h>\nint main(void) { __delay_ms(1); return 0; }";
     let report = build(once).report;
     assert!(report.matches("W-SHIFT").count() <= 1, "{report}");
@@ -1401,23 +1409,76 @@ fn what_the_conformance_table_refuses_is_refused() {
         "double _Complex x;",
         "_Thread_local int x;",
         "_Alignas(2) int x;",
-        "int f(int n, ...) { return n; }",
-        "void f(int a[static 3]) { }",
-        "void f(int a[const]) { }",
-        "const char *d = __TIME__;",
+        "int f(int n, ...); int (*p)(int, ...) = f; int g(void) { return p(1, 2); } int f(int n, ...) { return n; }",
     ];
     for q in named {
         errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
     }
     rejects(&main_of("int i = 0; switch (i) { case 0: if (i) { case 1: i++; } }"), "E-UNSUPPORTED");
-    // flexible array members, K&R parameter lists, hexadecimal floating constants, universal character names
-    rejects("struct s { int n; char d[]; } *p; int main(void) { return 0; }", "E-TYPE");
+    // K&R parameter lists, hexadecimal floating constants, universal character names
     rejects("int f(a) int a; { return a; } int main(void) { return 0; }", "E-SYNTAX");
     rejects("float x = 0x1.8p1f; int main(void) { return 0; }", "E-SYNTAX");
     rejects("int caf\\u00e9; int main(void) { return 0; }", "E-SYNTAX");
-    for header in ["float.h", "stdarg.h", "math.h", "assert.h", "inttypes.h", "setjmp.h"] {
+    for header in ["math.h", "assert.h", "inttypes.h", "setjmp.h"] {
         rejects(&format!("#include <{header}>\nint main(void) {{ return 0; }}"), "E-PP-INCLUDE");
     }
+}
+
+/// The freestanding headers, array parameters, flexible array members, variadic functions and the comma operator in a
+/// constant expression: what is accepted, and what the standard's constraints refuse.
+#[test]
+fn the_rest_of_c99_is_checked() {
+    accepts("#include <float.h>\n#include <stdarg.h>\n_Static_assert(FLT_MANT_DIG == 24 && DBL_DIG == 6 && FLT_RADIX == 2, \"\");\nint main(void) { return 0; }");
+    // a C11 name is not defined in C99
+    let c99 = build_with("#include <float.h>\n#ifdef FLT_TRUE_MIN\n#error\n#endif\nint main(void) { return 0; }", |o| o.std = cpic::pp::Std::C99);
+    assert!(c99.program.is_some(), "{}", c99.report);
+    // inside the brackets of an array parameter
+    accepts("void f(int a[static 3], int b[const], int c[restrict volatile 2], int d[const static 4]) { a = 0; } int main(void) { return 0; }");
+    rejects("void f(int a[const]) { a = 0; } int main(void) { return 0; }", "E-LVALUE");
+    for bad in ["int a[static 3];", "void f(int a[2][static 3]);", "void f(int (*a)[const 3]);", "struct { int a[const 2]; } s;"] {
+        rejects(&format!("{bad}\nint main(void) {{ return 0; }}"), "E-DECL");
+    }
+    rejects("void f(int a[static]); int main(void) { return 0; }", "E-SYNTAX");
+    // flexible array members
+    accepts("struct s { int n; char d[]; } *p; int main(void) { return sizeof(struct s) == 2 ? p->d[0] : 0; }");
+    accepts("struct s { int n; char d[]; }; union u { struct s a; int b; }; int main(void) { return sizeof(union u); }");
+    for bad in [
+        "struct s { char d[]; };",
+        "struct s { char d[]; int n; };",
+        "union u { int n; char d[]; };",
+        "struct s { int n; char d[]; }; struct t { struct s a; int m; };",
+        "struct s { int n; char d[]; }; struct s arr[2];",
+        "struct s { int n; char d[]; }; union u { struct s a; }; struct t { union u x; };",
+        "struct s { int n; char d[]; struct { int x; }; };",
+    ] {
+        rejects(&format!("{bad}\nint main(void) {{ return 0; }}"), "E-TYPE");
+    }
+    rejects("struct s { int n; char d[]; } v = { 1, { 2 } }; int main(void) { return 0; }", "E-INIT");
+    rejects("struct s { int n; char d[]; } *p; int main(void) { return sizeof p->d; }", "E-TYPE");
+    // the comma operator: not in a constant expression, unless where nothing is evaluated (C99 6.6p3)
+    for bad in ["int a[(1, 2)];", "enum { E = (1, 2) };", "_Static_assert((0, 1), \"\");", "struct { unsigned b : (1, 2); } s;", "int v = (1, 2);", "int w = 1 ? (1, 2) : 3;", "int x = 1 && (1, 2);"] {
+        rejects(&format!("{bad}\nint main(void) {{ return 0; }}"), "E-CONST");
+    }
+    rejects(&main_of("int i = 0; switch (i) { case (1, 2): break; }"), "E-CONST");
+    accepts("int x = 1 ? 2 : (3, 4); int y = 0 && (1, 2); int z = sizeof (1, 2); int w = 1 || (1, 2);\nint main(void) { return 0; }");
+    // in a block, such a size makes a variable length array
+    accepts(&main_of("int n = 1; int a[(n, 3)]; a[2] = 0;"));
+    // variadic functions
+    let va = "#include <stdarg.h>\n";
+    accepts(&format!("{va}int f(int n, ...) {{ va_list a, b; va_start(a, n); va_copy(b, a); n = va_arg(a, int) + va_arg(b, long); va_end(a); va_end(b); return n; }}\nint main(void) {{ return f(2, 1, 2L) + f(0); }}"));
+    rejects("int f(...); int main(void) { return 0; }", "E-DECL");
+    rejects("int f(int, ...); int f(int); int main(void) { return 0; }", "E-REDECL");
+    rejects("int f(); int f(int, ...); int main(void) { return 0; }", "E-REDECL");
+    rejects(&format!("{va}int f(int n, ...) {{ return n; }}\nint main(void) {{ return f(); }}"), "E-ARGS");
+    rejects(&format!("{va}int g(int n) {{ va_list a; va_start(a, n); return 0; }}\nint main(void) {{ return g(1); }}"), "E-VA");
+    for t in ["char", "signed char", "_Bool", "unsigned char"] {
+        rejects(&format!("{va}int f(int n, ...) {{ va_list a; va_start(a, n); return va_arg(a, {t}); }}\nint main(void) {{ return f(1, 2); }}"), "E-TYPE");
+    }
+    rejects(&format!("{va}int f(int n, ...) {{ int x; return *__builtin_va_arg(&x, (int *)0); }}\nint main(void) {{ return f(1, 2); }}"), "E-TYPE");
+    warns(&format!("{va}int f(int n, int m, ...) {{ va_list a; va_start(a, n); return va_arg(a, int); }}\nint main(void) {{ return f(1, 2, 3); }}"), "W-VA");
+    // a warning of a variable argument is given once
+    let once = build(&format!("{va}int f(int n, ...) {{ return n; }}\nint main(void) {{ int x = 1; return f(1, x << 20); }}"));
+    assert_eq!(once.codes.iter().filter(|c| **c == "W-SHIFT").count(), 1, "{}", once.report);
 }
 
 #[test]

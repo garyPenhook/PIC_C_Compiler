@@ -41,9 +41,9 @@ These are reported by the driver after the front end has accepted the program, o
 ## Index
 
 
-**Errors:** [`E-SYNTAX`](#e-syntax), [`E-LEX`](#e-lex), [`E-PP`](#e-pp), [`E-PP-INCLUDE`](#e-pp-include), [`E-PP-ERROR`](#e-pp-error), [`E-DECL`](#e-decl), [`E-REDECL`](#e-redecl), [`E-UNDEF`](#e-undef), [`E-TYPE`](#e-type), [`E-LVALUE`](#e-lvalue), [`E-CONST`](#e-const), [`E-STATIC-ASSERT`](#e-static-assert), [`E-INIT`](#e-init), [`E-ARGS`](#e-args), [`E-INDEX`](#e-index), [`E-CASE`](#e-case), [`E-LABEL`](#e-label), [`E-STMT`](#e-stmt), [`E-MAIN`](#e-main), [`E-ISR`](#e-isr), [`E-CONFIG`](#e-config), [`E-DELAY`](#e-delay), [`E-PRINTF`](#e-printf), [`E-DEPTH`](#e-depth), [`E-GENERIC`](#e-generic), [`E-ALIGN`](#e-align), [`E-VLA`](#e-vla), [`E-UNSUPPORTED`](#e-unsupported)
+**Errors:** [`E-SYNTAX`](#e-syntax), [`E-LEX`](#e-lex), [`E-PP`](#e-pp), [`E-PP-INCLUDE`](#e-pp-include), [`E-PP-ERROR`](#e-pp-error), [`E-DECL`](#e-decl), [`E-REDECL`](#e-redecl), [`E-UNDEF`](#e-undef), [`E-TYPE`](#e-type), [`E-LVALUE`](#e-lvalue), [`E-CONST`](#e-const), [`E-STATIC-ASSERT`](#e-static-assert), [`E-INIT`](#e-init), [`E-ARGS`](#e-args), [`E-INDEX`](#e-index), [`E-CASE`](#e-case), [`E-LABEL`](#e-label), [`E-STMT`](#e-stmt), [`E-MAIN`](#e-main), [`E-ISR`](#e-isr), [`E-CONFIG`](#e-config), [`E-DELAY`](#e-delay), [`E-PRINTF`](#e-printf), [`E-DEPTH`](#e-depth), [`E-GENERIC`](#e-generic), [`E-ALIGN`](#e-align), [`E-VLA`](#e-vla), [`E-VA`](#e-va), [`E-UNSUPPORTED`](#e-unsupported)
 
-**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef)
+**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va)
 
 
 ## Errors
@@ -306,7 +306,7 @@ cpic: 1 error; nothing was written
 
 ### E-CONST
 
-**Constant expression required.** A constant is required (an array size, a `case` label, a bit-field width, a static initialiser) and the expression is not constant, or has side effects.
+**Constant expression required.** A constant is required (an array size, a `case` label, a bit-field width, a static initialiser) and the expression is not constant, has side effects, or has a comma operator that is evaluated (C99 6.6p3: `(1, 2)` is not a constant; `sizeof (1, 2)` and the arm of `1 ? 2 : (3, 4)` that is not taken are fine). In a function, an array size with a comma operator makes a variable length array.
 
 Example:
 
@@ -692,6 +692,34 @@ cpic: 1 error; nothing was written
 ```
 
 **What to do.** Use a fixed size, or declare the array in a block without `static`. At run time an array too large for what is left of the pool resets the part (see section 5.3.7 of the manual).
+
+### E-VA
+
+**`va_start` outside a variadic function.** `va_start` points a `va_list` at the variable arguments of the function it is in, so that function's parameters must end in `...`.
+
+Example:
+
+```c
+#include <stdarg.h>
+int first(int n)
+{
+    va_list ap;
+    va_start(ap, n);
+    return va_arg(ap, int);
+}
+int main(void) { return first(1); }
+```
+
+The compiler says:
+
+```
+example.c:5:5: error[E-VA]: va_start is used only in a function whose parameters end in '...'
+        va_start(ap, n);
+        ^^^^^^^^
+cpic: 1 error; nothing was written
+```
+
+**What to do.** Declare the function `int first(int n, ...)`, or pass it a `va_list` that its caller started. Related mistakes have other codes: `va_arg` of a type an argument never has after the promotions (`char`, `_Bool`, an array) is `E-TYPE`; a call with fewer arguments than the named parameters is `E-ARGS`.
 
 ### E-UNSUPPORTED
 
@@ -1130,3 +1158,30 @@ example.c:2:9: warning[W-PP-REDEF]: 'N' redefined
 ```
 
 **What to do.** `#undef` it first, or make the definitions identical.
+
+### W-VA
+
+**`va_start` names another parameter.** The second argument of `va_start` should be the last parameter before the `...`. The variable arguments are found all the same, so the program works, but other compilers may not.
+
+Example:
+
+```c
+#include <stdarg.h>
+int pick(int n, int m, ...)
+{
+    va_list ap;
+    va_start(ap, n);
+    return va_arg(ap, int);
+}
+int main(void) { return pick(1, 2, 3); }
+```
+
+The compiler says:
+
+```
+example.c:5:5: warning[W-VA]: the second argument of va_start is not the last named parameter, 'm'
+        va_start(ap, n);
+        ^^^^^^^^
+```
+
+**What to do.** Name the last parameter: `va_start(ap, m)`.

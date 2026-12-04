@@ -59,6 +59,8 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("stdbool.h", include_str!("../include/stdbool.h")),
     ("stddef.h", include_str!("../include/stddef.h")),
     ("limits.h", include_str!("../include/limits.h")),
+    ("float.h", include_str!("../include/float.h")),
+    ("stdarg.h", include_str!("../include/stdarg.h")),
     ("stdalign.h", include_str!("../include/stdalign.h")),
     ("uchar.h", include_str!("../include/uchar.h")),
     ("stdnoreturn.h", include_str!("../include/stdnoreturn.h")),
@@ -70,6 +72,53 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("stdlib.h", include_str!("../include/stdlib.h")),
     ("stdio.h", include_str!("../include/stdio.h")),
 ];
+
+/// The last second `__DATE__` can write in four digits: 9999-12-31 23:59:59 UTC.
+const LAST_DATE: i64 = 253_402_300_799;
+
+/// `__DATE__` and `__TIME__` (C99 6.10.8): the moment of translation as `"Mmm dd yyyy"` (a day below 10 padded with a
+/// space) and `"hh:mm:ss"`, in UTC. `SOURCE_DATE_EPOCH` (seconds since 1970), when set, is that moment, so that a build can
+/// be repeated byte for byte; a value that is not a number of seconds from 0 to the end of the year 9999 is an error, as the
+/// variable's specification asks, rather than a build that silently is not repeatable.
+fn translation_time(epoch: Option<String>) -> Result<(String, String), String> {
+    let secs = match epoch {
+        Some(v) => match v.trim().parse::<i64>() {
+            Ok(s) if (0..=LAST_DATE).contains(&s) => s,
+            _ => {
+                return Err(format!(
+                    "SOURCE_DATE_EPOCH is '{v}', which is not a number of seconds from 0 to {LAST_DATE}"
+                ));
+            }
+        },
+        None => std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64)
+            .min(LAST_DATE),
+    };
+    Ok(date_time(secs))
+}
+
+/// The two strings for `secs` seconds after 1970-01-01 00:00:00 UTC (the civil calendar, proleptic Gregorian).
+fn date_time(secs: i64) -> (String, String) {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (days, s) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // days to year, month, day, counting years from March so that the leap day ends one
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    (
+        format!("\"{} {d:2} {y}\"", MONTHS[(m - 1) as usize]),
+        format!("\"{:02}:{:02}:{:02}\"", s / 3600, s / 60 % 60, s % 60),
+    )
+}
 
 pub struct Pp {
     pub sm: SourceMap,
@@ -131,6 +180,16 @@ impl Pp {
             },
         );
         pp.define_text("__STDC_HOSTED__", "0");
+        let (date, time) = translation_time(std::env::var("SOURCE_DATE_EPOCH").ok()).unwrap_or_else(|msg| {
+            // the source files of a program share the source map: the first one reports it
+            if !pp.sm.names().any(|n| n == "<environment>") {
+                let file = pp.sm.add("<environment>".into(), String::new());
+                pp.diags.error("E-PP", Span { file, line: 1, col: 1 }, msg);
+            }
+            date_time(0)
+        });
+        pp.define_text("__DATE__", &date);
+        pp.define_text("__TIME__", &time);
         pp.define_text("__CPIC__", "1");
         pp.define_text("__SIZEOF_INT__", "2");
         pp.define_text("__SIZEOF_LONG__", "4");
@@ -680,13 +739,6 @@ impl Pp {
                 continue;
             }
             let Some(m) = self.macros.get(&t.text).cloned() else {
-                // refused here, wherever in the program it is written; an argument is looked at again once substituted
-                if self.sub == 0 && matches!(t.text.as_str(), "__DATE__" | "__TIME__") {
-                    self.diags.error("E-UNSUPPORTED", t.span, format!("'{}' is not supported", t.text));
-                    let mut empty = Token::new(Tk::Str, "\"\"", t.span);
-                    empty.ws = t.ws;
-                    return empty;
-                }
                 return t;
             };
             match self.invoke(&t, &m) {
@@ -1509,5 +1561,21 @@ mod tests {
         for bad in ["#line", "#line 0", "#line x", "#line 5 y", "#line 5 \"a\" 6", "#line 0x10"] {
             assert!(run(bad).1.diags.has_errors(), "{bad}");
         }
+    }
+    #[test]
+    fn date_and_time_of_translation() {
+        let q = |a: &str, b: &str| (format!("\"{a}\""), format!("\"{b}\""));
+        assert_eq!(date_time(0), q("Jan  1 1970", "00:00:00"));
+        assert_eq!(date_time(951_782_400 + 3_723), q("Feb 29 2000", "01:02:03"));
+        assert_eq!(date_time(1_796_428_799), q("Dec  4 2026", "23:59:59"));
+        assert_eq!(date_time(-1), q("Dec 31 1969", "23:59:59"));
+        let at = |v: &str| translation_time(Some(v.into()));
+        assert_eq!(at(" 1796428799\n"), Ok(q("Dec  4 2026", "23:59:59")));
+        assert_eq!(at("253402300799"), Ok(q("Dec 31 9999", "23:59:59")));
+        for bad in ["", "1e9", "-1", "253402300800", "soon"] {
+            assert!(at(bad).is_err(), "{bad:?}");
+        }
+        let text = ok("__DATE__ __TIME__");
+        assert!(text.len() == 24 && text.starts_with('"') && text.ends_with('"'), "{text}");
     }
 }

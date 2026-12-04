@@ -40,6 +40,12 @@ int main(void)
     CHECK(__LINE__ == 500);
     CHECK(sizeof __FILE__ > 1);
     _Pragma("anything") ;
+    {
+        /* the moment of translation (6.10.8): "Mmm dd yyyy" and "hh:mm:ss" */
+        static const char d[] = __DATE__, t[] = __TIME__;
+        CHECK(sizeof d == 12 && sizeof t == 9 && d[3] == ' ' && d[6] == ' ' && t[2] == ':' && t[5] == ':');
+        CHECK(d[7] >= '1' && d[7] <= '9' && t[0] >= '0' && t[0] <= '2');
+    }
     done = 1;
     return 0;
 }

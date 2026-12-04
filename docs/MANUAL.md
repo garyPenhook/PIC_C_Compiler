@@ -141,6 +141,7 @@ needs the device packs, and `CPIC_ALLOW_NO_PACKS=1` skips it. The device descrip
 | `CPIC_SIM` | the simulator used by the tests |
 | `CPIC_XC8`, `CPIC_ORACLE_DFP` | the oracle compiler and pack used by the tests |
 | `CPIC_ALLOW_NO_SIM`, `CPIC_ALLOW_NO_PACKS` | set to 1 to let the tests that need the simulator or the device packs be skipped |
+| `SOURCE_DATE_EPOCH` | seconds since 1970-01-01 UTC: the moment `__DATE__` and `__TIME__` give (section 5.14); a malformed value is an error |
 | `NO_COLOR` | switches off colour in the memory summary |
 
 ---
@@ -238,6 +239,7 @@ overrides a built-in header of the same name.
 |---|---|
 | `__STDC__`, `__STDC_VERSION__` | 1; `199901L` or `201112L` |
 | `__STDC_HOSTED__` | 0 (a freestanding environment) |
+| `__DATE__`, `__TIME__` | `"Mmm dd yyyy"` and `"hh:mm:ss"`, in UTC (section 5.14) |
 | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__`, `__STDC_NO_COMPLEX__` | 1, with `-std=c11` |
 | `__PIC18__`, `_<DEVICE>`, `__<DEVICE>` | 1 (for example `_18F27Q10`, `__18F27Q10`) |
 | `__CPIC__` | 1 |
@@ -268,10 +270,14 @@ address of every object.
 `register` apart from its rule that the address of such an object cannot be taken.
 Features refused with a diagnostic that names what is missing: `_Thread_local`, `_Complex`, an `_Alignas` of more than 1, a
 variable length array that is not an automatic object with one run-time dimension. K&R parameter lists are not accepted, and a `()`
-declaration means "parameters not known" as in C99. Also refused: `__DATE__`, `__TIME__`, hexadecimal floating constants,
-universal character names in identifiers, `_Atomic`, `_Imaginary`, flexible array members, bit-fields wider than 8 bits,
-`static` or a qualifier inside the brackets of an array parameter, and XC8's `__persistent`, `__eeprom`, `__near`, `__far`, `__section` and
-`__attribute__` other than the XC-DSC `interrupt` form.
+declaration means "parameters not known" as in C99. Also refused: hexadecimal floating constants, universal character names in
+identifiers, `_Atomic`, `_Imaginary`, a call through a pointer to a variadic function, and XC8's `__persistent`, `__eeprom`,
+`__near`, `__far`, `__section` and `__attribute__` other than the XC-DSC `interrupt` form.
+
+Also part of C99, and supported: variadic functions with `<stdarg.h>` (section 5.8), `<float.h>` (section 6.1), flexible array
+members and bit-fields as wide as their type (section 5.3.4), `static` and qualifiers inside the brackets of an array parameter
+(`void f(int a[static 4], int b[const])`: the qualifiers are the pointer's own, `static` is a promise the compiler does not
+check), and `__DATE__` and `__TIME__` (section 5.14). A comma operator in a constant expression is reported (`E-CONST`).
 
 The C11 features added last are:
 
@@ -443,9 +449,18 @@ to a pointer to a different function type, and `sizeof` of one is 1 (XC8 gives 2
 #### 5.3.4 Structures, unions, enumerations and bit-fields
 
 * Members are packed with no padding and no alignment, as XC8 does. `sizeof` of a structure is the sum of its members.
-* Bit-fields are at most 8 bits, start at the low bit of a byte, and never cross a byte; a field that does not fit starts the next
-  byte. A field reads as `unsigned char` (`_Bool` for a `_Bool` field); `signed` is accepted and means unsigned. The address of a
-  field and `sizeof` of one are errors. A store to a field of a byte that an interrupt also changes is a read-modify-write.
+* Bit-fields ([ADR 0012](adr/0012-wide-and-signed-bit-fields.md)) of up to 8 bits start at the low bit of a byte and never cross a
+  byte, as in XC8; a field that does not fit starts the next byte. A wider field, up to the width of its type (`int` 16 bits,
+  `long` 32), starts a byte and takes the bytes it needs; following fields may use the rest of its last byte. A field of plain `int`
+  is unsigned, as in XC8; any other field has the signedness of its type, so `signed int s : 4` holds -8 to 7 (XC8 makes it
+  unsigned with a warning). A field reads as a `char` of its signedness when it has up to 8 bits, as `int` when it has fewer
+  than 16, and as its own type from 16 bits (`_Bool` for a `_Bool` field). A constant that does not fit is cut, with `W-OVERFLOW`.
+  The address of a field and `sizeof` of one are errors. A store to a field shares a read-modify-write of its bytes with the
+  fields beside it, so an interrupt that changes those bytes can interleave with it.
+* A flexible array member, `struct msg { unsigned char len; unsigned char data[]; };`, is the last member of a structure with
+  other members. It adds nothing to `sizeof`, cannot be initialised, and is reached through a pointer to a larger object:
+  `struct msg *m = (struct msg *)buf; m->data[i]`. Assignment copies the members before it. Such a structure is not an array
+  element or a member of another structure (`E-TYPE`).
 * Initialisers (C99 6.7.8): nested braces, brace elision, `.member` and `[index]` designators (also chained, `[1].x = 3`),
   string literals for `char` members, bit-fields, `struct S b = a;`. A static object is written at start-up; an automatic one is
   cleared where the list leaves gaps and then assigned member by member, so its elements may be run-time values. A `const`
@@ -455,7 +470,8 @@ to a pointer to a different function type, and `sizeof` of one is 1 (XC8 gives 2
   structure that is the value of `?:`, `=` or `,` can be used in the same places (it is a copy, and cannot be assigned to). Limits:
   an argument over 128 bytes, a result over 255 bytes, no call through a function pointer of such a function, and a function
   that returns a structure may not be part of a call cycle (an error at the call).
-* An enumeration has the type `int`; its constants are integer constants.
+* An enumeration has the smallest of `unsigned char`, `signed char`, `unsigned int` and `int` that holds its constants (signed
+  when one is negative), as in XC8; its constants have type `int`.
 
 #### 5.3.5 Type qualifiers
 
@@ -541,8 +557,30 @@ nesting exceeds the stack of the device. Recursive functions use a software stac
 
 ### 5.8 Functions
 
-* Parameters and results of integer, floating, pointer and structure type are supported. A function cannot be variadic, except that
-  `printf` and `sprintf` are expanded at compile time (section 6.4).
+* Parameters and results of integer, floating, pointer and structure type are supported.
+* A function may be variadic: `int sum(int n, ...)`, read with `<stdarg.h>` ([ADR 0006](adr/0006-printf-and-varargs.md)):
+
+  ```c
+  #include <stdarg.h>
+  int sum(int n, ...)
+  {
+      va_list ap;
+      int s = 0;
+      va_start(ap, n);
+      while (n--)
+          s += va_arg(ap, int);
+      va_end(ap);
+      return s;
+  }
+  ```
+
+  Each call stores its variable arguments in an area of the function, after the default promotions: `char`, `short` and `_Bool`
+  are passed as `int`, `float` as `double` (the same here), an array as a pointer. `va_arg` takes the promoted type; `va_arg(ap,
+  char)` is an error. Integers, `long long`, floating values, pointers and structures can be passed. The area takes as many
+  bytes of RAM as the call that passes the most; its address is taken, so it is volatile. A `va_list` may be passed to another
+  function (a `vprintf`-like helper), and `va_copy` copies one. A variadic function can be recursive. It cannot be called
+  through a function pointer (`E-UNSUPPORTED`). `printf` and `sprintf` are not such functions: they are expanded at compile
+  time (section 6.4).
 * Recursion, direct and indirect, is supported (section 8.4).
 * A function nothing calls is removed from the image.
 * `main`, interrupt routines and functions called from them are placed so that they cannot share RAM with the main program
@@ -579,7 +617,10 @@ digraphs are read. A trigraph in a literal, or one that joins two lines, is warn
 `#undef`, `#if` family with `defined`, `#include` (quoted, angled, macro-expanded), `#error`, `#warning`, `#pragma`, `#pragma once`,
 `_Pragma`. Predefined: `__LINE__`, `__FILE__`, `__COUNTER__` and the macros of section 4.4; in a function, `__func__` is its name. Expressions in `#if` are evaluated in
 64 bits. `#line N` and `#line N "file"` set what `__LINE__` and `__FILE__` say; diagnostics keep giving the place in the file
-as it is. `__DATE__` and `__TIME__` are not provided.
+as it is. `__DATE__` (`"Dec  4 2026"`) and `__TIME__` (`"14:05:09"`) give the moment the compiler started, in UTC; when the
+environment variable `SOURCE_DATE_EPOCH` is set (seconds since 1970), they give that moment instead, so that a build can be
+repeated byte for byte. A value that is not a whole number of seconds from 0 to the end of the year 9999 is an error (`E-PP`),
+so that a build is never silently not repeatable.
 
 ### 5.15 Linking programs
 
@@ -617,6 +658,8 @@ a program calls take space.
 | `<cpic.h>` | the registers of the part, `NOP()`, `CLRWDT()`, `SLEEP()`, `RESET()`, `ei()`, `di()`, `__delay_ms`, `__delay_us` |
 | `<xc.h>` | `<cpic.h>` and the macros `__XC8`, `__PICC18__`, `_XC8_VERSION`, for source written for XC8 |
 | `<stdint.h>` | fixed-width types up to 64 bits, limits |
+| `<float.h>` | the characteristics of `float`, `double` and `long double`, which are all IEEE single precision: `FLT_MANT_DIG` 24, `FLT_DIG` 6, `FLT_EPSILON`, `FLT_MIN`, `FLT_MAX`..., the `DBL_` and `LDBL_` ones equal to them; no subnormals, so `FLT_TRUE_MIN` (C11) is `FLT_MIN`, where XC8 gives the smallest subnormal |
+| `<stdarg.h>` | `va_list`, `va_start`, `va_arg`, `va_copy`, `va_end` (section 5.8) |
 | `<uchar.h>` | `char16_t`, `char32_t`; no conversion functions |
 | `<stdbool.h>`, `<stddef.h>`, `<limits.h>`, `<stdalign.h>`, `<stdnoreturn.h>`, `<iso646.h>` | as in the standard (`<stddef.h>` has `NULL`, `size_t`, `ptrdiff_t`, `offsetof`) |
 | `<string.h>` | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcpy`, `strncpy`, `strcat`, `strncat`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr` |
@@ -835,7 +878,8 @@ The table follows the order of C99 Annex J.3. The complete list with the tests i
 | Floating point | 32-bit IEEE 754 for `float`, `double`, `long double`; round to nearest even; denormals read as zero |
 | Pointers | 16-bit data, 24-bit generic (`const`), 8-bit function pointers; integer to pointer conversion by cast |
 | Arrays | up to the data memory size |
-| Structures | packed, no padding or alignment; bit-fields as in 5.3.4; a union overlaps its members |
+| Structures | packed, no padding or alignment; bit-fields as in 5.3.4 (plain `int` fields unsigned, others signed as their type; wider than a byte from a byte boundary); a union overlaps its members |
+| Enumerations | the smallest of `unsigned char`, `signed char`, `unsigned int`, `int` that holds the constants |
 | Qualifiers | access to a `volatile` object is made exactly as written |
 | Preprocessing | integers in `#if` are 64-bit; `#pragma config` and `#pragma once` are the pragmas with an effect |
 | Library | section 6; `rand` differs from XC8's |
@@ -855,6 +899,8 @@ The table follows the order of C99 Annex J.3. The complete list with the tests i
 | Return stack for recursion | compiled stack, reentrant functions need qualifiers | automatic software stack for recursive functions |
 | Interrupt routines calling functions | allowed, the function is duplicated when also called from main | a function reached from an interrupt and from main is an error |
 | `const` structures | in program memory | in RAM |
+| Bit-fields | at most 8 bits, always unsigned | as wide as the type; `signed` and other signed types are signed (plain `int` stays unsigned) |
+| `va_arg` of a structure | refused | supported |
 | `__delay_ms` argument | a floating-point constant expression is allowed | an integer expression; `_XTAL_FREQ` an integer |
 | `__persistent`, `__eeprom`, `__interrupt(__base/__irq/__flags)`, `__near`/`__far`, `__section`, `__attribute__` other than `interrupt` | accepted | not provided; `__eeprom` does not exist for PIC18 |
 | `long long` | 64 bits | 64 bits, by a library ([ADR 0005](adr/0005-64-bit-integers.md)); see section 5.3.2a |
@@ -876,8 +922,7 @@ Refused with a diagnostic (`E-UNSUPPORTED` for most), in the order they are plan
 | `_Alignas` of more than 1, pointers to variable length arrays and variable inner dimensions, `<uchar.h>` conversion functions | |
 | Devices other than the PIC18 family | |
 | `__persistent`, other `__interrupt` forms | |
-| `<float.h>`, `<stdarg.h>` and variadic functions, flexible array members, bit-fields wider than 8 bits | |
-| `__DATE__`, `__TIME__` | not planned |
+| A call through a pointer to a variadic function | |
 
 Hard limits: 255 functions with their address taken; structures passed by value up to 128 bytes and returned up to 255 bytes;
 a width of at most 255 in a `printf` conversion.
