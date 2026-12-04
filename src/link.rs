@@ -177,8 +177,8 @@ impl Lower<'_> {
     }
 
     /// Before an object with linkage is declared: when this file has not declared it yet and another has, brings it into
-    /// the file scope. `false` when there is nothing left to do: the declarations do not agree (reported), or this is a
-    /// second definition.
+    /// the file scope. `false` when there is nothing left to do: the declarations do not agree (reported), or this defines
+    /// what another file has defined.
     pub(crate) fn import_object(
         &mut self,
         name: &str,
@@ -188,17 +188,18 @@ impl Lower<'_> {
         link: Linkage,
         defines: bool,
     ) -> bool {
-        if self.scopes[0].contains_key(name) {
-            return true;
+        if let Some(sym) = self.scopes[0].get(name) {
+            // this file has declared it already, perhaps only `extern`; a definition may still be the program's second
+            return !(defines && matches!(sym, Sym::Obj(_)) && self.defined_elsewhere(name, span, link));
         }
-        let (mut o, def_unit) = match self.links.get(link, name) {
+        let mut o = match self.links.get(link, name) {
             None => return true,
             Some(Linked::Func(id)) => {
                 let prev = self.fsyms[id].span;
                 self.clash(name, span, prev);
                 return false;
             }
-            Some(Linked::Obj(o, u)) => (o, u),
+            Some(Linked::Obj(o, _)) => o,
         };
         if !compatible(&o.ty, ty) || !same_quals(o.q, q) {
             let d = self.diags.error_with(
@@ -210,26 +211,31 @@ impl Lower<'_> {
             self.fail();
             return false;
         }
-        let elsewhere = def_unit.is_some_and(|u| u != self.unit);
         if let Loc::Var(v) = o.loc {
             self.vars[v].volatile |= q.is_volatile || ty.has_union();
         }
         o.ty = ty.clone();
         o.q = q;
-        let prev = o.span;
-        self.scopes[0].insert(name.to_string(), Sym::Obj(o.clone()));
-        if defines && elsewhere && !matches!(o.loc, Loc::Abs(..)) {
-            if link != Linkage::Library {
-                let d = self.diags.error_with(
-                    "E-REDECL",
-                    span,
-                    format!("'{name}' is defined in two source files"),
-                );
-                d.note(prev, "first defined here");
-                d.help("define it in one file and declare it 'extern' in the others");
-                self.fail();
-            }
-            return false;
+        self.scopes[0].insert(name.to_string(), Sym::Obj(o));
+        !(defines && self.defined_elsewhere(name, span, link))
+    }
+
+    /// Whether another file has defined the object, so that this file's definition is not to be made. That is an error,
+    /// except for the definitions of the built-in headers, of which every file that includes one meets the same.
+    fn defined_elsewhere(&mut self, name: &str, span: Span, link: Linkage) -> bool {
+        let prev = match self.links.get(link, name) {
+            Some(Linked::Obj(o, Some(u))) if u != self.unit && !matches!(o.loc, Loc::Abs(..)) => o.span,
+            _ => return false,
+        };
+        if link != Linkage::Library {
+            let d = self.diags.error_with(
+                "E-REDECL",
+                span,
+                format!("'{name}' is defined in two source files"),
+            );
+            d.note(prev, "first defined here");
+            d.help("define it in one file and declare it 'extern' in the others");
+            self.fail();
         }
         true
     }

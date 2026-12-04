@@ -145,6 +145,60 @@ fn a_tentative_array_without_a_size() {
 }
 
 #[test]
+fn a_tentative_object_of_a_type_defined_later() {
+    for text in [
+        "struct s x; struct s { int v; }; int main(void) { return x.v; }",
+        "union u x; struct s y; union u { int n; }; struct s { union u m; }; int main(void) { return x.n + y.m.n; }",
+        "typedef struct s T; T x; T x; struct s { int v; }; int main(void) { return sizeof x; }",
+        "const struct s x; struct s { int v; }; int main(void) { return x.v; }",
+        "struct s x; struct s { int v; }; struct s x = { 1 }; int main(void) { return x.v; }",
+        "struct s x; struct s *p = &x; struct s { int v; }; int main(void) { return p->v; }",
+    ] {
+        accepts(&[text]);
+    }
+    accepts(&["struct s x; struct s { int v; };", "struct s { int v; }; extern struct s x; int main(void) { return x.v; }"]);
+    rejects(&["struct s x; struct s { int v; };", "struct s { int v; }; struct s x; int main(void) { return 0; }"], "E-REDECL");
+    // the type has to be defined in the file that defines the object
+    let r = rejects(&["struct s x; struct s x; int main(void) { return &x != 0; }"], "E-TYPE");
+    assert!(r.matches("error[").count() == 1, "{r}");
+    rejects(&["struct s x; int main(void) { return 0; }", "struct s { int v; };"], "E-TYPE");
+    // an error about another declaration of the name does not hide it
+    rejects(&["int main(void) { int x = zz; return 0; } struct s x;"], "E-TYPE");
+    // not with internal linkage, with an initialiser, inside a function, or as an array's elements
+    rejects(&["static struct s x; struct s { int v; }; int main(void) { return 0; }"], "E-TYPE");
+    rejects(&["struct s; struct s x = { 1 }; struct s { int v; }; int main(void) { return 0; }"], "E-TYPE");
+    rejects(&["int main(void) { struct s x; struct s { int v; }; return 0; }"], "E-TYPE");
+    rejects(&["struct s; struct s x[2]; struct s { int v; }; int main(void) { return 0; }"], "E-TYPE");
+    // until the type is defined the object has no size
+    rejects(&["struct s x; int main(void) { return sizeof x; } struct s { int v; };"], "E-TYPE");
+}
+
+#[test]
+fn defined_twice_after_an_extern_declaration() {
+    let main = "int main(void) { return 0; }";
+    for (first, second) in [
+        ("int x;", "extern int x; int x;"),
+        ("int x = 1;", "extern int x; int x = 2;"),
+        ("int x;", "extern int x; int x = 2;"),
+        ("int x = 1;", "extern int x = 2;"),
+        ("int a[1];", "extern int a[]; int a[];"),
+        ("int a[2];", "extern int a[]; int a[2];"),
+        ("const int k = 1;", "extern const int k; const int k = 2;"),
+        ("int x;", "int f(void) { extern int x; return x; } int x;"),
+        ("struct s { int v; } x;", "struct s; extern struct s x; struct s x; struct s { int v; };"),
+        ("int x;", "extern int x; int x; extern int x;"),
+    ] {
+        let r = rejects(&[&format!("{first} {main}"), second], "E-REDECL");
+        assert!(r.matches("error[").count() == 1 && r.contains("two source files"), "{first} / {second}\n{r}");
+    }
+    // sizes that differ are refused too, as conflicting types when the file with the open one comes first
+    rejects(&[&format!("int a[2]; {main}"), "extern int a[]; int a[];"], "E-REDECL");
+    // declaring it any number of times, before or after, is no definition; one file may define it tentatively twice
+    accepts(&[&format!("int x; int x; {main}"), "extern int x; extern int x;"]);
+    accepts(&[&format!("extern int x; int x; int x = 1; {main}"), "extern int x;"]);
+}
+
+#[test]
 fn defined_twice() {
     let r = rejects(&["int f(void) { return 1; } int main(void) { return f(); }", "int f(void) { return 2; }"], "E-REDECL");
     assert!(r.contains("f0.c") && r.contains("f1.c"), "both places are named:\n{r}");

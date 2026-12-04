@@ -70,7 +70,8 @@ exec_tests!(
     ll2,
     ll_rec,
     extern_complete,
-    tentative_array
+    tentative_array,
+    tentative_struct
 );
 
 #[test]

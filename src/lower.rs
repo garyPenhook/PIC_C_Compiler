@@ -158,8 +158,9 @@ pub struct Lower<'a> {
     pub(crate) internal: HashSet<String>,
     /// Names a declaration of which was refused: that they are then without a definition is no second error.
     pub(crate) rejected: HashSet<String>,
-    /// File-scope tentative definitions of arrays whose size was still open, to be settled at the end of the file.
-    open_arrays: Vec<(String, Span)>,
+    /// File-scope tentative definitions whose type was still incomplete (an array without a size, a structure or union not
+    /// yet defined), to be settled at the end of the file.
+    open_objects: Vec<(String, Span)>,
     /// Functions this file has declared without `inline`, or with `extern`.
     pub(crate) not_inline: HashSet<FuncId>,
     /// A `static main`, taken when no file has an external one.
@@ -236,7 +237,7 @@ impl<'a> Lower<'a> {
             links: Links::default(),
             internal: HashSet::new(),
             rejected: HashSet::new(),
-            open_arrays: Vec::new(),
+            open_objects: Vec::new(),
             not_inline: HashSet::new(),
             static_main: None,
             builtin_files: HashSet::new(),
@@ -601,7 +602,23 @@ impl<'a> Lower<'a> {
             members,
             has_union,
         });
+        self.complete_objects(&ty);
         Some(ty)
+    }
+
+    /// A structure or union was just defined: the variables of the file-scope objects declared while it was incomplete get
+    /// their size now, so that the code that follows sees them as it would had the definition come first.
+    fn complete_objects(&mut self, ty: &CTy) {
+        for sym in self.scopes[0].values() {
+            if let Sym::Obj(o) = sym
+                && o.ty == *ty
+                && let Loc::Var(v) = o.loc
+            {
+                self.vars[v].ty = ty.ir();
+                self.vars[v].bytes = ty.size().unwrap_or(0);
+                self.vars[v].volatile |= o.q.is_volatile || ty.has_union();
+            }
+        }
     }
 
     /// A bit-field (XC8, DS-50002737L 5.3.5.2 and 11.10): taken from the low bit of a byte upwards, never across a byte, so
@@ -1356,9 +1373,11 @@ impl<'a> Lower<'a> {
         r
     }
 
-    /// The end of a source file: an array it defined tentatively and never gave a size has one element (C99 6.9.2p2).
+    /// The end of a source file: the definitions it left tentative with an incomplete type are made (C99 6.9.2p2). An array
+    /// never given a size has one element; a structure or union has to have been defined by now.
     pub(crate) fn end_unit(&mut self) {
-        for (name, span) in std::mem::take(&mut self.open_arrays) {
+        let mut told = HashSet::new();
+        for (name, span) in std::mem::take(&mut self.open_objects) {
             let Some(Sym::Obj(o)) = self.scopes[0].get(&name).cloned() else {
                 continue;
             };
@@ -1369,6 +1388,18 @@ impl<'a> Lower<'a> {
                 CTy::Array(e, None) => CTy::Array(e.clone(), Some(1)),
                 t => t.clone(),
             };
+            if ty.size().is_none() {
+                // once for a name, however often it was declared
+                if told.insert(name.clone()) {
+                    self.rejected.insert(name.clone());
+                    self.err(
+                        "E-TYPE",
+                        span,
+                        format!("'{name}' has incomplete type '{}'", ty.name()),
+                    );
+                }
+                continue;
+            }
             // `declare_object` finds the object declared and makes this its definition
             self.declare_object(&name, span, ty, o.q, Storage::None, None);
         }
@@ -1439,17 +1470,19 @@ impl<'a> Lower<'a> {
         init: Option<&Init>,
     ) {
         let global = self.fid.is_none();
-        // `int a[];` at file scope is a tentative definition that a later declaration may give a size (C99 6.9.2): until the
-        // file ends it declares no more than `extern` would. With internal linkage the type may not be left open (6.9.2p3).
+        // `int a[];` or `struct s x;` before `struct s` is defined, at file scope, is a tentative definition whose type the
+        // rest of the file may complete (C99 6.9.2): until the file ends it declares no more than `extern` would. With
+        // internal linkage the type may not be left incomplete (6.9.2p3).
         if global
             && storage == Storage::None
             && init.is_none()
             && !self.internal.contains(name)
-            && matches!(ty, CTy::Array(_, None))
+            && matches!(ty, CTy::Array(_, None) | CTy::Agg(_))
+            && ty.size().is_none()
             && !matches!(self.scopes[0].get(name), Some(Sym::Obj(o)) if o.ty.size().is_some())
         {
             self.declare_object_here(name, span, ty, q, Storage::Extern, None);
-            self.open_arrays.push((name.to_string(), span));
+            self.open_objects.push((name.to_string(), span));
             return;
         }
         let is_static = storage == Storage::Static || global;

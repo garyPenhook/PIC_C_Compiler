@@ -12,6 +12,10 @@
 * Fixed: a declaration refused with an error no longer also reports the name as used but never defined (`E-UNDEF`).
 * Fixed: a file-scope array declared without a size and without `extern` (`int a[];`) was refused with `E-TYPE`; it is a
   tentative definition, completed by a later declaration or given one element.
+* Fixed: a file-scope structure or union object declared before its type is defined (`struct s x; struct s { int v; };`)
+  was refused with `E-TYPE`; the type has to be defined by the end of the file.
+* Fixed: an object defined in two source files was accepted when the second one declared it `extern` first
+  (`extern int x; int x;`), in one order of the files; it is `E-REDECL` in either.
 
 ## 0.1.0
 * First version of `cpic` as a self-contained compiler: C99/C11 front end, its own back end and device loader, device
