@@ -315,7 +315,7 @@ impl Lower<'_> {
             .iter()
             .chain(self.links.library.iter())
             .filter_map(|(name, l)| match l {
-                Linked::Obj(o, _) if !o.defined => match o.loc {
+                Linked::Obj(o, _) if !o.defined && !self.rejected.contains(name) => match o.loc {
                     Loc::Var(v) if vars.contains(&v) => Some((o.span, name.clone())),
                     Loc::Flash(t) if tables.contains(&t) => Some((o.span, name.clone())),
                     _ => None,

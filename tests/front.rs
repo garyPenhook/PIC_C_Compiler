@@ -121,7 +121,8 @@ fn declarations_are_checked() {
     );
     rejects("void v; int main(void) { return 0; }", "E-TYPE");
     rejects("int a[0]; int main(void) { return 0; }", "E-TYPE");
-    rejects("int a[]; int main(void) { return 0; }", "E-TYPE");
+    rejects("static int a[]; int main(void) { return 0; }", "E-TYPE");
+    accepts("int a[]; int main(void) { return 0; }");
 }
 
 #[test]

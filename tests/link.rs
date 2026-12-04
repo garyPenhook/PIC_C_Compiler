@@ -110,6 +110,41 @@ fn what_the_files_share() {
 }
 
 #[test]
+fn a_refused_definition_is_not_also_missing() {
+    for files in [
+        &["extern int x; const int x = 1; int main(void) { return x; }"][..],
+        &["extern int x; static int x; int main(void) { return x; }"],
+        &["void f(void); static void f(void) { } int main(void) { f(); return 0; }"],
+        &["void f(void); int f(void) { return 0; } int main(void) { f(); return 0; }"],
+        &["extern int a[10]; int main(void) { return a[9]; }", "int a[] = { 1 };"],
+    ] {
+        let o = build(files);
+        assert!(o.codes.contains(&"E-REDECL") && !o.codes.contains(&"E-UNDEF"), "{files:?}\n{}", o.report);
+    }
+}
+
+#[test]
+fn a_tentative_array_without_a_size() {
+    for text in [
+        "int a[]; int a[4]; int main(void) { return a[3]; }",
+        "int a[]; int main(void) { return a[0]; }",
+        "int a[]; int a[]; extern int a[]; int main(void) { return a[0]; }",
+        "int a[]; extern int a[4]; int main(void) { return a[3]; }",
+        "const int a[]; int main(void) { return a[0]; }",
+    ] {
+        accepts(&[text]);
+    }
+    // the file that leaves the size open defines the array, with one element
+    accepts(&["extern int a[1]; int main(void) { return a[0]; }", "int a[];"]);
+    rejects(&["extern int a[10]; int main(void) { return a[3]; }", "int a[];"], "E-REDECL");
+    rejects(&["int a[]; int main(void) { return a[0]; }", "int a[];"], "E-REDECL");
+    // not with internal linkage (C99 6.9.2p3), nor inside a function; and until the file ends the size is unknown
+    rejects(&["static int a[]; static int a[4]; int main(void) { return a[0]; }"], "E-TYPE");
+    rejects(&["int main(void) { int a[]; return 0; }"], "E-TYPE");
+    rejects(&["int a[]; int main(void) { return sizeof a; }"], "E-TYPE");
+}
+
+#[test]
 fn defined_twice() {
     let r = rejects(&["int f(void) { return 1; } int main(void) { return f(); }", "int f(void) { return 2; }"], "E-REDECL");
     assert!(r.contains("f0.c") && r.contains("f1.c"), "both places are named:\n{r}");

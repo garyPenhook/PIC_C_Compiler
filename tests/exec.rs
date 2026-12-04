@@ -69,7 +69,8 @@ exec_tests!(
     ll,
     ll2,
     ll_rec,
-    extern_complete
+    extern_complete,
+    tentative_array
 );
 
 #[test]

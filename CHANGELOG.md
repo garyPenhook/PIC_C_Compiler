@@ -9,6 +9,9 @@
 * A `const` table declared `extern` before its definition is now in program memory like any other (it was copied to RAM).
 * Declarations that disagree about `const`, `volatile` or an array's size, and `static` after a declaration without it, are
   now `E-REDECL`.
+* Fixed: a declaration refused with an error no longer also reports the name as used but never defined (`E-UNDEF`).
+* Fixed: a file-scope array declared without a size and without `extern` (`int a[];`) was refused with `E-TYPE`; it is a
+  tentative definition, completed by a later declaration or given one element.
 
 ## 0.1.0
 * First version of `cpic` as a self-contained compiler: C99/C11 front end, its own back end and device loader, device

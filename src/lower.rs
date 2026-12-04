@@ -156,6 +156,10 @@ pub struct Lower<'a> {
     pub(crate) unit: usize,
     pub(crate) links: Links,
     pub(crate) internal: HashSet<String>,
+    /// Names a declaration of which was refused: that they are then without a definition is no second error.
+    pub(crate) rejected: HashSet<String>,
+    /// File-scope tentative definitions of arrays whose size was still open, to be settled at the end of the file.
+    open_arrays: Vec<(String, Span)>,
     /// Functions this file has declared without `inline`, or with `extern`.
     pub(crate) not_inline: HashSet<FuncId>,
     /// A `static main`, taken when no file has an external one.
@@ -231,6 +235,8 @@ impl<'a> Lower<'a> {
             unit: 0,
             links: Links::default(),
             internal: HashSet::new(),
+            rejected: HashSet::new(),
+            open_arrays: Vec::new(),
             not_inline: HashSet::new(),
             static_main: None,
             builtin_files: HashSet::new(),
@@ -1179,6 +1185,7 @@ impl<'a> Lower<'a> {
         let link = self.function_linkage(f.spec.storage, nspan);
         let inline = (f.spec.inline && f.spec.storage == Storage::None).then(|| fingerprint(f));
         let Some(id) = self.declare_func(&name, &fty, nspan, &pnames, link) else {
+            self.rejected.insert(name);
             return;
         };
         // a declaration without `inline`, or with `extern`, makes the file's definition an external one (C99 6.7.4p6)
@@ -1349,8 +1356,42 @@ impl<'a> Lower<'a> {
         r
     }
 
+    /// The end of a source file: an array it defined tentatively and never gave a size has one element (C99 6.9.2p2).
+    pub(crate) fn end_unit(&mut self) {
+        for (name, span) in std::mem::take(&mut self.open_arrays) {
+            let Some(Sym::Obj(o)) = self.scopes[0].get(&name).cloned() else {
+                continue;
+            };
+            if o.defined {
+                continue;
+            }
+            let ty = match &o.ty {
+                CTy::Array(e, None) => CTy::Array(e.clone(), Some(1)),
+                t => t.clone(),
+            };
+            // `declare_object` finds the object declared and makes this its definition
+            self.declare_object(&name, span, ty, o.q, Storage::None, None);
+        }
+    }
+
     /// Declares an object, sharing it with the other source files when its name has linkage.
     pub(crate) fn declare_object(
+        &mut self,
+        name: &str,
+        span: Span,
+        ty: CTy,
+        q: Quals,
+        storage: Storage,
+        init: Option<&Init>,
+    ) {
+        let errors = self.diags.error_count();
+        self.declare_linked_object(name, span, ty, q, storage, init);
+        if self.diags.error_count() > errors {
+            self.rejected.insert(name.to_string());
+        }
+    }
+
+    fn declare_linked_object(
         &mut self,
         name: &str,
         span: Span,
@@ -1398,6 +1439,19 @@ impl<'a> Lower<'a> {
         init: Option<&Init>,
     ) {
         let global = self.fid.is_none();
+        // `int a[];` at file scope is a tentative definition that a later declaration may give a size (C99 6.9.2): until the
+        // file ends it declares no more than `extern` would. With internal linkage the type may not be left open (6.9.2p3).
+        if global
+            && storage == Storage::None
+            && init.is_none()
+            && !self.internal.contains(name)
+            && matches!(ty, CTy::Array(_, None))
+            && !matches!(self.scopes[0].get(name), Some(Sym::Obj(o)) if o.ty.size().is_some())
+        {
+            self.declare_object_here(name, span, ty, q, Storage::Extern, None);
+            self.open_arrays.push((name.to_string(), span));
+            return;
+        }
         let is_static = storage == Storage::Static || global;
         let clash = if global {
             self.scopes[0].get(name)
@@ -2811,6 +2865,8 @@ impl<'a> Lower<'a> {
                     if self.fid.is_some() {
                         self.define(&name, Sym::Func(id));
                     }
+                } else {
+                    self.rejected.insert(name);
                 }
                 continue;
             }
@@ -3302,7 +3358,7 @@ impl<'a> Lower<'a> {
             );
         }
         for f in &self.fsyms {
-            if f.called && !f.defined {
+            if f.called && !f.defined && !self.rejected.contains(&f.name) {
                 let sp = f.span;
                 let name = f.name.clone();
                 let d = self.diags.error_with("E-UNDEF", sp, format!("function '{name}' is called but never defined (the whole program is compiled at once)"));

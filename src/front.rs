@@ -225,6 +225,7 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
             for items in &files {
                 lower.begin_unit();
                 lower.run(items);
+                lower.end_unit();
             }
             program = lower.finish(&dev.device.name);
         }
