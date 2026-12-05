@@ -15,6 +15,8 @@ pub struct FrontOptions {
     pub sfr_fallback: bool,
     /// Bytes of RAM set aside for variable length arrays (used only by a program that has one).
     pub vla_size: u32,
+    /// The assembly modules linked with the program: the name and text of each.
+    pub asm_modules: Vec<(String, String)>,
 }
 
 impl Default for FrontOptions {
@@ -26,6 +28,7 @@ impl Default for FrontOptions {
             unsigned_char: true,
             sfr_fallback: true,
             vla_size: 256,
+            asm_modules: vec![],
         }
     }
 }
@@ -217,6 +220,7 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
             };
             let mut lower = Lower::new(dev, &opts, &mut diags);
             lower.pragmas = pragmas;
+            lower.asm_modules = fo.asm_modules.clone();
             lower.pragma_ends = pragma_ends;
             // the headers built into the compiler are named `<...>`
             lower.builtin_files = sm

@@ -147,7 +147,7 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
     }
 }
 
-fn run_sim(image: &Path, dump: &str, extra: &[&str]) -> Vec<Vec<u8>> {
+fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>> {
     let r = Command::new(sim_path())
         .arg(image)
         .args(extra)
@@ -156,6 +156,8 @@ fn run_sim(image: &Path, dump: &str, extra: &[&str]) -> Vec<Vec<u8>> {
         .expect("run basil-sim");
     let text =
         String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
+    // Results alone do not show that `main` returned, or that the labels of the listing are where the code is.
+    assert!(!halts || text.contains("stop: Halt"), "{} did not stop at __halt:\n{text}", image.display());
     let mut out = Vec::new();
     for line in text.lines() {
         // `NAME = value  (01 02 03)`; a `note:` of the simulator may look like it
@@ -194,7 +196,9 @@ pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Re
         .map(|(n, s, _)| format!("C_{n}:{s}"))
         .collect::<Vec<_>>()
         .join(",");
-    let got = run_sim(&hex, &dump, &["--device", device]);
+    // `// no-halt`: the program ends in a trap, not by returning from `main`
+    let halts = !std::fs::read_to_string(src_path).is_ok_and(|s| s.contains("// no-halt"));
+    let got = run_sim(&hex, &dump, &["--device", device], halts);
     assert_eq!(
         got.len(),
         spec.results.len(),
@@ -261,7 +265,7 @@ pub fn try_oracle(
         .collect::<Vec<_>>()
         .join(",");
     let _ = name;
-    Ok(Some(run_sim(&elf, &dump, &[])))
+    Ok(Some(run_sim(&elf, &dump, &[], false)))
 }
 
 pub fn value_of(bytes: &[u8]) -> u128 {
@@ -278,12 +282,16 @@ pub fn check(name: &str) {
 
 /// Builds `tests/c/<name>.c` for another part and compares its results with the expected values (no oracle).
 pub fn check_on(name: &str, device: &str) {
+    check_path_on(name, &root().join("tests/c").join(format!("{name}.c")), device);
+}
+
+/// The same for a program anywhere.
+pub fn check_path_on(name: &str, path: &Path, device: &str) {
     if !require_sim(name) {
         return;
     }
-    let path = root().join("tests/c").join(format!("{name}.c"));
-    let spec = spec_of(&std::fs::read_to_string(&path).unwrap());
-    let got = run_cpic_on(&path, &spec, &format!("{name}-{device}"), device)
+    let spec = spec_of(&std::fs::read_to_string(path).unwrap());
+    let got = run_cpic_on(path, &spec, &format!("{name}-{device}"), device)
         .unwrap_or_else(|e| panic!("cpic failed on {name} for {device}:\n{e}"));
     let problems = unexpected(&spec, &got);
     assert!(problems.is_empty(), "{name} on {device}:\n  {}", problems.join("\n  "));

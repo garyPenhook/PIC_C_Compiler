@@ -282,28 +282,33 @@ fn stack_size_sets_the_software_stack() {
     );
 }
 
+/// A function that an interrupt routine and the main line both run is written once for each (tests/c/isr_shared.c runs them);
+/// only a label in its assembly, which cannot be written twice, stops that.
 #[test]
-fn a_function_used_by_an_interrupt_routine_and_the_main_line_is_refused() {
+fn a_function_used_by_an_interrupt_routine_and_the_main_line_is_copied() {
     let d = scratch("isrshared");
     let src = d.join("x.c");
-    std::fs::write(
-        &src,
-        "volatile unsigned char t;\nstatic void bump(void) { t++; }\nvoid __interrupt() isr(void) { bump(); }\nint main(void) { for (;;) bump(); }\n",
-    )
-    .unwrap();
-    let (ok, err) = cpic(&[
-        src.to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-S",
-        "-o",
-        d.join("x.hex").to_str().unwrap(),
-    ]);
-    assert!(!ok, "{err}");
-    assert!(
-        err.contains("'bump' is called from an interrupt routine and the main line"),
-        "{err}"
-    );
+    let out = d.join("x.hex");
+    let build = |text: &str| {
+        std::fs::write(&src, text).unwrap();
+        cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-O0", "-o", out.to_str().unwrap()])
+    };
+    let (ok, err) = build("volatile unsigned char t;\nstatic void bump(void) { t++; }\nvoid __interrupt() isr(void) { bump(); }\nint main(void) { for (;;) bump(); }\n");
+    assert!(ok, "{err}");
+    let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+    assert!(asm.contains("C_bump_I0:") && asm.contains("C_bump:"), "{asm}");
+
+    // `sprintf` on both sides gets its own formatting state as well as its own routines
+    let (ok, err) = build("#include <stdio.h>\nchar a[8], b[8];\nvolatile int v = 5;\nvoid __interrupt() isr(void) { sprintf(a, \"%d\", v); }\nint main(void) { sprintf(b, \"%d\", v); for (;;) ; }\n");
+    assert!(ok, "{err}");
+    let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+    assert!(asm.contains("C___pf_sink_I0 equ"), "{asm}");
+
+    // a colon that is not after a label
+    let (ok, err) = build("static void sep(void) { asm(\"movlw ':'\"); }\nvoid __interrupt() isr(void) { sep(); }\nint main(void) { for (;;) sep(); }\n");
+    assert!(ok, "{err}");
+    let (ok, err) = build("static void spin(void) { asm(\"here: nop\"); }\nvoid __interrupt() isr(void) { spin(); }\nint main(void) { for (;;) spin(); }\n");
+    assert!(!ok && err.contains("E-UNSUPPORTED") && err.contains("cannot be written twice"), "{err}");
 }
 
 #[test]
@@ -448,55 +453,66 @@ fn program_symbols_are_global() {
     assert!(asm.find("GLOBAL ").unwrap() < asm.find("PSECT code").unwrap());
 }
 
-/// `float` arithmetic in an interrupt routine and in the main line is refused once, for what it is, and not once for each of
-/// the compiler's routines that do it (whose names the program never wrote); integer arithmetic routines may be shared.
+/// What an assembly module on the command line may and may not do (tests/c/asm_module.c runs one).
 #[test]
-fn float_arithmetic_on_both_sides_of_an_interrupt_is_one_clear_error() {
-    let d = scratch("isrfloat");
-    let src = d.join("x.c");
-    std::fs::write(
-        &src,
-        "volatile float a = 1.5f, b = 2.0f, r, q;\nvolatile unsigned long x = 7, y = 3, u, v;\n\
-         void __interrupt() isr(void) { q = a * b + a / b; v = x / y; }\n\
-         int main(void) { r = a * b + a / b; u = x / y; for (;;) ; }\n",
-    )
-    .unwrap();
-    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
-    assert!(!ok, "{err}");
-    assert_eq!(err.matches("error:").count(), 1, "{err}");
-    assert!(err.contains("`float` arithmetic is done in an interrupt routine and the main line"), "{err}");
-    assert!(!err.contains("__f"), "{err}");
-
-    std::fs::write(
-        &src,
-        "volatile unsigned long x = 7, y = 3, u, v;\n\
-         void __interrupt() isr(void) { v = x / y * x; }\nint main(void) { u = x / y * y; for (;;) ; }\n",
-    )
-    .unwrap();
-    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
-    assert!(ok, "{err}");
-
-    // `sprintf` on both sides is named as what it is: the routines are those of `printf`
-    std::fs::write(
-        &src,
-        "#include <stdio.h>\nchar a[8], b[8];\nvolatile int v = 5;\n\
-         void __interrupt() isr(void) { sprintf(a, \"%d\", v); }\nint main(void) { sprintf(b, \"%d\", v); for (;;) ; }\n",
-    )
-    .unwrap();
-    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
-    assert!(!ok, "{err}");
-    assert!(err.contains("`printf` or `sprintf` formatting is done in an interrupt routine and the main line"), "{err}");
-}
-
-/// An assembly file on the command line is refused for what it is, not read as C.
-#[test]
-fn an_assembly_file_is_refused_plainly() {
+fn assembly_modules_are_checked() {
     let d = scratch("asmfile");
-    let src = d.join("start.S");
-    std::fs::write(&src, " nop\n").unwrap();
-    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", d.join("x.hex").to_str().unwrap()]);
-    assert!(!ok);
-    assert!(err.contains("is an assembly file") && !err.contains("E-SYNTAX"), "{err}");
+    let file = |name: &str, text: &str| {
+        let p = d.join(name);
+        std::fs::write(&p, text).unwrap();
+        p.to_str().unwrap().to_string()
+    };
+    let out = d.join("x.hex").to_str().unwrap().to_string();
+    let run = |files: &[&str]| {
+        let mut args = files.to_vec();
+        args.extend(["--device", "18F27Q10", "-S", "-o", &out]);
+        cpic(&args)
+    };
+    let module = file("m.s", "PSECT t,class=CODE,reloc=2\n_go:\n    return\n    END\n");
+    let main = file("a.c", "void go(void);\nint main(void) { go(); return 0; }\n");
+    let (ok, err) = run(&[&main, &module]);
+    assert!(ok, "{err}");
+    assert!(std::fs::read_to_string(d.join("x.S")).unwrap().contains("call _go"));
+    for (name, text, want) in [
+        ("p.c", "void go(int);\nint main(void) { go(1); return 0; }\n", "takes no parameters"),
+        ("r.c", "char go(void);\nint main(void) { return go(); }\n", "takes no parameters"),
+        ("i.c", "void go(void);\nvoid __interrupt() isr(void) { go(); }\nint main(void) { return 0; }\n", "reached from an interrupt routine"),
+        ("u.c", "void gone(void);\nint main(void) { gone(); return 0; }\n", "E-UNDEF"),
+    ] {
+        let c = file(name, text);
+        let (ok, err) = run(&[&c, &module]);
+        assert!(!ok && err.contains(want), "{name}: {err}");
+    }
+    let calls_c = file("c.s", "_go:\n    call C_helper\n    return\n");
+    let helper = file("h.c", "void go(void);\nvoid helper(void) {}\nint main(void) { go(); helper(); return 0; }\n");
+    let (ok, err) = run(&[&helper, &calls_c]);
+    assert!(!ok && err.contains("cannot call C"), "{err}");
+    // the generated assembly would be written over a module of the output's name
+    let clash = file("x.S", "_go:\n    return\n");
+    let (ok, err) = run(&[&main, &clash]);
+    assert!(!ok && err.contains("same name"), "{err}");
+    assert!(std::fs::read_to_string(&clash).unwrap().starts_with("_go:"));
+    // comments are no code: neither a C function nor a routine is named by one
+    let said = file("k.S", "/* do not call C_helper from here:\n   _gone: */\n#if 0\n    call C_helper\n#endif\n_go:\n    return // C_helper\n");
+    let (ok, err) = run(&[&helper, &said]);
+    assert!(ok, "{err}");
+    // what a module includes is part of it
+    file("body.inc", "_go:\n    movff C_shared, WREG\n    return\n");
+    let whole = file("w.S", "#include \"body.inc\"\n");
+    let user = file("w.c", "volatile char shared;\nvoid go(void);\nint main(void) { go(); return 0; }\n");
+    let (ok, err) = run(&[&user, &whole]);
+    assert!(ok, "{err}");
+    assert!(std::fs::read_to_string(d.join("x.S")).unwrap().contains("GLOBAL C_shared"));
+    // an interrupt routine cannot get there by an instruction either
+    let raw = file("raw.c", "void go(void);\nvoid __interrupt() isr(void) { asm(\"call _go\"); }\nint main(void) { return 0; }\n");
+    let (ok, err) = run(&[&raw, &module]);
+    assert!(!ok && err.contains("cannot be reached from an interrupt routine"), "{err}");
+    let through = file("via.c", "void go(void);\nvoid __interrupt() isr(void) { asm(\"call C_go\"); }\nint main(void) { go(); return 0; }\n");
+    let (ok, err) = run(&[&through, &module]);
+    assert!(!ok && err.contains("cannot be reached from an interrupt routine"), "{err}");
+    let inc = file("defs.inc", "\n");
+    let (ok, err) = run(&[&main, &inc]);
+    assert!(!ok && err.contains("include file"), "{err}");
 }
 
 /// An object whose address is taken is never placed at data address 0, where its address would equal the null pointer: on

@@ -254,7 +254,7 @@ fn floating_point_is_accepted_and_misuse_is_reported() {
     rejects("float f; int *p; int main(void) { p = f; return 0; }", "E-TYPE");
     rejects("float f; int main(void) { int a[2]; return a[f]; }", "E-TYPE");
     rejects("int main(void) { int a[1.5]; return 0; }", "E-CONST");
-    for fmt in ["%e", "%g", "%.2d", "%.*f"] {
+    for fmt in ["%a", "%n", "%.2d", "%.*d"] {
         rejects(
             &format!("#include <stdio.h>\nfloat f; int main(void) {{ printf(\"{fmt}\", f); return 0; }}"),
             "E-UNSUPPORTED",
@@ -262,6 +262,10 @@ fn floating_point_is_accepted_and_misuse_is_reported() {
     }
     accepts("#include <stdio.h>\nvoid putch(char c) { (void)c; }\nfloat f; int main(void) { printf(\"%f %.3f %8.0f\", f, f, 2.5); return 0; }");
     rejects("#include <stdio.h>\nint main(void) { printf(\"%f\", 1); return 0; }", "E-PRINTF");
+    accepts("#include <stdio.h>\nvoid putch(char c) { (void)c; }\nfloat f; int n; int main(void) { printf(\"%*d %-*.*e %.*G %p %*s\", n, n, n, n, f, n, f, (void *)&n, n, \"a\"); return 0; }");
+    for body in ["printf(\"%*d\", 1);", "printf(\"%e\", 1);", "printf(\"%p\", 1);", "printf(\"%p\", main);", "printf(\"%*%\", 1);", "printf(\"%.10g\", 1.0f);", "printf(\"%99999999999d\", 1);"] {
+        rejects(&format!("#include <stdio.h>\nint main(void) {{ {body} return 0; }}"), "E-PRINTF");
+    }
     rejects("#include <stdio.h>\nfloat f; int main(void) { printf(\"%.10f\", f); return 0; }", "E-PRINTF");
 }
 
@@ -1062,6 +1066,40 @@ fn interrupt_routines() {
     );
 }
 
+/// `irq()` and `base()`: the vector table of a vectored interrupt controller (tests/c/ivt.c runs one).
+#[test]
+fn vector_table_routines() {
+    let part = devdesc::Device::load(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("devices/18F16Q41.toml")).unwrap();
+    let q41 = |body: &str| compile_text("t.c", &format!("{body}\nint main(void){{return 0;}}"), &part, &FrontOptions::default());
+    for ok in [
+        "void __interrupt(irq(TMR0)) a(void) {}\nvoid __interrupt(irq(TMR1, IRQ_TMR2, 40)) b(unsigned char n) { (void)n; }",
+        "void __interrupt(__irq(default), __base(0x100, 0x200), low_priority) d(void) {}",
+        "#pragma config MVECEN = ON\nvoid __interrupt(irq(TMR0), base(8)) a(void) {}",
+    ] {
+        let o = q41(ok);
+        assert!(o.program.is_some() && o.errors == 0, "{ok}\n{}", o.report);
+    }
+    for (bad, code) in [
+        ("void __interrupt(irq(TMR0)) a(void) {}\nvoid __interrupt() b(void) {}", "E-ISR"),
+        ("void __interrupt(irq(TMR0)) a(void) {}\nvoid __interrupt(irq(31)) b(void) {}", "E-ISR"),
+        ("void __interrupt(irq(default)) a(void) {}\nvoid __interrupt(irq(default)) b(void) {}", "E-ISR"),
+        ("void __interrupt(irq(88)) a(void) {}", "E-ISR"),
+        ("void __interrupt(irq(TMR0), base(0x101)) a(void) {}", "E-ISR"),
+        ("void __interrupt(irq(TMR0), base(4)) a(void) {}", "E-ISR"),
+        ("void __interrupt(irq(TMR0), base(0x100)) a(void) {}\nvoid __interrupt(irq(TMR1), base(0x180)) b(void) {}", "E-ISR"),
+        ("void __interrupt(base(0x100)) a(void) {}", "E-UNSUPPORTED"),
+        ("void __interrupt(irq(TMR0)) a(int n) { (void)n; }", "E-UNSUPPORTED"),
+        ("void __interrupt(__flags(TMR0IE, TMR0IF)) a(void) {}", "E-UNSUPPORTED"),
+        ("#pragma config MVECEN = OFF\nvoid __interrupt(irq(TMR0)) a(void) {}", "E-CONFIG"),
+        ("void __interrupt(irq(NOSUCH)) a(void) {}", "E-DECL"),
+    ] {
+        let o = q41(bad);
+        assert!(o.program.is_none() && o.codes.contains(&code), "expected {code} for:\n{bad}\ngot {:?}\n{}", o.codes, o.report);
+    }
+    // fixed vectors: nothing to fill
+    rejects("void __interrupt(irq(1)) a(void) {}\nint main(void){return 0;}", "E-UNSUPPORTED");
+}
+
 #[test]
 fn config_pragma() {
     accepts(
@@ -1405,7 +1443,7 @@ fn nested_types_are_cheap() {
 
 #[test]
 fn what_is_not_provided_says_so() {
-    for q in ["__persistent int x;", "__eeprom int x;", "__near int x;", "int __far x;", "int x __section(\"a\");", "int __section(\"a\") x;", "void __section(\"a\") f(void) {}"] {
+    for q in ["__eeprom int x;", "int __eeprom x;"] {
         errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
     }
     // the moment of translation: "Mmm dd yyyy" and "hh:mm:ss" (C99 6.10.8)
@@ -1678,4 +1716,26 @@ fn a_structure_used_as_a_number_is_explained() {
         "struct S { int v; } a, b, x; volatile int k;\nvoid f(struct S s) { (void)s; }\nstruct S g(void) { return a; }\n\
          int main(void) { x = (a = b); x = k ? a : b; f(a); x = g(); return a.v; }\n",
     );
+}
+
+#[test]
+fn qualifiers_that_place_objects() {
+    accepts("__near int a; int __far b; __bank(2) char c; char * __near p; int main(void) { __near int d = 1; return d; }");
+    for q in ["int x __section(\"a\");", "int __section(\"a\") x;", "void __section(\"a\") f(void) {}"] {
+        let report = build(&format!("{q}\nint main(void) {{ return 0; }}")).report;
+        assert!(report.contains("W-SECTION"), "{q}: {report}");
+    }
+    let report = build("__persistent int x = 3; int main(void) { return x; }").report;
+    assert!(report.contains("W-PERSISTENT"), "{report}");
+    accepts("extern __persistent int x; __persistent int x; int main(void) { static __persistent char c; return x + c; }");
+    for q in [
+        "int main(void) { __persistent int x; x = 1; return x; }",
+        "typedef __persistent int t; int main(void) { return 0; }",
+        "__persistent void f(void) {} int main(void) { return 0; }",
+        "void f(__persistent int a) {} int main(void) { return 0; }",
+        "struct s { __persistent int a; }; int main(void) { return 0; }",
+    ] {
+        errors(q, &["E-DECL"]);
+    }
+    errors("int main(void) { return (__persistent int)1; }", &["E-SYNTAX"]);
 }

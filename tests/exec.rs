@@ -69,8 +69,13 @@ exec_tests!(
     bit_assign,
     at_rom,
     at_ram,
+    place_qualifiers,
     div_pow2,
     printf_length,
+    printf_eg,
+    isr_shared,
+    isr_shared2,
+    asm_module,
     sprintf_only,
     review_misc,
     arg_order,
@@ -124,6 +129,12 @@ fn ei_and_di() {
         common::check_on("eidi", device);
         common::check_on("priorities", device);
     }
+}
+
+/// The vector table of the PIC18-Q41: `__interrupt(irq(...), base(...))`.
+#[test]
+fn vector_tables() {
+    common::check_on("ivt", "18F16Q41");
 }
 
 /// On the PIC18-Q41, whose data addresses are 14 bits, objects placed with `__at` above 0xFFF are RAM.

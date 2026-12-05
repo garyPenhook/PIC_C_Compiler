@@ -182,7 +182,7 @@ mod tests {
     use crate::types::BYTE;
     fn vars() -> Vec<Var> {
         (0..4).map(|v| Var { asm: format!("V{v}"), name: format!("v{v}"), ty: if v == 0 { Ty::Array(Box::new(BYTE), 4) } else { BYTE },
-            bytes: if v == 0 { 4 } else { 1 }, kind: VarKind::Local, owner: Some(0), init: None, by_ref: false, volatile: false }).collect()
+            bytes: if v == 0 { 4 } else { 1 }, kind: VarKind::Local, owner: Some(0), init: None, by_ref: false, volatile: false, persistent: false }).collect()
     }
     fn place(v: VarId, off: u32) -> Place { Place { base: Base::Var(v), off, idx: None, bit: None, dbit: None, ty: BYTE } }
     fn s(st: St) -> S { S { st, span: Default::default() } }

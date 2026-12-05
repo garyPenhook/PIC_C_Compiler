@@ -5,7 +5,8 @@
 use cpic::{front, pp};
 
 use backend::codegen::generate;
-use backend::driver::{report, run_pic_as, target_of, usage_summary};
+use backend::codegen::ram_ranges;
+use backend::driver::{Modules, report, run_pic_as_with, target_of, usage_summary};
 use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -37,6 +38,32 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(1)
 }
 
+/// Appends to `text`, the source of the assembly module `module`, every file it includes (`#include`, `include`) that is
+/// found beside the module or in `dirs`, and what those include; the device's own headers are in neither.
+fn add_includes(text: &mut String, module: &Path, dirs: &[PathBuf]) {
+    let beside = module.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut seen = Vec::new();
+    let mut at = 0;
+    while at < text.len() {
+        let end = text[at..].find('\n').map_or(text.len(), |k| at + k + 1);
+        let line = text[at..end].trim().trim_start_matches('#').trim_start();
+        at = end;
+        let Some((word, rest)) = line.split_once(char::is_whitespace) else { continue };
+        if !word.eq_ignore_ascii_case("include") {
+            continue;
+        }
+        let name = rest.trim().trim_start_matches(['"', '<']).split(['"', '>']).next().unwrap_or("");
+        let found = std::iter::once(&beside).chain(dirs).map(|d| d.join(name)).find(|p| p.is_file());
+        let Some(path) = found.filter(|p| !seen.contains(p)) else { continue };
+        if let Ok(more) = std::fs::read(&path) {
+            seen.push(path);
+            text.push('\n');
+            text.push_str(&String::from_utf8_lossy(&more));
+            text.push('\n');
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // the front end and the back end walk expression trees recursively: a large stack keeps deep (but legal) input from overflowing it
     match std::thread::Builder::new()
@@ -60,6 +87,7 @@ fn real_main() -> ExitCode {
     );
     let (mut asm_only, mut want_report, mut optimise, mut dump_ir) = (false, false, true, false);
     let mut stack_size: Option<u32> = None;
+    let mut modules = Modules::default();
     let mut fo = front::FrontOptions::default();
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or_else(|| format!("{a} needs {what}"));
@@ -142,8 +170,12 @@ fn real_main() -> ExitCode {
             }),
             "-O1" | "-O2" | "-Os" => Ok(()),
             s if s.starts_with('-') => Err(format!("unknown option {s}\n{USAGE}")),
-            _ if matches!(Path::new(&a).extension().and_then(|e| e.to_str()), Some("s" | "S" | "asm" | "as" | "inc")) => Err(format!(
-                "{a} is an assembly file: cpic compiles C source files only, and a program is its C files; put assembly in asm(\"...\") statements"
+            _ if matches!(Path::new(&a).extension().and_then(|e| e.to_str()), Some("s" | "S" | "asm" | "as")) => {
+                modules.files.push(a.into());
+                Ok(())
+            }
+            _ if Path::new(&a).extension().is_some_and(|e| e == "inc") => Err(format!(
+                "{a} is an assembly include file: name the modules that include it"
             )),
             _ => {
                 files.push(a.into());
@@ -172,6 +204,7 @@ fn real_main() -> ExitCode {
         ));
     }
 
+    let user_includes = fo.include_dirs.len();
     // the device pack's headers, for a program that includes one by name, searched after the user's -I folders; a missing
     // pack is only an error when the program then includes one of them
     if let Ok(d) = toolchain::resolve_dfp(
@@ -185,6 +218,17 @@ fn real_main() -> ExitCode {
             if p.is_dir() {
                 fo.include_dirs.push(p);
             }
+        }
+    }
+    for m in &modules.files {
+        match std::fs::read(m) {
+            Ok(t) => {
+                // with the files it includes from its own folder or a `-I` one, which may hold its labels and names
+                let mut text = String::from_utf8_lossy(&t).into_owned();
+                add_includes(&mut text, m, &fo.include_dirs[..user_includes]);
+                fo.asm_modules.push((m.display().to_string(), text));
+            }
+            Err(e) => return fail(format!("cannot read {}: {e}", m.display())),
         }
     }
     let compiled = front::compile_files(&files, &dev, &fo);
@@ -207,6 +251,7 @@ fn real_main() -> ExitCode {
     let mut target = target_of(&dev);
     target.opt = optimise;
     target.soft_stack = stack_size;
+    target.linked_modules = !modules.files.is_empty();
     let generated = generate(&program, &target);
     if !generated.errors.is_empty() {
         for (_, msg) in &generated.errors {
@@ -229,6 +274,21 @@ fn real_main() -> ExitCode {
     }
     let asm_path = hex.with_extension("S");
     let map_path = hex.with_extension("map");
+    // the generated assembly and its object file are named after the output: a module of that name would be overwritten,
+    // or its object would take the other's place
+    let mut stems: Vec<_> = vec![asm_path.file_stem().map(|s| s.to_os_string())];
+    for m in &modules.files {
+        let same = std::fs::canonicalize(m).ok().is_some_and(|m| std::fs::canonicalize(&asm_path).ok() == Some(m));
+        let stem = m.file_stem().map(|s| s.to_os_string());
+        if same || stems.contains(&stem) {
+            return fail(format!(
+                "{} has the same name as {} or another assembly module: rename it, or choose another output with -o",
+                m.display(),
+                asm_path.display()
+            ));
+        }
+        stems.push(stem);
+    }
     if let Err(e) = std::fs::write(&asm_path, &generated.out.text) {
         return fail(format!("cannot write {}: {e}", asm_path.display()));
     }
@@ -267,7 +327,15 @@ fn real_main() -> ExitCode {
         }
         Err(e) => return fail(e),
     };
-    match run_pic_as(&pic_as, &dev, &asm_path, &pack, &hex, &map_path) {
+    modules.reserved = ram_ranges(&generated.objs, &generated.layout);
+    modules.reserved.extend(program.reserved.iter().copied());
+    for d in &fo.include_dirs[..user_includes] {
+        modules.options.push(format!("-I{}", d.display()));
+    }
+    for (n, v) in &fo.defines {
+        modules.options.push(format!("-D{n}={v}"));
+    }
+    match run_pic_as_with(&pic_as, &dev, &asm_path, &modules, &pack, &hex, &map_path) {
         Ok(run) => {
             for line in run
                 .output

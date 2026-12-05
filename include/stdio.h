@@ -2,9 +2,9 @@
    a call whose format is a string literal is expanded into calls of the `__pf_*` routines below, one for each piece of the
    format and each conversion, so a conversion nothing uses costs nothing. Output goes through `putch`, which the program
    defines, as XC8's does:  void putch(char c) { ... }
-   Conversions: d i u o x X c s % with the flags - 0 + space #, a width, and the lengths h hh l; and f F, with a precision of
-   0 to 9 digits (default 6), for a float or double argument; and the length ll. No other precision, no `*`, no `%e` `%g`, no `%p`, no `%n`, no
-   input. */
+   Conversions: d i u o x X c s p % with the flags - 0 + space #, a width, and the lengths h hh l ll; and f F e E g G, with a
+   precision of 0 to 9 (default 6), for a float or double argument. A width, and the precision of those, may be `*`. No other
+   precision, no `%a`, no `%n`, no input. */
 #ifndef _CPIC_STDIO_H
 #define _CPIC_STDIO_H
 #include <stddef.h>
@@ -103,6 +103,39 @@ static void __pf_digits(char *tmp, unsigned char n, unsigned char neg, unsigned 
         __pf_out(tmp[--n]);
     if ((flags & 1) && width > len)
         __pf_pad(width - len, ' ');
+}
+
+/* `*` for a width or a precision: the argument is read when the program runs (C99 7.19.6.1p5). A negative width is the `-`
+   flag and a positive width; a negative precision is none. A width is at most 255 and a precision at most 9. */
+static unsigned char __pf_sflags(int w, unsigned char flags)
+{
+    return w < 0 ? flags | 1 : flags;
+}
+
+static unsigned char __pf_swidth(int w)
+{
+    unsigned int u = w < 0 ? -(unsigned int)w : (unsigned int)w;
+    return u > 255 ? 255 : (unsigned char)u;
+}
+
+static unsigned char __pf_sprec(int p)
+{
+    return p < 0 ? 6 : p > 9 ? 9 : (unsigned char)p;
+}
+
+/* `%p`: the address, as `0x` and hexadecimal. A pointer to `const` holds bit 23 set for an object in data memory (ADR 0003),
+   which is left out, so that an object has one text whatever the type of the pointer. */
+static void __pf_p(unsigned long v, unsigned char width, unsigned char flags)
+{
+    char tmp[6];
+    unsigned char n = 0, d;
+    v &= 0x7FFFFFUL;
+    do {
+        d = (unsigned char)(v & 15);
+        tmp[n++] = (char)(d < 10 ? '0' + d : 'a' + d - 10);
+        v >>= 4;
+    } while (v);
+    __pf_digits(tmp, n, 0, 16, 0, width, (flags & 1) | 4, 0);
 }
 
 static void __pf_u32(unsigned long v, unsigned char neg, unsigned char base, unsigned char upper, unsigned char width, unsigned char flags)
@@ -307,6 +340,171 @@ static void __pf_f(unsigned long a, unsigned char prec, unsigned char width, uns
         __pf_out('.');
     for (i = 0; i < prec; i++)
         __pf_out(fd[i]);
+    if ((flags & 1) && width > len)
+        __pf_pad(width - len, ' ');
+}
+
+/* `%e` and `%g`: the float with bits `a` to `prec` significant digits (`%g`) or `prec` digits after the first (`%e`), rounded to
+   nearest with ties to even. The value is exact in binary: `ip` holds its integer part (below 2^128) and `fr` its fraction in
+   units of 2^-152 (a float has nothing below 2^-149), least significant byte first. */
+static void __pf_eg(unsigned long a, unsigned char prec, unsigned char width, unsigned char flags, char conv)
+{
+    unsigned char ip[16], fr[19], id[39], dig[11];
+    char out[20];
+    unsigned char neg = (unsigned char)(a >> 31), upper = conv == 'E' || conv == 'G', general = conv == 'g' || conv == 'G';
+    int ex = (int)((a >> 23) & 0xFF), x = 0, e2;
+    unsigned long m = a & 0x7FFFFFUL;
+    unsigned char i, k, n, nid = 0, first = 0, sticky = 0, fixed = 0, nd, len, special = 0;
+    unsigned int cur;
+    char sign = 0;
+    if (neg)
+        sign = '-';
+    else if (flags & 8)
+        sign = '+';
+    else if (flags & 16)
+        sign = ' ';
+    n = 0;
+    if (ex == 255) {
+        const char *t = m ? (upper ? "NAN" : "nan") : (upper ? "INF" : "inf");
+        if (m)
+            sign = 0;
+        while (n < 3) {
+            out[n] = t[n];
+            n++;
+        }
+        special = 1;
+    } else {
+        if (ex == 0)
+            m = 0;
+        else
+            m |= 0x800000UL;
+        for (i = 0; i < 16; i++)
+            ip[i] = 0;
+        for (i = 0; i < 19; i++)
+            fr[i] = 0;
+        e2 = ex - 150;
+        for (i = 0; i < 24; i++) {
+            if (m & (1UL << i)) {
+                int p = (int)i + e2;
+                if (p >= 0)
+                    ip[p >> 3] |= (unsigned char)(1 << (p & 7));
+                else {
+                    p += 152;
+                    if (p >= 0)
+                        fr[p >> 3] |= (unsigned char)(1 << (p & 7));
+                }
+            }
+        }
+        /* the digits of the integer part, least significant first */
+        for (;;) {
+            for (i = 0, k = 0; i < 16; i++)
+                k |= ip[i];
+            if (!k)
+                break;
+            cur = 0;
+            for (i = 16; i; i--) {
+                cur = (cur << 8) | ip[i - 1];
+                ip[i - 1] = (unsigned char)(cur / 10);
+                cur %= 10;
+            }
+            id[nid++] = (unsigned char)cur;
+        }
+        /* `%e` shows prec + 1 digits; `%g` shows prec, at least one */
+        if (!general)
+            nd = prec + 1;
+        else
+            nd = prec ? prec : 1;
+        if (nid)
+            x = nid - 1;
+        else if (m) {
+            /* below 1: the first digit that is not zero */
+            x = 0;
+            do {
+                cur = 0;
+                for (i = 0; i < 19; i++) {
+                    cur += fr[i] * 10u;
+                    fr[i] = (unsigned char)cur;
+                    cur >>= 8;
+                }
+                x--;
+                first = (unsigned char)cur;
+            } while (!first);
+        }
+        /* one digit more than is shown, to round by */
+        for (k = 0; k <= nd; k++) {
+            if (k < nid)
+                dig[k] = id[nid - 1 - k];
+            else if (first) {
+                dig[k] = first;
+                first = 0;
+            } else {
+                cur = 0;
+                for (i = 0; i < 19; i++) {
+                    cur += fr[i] * 10u;
+                    fr[i] = (unsigned char)cur;
+                    cur >>= 8;
+                }
+                dig[k] = (unsigned char)cur;
+            }
+        }
+        for (i = 0; i < 19; i++)
+            sticky |= fr[i];
+        for (k = nd + 1; k < nid; k++)
+            sticky |= id[nid - 1 - k];
+        if (dig[nd] > 5 || (dig[nd] == 5 && (sticky || (dig[nd - 1] & 1)))) {
+            k = nd;
+            while (k && dig[k - 1] == 9)
+                dig[--k] = 0;
+            if (k)
+                dig[k - 1]++;
+            else {
+                dig[0] = 1;
+                x++;
+            }
+        }
+        /* C99 7.19.6.1p8: `%g` is written as `%f` when the exponent is at least -4 and below the precision */
+        if (general) {
+            fixed = x >= -4 && x < (int)nd;
+            if (!(flags & 4)) {
+                k = (fixed && x > 0) ? (unsigned char)(x + 1) : 1;
+                while (nd > k && !dig[nd - 1])
+                    nd--;
+            }
+        }
+        if (fixed && x < 0) {
+            out[n++] = '0';
+            out[n++] = '.';
+            for (k = 1; k < (unsigned char)-x; k++)
+                out[n++] = '0';
+            for (k = 0; k < nd; k++)
+                out[n++] = (char)('0' + dig[k]);
+        } else {
+            unsigned char whole = fixed ? (unsigned char)(x + 1) : 1;
+            for (k = 0; k < nd; k++) {
+                if (k == whole)
+                    out[n++] = '.';
+                out[n++] = (char)('0' + dig[k]);
+            }
+            if (nd == whole && (flags & 4))
+                out[n++] = '.';
+            if (!fixed) {
+                unsigned char v = (unsigned char)(x < 0 ? -x : x);
+                out[n++] = upper ? 'E' : 'e';
+                out[n++] = x < 0 ? '-' : '+';
+                out[n++] = (char)('0' + v / 10);
+                out[n++] = (char)('0' + v % 10);
+            }
+        }
+    }
+    len = n + (sign ? 1 : 0);
+    if (!(flags & 1) && (!(flags & 2) || special) && width > len)
+        __pf_pad(width - len, ' ');
+    if (sign)
+        __pf_out(sign);
+    if (!(flags & 1) && (flags & 2) && !special && width > len)
+        __pf_pad(width - len, '0');
+    for (k = 0; k < n; k++)
+        __pf_out(out[k]);
     if ((flags & 1) && width > len)
         __pf_pad(width - len, ' ');
 }

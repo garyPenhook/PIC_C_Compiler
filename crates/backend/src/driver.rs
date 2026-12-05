@@ -68,7 +68,7 @@ pub fn target_of(dev: &Device) -> Target {
         prog_bytes: if dev.device.family == "pic16e" { 0 } else { dev.memory.program.size },
         data_top,
         hw_stack: if dev.memory.hw_stack > 0 { dev.memory.hw_stack } else { crate::codegen::HW_STACK_LEVELS },
-        soft_stack: None,
+        soft_stack: None, linked_modules: false,
         stkovf: stkovf_of(dev),
         opt: true,
         keep_vars: false,
@@ -174,6 +174,20 @@ fn run_in_build_dir(mut cmd: Command, tool: &Path, hex: &Path, inputs: &[&Path])
 }
 
 pub fn run_pic_as(pic_as: &Path, dev: &Device, asm: &Path, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
+    run_pic_as_with(pic_as, dev, asm, &Modules::default(), dfp, hex, map)
+}
+
+/// The assembly modules linked with the generated program, and what the assembler is told for them.
+#[derive(Default)]
+pub struct Modules {
+    pub files: Vec<std::path::PathBuf>,
+    /// `-I` and `-D` options for the modules that are preprocessed
+    pub options: Vec<String>,
+    /// Data RAM (start, end exclusive) the program places its objects in, which the linker must leave alone.
+    pub reserved: Vec<(u32, u32)>,
+}
+
+pub fn run_pic_as_with(pic_as: &Path, dev: &Device, asm: &Path, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
     let cpu = dev.device.name.strip_prefix("PIC").unwrap_or(&dev.device.name).to_string();
     let mut cmd = Command::new(pic_as);
     cmd.arg(format!("-mcpu={cpu}"))
@@ -186,7 +200,13 @@ pub fn run_pic_as(pic_as: &Path, dev: &Device, asm: &Path, dfp: &Path, hex: &Pat
         .args(if dev.device.family == "pic16e" { vec!["-Wno-2092"] } else { vec![] })
         // The map is written where it is named, so it goes beside the hex directly.
         .arg(format!("-Wl,-Map={}", map.display()));
-    run_in_build_dir(cmd, pic_as, hex, &[asm])
+    if !modules.files.is_empty() {
+        cmd.args(&modules.options);
+        cmd.args(modules.reserved.iter().filter(|(s, e)| s < e).map(|(s, e)| format!("-mreserve=ram@0x{s:X}:0x{:X}", e - 1)));
+    }
+    let mut inputs = vec![asm];
+    inputs.extend(modules.files.iter().map(|p| p.as_path()));
+    run_in_build_dir(cmd, pic_as, hex, &inputs)
 }
 
 /// Assembles and links the dsPIC33 output with `xc-dsc-gcc` (no start-up code or libraries: the generated start-up is the

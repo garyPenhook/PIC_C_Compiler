@@ -19,8 +19,8 @@ cpic FILE.c... --device NAME [OPTION...]
 * Options and file names may come in any order. An option that takes a value takes the next argument (`-o app.hex`); `-I`
   and `-D` also take a value written onto them (`-Iinc`, `-DDEBUG`).
 * An argument that starts with `-` and is not an option is an error: `cpic: unknown option ...`, followed by the usage.
-* An assembly file (`.s`, `.S`, `.asm`, `.as`, `.inc`) is refused: a program is its C files, and assembly goes in `asm`
-  statements (section 5.12).
+* A file ending in `.s`, `.S`, `.asm` or `.as` is an assembly module, linked with the program (section 5.12.4). A program
+  has at least one C file. An `.inc` file is refused: the modules that need it include it.
 
 The smallest command builds one file:
 

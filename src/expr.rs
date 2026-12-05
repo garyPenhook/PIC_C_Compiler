@@ -4161,6 +4161,8 @@ impl Lower<'_> {
                 /// `short`, which is `int` here (C99 7.19.6.1p7)
                 hs: u8,
                 conv: u8,
+                /// `*` for the width, and for the precision: each takes an `int` argument before the value's
+                stars: (bool, bool),
                 span: Span,
             },
         }
@@ -4186,8 +4188,13 @@ impl Lower<'_> {
                 }
                 i += 1;
             }
-            while let Some(d) = fmt.get(i).filter(|d| d.is_ascii_digit()) {
-                width = width * 10 + u32::from(d - b'0');
+            let mut stars = (false, false);
+            if fmt.get(i) == Some(&b'*') {
+                stars.0 = true;
+                i += 1;
+            }
+            while let Some(d) = fmt.get(i).filter(|d| d.is_ascii_digit() && !stars.0) {
+                width = width.saturating_mul(10).saturating_add(u32::from(d - b'0'));
                 i += 1;
             }
             if width > 255 {
@@ -4202,15 +4209,15 @@ impl Lower<'_> {
             if fmt.get(i) == Some(&b'.') {
                 i += 1;
                 let mut p = 0u32;
-                while let Some(d) = fmt.get(i).filter(|d| d.is_ascii_digit()) {
-                    p = p * 10 + u32::from(d - b'0');
+                if fmt.get(i) == Some(&b'*') {
+                    stars.1 = true;
+                    i += 1;
+                }
+                while let Some(d) = fmt.get(i).filter(|d| d.is_ascii_digit() && !stars.1) {
+                    p = p.saturating_mul(10).saturating_add(u32::from(d - b'0'));
                     i += 1;
                 }
                 prec = Some(p);
-            }
-            if fmt.get(i) == Some(&b'*') {
-                self.unsupported(fe.span, "'*' in a printf format");
-                return None;
             }
             let mut ll = false;
             let mut hs = 0u8;
@@ -4241,10 +4248,11 @@ impl Lower<'_> {
                 return None;
             };
             i += 1;
-            if prec.is_some() && !matches!(conv, b'f' | b'F') {
+            let floating = matches!(conv, b'f' | b'F' | b'e' | b'E' | b'g' | b'G');
+            if prec.is_some() && !floating {
                 self.unsupported(
                     fe.span,
-                    "a precision in a printf conversion other than %f"
+                    "a precision in a printf conversion other than %f, %e and %g"
                 );
                 return None;
             }
@@ -4252,13 +4260,17 @@ impl Lower<'_> {
                 self.err(
                     "E-PRINTF",
                     fe.span,
-                    "the precision of %f is at most 9 digits (a float holds about 7)",
+                    "the precision of %f, %e and %g is at most 9 digits (a float holds about 7)",
                 );
                 return None;
             }
             match conv {
-                b'%' => lit.push(b'%'),
-                b'f' | b'F' => {
+                b'%' if stars == (false, false) => lit.push(b'%'),
+                b'%' => {
+                    self.err("E-PRINTF", fe.span, "'%%' takes no width or precision from an argument");
+                    return None;
+                }
+                b'f' | b'F' | b'e' | b'E' | b'g' | b'G' => {
                     if !lit.is_empty() {
                         pieces.push(Piece::Lit(std::mem::take(&mut lit)));
                     }
@@ -4269,11 +4281,12 @@ impl Lower<'_> {
                         long,
                         ll: false,
                         hs: 0,
-                        conv: b'f',
+                        conv: if conv == b'F' { b'f' } else { conv },
+                        stars,
                         span: fe.span,
                     });
                 }
-                b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b's' => {
+                b'd' | b'i' | b'u' | b'o' | b'x' | b'X' | b'c' | b's' | b'p' => {
                     if !lit.is_empty() {
                         pieces.push(Piece::Lit(std::mem::take(&mut lit)));
                     }
@@ -4285,13 +4298,14 @@ impl Lower<'_> {
                         ll,
                         hs,
                         conv,
+                        stars,
                         span: fe.span,
                     });
                 }
-                b'e' | b'E' | b'g' | b'G' | b'a' | b'A' => {
+                b'a' | b'A' => {
                     self.unsupported(
                         fe.span,
-                        &format!("the conversion '%{}' in a printf format (only %f is provided)", conv as char)
+                        &format!("the conversion '%{}' in a printf format (%f, %e and %g are provided)", conv as char)
                     );
                     return None;
                 }
@@ -4307,10 +4321,13 @@ impl Lower<'_> {
         if !lit.is_empty() {
             pieces.push(Piece::Lit(lit));
         }
-        let convs = pieces
+        let convs: usize = pieces
             .iter()
-            .filter(|p| matches!(p, Piece::Conv { .. }))
-            .count();
+            .map(|p| match p {
+                Piece::Conv { stars, .. } => 1 + usize::from(stars.0) + usize::from(stars.1),
+                Piece::Lit(_) => 0,
+            })
+            .sum();
         let given = args.len() - fi - 1;
         if convs != given {
             self.err(
@@ -4361,9 +4378,12 @@ impl Lower<'_> {
                     ll,
                     hs,
                     conv,
+                    stars,
                     span: cs,
                 } => {
                     let hh = hs == 2;
+                    let width_arg = if stars.0 { Some(vals.next()?) } else { None };
+                    let prec_arg = if stars.1 { Some(vals.next()?) } else { None };
                     let v = vals.next()?;
                     if matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') {
                         let takes = if ll { 64 } else if long { 32 } else { 16 };
@@ -4397,7 +4417,28 @@ impl Lower<'_> {
                     } else {
                         v
                     };
-                    let (w, f) = (k8(self, width), k8(self, flags));
+                    let u8t = CTy::Int(8, false);
+                    let (w, f) = match width_arg {
+                        None => (k8(self, width), k8(self, flags)),
+                        Some(a) => {
+                            // the width is read twice, so it is held first
+                            let a = self.convert(a, &INT, cs, true)?;
+                            let a = self.held(a, cs);
+                            let f = k8(self, flags);
+                            let f = self.pf_value("__pf_sflags", vec![a.clone(), f], &u8t, span)?;
+                            let f = self.held(f, cs);
+                            let w = self.pf_value("__pf_swidth", vec![a], &u8t, span)?;
+                            (self.held(w, cs), f)
+                        }
+                    };
+                    let precision = match prec_arg {
+                        None => k8(self, prec),
+                        Some(a) => {
+                            let a = self.convert(a, &INT, cs, true)?;
+                            let p = self.pf_value("__pf_sprec", vec![a], &u8t, span)?;
+                            self.held(p, cs)
+                        }
+                    };
                     if ll && matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') {
                         let signed = matches!(conv, b'd' | b'i');
                         let v = self.convert(v, &CTy::ll(signed), cs, false)?;
@@ -4423,12 +4464,12 @@ impl Lower<'_> {
                         continue;
                     }
                     match conv {
-                        b'f' => {
+                        b'f' | b'e' | b'E' | b'g' | b'G' => {
                             if !v.ty.is_float() {
                                 self.err(
                                     "E-PRINTF",
                                     cs,
-                                    format!("'%f' needs a float or double argument, not '{}'", v.ty.name()),
+                                    format!("'%{}' needs a float or double argument, not '{}'", conv as char, v.ty.name()),
                                 );
                                 return None;
                             }
@@ -4436,8 +4477,20 @@ impl Lower<'_> {
                                 ty: CTy::Int(32, false),
                                 ..v
                             };
-                            let p = k8(self, prec);
-                            self.pf_call("__pf_f", vec![bits, p, w, f], span)?;
+                            if conv == b'f' {
+                                self.pf_call("__pf_f", vec![bits, precision, w, f], span)?;
+                            } else {
+                                let c = self.cv(CTy::Int(8, !self.opts.unsigned_char), i128::from(conv));
+                                self.pf_call("__pf_eg", vec![bits, precision, w, f, c], span)?;
+                            }
+                        }
+                        b'p' => {
+                            if !matches!(&v.ty, CTy::Ptr(p, _) if !matches!(**p, CTy::Func(_))) {
+                                self.err("E-PRINTF", cs, format!("'%p' needs a pointer to an object, not '{}'", v.ty.name()));
+                                return None;
+                            }
+                            let v = self.convert(v, &CTy::Int(32, false), cs, false)?;
+                            self.pf_call("__pf_p", vec![v, w, f], span)?;
                         }
                         b'd' | b'i' => {
                             let (t, h) = if long {
@@ -4507,6 +4560,20 @@ impl Lower<'_> {
             }
             None => Some(self.void_val()),
         }
+    }
+
+    /// A call of one of the `<stdio.h>` routines that gives a value.
+    fn pf_value(&mut self, name: &str, vals: Vec<Val>, ty: &CTy, span: Span) -> Option<Val> {
+        let ex = self.pf_call(name, vals, span)??;
+        Some(Val { ty: ty.clone(), ex, k: None, boolean: false })
+    }
+
+    /// The value, computed here and kept in a temporary, so that it may be used later and more than once.
+    fn held(&mut self, mut v: Val, span: Span) -> Val {
+        self.span = span;
+        let mut at = self.cur.len();
+        self.freeze_val(&mut v, &mut at);
+        v
     }
 
     /// A call whose callee is a value: a function pointer. The call goes to the dispatcher of the pointer's signature with

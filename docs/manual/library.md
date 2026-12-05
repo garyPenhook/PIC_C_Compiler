@@ -19,7 +19,7 @@ section 4.7.3). The functions are written in C, as `static` functions in the hea
 
 Two rules of the compiler apply to the library functions as to any function:
 
-* A function may not be called both from an interrupt routine and from the main line (section 5.9.4).
+* A function called both from an interrupt routine and from the main line is copied (section 5.9.4).
 * Pointer parameters that are `const` (`const char *`, `const void *`) are generic pointers, which reach RAM and program
   memory (section 5.3.8): `strlen("text")`, `memcpy(buf, table, n)` with `table` in program memory, and `strcmp(name, "OK")` all
   work. Pointers that are written through (the destination of `strcpy`, `memset`) point into RAM.
@@ -169,8 +169,7 @@ Stores `(unsigned char)c` in each of the `n` bytes at `d`, and returns `d`.
 
 ### 9.4.5 Not provided
 
-`strcoll`, `strxfrm` (locales), `strerror` (no `errno`), `strspn`, `strcspn`, `strpbrk` and `strtok`. `strtok` keeps a pointer
-between calls, which a function called from both an interrupt and the main line could not have in any case.
+`strcoll`, `strxfrm` (locales), `strerror` (no `errno`), `strspn`, `strcspn`, `strpbrk` and `strtok`.
 
 ## 9.5 `<stdlib.h>`
 
@@ -388,8 +387,8 @@ A conversion is `%`, then any of the flags, then a width, a precision, a length,
 | flag `+` | write `+` before a non-negative signed number |
 | flag space | write a space before a non-negative signed number |
 | flag `#` | `0x`/`0X` before a non-zero `%x`/`%X`, `0` before `%o`; a `.` always for `%f` |
-| width | the least number of characters, padded with spaces (or zeros): 0 to 255. `*` is not supported |
-| `.`precision | for `%f` only: the digits after the point, 0 to 9 (default 6) |
+| width | the least number of characters, padded with spaces (or zeros): 0 to 255, or `*` |
+| `.`precision | for `%f` and `%e` the digits after the point, for `%g` the significant digits (0 counts as 1): 0 to 9 (default 6), or `.*` |
 | `hh` | the argument is printed as converted to `signed char` or `unsigned char` |
 | `h` | the argument is printed as converted to `short` (16 bits, the same as `int`) |
 | `l` | the argument is a `long` (32 bits) |
@@ -407,12 +406,17 @@ the conversion takes, such as a `long` for `%d`, is printed cut to the conversio
 | `%c` | `int` | the character |
 | `%s` | `const char *` | the characters of the string, which may be in RAM or program memory |
 | `%f`, `%F` | `float` or `double` | `[-]ddd.dddddd`, rounded to the precision; `inf` and `nan` for infinities and NaNs |
+| `%e`, `%E` | `float` or `double` | `[-]d.dddddde±dd`, rounded to the precision; `E` writes `E`, `INF` and `NAN` |
+| `%g`, `%G` | `float` or `double` | as `%f` where the decimal exponent is at least -4 and below the precision, else as `%e`; zeros at the end are left out unless `#` is given |
+| `%p` | a pointer to an object | the address as `0x` and hexadecimal (a null pointer is `0x0`); the only flag it takes is `-` |
 | `%%` | none | `%` |
 
 The arguments are converted to the type the conversion takes, as for an assignment. An integer argument wider than the
-conversion takes is printed cut short, and the compiler warns (`W-PRINTF`): give `%ld` a `long`. `%e`, `%g`, `%a`, `%p` and `%n`
-are refused (`E-UNSUPPORTED`), as are a precision on another conversion than `%f`, and a different number of conversions and
-arguments (`E-PRINTF`).
+conversion takes is printed cut short, and the compiler warns (`W-PRINTF`): give `%ld` a `long`. A `*` takes an `int`
+argument before the value's, read when the program runs: a negative width is the `-` flag with the positive width, a negative
+precision is as if none were given, and a width over 255 or a precision over 9 is taken as 255 or 9. `%a` and `%n` are refused
+(`E-UNSUPPORTED`), as are a precision on another conversion than `%f`, `%e` and `%g`, and a different number of conversions
+(each `*` counting as one) and arguments (`E-PRINTF`).
 
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c
@@ -432,9 +436,8 @@ int main(void)
 }
 ```
 
-The `%f` conversion uses `float` arithmetic, with the limit of section 5.9.4: a program may not print a `float` with `printf`
-both in an interrupt routine and in the main line. Neither may it use `printf` both there and in the main line, since the
-formatting routines have one frame.
+The floating conversions are done from the exact binary value of the `float`. A program may use `printf` or `sprintf` both in an
+interrupt routine and in the main line: the routines and their state are copied (section 5.9.4).
 
 ### 9.6.4 Not provided
 

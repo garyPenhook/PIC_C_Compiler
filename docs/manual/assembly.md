@@ -4,7 +4,7 @@ Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
 XC8 has its own macro assembler, which chapter 6 of its guide describes. `cpic` has none: it writes one assembly file for the
 whole program, in the language of MPLAB XC8's `pic-as` (described in the *MPLAB XC8 PIC Assembler User's Guide*), and runs
-`pic-as` on it (chapter 7). This chapter describes that file, so that it can be read: to see what code a statement became, where
+`pic-as` on it, together with any assembly modules of the program (chapter 7, section 5.12.4). This chapter describes that file, so that it can be read: to see what code a statement became, where
 an object is, or why a function is the size it is.
 
 ## 6.1 Where it is

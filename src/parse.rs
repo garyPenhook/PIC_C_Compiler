@@ -36,8 +36,10 @@ pub struct Parser<'a> {
 const MAX_DEPTH: u32 = 400;
 
 /// Words of XC8 and of C11 that are not read.
-const NOT_PROVIDED: &[&str] =
-    &["__persistent", "__eeprom", "__near", "__far", "__section", "__attribute__", "_Atomic", "_Imaginary"];
+const NOT_PROVIDED: &[&str] = &["__eeprom", "__attribute__", "_Atomic", "_Imaginary"];
+
+/// XC8's qualifiers that say where an object goes (DS-50002737L 5.3.9).
+const PLACE_KW: &[&str] = &["__persistent", "__near", "__far", "__bank", "__section"];
 
 const TYPE_KW: &[&str] = &[
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
@@ -197,6 +199,7 @@ impl Parser<'_> {
             || s == "_Alignas"
             || s == "__attribute__"
             || s == "__interrupt"
+            || PLACE_KW.contains(&s)
             || (self.is_typedef_name(s) && !self.peek_at(n + 1).is(":"))
     }
 
@@ -469,7 +472,9 @@ impl Parser<'_> {
         let mut quals = Quals::default();
         let (mut inline, mut noreturn) = (false, false);
         let mut isr: Option<IsrPrio> = None;
+        let mut vectors: Option<Box<IsrVectors>> = None;
         let mut align: Vec<AlignAs> = Vec::new();
+        let mut persistent: Option<Span> = None;
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
         let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
             (false, false, false, false, false, false);
@@ -487,7 +492,12 @@ impl Parser<'_> {
                 let what = format!("'{s}'");
                 return self.unsupported(t.span, &what);
             }
+            if self.place_qualifier()? {
+                any = true;
+                continue;
+            }
             match s {
+                "__persistent" => persistent = Some(t.span),
                 "typedef" | "extern" | "static" | "auto" | "register" => {
                     if storage != Storage::None {
                         return self.err(t.span, "more than one storage class in a declaration");
@@ -513,7 +523,9 @@ impl Parser<'_> {
                 "_Noreturn" => noreturn = true,
                 "__interrupt" => {
                     self.next();
-                    isr = Some(self.interrupt_args(t.span)?);
+                    let (prio, v) = self.interrupt_args()?;
+                    isr = Some(prio);
+                    vectors = v;
                     any = true;
                     continue;
                 }
@@ -680,10 +692,50 @@ impl Parser<'_> {
             inline,
             noreturn,
             isr,
+            vectors,
             align,
             signed_kw: signed,
+            persistent,
             span,
         })
+    }
+
+    /// XC8's `__near`, `__far`, `__bank(n)` and `__section("name")`, when one comes next: read and dropped. XC8 itself
+    /// ignores the first three unless `-maddrqual` makes them binding (DS-50002737L 5.3.9.1, 5.3.9.3, 5.3.9.4); a section
+    /// has no meaning in a program written as one assembly file with every address fixed, which is warned about.
+    fn place_qualifier(&mut self) -> R<bool> {
+        let t = self.peek().clone();
+        if t.k != Tk::Ident {
+            return Ok(false);
+        }
+        match t.text.as_str() {
+            "__near" | "__far" => {
+                self.next();
+            }
+            "__bank" => {
+                self.next();
+                self.expect("(")?;
+                self.cond_expr()?;
+                self.expect(")")?;
+            }
+            "__section" => {
+                self.next();
+                self.expect("(")?;
+                if self.peek().k != Tk::Str {
+                    let s = self.peek().span;
+                    return self.err(s, "expected a string after '__section('");
+                }
+                self.string_literal()?;
+                self.expect(")")?;
+                self.diags.warn(
+                    "W-SECTION",
+                    t.span,
+                    "'__section' is ignored: the compiler places everything itself; use '__at' for a fixed address",
+                );
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
 
     /// After `__attribute__`: `((name [(args)], ...))`. Only the XC-DSC interrupt handler is read (DS-50003589D 15.2.2):
@@ -728,31 +780,56 @@ impl Parser<'_> {
         Ok(isr)
     }
 
-    /// After `__interrupt`: `()`, or `(high_priority)` / `(low_priority)` (also with two leading underscores). XC8 takes more
-    /// (`__base`, `__irq`, `__flags`, for devices with a vector table or software vectors), which are not read yet.
-    fn interrupt_args(&mut self, span: Span) -> R<IsrPrio> {
+    /// After `__interrupt`: `()`, or a list of `high_priority` / `low_priority`, `irq(source, ...)` and `base(address, ...)`
+    /// (each also with two leading underscores). XC8 also takes `__flags` (software vectors), which is refused.
+    fn interrupt_args(&mut self) -> R<(IsrPrio, Option<Box<IsrVectors>>)> {
         self.expect("(")?;
         let mut prio = IsrPrio::Unspecified;
-        if !self.is(")") {
+        let mut v = IsrVectors::default();
+        while !self.is(")") {
             let t = self.next();
-            prio = match t.text.as_str() {
-                "high_priority" | "__high_priority" => IsrPrio::High,
-                "low_priority" | "__low_priority" => IsrPrio::Low,
-                other => {
-                    return self.unsupported(
-                        t.span,
-                        &format!("'__interrupt({other}...)'")
-                    );
+            match t.text.as_str() {
+                w @ ("high_priority" | "__high_priority" | "low_priority" | "__low_priority") => {
+                    if prio != IsrPrio::Unspecified {
+                        return self.unsupported(t.span, "more than one priority of '__interrupt'");
+                    }
+                    prio = if w.ends_with("high_priority") { IsrPrio::High } else { IsrPrio::Low };
                 }
-            };
+                "irq" | "__irq" => {
+                    self.expect("(")?;
+                    loop {
+                        let at = self.peek().span;
+                        if matches!(self.peek().text.as_str(), "default" | "__default") {
+                            self.next();
+                            v.irqs.push((None, at));
+                        } else {
+                            v.irqs.push((Some(self.assign_expr()?), at));
+                        }
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                }
+                "base" | "__base" => {
+                    self.expect("(")?;
+                    loop {
+                        v.bases.push(self.assign_expr()?);
+                        if !self.eat(",") {
+                            break;
+                        }
+                    }
+                    self.expect(")")?;
+                }
+                other => return self.unsupported(t.span, &format!("'__interrupt({other}...)'")),
+            }
+            if !self.eat(",") {
+                break;
+            }
         }
-        if !self.is(")") {
-            let t = self.peek().clone();
-            return self.unsupported(t.span, "more than one argument of '__interrupt'");
-        }
-        self.next();
-        let _ = span;
-        Ok(prio)
+        self.expect(")")?;
+        let some = !v.irqs.is_empty() || !v.bases.is_empty();
+        Ok((prio, some.then(|| Box::new(v))))
     }
 
     /// `abstract`: the name may be left out (type names, unnamed parameters).
@@ -773,7 +850,16 @@ impl Parser<'_> {
                     "const" => q.is_const = true,
                     "volatile" => q.is_volatile = true,
                     "restrict" | "__restrict" => q.is_restrict = true,
-                    _ => break,
+                    "__persistent" => {
+                        let s = self.peek().span;
+                        return self.unsupported(s, "'__persistent' after '*' (write it before the type)");
+                    }
+                    _ => {
+                        if self.place_qualifier()? {
+                            continue;
+                        }
+                        break;
+                    }
                 }
                 self.next();
             }
@@ -872,7 +958,9 @@ impl Parser<'_> {
         let mut derive = std::mem::take(&mut d.derive);
         derive.extend(suffix);
         d.derive = derive;
+        while self.place_qualifier()? {}
         d.at = self.at_address()?.map(|(_, e)| e);
+        while self.place_qualifier()? {}
         Ok(d)
     }
 
@@ -924,6 +1012,9 @@ impl Parser<'_> {
         if !spec.align.is_empty() {
             let sp = spec.span;
             return self.err(sp, "_Alignas is not allowed in a type name");
+        }
+        if let Some(sp) = spec.persistent {
+            return self.err(sp, "'__persistent' is not allowed in a type name");
         }
         let decl = self.declarator(true)?;
         if let Some((n, sp)) = decl.name {

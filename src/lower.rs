@@ -145,6 +145,8 @@ pub struct Lower<'a> {
     pub(crate) agg_types: std::collections::HashMap<usize, CTy>,
     /// Interrupt service routines: the function, the priority its `__interrupt` names and where it is defined.
     pub(crate) isrs: Vec<(FuncId, IsrPrio, Span)>,
+    /// The vector numbers (`None`: default) and table addresses of the routines that give `irq()`.
+    vectors: HashMap<FuncId, (Vec<(Option<u32>, Span)>, Vec<(u32, Span)>)>,
     /// Functions whose address is taken, in the order it was first taken: the function pointer `k + 1` names `fn_ids[k]`.
     pub(crate) fn_ids: Vec<FuncId>,
     /// One dispatcher per signature called through a pointer: the type and the hidden function that does the call.
@@ -226,6 +228,12 @@ pub struct Lower<'a> {
     pub(crate) bit_allowed: bool,
     /// General-purpose RAM that objects placed with `__at` occupy (`Program::reserved`).
     pub(crate) at_ranges: Vec<(u32, u32)>,
+    /// Objects declared `__persistent`, and objects given an initialiser, which are never persistent.
+    pub(crate) asm_modules: Vec<(String, String)>,
+    /// Every label an assembly module defines.
+    module_labels: HashSet<String>,
+    persistent: std::collections::HashSet<VarId>,
+    initialised: std::collections::HashSet<VarId>,
     /// Temporaries that hold the address of a `const` object placed with `__at` (`Loc::Rom`): it is in program memory, so a
     /// read through one needs no test of bit 23.
     pub(crate) rom_ptrs: HashSet<VarId>,
@@ -257,6 +265,7 @@ impl<'a> Lower<'a> {
             enum_types: std::collections::HashMap::new(),
             agg_types: std::collections::HashMap::new(),
             isrs: Vec::new(),
+            vectors: Default::default(),
             fn_ids: Vec::new(),
             dispatchers: Vec::new(),
             pragmas: Vec::new(),
@@ -305,6 +314,10 @@ impl<'a> Lower<'a> {
             bit_allowed: false,
             rom_ptrs: HashSet::new(),
             at_ranges: Vec::new(),
+            asm_modules: Vec::new(),
+            module_labels: Default::default(),
+            persistent: Default::default(),
+            initialised: Default::default(),
             param_ctx: false,
             vla_sizes: HashMap::new(),
             vla_pool: None,
@@ -403,6 +416,7 @@ impl<'a> Lower<'a> {
             init: None,
             by_ref: false,
             volatile,
+            persistent: false,
         });
         self.vars.len() - 1
     }
@@ -611,6 +625,7 @@ impl<'a> Lower<'a> {
         // an anonymous structure or union after the array counts: the array would not be last
         let last = body.len().checked_sub(1);
         for (mi, md) in body.iter().enumerate() {
+            self.refuse_persistent(&md.spec, "a member");
             if md.items.is_empty() {
                 // an anonymous structure or union: its members are the enclosing type's
                 let added = (|| {
@@ -1152,6 +1167,7 @@ impl<'a> Lower<'a> {
                     }
                     let mut ps = Vec::new();
                     for p in params {
+                        self.refuse_persistent(&p.spec, "a parameter");
                         if !p.spec.align.is_empty() {
                             self.err("E-ALIGN", p.spec.span, "_Alignas cannot be used on a parameter");
                             return None;
@@ -1415,6 +1431,7 @@ impl<'a> Lower<'a> {
         };
         let (name, nspan) = f.decl.name.clone().unwrap();
         let pnames = Self::param_names(&f.decl);
+        self.refuse_persistent(&f.spec, "a function");
         self.file_scope_storage(f.spec.storage, nspan);
         let link = self.function_linkage(f.spec.storage, nspan);
         let inline = (f.spec.inline && f.spec.storage == Storage::None).then(|| fingerprint(f));
@@ -1459,11 +1476,22 @@ impl<'a> Lower<'a> {
             self.vars[r].bytes = fty.ret.size().unwrap_or(0);
         }
         if let Some(prio) = f.spec.isr {
-            if !fty.params.is_empty() || fty.ret != CTy::Void || fty.variadic {
+            let named = f.spec.vectors.as_deref().filter(|v| !v.irqs.is_empty());
+            // with `irq()` the routine may take the number of the source that called it
+            let source = named.is_some() && matches!(fty.params.as_slice(), [CTy::Int(8, _)]);
+            if !(fty.params.is_empty() || source) || fty.ret != CTy::Void || fty.variadic {
                 self.unsupported(
                     nspan,
-                    "an interrupt routine with a parameter or a result (write 'void name(void)')"
+                    "an interrupt routine with a parameter or a result (write 'void name(void)', or with irq() 'void name(unsigned char source)')"
                 );
+            }
+            if source {
+                // the entry code stores it, which no pass may lose sight of
+                let v = self.fsyms[id].params[0];
+                self.vars[v].volatile = true;
+            }
+            if let Some(v) = f.spec.vectors.as_deref() {
+                self.read_vectors(id, v, nspan);
             }
             if f.spec.storage == Storage::Static {
                 self.err(
@@ -3168,6 +3196,7 @@ impl<'a> Lower<'a> {
                 );
             }
             if d.spec.storage == Storage::Typedef {
+                self.refuse_persistent(&d.spec, "a typedef");
                 if it.init.is_some() {
                     self.err("E-DECL", nspan, "a typedef cannot be initialised");
                     continue;
@@ -3176,6 +3205,7 @@ impl<'a> Lower<'a> {
                 continue;
             }
             if let CTy::Func(fty) = &ty {
+                self.refuse_persistent(&d.spec, "a function");
                 if it.init.is_some() {
                     self.err("E-DECL", nspan, "a function cannot be initialised");
                     continue;
@@ -3231,6 +3261,38 @@ impl<'a> Lower<'a> {
             };
             let init = it.init.as_ref().filter(|_| !broken);
             self.declare_object(&name, nspan, ty, q, d.spec.storage, init);
+            self.note_persistent(&name, nspan, &d.spec, it.init.is_some());
+        }
+    }
+
+    /// After a declaration of the object `name`: what `__persistent` and an initialiser say about its start-up. XC8 allows
+    /// the qualifier on objects with static storage duration, and ignores it, with a warning, on one that is given an
+    /// initial value (DS-50002737L 5.3.9.5).
+    fn note_persistent(&mut self, name: &str, span: Span, spec: &DeclSpec, has_init: bool) {
+        let static_duration = self.fid.is_none() || matches!(spec.storage, Storage::Static | Storage::Extern);
+        if spec.persistent.is_some() && !static_duration {
+            self.err("E-DECL", span, format!("'{name}' is an automatic variable and cannot be '__persistent' (declare it 'static')"));
+            return;
+        }
+        let found = if self.fid.is_none() { self.scopes[0].get(name) } else { self.scopes.last().unwrap().get(name) };
+        let Some(Sym::Obj(Obj { loc: Loc::Var(v), .. })) = found else { return };
+        let v = *v;
+        if has_init {
+            self.initialised.insert(v);
+        }
+        if spec.persistent.is_some() {
+            if has_init {
+                self.diags.warn("W-PERSISTENT", span, format!("'{name}' has an initial value, so '__persistent' is ignored"));
+            } else {
+                self.persistent.insert(v);
+            }
+        }
+    }
+
+    /// `__persistent` where no object is declared.
+    fn refuse_persistent(&mut self, spec: &DeclSpec, what: &str) {
+        if let Some(sp) = spec.persistent {
+            self.err("E-DECL", sp, format!("{what} cannot be '__persistent'"));
         }
     }
 
@@ -3573,6 +3635,77 @@ impl<'a> Lower<'a> {
         false
     }
 
+    /// What the assembly modules and the C program name of each other. The labels of the modules are kept for the check that
+    /// no interrupt routine reaches one, made once the whole program is there. A routine a module defines as `_name:` is the body of
+    /// the C function `name`, which takes no parameters and gives no result: the function calls it. An object a module names
+    /// (`C_name`) is kept, and is `volatile`. A module cannot call a C function (its frame and stack depth would not be
+    /// counted), nor can an interrupt routine reach a module (the registers it changes would not be saved).
+    fn link_asm_modules(&mut self) {
+        let modules = std::mem::take(&mut self.asm_modules);
+        if modules.is_empty() {
+            return;
+        }
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '?';
+        let mut labels = HashSet::new();
+        let mut named = std::collections::BTreeMap::new();
+        for (file, text) in &modules {
+            for line in module_code(text).lines() {
+                let code = line.split(';').next().unwrap_or("").trim();
+                if let Some((label, _)) = code.split_once(':')
+                    && label.chars().all(word)
+                {
+                    labels.insert(label.to_string());
+                }
+                for w in code.split(|c: char| !word(c)).filter(|w| w.starts_with("C_")) {
+                    named.entry(w.to_string()).or_insert_with(|| file.clone());
+                }
+            }
+        }
+        self.module_labels = labels.clone();
+        let mut kept = Vec::new();
+        for (name, file) in &named {
+            if let Some(f) = self.fsyms.iter().find(|f| f.asm == *name) {
+                let (sp, f) = (f.span, f.name.clone());
+                self.err("E-UNSUPPORTED", sp, format!("{file} names the C function '{f}': an assembly module cannot call C"));
+            } else if let Some(v) = self.vars.iter().position(|v| v.asm == *name && v.owner.is_none()) {
+                self.vars[v].volatile = true;
+                kept.push(format!("GLOBAL {name}"));
+            }
+        }
+        if !kept.is_empty() {
+            self.startup.push(S { st: St::Asm(kept), span: Span::default() });
+        }
+        for id in 0..self.fsyms.len() {
+            let f = &self.fsyms[id];
+            let routine = format!("_{}", f.name);
+            if f.defined || !labels.contains(&routine) {
+                continue;
+            }
+            let (sp, name, asm) = (f.span, f.name.clone(), f.asm.clone());
+            if !f.params.is_empty() || f.result.is_some() || f.ty.ret != CTy::Void {
+                self.err("E-UNSUPPORTED", sp, format!("'{name}' is defined in assembly, so it takes no parameters and gives no result (pass values in 'volatile' objects)"));
+                continue;
+            }
+            self.fsyms[id].defined = true;
+            if self.funcs.len() <= id {
+                self.funcs.resize_with(id + 1, || None);
+            }
+            self.funcs[id] = Some(Func {
+                asm,
+                name,
+                params: vec![],
+                result: None,
+                body: vec![
+                    S { st: St::Asm(vec![format!("GLOBAL {routine}"), format!("call {routine}")]), span: sp },
+                    S { st: St::Return, span: sp },
+                ],
+                span: sp,
+                reg: false,
+                no_inline: false,
+            });
+        }
+    }
+
     /// `<stdio.h>` has functions that call `putch`, which the program defines only if it writes something: that none of
     /// them is used is no call of a missing function.
     fn only_unused_output(&self, name: &str) -> bool {
@@ -3624,6 +3757,8 @@ impl<'a> Lower<'a> {
             if self.reaches(callee, caller) {
                 self.vars[g].owner = None;
                 self.vars[g].kind = VarKind::Global;
+                // still the caller's alone: a copy of the caller for an interrupt routine takes a copy of it
+                self.vars[g].name = backend::opt::OWN_RESULT.into();
             }
         }
         for &(caller, callee, span) in &self.call_edges.clone() {
@@ -3732,6 +3867,104 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// The highest vector number of the device plus one, when it has a vectored interrupt controller.
+    fn vector_count(&self) -> Option<u32> {
+        let vic = self.dev.config.iter().any(|r| r.fields.iter().any(|f| f.name == "MVECEN")) && self.dev.find_sfr("IVTBASEL").is_some();
+        let last = self.dev.macros.iter().filter(|m| m.name.starts_with("IRQ_")).filter_map(|m| m.value.trim().parse::<u32>().ok()).max();
+        last.filter(|_| vic).map(|n| n + 1)
+    }
+
+    /// The `irq()` and `base()` of one routine, as numbers.
+    fn read_vectors(&mut self, id: FuncId, v: &IsrVectors, at: Span) {
+        let Some(count) = self.vector_count() else {
+            self.unsupported(at, "'irq()' or 'base()' on a device without a vectored interrupt controller");
+            return;
+        };
+        if v.irqs.is_empty() {
+            self.unsupported(at, "'base()' without 'irq()'");
+            return;
+        }
+        let mut irqs = Vec::new();
+        for (e, span) in &v.irqs {
+            let Some(e) = e else {
+                irqs.push((None, *span));
+                continue;
+            };
+            // a name of the device's list, with or without `IRQ_`; anything else is a constant expression
+            let named = match &e.k {
+                ExprK::Ident(n) => {
+                    let full = if n.starts_with("IRQ_") { n.clone() } else { format!("IRQ_{n}") };
+                    self.dev.macros.iter().find(|m| m.name == full).and_then(|m| m.value.trim().parse::<u32>().ok())
+                }
+                _ => None,
+            };
+            let n = match named {
+                Some(n) => i128::from(n),
+                None => {
+                    let Some(x) = self.const_expr(e) else { continue };
+                    let Some(k) = x.k else {
+                        self.err("E-ISR", *span, "an interrupt source is a name or a constant number".to_string());
+                        continue;
+                    };
+                    k
+                }
+            };
+            if n < 0 || n >= i128::from(count) {
+                self.err("E-ISR", *span, format!("the device has the interrupt vectors 0 to {}, not {n}", count - 1));
+                continue;
+            }
+            irqs.push((Some(n as u32), *span));
+        }
+        let mut bases = Vec::new();
+        for e in &v.bases {
+            let Some(x) = self.const_expr(e) else { continue };
+            let flash = i128::from(self.dev.memory.program.size);
+            match x.k {
+                Some(k) if k >= 8 && k % 2 == 0 && k + i128::from(2 * count) <= flash => bases.push((k as u32, e.span)),
+                _ => self.err("E-ISR", e.span, format!("a vector table starts at an even program address, 8 or above, with its {} bytes inside the program memory", 2 * count)),
+            }
+        }
+        if v.bases.is_empty() {
+            bases.push((8, at));
+        }
+        self.vectors.insert(id, (irqs, bases));
+    }
+
+    /// The vector tables of the routines that give `irq()`; `isrs` is the finished list, whose indices the tables hold.
+    fn vector_tables(&mut self, isrs: &[(FuncId, Level)]) -> Vec<VectorTable> {
+        let Some(count) = self.vector_count() else { return Vec::new() };
+        // for each table address: the routine of each vector, and the default routine
+        let mut tables: std::collections::BTreeMap<u32, (Vec<Option<usize>>, Option<usize>, Span)> = Default::default();
+        for (k, &(id, _)) in isrs.iter().enumerate() {
+            let Some((irqs, bases)) = self.vectors.get(&id).cloned() else { continue };
+            for (base, at) in bases {
+                let t = tables.entry(base).or_insert_with(|| (vec![None; count as usize], None, at));
+                let mut taken = Vec::new();
+                for &(n, span) in &irqs {
+                    let slot = match n {
+                        Some(n) => &mut t.0[n as usize],
+                        None => &mut t.1,
+                    };
+                    if slot.replace(k).is_some_and(|old| old != k) {
+                        let what = n.map_or("the default".to_string(), |n| format!("vector {n}"));
+                        taken.push((span, format!("two interrupt routines for {what} of the table at {base:#X}")));
+                    }
+                }
+                for (span, msg) in taken {
+                    self.err("E-ISR", span, msg);
+                }
+            }
+        }
+        let mut out: Vec<VectorTable> = Vec::new();
+        for (base, (entries, default, at)) in tables {
+            if out.last().is_some_and(|t| t.base + 2 * count > base) {
+                self.err("E-ISR", at, format!("the vector table at {base:#X} overlaps the one before it, which takes {} bytes", 2 * count));
+            }
+            out.push(VectorTable { base, entries: entries.into_iter().map(|e| e.or(default)).collect() });
+        }
+        out
+    }
+
     /// The priority level each interrupt routine serves (XC8 DS-50002737L 5.9.1.1, 5.9.1.2): with no priority named anywhere
     /// there is one routine for the single vector; otherwise a routine without one is the high-priority routine, and there
     /// is at most one routine per level. An interrupt routine is not called from C code (it returns with `retfie`).
@@ -3747,7 +3980,13 @@ impl<'a> Lower<'a> {
             };
             // On the dsPIC33 a vector is the interrupt source named by the routine, not a priority level.
             let dspic = self.dev.device.family == "dspic33";
-            if let Some(prev) = out.iter().find(|x| x.1 == level && !dspic) {
+            // with vector tables each source has its own entry, so any number of routines may share a priority; but then
+            // every routine must say which sources are its own
+            if !self.vectors.is_empty() && !self.vectors.contains_key(&id) {
+                self.err("E-ISR", span, format!("'{}' names no irq(), which every interrupt routine must when one does", self.fsyms[id].name));
+                continue;
+            }
+            if let Some(prev) = out.iter().find(|x| x.1 == level && !dspic && self.vectors.is_empty()) {
                 let first = self.fsyms[prev.0].span;
                 let d = self.diags.error_with(
                     "E-ISR",
@@ -3800,6 +4039,7 @@ impl<'a> Lower<'a> {
                 "'main' is declared but not defined",
             );
         }
+        self.link_asm_modules();
         for f in &self.fsyms {
             if f.called && !f.defined && !self.rejected.contains(&f.name) && !self.only_unused_output(&f.name) {
                 let sp = f.span;
@@ -3818,9 +4058,10 @@ impl<'a> Lower<'a> {
         self.check_vla_interrupts();
         self.check_undefined_objects();
         let isrs = self.interrupt_levels();
+        let ivt = self.vector_tables(&isrs);
         let pragmas = std::mem::take(&mut self.pragmas);
         let ends = std::mem::take(&mut self.pragma_ends);
-        let config = self.config_words(&pragmas, &ends, !isrs.is_empty());
+        let config = self.config_words(&pragmas, &ends, (!isrs.is_empty()).then_some(!ivt.is_empty()));
         if self.failed || self.diags.has_errors() {
             return None;
         }
@@ -3841,6 +4082,10 @@ impl<'a> Lower<'a> {
                 no_inline: false,
             }));
         }
+        for &v in self.persistent.difference(&self.initialised) {
+            self.vars[v].persistent = true;
+            self.vars[v].volatile = true;
+        }
         let mut body = std::mem::take(&mut self.startup);
         let sp = self.fsyms[main_id].span;
         body.push(S {
@@ -3857,7 +4102,7 @@ impl<'a> Lower<'a> {
             reg: false,
             no_inline: false,
         };
-        Some(Program {
+        let mut program = Program {
             reserved: self.at_ranges,
             structs: Default::default(),
             vars: self.vars,
@@ -3870,12 +4115,25 @@ impl<'a> Lower<'a> {
             config,
             edata: vec![],
             isrs,
+            ivt,
             n_saves: 0,
             isr_shadow: false,
             isr_callees: true,
             fetch_nop: true,
             speed: false,
-        })
+        };
+        // the registers a module changes are not saved by a handler, however it gets there: by a call, through a pointer or
+        // by an instruction in `asm`
+        if let Some((span, name, label)) = backend::opt::asm_name_from_interrupt(&program, &self.module_labels) {
+            self.diags.error_with("E-UNSUPPORTED", span, format!("'{name}' runs '{label}' of an assembly module and cannot be reached from an interrupt routine"));
+            return None;
+        }
+        // each interrupt routine gets its own copy of what the main line also runs
+        if let Err((span, msg)) = backend::opt::duplicate_for_interrupts(&mut program) {
+            self.diags.error_with("E-UNSUPPORTED", span, msg);
+            return None;
+        }
+        Some(program)
     }
 
     // ---- statements -----------------------------------------------------------------------------
@@ -4639,4 +4897,68 @@ fn unbraced<'a>(elem: &CTy, init: &'a Init) -> &'a Init {
         return inner;
     }
     init
+}
+
+/// The text of an assembly module without its comments (`;`, and the `/* */` and `//` of a preprocessed one) and without
+/// what `#if 0` leaves out.
+fn module_code(text: &str) -> String {
+    let mut plain = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    let mut quote = None;
+    while let Some(c) = rest.next() {
+        match (quote, c) {
+            (Some(q), _) => {
+                plain.push(c);
+                if c == q || c == '\n' {
+                    quote = None;
+                }
+            }
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                plain.push(c);
+            }
+            (None, '/') if rest.peek() == Some(&'*') => {
+                rest.next();
+                let mut star = false;
+                for c in rest.by_ref() {
+                    if star && c == '/' {
+                        break;
+                    }
+                    star = c == '*';
+                    if c == '\n' {
+                        plain.push(c);
+                    }
+                }
+                plain.push(' ');
+            }
+            (None, ';') => {
+                while rest.peek().is_some_and(|&c| c != '\n') {
+                    rest.next();
+                }
+            }
+            (None, '/') if rest.peek() == Some(&'/') => {
+                while rest.peek().is_some_and(|&c| c != '\n') {
+                    rest.next();
+                }
+            }
+            _ => plain.push(c),
+        }
+    }
+    let mut out = String::with_capacity(plain.len());
+    // how many conditionals are open inside an `#if 0`, itself included
+    let mut off = 0u32;
+    for line in plain.lines() {
+        let words: Vec<&str> = line.trim().trim_start_matches('#').split_whitespace().collect();
+        let directive = if line.trim().starts_with('#') { words.first().copied().unwrap_or("") } else { "" };
+        match directive {
+            "if" | "ifdef" | "ifndef" if off > 0 => off += 1,
+            "if" if words.get(1) == Some(&"0") => off = 1,
+            "endif" if off > 0 => off -= 1,
+            "else" | "elif" if off == 1 => off = 0,
+            _ if off == 0 => out.push_str(line),
+            _ => {}
+        }
+        out.push('\n');
+    }
+    out
 }

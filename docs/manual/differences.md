@@ -35,7 +35,8 @@ installed.
 | data pointers | 8, 16 or 24 bits, chosen for each pointer from what it is seen to point to (5.3.6.3) | 2 bytes for a pointer to a non-`const` object (RAM), 3 bytes for a pointer to `const` (either memory) | 5.3.8 |
 | function pointers | 16 or 24 bits, the address of the function (5.3.6.4) | 1 byte, the number of the function, called through a dispatcher; at most 255 functions have their address taken; no conversion to an integer | 5.3.8.4 |
 | `const` table at a fixed address | `const int t[] __at(0x200) = {...};` places the table there (5.4.4.2) | refused (`E-DECL`): only an uninitialised `const` object may be placed with `__at` | 5.4.4 |
-| qualifiers `__bank`, `__near`, `__far`, `__eeprom`, `__persistent`, `__section`, `__rom`, `__ram` (5.3.9) | accepted | refused (`E-UNSUPPORTED`) | 5.3.14 |
+| qualifiers `__eeprom`, `__rom`, `__ram` (5.3.9) | accepted | refused (`E-UNSUPPORTED`) | 5.3.14 |
+| `__section` (5.3.9.7) | places an object or function in a section the linker positions | ignored (`W-SECTION`) | 5.3.14 |
 | C11 forms (`_Generic`, `_Static_assert`, `_Alignof`, ...) | not provided: XC8 v4.00 stops with "unknown expression type" on a `_Generic` | accepted | 5.1 |
 | variable length arrays | not supported (5.1.3.6) | one run-time dimension, from a pool | 5.3.9 |
 | delays | `__delay_ms`, `__delay_us` with a constant count, and `_delay(cycles)` (3.4.11, 9.2.9) | `__delay_ms` and `__delay_us`, with a constant count or an 8- or 16-bit variable one; no `_delay` | 5.2.9 |
@@ -45,13 +46,13 @@ installed.
 | Topic | XC8 | `cpic` | This guide |
 |---|---|---|---|
 | recursion and reentrancy | a function may use a software stack, through `FSR1`, chosen by the compiler or by `__reentrant` and `-mstack` (5.7.2.2, 5.8.1.3) | every function has a frame at fixed addresses; a recursive function is found from the call graph and saves its frame and return address on a software stack through `FSR2`; `__reentrant`, `__nonreentrant` and `-mstack` are refused | 5.7 |
-| a function called from an interrupt routine and the main line | the compiler makes a second copy, also of library routines and of the routines for `/` and `float` arithmetic (5.9.7) | refused, naming the function; the integer arithmetic routines may be shared, `float` and `long long` ones and `printf` may not | 5.9.4 |
+| a function called from an interrupt routine and the main line | the compiler makes a second copy, also of library routines and of the routines for `/` and `float` arithmetic (5.9.7) | the same: a copy for each interrupt routine; the integer arithmetic routines are shared. A shared function with a label in its inline assembly is refused | 5.9.4 |
 | context saving | the hardware saves `WREG`, `STATUS` and `BSR` to shadow registers for the high-priority interrupt, and the Q41's vectored controller saves more registers, for both priorities; the compiler saves the rest (5.9.4.1) | all saved in RAM by the routine, which returns with `retfie`; the shadow registers are not used | 5.9.5 |
-| the PIC18-Q41's vector table | `__interrupt(irq(...), base(...))` routines in the table, `MVECEN` on (5.9.1.3, 5.9.1.4) | the two fixed vectors only; `MVECEN = OFF` is written; `irq` and `base` are refused | 5.9.3 |
+| the PIC18-Q41's vector table | `__interrupt(irq(...), base(...))` routines in the table, `MVECEN` on (5.9.1.3, 5.9.1.4) | the same, with a `goto` between table entry and routine; unnamed vectors are left erased (no `-mundefints` or `-mivt`); `base()` needs `irq()`; `__flags()` is refused | 5.9.3 |
 | `powerup` routine | called before the start-up code (5.10.3) | none | 5.10.3 |
-| start-up | clears and initialises objects, keeping `__persistent` ones (5.10.2) | the same, except that objects placed with `__at` are left untouched | 5.10.2 |
+| start-up | clears and initialises objects, keeping `__persistent` ones (5.10.2) | the same; objects placed with `__at` are left untouched too | 5.10.2 |
 | in-line assembly | `__asm("...")` and `asm("...")`, with `\n` between instructions (5.12.2) | the same | 5.12.1 |
-| assembly modules | `.s` and `.S` files are assembled and linked with the C code (5.12.1) | refused on the command line: the program is its C files | 5.12 |
+| assembly modules | `.s` and `.S` files are assembled and linked with the C code, and take and return values (5.12.1) | linked with the C code; their routines are `void name(void)`, they name C objects `C_name`, and cannot call C or be reached from an interrupt | 5.12.4 |
 | `#pragma` | `addrqual`, `inline`, `intrinsic`, `interrupt_level`, `pack`, `printf_check`, `psect`, `regsused`, `shift`, `smart_io_format`, `switch`, `warning` (5.14.3) | ignored, except `config` and `once` | 5.14.4 |
 
 ## 12.4 The Library
@@ -64,7 +65,8 @@ XC8's library is the Microchip Unified Standard Library, with the hosted headers
 |---|---|---|---|
 | `malloc`, `calloc`, `realloc`, `free` | a simple heap, sized with `-mheap` (5.4.7.1) | none | 5.4.8 |
 | `printf` family | `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf`, and the `scanf` family (5.11.2) | `printf` and `sprintf`, with a string literal as the format; no `scanf` | 9.6 |
-| `%e`, `%g`, `%p`, `%n`, `*` widths | supported | refused | 9.6.3 |
+| `%a`, `%n`, a precision on integers and strings | supported | refused | 9.6.3 |
+| the precision of `%f`, `%e`, `%g`; a width | not limited so | at most 9; at most 255 | 9.6.3 |
 | `<string.h>` search results | `char *`, `void *`, as in C | `const char *`, `const void *` | 9.4.3 |
 | `strtok`, `strspn`, `strcspn`, `strpbrk`, `strerror` | provided | not provided | 9.4.5 |
 | `rand` | a sequence of its own | the example generator of C99 7.20.2.2 (16838, 5758, 10113, ...): a program that depends on the sequence gives other numbers | 9.5.4 |
@@ -94,7 +96,7 @@ These limits of `cpic` are refused with a message when a program reaches them:
 | a structure passed by value | 128 bytes | `E-UNSUPPORTED` |
 | a structure returned or assigned | 255 bytes | `E-UNSUPPORTED` |
 | the width of a `printf` conversion | 255 | `E-PRINTF` |
-| the precision of `%f` | 9 | `E-PRINTF` |
+| the precision of `%f`, `%e` and `%g` | 9 | `E-PRINTF` |
 | the nesting of `#include` | 100 files | `E-PP` |
 | the nesting of an expression | 2000 levels; about 200 of parentheses or blocks | `E-DEPTH`, `E-SYNTAX` |
 | the count of a variable delay | 16 bits | `E-UNSUPPORTED` |
@@ -105,15 +107,12 @@ when built by each, for the programs both accept.
 
 ## 12.7 Moving Code from XC8
 
-Most of the work is in the qualifiers and in the functions an interrupt routine shares with the main line:
+Most of the work is in what `cpic` refuses:
 
-1. Remove `__bank`, `__near`, `__far`, `__section` and `__rom`/`__ram`: the compiler places everything.
-2. Replace `__persistent` objects with objects placed with `__at` (section 3.4.13), and `__eeprom` objects with reads and
-   writes of the EEPROM registers.
-3. For each function the compiler reports as called from an interrupt routine and the main line, write a copy for the
-   interrupt routine. Move `printf` and `float` work out of the interrupt routine, for example by setting a flag that the main
-   line tests.
-4. Replace assembly modules with C, or with `asm("...")` statements in a C function.
+1. Remove `__rom`/`__ram`. Replace a `__section` that mattered with `__at`: the compiler places everything.
+2. Replace `__eeprom` objects with reads and writes of the EEPROM registers.
+3. Take the labels out of the inline assembly of functions an interrupt routine shares with the main line.
+4. In assembly modules, name C objects `C_name`, and pass parameters and results in objects (section 5.12.4).
 5. Give `<string.h>` search results a `const` pointer.
 6. Test what depends on the size of a pointer: `sizeof` of a function pointer is 1, of a `const char *` 3.
 7. A program that includes `<xc.h>` keeps compiling; one that tests `__XC8` to choose XC8 code should test `__CPIC__` first.

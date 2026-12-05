@@ -32,8 +32,6 @@ These are reported by the driver after the front end has accepted the program, o
 | `cpic: N error(s); nothing was written` | the last line when the front end found errors |
 | `cpic: error: the program needs N bytes of program memory but the device has M` | the image is larger than the device's program memory. Remove code, or use a device with more |
 | ``cpic: error: the software stack (N bytes) has no room for one level of the recursive routine `f`, which needs M`` | `--stack-size` is too small for one level of a recursive routine; give it more, or leave the size to the compiler |
-| `cpic: error: 'f' is called from an interrupt routine and the main line` (or `... from two interrupt routines`) | the function would use the same variables from both sides, so a call from an interrupt could corrupt a call in progress in the main line. Give each side its own function (section 5.9.4) |
-| ``cpic: error: `float` arithmetic is done in an interrupt routine and the main line`` (also `` `long long` arithmetic``, `` `printf` or `sprintf` formatting``) | the same, for the routines the compiler uses for that work. Do it on one side only, for example by handing the values to the main line in `volatile` variables |
 | ``cpic: error: out of data RAM placing `C_name` (N bytes)`` | the objects of the program do not fit in the RAM of the part; the one named is the first that found no room. Make objects smaller, make tables `const` so that they go to program memory, or use a part with more RAM (section 5.4.2) |
 | `cpic: error: ...` (others) | the back end refused the program; the text says why. Messages that start `internal:` are faults of the compiler: please report them with the source |
 | `cpic: the hardware return stack can need N levels but the device has M` | the deepest nesting of calls (with recursion held to one level, ADR 0008) is more than the return stack of the device. Call fewer levels deep, or let the compiler inline by calling a function from one place |
@@ -41,14 +39,15 @@ These are reported by the driver after the front end has accepted the program, o
 | `pic-as: ...` | a message from the assembler or linker (section 4.5.3). With the assembly the compiler writes, one means a fault of the compiler: please report it |
 | `cpic: no --device given`, `cpic: unknown option ...`, `cpic: no source file` | command-line mistakes (section 4.1) |
 | `cpic: unknown device NAME; the PIC18 parts described are ...` | the part named with `--device` has no description; the message lists the parts that have one (section 4.6.1) |
-| `cpic: FILE is an assembly file: cpic compiles C source files only ...` | an assembly file was named on the command line (section 4.1) |
+| `cpic: FILE is an assembly include file ...` | a `.inc` file was named on the command line (section 4.1) |
+| `cpic: FILE has the same name as ...` | an assembly module has the name of the output's assembly file, or of another module (section 5.12.4) |
 
 ## 10.3 Index
 
 
 **Errors:** [`E-SYNTAX`](#e-syntax), [`E-LEX`](#e-lex), [`E-PP`](#e-pp), [`E-PP-INCLUDE`](#e-pp-include), [`E-PP-ERROR`](#e-pp-error), [`E-DECL`](#e-decl), [`E-REDECL`](#e-redecl), [`E-UNDEF`](#e-undef), [`E-TYPE`](#e-type), [`E-LVALUE`](#e-lvalue), [`E-CONST`](#e-const), [`E-STATIC-ASSERT`](#e-static-assert), [`E-INIT`](#e-init), [`E-ARGS`](#e-args), [`E-INDEX`](#e-index), [`E-CASE`](#e-case), [`E-LABEL`](#e-label), [`E-STMT`](#e-stmt), [`E-MAIN`](#e-main), [`E-ISR`](#e-isr), [`E-CONFIG`](#e-config), [`E-DELAY`](#e-delay), [`E-PRINTF`](#e-printf), [`E-DEPTH`](#e-depth), [`E-GENERIC`](#e-generic), [`E-ALIGN`](#e-align), [`E-VLA`](#e-vla), [`E-VA`](#e-va), [`E-UNSUPPORTED`](#e-unsupported)
 
-**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va)
+**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PERSISTENT`](#w-persistent), [`W-SECTION`](#w-section), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va)
 
 
 ## 10.4 Errors
@@ -572,7 +571,7 @@ cpic: 1 error; nothing was written
 
 ### E-ISR
 
-**Interrupt routine error.** Two interrupt routines for the same vector (the note shows the first), or an interrupt routine that is called like a function (it returns with `retfie`, so a call would corrupt the return). A routine that is `static`, or that has a parameter or a result, is refused with `E-DECL` or `E-UNSUPPORTED`; a function used by an interrupt routine and by the main line is refused by the back end (section 10.2).
+**Interrupt routine error.** Two interrupt routines for the same vector (the note shows the first); with `irq()`, a vector number the device does not have, a table address that is odd, below 8 or too high, tables that overlap, or a routine without `irq()` in a program where others have it; or an interrupt routine that is called like a function (it returns with `retfie`, so a call would corrupt the return). A routine that is `static`, or that has a parameter or a result, is refused with `E-DECL` or `E-UNSUPPORTED`.
 
 Example:
 
@@ -600,7 +599,7 @@ cpic: 1 error; nothing was written
 
 ### E-CONFIG
 
-**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for `MVECEN = ON` in a program with an interrupt routine (section 5.2.4).
+**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for an `MVECEN` setting that contradicts the interrupt routines: `OFF` with `irq()`, `ON` without (section 5.2.4).
 
 Example:
 
@@ -649,7 +648,7 @@ cpic: 1 error; nothing was written
 
 ### E-PRINTF
 
-**`printf` format error.** The format of `printf` or `sprintf` is not a string literal, ends inside a conversion, has a different number of conversions and arguments, has a field width over 255, has a `%f` precision over 9, or gives `%f` an argument that is not floating. A call with no format at all is `E-ARGS`.
+**`printf` format error.** The format of `printf` or `sprintf` is not a string literal, ends inside a conversion, has a different number of conversions and arguments, has a field width over 255, has a `%f`, `%e` or `%g` precision over 9, gives one of those an argument that is not floating, or gives `%p` one that is not a pointer to an object. A call with no format at all is `E-ARGS`.
 
 Example:
 
@@ -1209,6 +1208,49 @@ example.c:1:24: warning[W-AT]: 'z' is placed at address 0, so its address is a n
 ```
 
 **What to do.** Place the object at another address. The compiler never places an object whose address is taken at 0 itself.
+
+### W-PERSISTENT
+
+**`__persistent` on an object with an initial value.** The object is initialised at every start, so it cannot keep a value over
+a reset; the qualifier is ignored (section 5.3.14).
+
+Example:
+
+<!-- check: warn W-PERSISTENT -->
+```c
+__persistent int z = 3;
+int main(void) { return z; }
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:1:18: warning[W-PERSISTENT]: 'z' has an initial value, so '__persistent' is ignored
+```
+
+**What to do.** Remove the initialiser, and give the object its first value in the code, when a check shows the RAM is new.
+
+### W-SECTION
+
+**`__section` is ignored.** The compiler places every object and function itself.
+
+Example:
+
+<!-- check: warn W-SECTION -->
+```c
+int z __section("mine");
+int main(void) { return z; }
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:1:7: warning[W-SECTION]: '__section' is ignored: the compiler places everything itself; use '__at' for a fixed address
+```
+
+**What to do.** Remove it, or place an object at a fixed address with `__at`.
 
 ### W-PRINTF
 

@@ -111,11 +111,23 @@ pub struct DeclSpec {
     pub noreturn: bool,
     /// XC8 `__interrupt(...)`: an interrupt service routine, and the priority the specifier names.
     pub isr: Option<IsrPrio>,
+    /// `irq()` and `base()` of `__interrupt(...)`, on a device with a vectored interrupt controller.
+    pub vectors: Option<Box<IsrVectors>>,
     /// `_Alignas(...)` specifiers, in the order written.
     pub align: Vec<AlignAs>,
     /// The word `signed` is written: a bit-field of type `signed int` is signed, one of plain `int` unsigned (DIALECT.md).
     pub signed_kw: bool,
+    /// XC8 `__persistent`, where it is written: the objects are not cleared at start-up.
+    pub persistent: Option<Span>,
     pub span: Span,
+}
+
+/// The sources a routine serves and the tables it is put in (XC8 DS-50002737L 5.9.1.4).
+#[derive(Clone, Debug, Default)]
+pub struct IsrVectors {
+    /// `None` is `default`: every vector of the table that no routine names.
+    pub irqs: Vec<(Option<Expr>, Span)>,
+    pub bases: Vec<Expr>,
 }
 
 /// The operand of `_Alignas`: a type (the alignment of that type) or an integer constant expression.

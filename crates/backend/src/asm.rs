@@ -210,9 +210,12 @@ pub fn words_of(text: &str) -> u32 {
         "" => 0,
         // Byte data in a raw block: two bytes to a word (a lone byte is padded).
         "db" => (t[2..].split(',').count() as u32).div_ceil(2),
-        _ if m.ends_with(':') => 0,
+        // what a line holds after its label
+        _ if m.ends_with(':') => words_of(&t[m.len()..]),
         _ if m.starts_with(';') || m.starts_with('#') => 0,
-        // Directives and data defined in raw blocks; counted as one word each when unknown.
+        // directives that only name symbols
+        "global" | "extrn" | "signat" => 0,
+        // Other directives and data defined in raw blocks; counted as one word each when unknown.
         _ => 1,
     }
 }
@@ -388,8 +391,9 @@ pub fn words_of16(text: &str) -> u32 {
         "fcall" | "ljmp" => 2,
         "" => 0,
         "db" | "dw" => t[2..].split(',').count() as u32,
-        _ if m.ends_with(':') => 0,
+        _ if m.ends_with(':') => words_of16(&t[m.len()..]),
         _ if m.starts_with(';') || m.starts_with('#') => 0,
+        "global" | "extrn" | "signat" => 0,
         _ => 1,
     }
 }

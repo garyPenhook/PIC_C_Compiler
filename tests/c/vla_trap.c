@@ -1,4 +1,5 @@
 // results: res:2/2
+// no-halt
 // expect: res[0]=0
 // no-oracle
 // An array larger than the pool resets the part, as a recursion deeper than the software stack does (ADR 0008). The program

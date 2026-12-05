@@ -328,7 +328,8 @@ volatile unsigned char shared[16] __at(0x500);
 
 #### 3.3.3.2 How do I place a variable into a unique section?
 
-`cpic` has no sections to name (`__section` is refused): it places every object itself. Use `__at` for a fixed address.
+`cpic` has no sections to name (`__section` is ignored, with a warning): it places every object itself. Use `__at` for a fixed
+address.
 
 #### 3.3.3.3 How do I position a variable in an address range?
 
@@ -481,11 +482,12 @@ int main(void)
 
 #### 3.3.7.1 How should I combine assembly and C code?
 
-With `asm("...")` statements in a C function (section 5.12). `cpic` does not assemble separate assembly files with a program.
+With `asm("...")` statements in a C function, or with assembly modules named on the command line (section 5.12).
 
 #### 3.3.7.2 What do I need other than instructions in an assembly source file?
 
-Nothing: there are no assembly source files. An `asm` statement holds one line of `pic-as` assembly.
+An assembly module includes `<xc.inc>`, declares `GLOBAL` the routines it defines and the C objects it names, puts its code
+and data in relocatable `PSECT`s, and ends with `END` (section 5.12.4).
 
 #### 3.3.7.3 How do I access C objects from assembly code?
 
@@ -576,7 +578,7 @@ unsigned int now(void)
 ```
 
 `di()` is written so that an interrupt arriving at the moment it runs cannot leave the bit set (section 5.9.6). A function
-cannot be called from both an interrupt routine and the main line (section 5.9.4).
+called from both an interrupt routine and the main line is copied (section 5.9.4).
 
 ### 3.4.7 How can I prevent misuse of my code?
 
@@ -650,8 +652,8 @@ yet use the rotate instructions (`rlncf`, `rrncf`) for it. Where the speed matte
 
 ### 3.4.13 How can I stop variables being cleared at startup?
 
-Place them with `__at`: an object at a fixed address is neither cleared nor initialised at start-up, so it keeps its value
-over a reset that does not remove power (section 5.10). `__persistent` is not supported.
+Declare them `__persistent` (section 5.3.14), or place them with `__at`: neither kind is cleared or initialised at start-up,
+so it keeps its value over a reset that does not remove power (section 5.10).
 
 ```c
 volatile unsigned int boots __at(0x300);      /* counts resets that keep the power on */

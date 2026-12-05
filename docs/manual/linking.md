@@ -22,6 +22,9 @@ pic-as -mcpu=18F27Q10 -mdfp=PACK/xc8 -Wno-1388 -Wl,-Map=NAME.map -o NAME.hex NAM
 | `-Wl,-Map=` | write the map beside the hex file |
 | `-o` | the hex file; `pic-as` names its other outputs after it (section 7.5) |
 
+With assembly modules (section 5.12.4), the modules follow `NAME.S`, the `-I` and `-D` options given to `cpic` are passed on,
+and a `-mreserve=ram@START:END` for each run of RAM the compiler uses keeps the linker from placing a module's data there.
+
 `pic-as` runs in a temporary folder, and its outputs are moved beside the hex file only when it succeeds (section 4.4.2). What it
 prints is passed on only when it is an error or a warning, with `pic-as:` in front (section 4.5.3).
 

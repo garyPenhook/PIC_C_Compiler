@@ -1,4 +1,5 @@
 // results: r_ovf:1 done:1
+// no-halt
 // expect: r_ovf=1 done=1
 // no-oracle
 // A recursion deeper than the software stack does not run over other data: the routine's entry check sets the

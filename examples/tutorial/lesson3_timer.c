@@ -1,5 +1,6 @@
 // results: ticks:2/2
 // expect: ticks=5
+// no-halt
 // no-oracle
 /* Tutorial 3: Timer0 interrupt counts overflows */
 #include <cpic.h>

@@ -42,6 +42,9 @@ pub struct Var {
     /// `Volatile`: other code (a handler, the hardware) may change it at any time, so no pass may
     /// keep its value, merge two accesses or drop one.
     pub volatile: bool,
+    /// XC8 `__persistent`: start-up does not clear the object, so it keeps its value over a reset. Such an object has no
+    /// `init`, and is `volatile` (nothing may be assumed about what it holds).
+    pub persistent: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -351,6 +354,16 @@ pub enum Level {
     High,
 }
 
+/// One interrupt vector table: a word for each interrupt source, holding the routine's byte address divided by four
+/// `[DS40002214G 11.3 p.113-114]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VectorTable {
+    /// Byte address of the entry of vector 0.
+    pub base: u32,
+    /// For each vector number, the index in `Program::isrs` of its routine.
+    pub entries: Vec<Option<usize>>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveIt {
     /// The compiler's working registers.
@@ -428,6 +441,9 @@ pub struct Program {
     pub edata: Vec<(u32, Vec<u8>)>,
     /// Interrupt handlers (each is also an entry of `funcs`).
     pub isrs: Vec<(FuncId, Level)>,
+    /// Hardware vector tables (the vectored interrupt controller with `MVECEN` on), in ascending address order. Empty: the
+    /// handlers are reached through the fixed vectors.
+    pub ivt: Vec<VectorTable>,
     /// Number of `Save` blocks (`St::Save::id` is below this).
     pub n_saves: usize,
     /// `#option ISR_SHADOW`: a handler may use the hardware shadow registers.

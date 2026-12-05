@@ -194,7 +194,10 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
         // the simulator run panics with what differs
         let path = dir.join(&name);
         let label = format!("{}:{}", e.doc, e.line);
-        return std::panic::catch_unwind(|| common::check_path(&label, &path))
+        return std::panic::catch_unwind(|| match &e.device {
+            Some(d) => common::check_path_on(&label, &path, d),
+            None => common::check_path(&label, &path),
+        })
             .err()
             .map(|p| p.downcast_ref::<String>().cloned().unwrap_or_else(|| "the run failed".into()));
     }

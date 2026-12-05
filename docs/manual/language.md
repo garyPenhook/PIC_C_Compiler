@@ -51,7 +51,7 @@ compiled as something else.
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |
 | `<math.h>`, `<time.h>`, `<setjmp.h>`, `<signal.h>`, `malloc` | chapter 9 |
-| XC8's `__persistent`, `__eeprom`, `__near`, `__far`, `__bank`, `__section`, `__rom`, `__ram`, `__reentrant`, `__nonreentrant`, `__attribute__` | section 5.3.14 |
+| XC8's `__eeprom`, `__rom`, `__ram`, `__reentrant`, `__nonreentrant`, `__attribute__` | section 5.3.14 |
 
 <!-- check: error E-UNSUPPORTED -->
 ```c
@@ -169,9 +169,9 @@ to read an ID location from the program.
 * Once one item is given, every configuration register is written: the registers named with the values given, starting from
   their defaults, and every other register with its default value from the device pack. This is what `pic-as` would do with a
   warning for each register not named; writing them here gives the same hex file without the warnings.
-* In a program with an interrupt routine, on the PIC18-Q41, `MVECEN` is written `OFF` without being asked: the compiler puts
-  the routines at the two fixed vectors, which is what the part does with the vector table switched off (DS40002214G 11.3.3).
-  `MVECEN = ON` in such a program is refused.
+* In a program with an interrupt routine, on the PIC18-Q41, `MVECEN` is written without being asked: `ON` when the routines
+  name their sources with `irq()` and so fill the vector table, `OFF` when they do not and so sit at the two fixed vectors
+  (DS40002214G 11.3.3; section 5.9.3). The other setting is refused.
 * `XINST = ON` is refused in every program (section 5.2.2).
 
 <!-- check: error E-CONFIG; device 18F16Q41 -->
@@ -363,7 +363,7 @@ exponent and 23 of fraction, as in XC8. `<float.h>` describes it (`FLT_DIG` 6, `
 | Subnormal numbers | read as zero; a result too small to be normal becomes a zero of the same sign |
 | Conversion to an integer | towards zero; a NaN gives 0, a value out of range the nearest limit of the type (C leaves both undefined) |
 | Constants | decimal (`1.5`, `2e3`, `0.5f`), folded at compile time; hexadecimal floating constants are refused |
-| Not provided | `<math.h>`, and `printf`'s `%e`, `%g`, `%a` |
+| Not provided | `<math.h>`, and `printf`'s `%a` |
 
 A program that uses `float` or `double` gets a library of routines written in C, added before its own source; a program that
 does not use them does not see it, and a routine that is not called takes no space. The library is checked bit for bit
@@ -402,8 +402,8 @@ like a structure, and its operators are routines in C that the compiler adds to 
   to the dividend, as for the other types (chapter 11).
 * An operation is a call and some copying: a multiplication takes about as long as a 32-bit division, a division runs a loop of
   64 steps. Keep `long` where 32 bits are enough.
-* An interrupt can change a 64-bit variable between the reads of its bytes; and the routines are shared like any function, so a
-  program may not use 64-bit arithmetic both in an interrupt routine and in the main line (section 5.9.4).
+* An interrupt can change a 64-bit variable between the reads of its bytes. The routines are copied for an interrupt routine
+  that uses them, like any function (section 5.9.4).
 * A 64-bit bit-field, and a conversion between a 64-bit integer and a pointer, are refused (`E-TYPE`). A `const` 64-bit object
   is kept in RAM.
 
@@ -708,7 +708,7 @@ for direct calls.
 * At most 255 functions may have their address taken.
 * A function pointer cannot be converted to an integer or to a data pointer, nor to a pointer to another function type.
 * `sizeof` a function pointer is 1 (XC8: 2 or 3).
-* A function reached through a pointer from an interrupt routine and from the main line is refused, as for direct calls.
+* A function reached through a pointer from an interrupt routine and from the main line is copied, as for direct calls.
 
 <!-- check: results r:2 done:1; expect r=12 done=1 -->
 ```c
@@ -872,22 +872,49 @@ Accepted, and not used by the optimiser.
 
 ### 5.3.14 Special type qualifiers of XC8
 
-XC8 has qualifiers that say where an object goes. `cpic` places every object itself, and refuses them:
+XC8 has qualifiers that say where an object goes:
 
 | XC8 | Use in XC8 | In `cpic` |
 |---|---|---|
-| `__bank(n)` | put an object in a bank | refused; the compiler chooses banks |
-| `__near` | put an object in the Access Bank | refused; the compiler puts the most used objects there |
-| `__far` | external memory | refused; no part has it |
-| `__eeprom` | an object in data EEPROM | refused (it is not supported for PIC18 by XC8 either); use the registers (section 3.4.14) |
-| `__persistent` | an object not cleared at start-up | refused; use `__at` (section 3.4.13) |
-| `__section("name")` | an object in a named section | refused |
+| `__persistent` | an object not cleared at start-up | supported, for objects with static storage duration |
+| `__near` | put an object in the Access Bank | accepted and ignored, as XC8 does without `-maddrqual`; the compiler puts the most used objects there |
+| `__bank(n)` | put an object in a bank | accepted and ignored; the compiler chooses banks |
+| `__far` | external memory | accepted and ignored |
+| `__section("name")` | an object or function in a named section | ignored, with a warning (`W-SECTION`); use `__at` for a fixed address |
+| `__eeprom` | an object in data EEPROM | refused (XC8 has it for Baseline and Mid-range parts only); use the registers (section 3.4.14) |
 | `__rom`, `__ram` | where a pointer may point | refused; a `const T *` points to both |
 | `__reentrant`, `__nonreentrant` | the stack model of a function | refused; recursion is detected (section 5.7) |
 
+A `__persistent` object keeps what it holds over a reset that does not remove power. After power-on it holds whatever the RAM
+does, so a program checks it, for example against a known pattern in another persistent object. It must be a file-scope or
+`static` object (`E-DECL` otherwise); one with an initial value is initialised at every start, and the qualifier is warned
+about (`W-PERSISTENT`). It is written before the type or beside it, not after a `*`. The compiler treats such an object as
+`volatile`.
+
+<!-- check: results boots:1 done:1; expect boots=3 done=1 -->
+```c
+#include <xc.h>
+volatile unsigned char boots, done;
+__persistent unsigned int magic;
+__persistent unsigned char count;
+
+int main(void)
+{
+    if (magic != 0xBEEF) {              /* after power-on */
+        magic = 0xBEEF;
+        count = 0;
+    }
+    if (++count < 3)
+        asm("reset");
+    boots = count;
+    done = 1;
+    return 0;
+}
+```
+
 <!-- check: error E-UNSUPPORTED -->
 ```c
-__persistent unsigned int boots;
+__eeprom unsigned char saved[4];
 ```
 
 ### 5.3.15 Storage classes and definitions
@@ -1232,7 +1259,7 @@ which the functions that cannot be active together share (section 5.4.2.2). This
 a variable is a direct access to its address, with no pointer arithmetic, and `--report` shows the address of each.
 
 Because a frame is at a fixed address, a function cannot have two calls active at once, which is why recursion is handled apart
-(section 5.7.3), and why a function may not be called from both an interrupt routine and the main line (section 5.9.4).
+(section 5.7.3), and why a function that an interrupt routine and the main line both call is copied (section 5.9.4).
 
 ### 5.7.3 The software stack for recursion
 
@@ -1248,7 +1275,8 @@ call graph ([ADR 0008](../adr/0008-software-return-stack.md)). Each one:
 `FSR2` is the software stack pointer. While the return address is moved, interrupts are disabled for the few instructions
 that change the return stack, as the data sheet asks (DS40002043F 11.1.2.1). The stack takes all the RAM the program leaves
 free, so the summary of a program with recursion shows its RAM nearly full; `--stack-size N` gives it `N` bytes instead
-(section 4.6.11).
+(section 4.6.11). With assembly modules on the command line the free RAM is left to them, and the stack has its minimum of
+levels unless `--stack-size` says otherwise (section 5.12.4).
 
 <!-- check: results r:2 done:1; expect r=720 done=1 -->
 ```c
@@ -1425,8 +1453,7 @@ and calls the one it names (section 5.3.8.4); a null or unknown number calls not
 
 ### 5.8.8 What a function may not be
 
-A function may not have a parameter of type `void` other than in `(void)`, nor return an array or a function. A function
-reached from an interrupt routine and from the main line is refused (section 5.9.4).
+A function may not have a parameter of type `void` other than in `(void)`, nor return an array or a function.
 
 ## 5.9 Interrupts
 
@@ -1487,36 +1514,100 @@ int main(void)
 
 ### 5.9.3 The PIC18-Q41 and its vector table
 
-The PIC18-Q41 has a vectored interrupt controller, with a vector for each source in a table at `IVTBASE`. `cpic` does not use the
-table: it places the routines at the two fixed vectors, 000008h and 000018h, which is what the part does when the configuration
-bit `MVECEN` is off (DS40002214G 11.3.3). In a program with an interrupt routine the compiler therefore writes `MVECEN = OFF`
-(section 5.2.4.4). The routine tests the flags to find the source, as on the other parts. XC8's `__interrupt(irq(...))`,
-`base(...)` and `__flags` forms are refused.
+The PIC18-Q41 has a vectored interrupt controller: with the configuration bit `MVECEN` on (its unprogrammed state), each
+source has a vector number, and the controller jumps through the entry of that number in a table in program memory
+(DS40002214G 11.3, Table 11-2). A routine takes a place in the table by naming its sources with `irq()`, as in XC8
+(DS-50002737L 5.9.1.4):
+
+<!-- check: device 18F16Q41; results ticks:1 which:1 done:1; expect ticks=1 which=36 done=1 -->
+```c
+#include <xc.h>
+volatile unsigned char ticks, which = 99, done;
+
+void __interrupt(irq(TMR0)) on_timer0(void)
+{
+    PIR3bits.TMR0IF = 0;
+    ticks++;
+}
+
+void __interrupt(irq(TMR3, TMR2), low_priority) others(unsigned char source)
+{
+    if (source == IRQ_TMR3)
+        PIR4bits.TMR3IF = 0;
+    else
+        PIR3bits.TMR2IF = 0;
+    which = source;
+}
+
+int main(void)
+{
+    IPR4bits.TMR3IP = 0;          /* the priority of a source is set by the program */
+    PIE3bits.TMR0IE = 1;
+    PIE4bits.TMR3IE = 1;
+    INTCON0bits.GIEL = 1;
+    ei();
+    PIR3bits.TMR0IF = 1;
+    PIR4bits.TMR3IF = 1;
+    while (!ticks || which == 99)
+        ;
+    done = 1;
+    return 0;
+}
+```
+
+* `irq()` (or `__irq()`) lists vector numbers: a name of the data sheet's list as `<xc.h>` has it, with or without `IRQ_`
+  (`TMR0` or `IRQ_TMR0`), or a constant. `default` stands for every vector of the table that no routine names. Two routines
+  for one vector are refused (`E-ISR`).
+* A routine with `irq()` may have one parameter of type `unsigned char`: the number of the source that called it, which the
+  controller supplies (DS40002214G 11.7).
+* Any number of routines may have the same priority. `low_priority` and `high_priority` choose the saved context and, once any
+  routine names one, switch `IPEN` on; the priority a source actually has is its bit in the `IPRx` registers, which the program
+  must set to match. At reset every source is high priority.
+* When one routine of a program names `irq()`, every one must.
+* `base()` (or `__base()`) gives the byte address of one or more tables the routine is put in: even, 8 or above, and the
+  tables may not overlap (176 bytes each on this part). Without it the table is at 000008h, where `IVTBASE` points after
+  reset. When the lowest table of the program is elsewhere, the start-up code writes its address to `IVTBASE`. To change
+  tables at run time, disable interrupts and write `IVTBASEU`, `IVTBASEH` and `IVTBASEL`.
+* The tables come first in program memory and the code after the last one, so the space below a table placed high up is not
+  used.
+* A vector that no routine names, in a table without a `default` routine, is left erased; an interrupt taken through it
+  resets the part (DS40002214G 11.3.4).
+* Each table entry leads to a `goto` to the routine, because the address in an entry must be a multiple of four. This adds two
+  instruction cycles to the controller's latency.
+
+Without `irq()` the routines are at the two fixed vectors, 000008h and 000018h, which is what the part does with the vector
+table switched off, and the routine tests the flags to find the source, as on the other parts. XC8's `__flags()` (a table
+made in software) is refused, as is `base()` without `irq()`.
 
 ### 5.9.4 Functions called from interrupt routines
 
 An interrupt routine may call functions. The functions reached from a routine get frames that no function of the main line,
 or of the other priority, shares, so an interrupt cannot overwrite the variables of a call that the main line is making.
 
-A function reached from an interrupt routine *and* from the main line (or from both routines) would have one frame used from
-both sides, and is refused:
+A function reached from an interrupt routine *and* from the main line (or from both routines) is written more than once, as
+XC8 does (DS-50002737L 5.9.7): each interrupt routine that shares it gets a copy of its own, with its own frame and labels
+(`C_name_I0` for the first routine, `C_name_I1` for the second). This holds for every function: those of the standard headers,
+the `float` and `long long` routines, `printf` and `sprintf` (whose formatting state is copied too), functions called through
+pointers and recursive ones. The copies cost program memory and RAM, which `--report` shows.
 
-```
-cpic: error: 'f' is called from an interrupt routine and the main line: its storage would be used by both at once; keep it in one of them
+What has static storage stays one object, as C says: a global, or a `static` local, that a copied function changes is the same
+object in every copy, so it follows the rules for shared objects (section 5.9.7). `putch` is copied like any function; if it
+writes to one device, the program decides who may use the device.
+
+<!-- check: results r:2 done:1; expect r=42 done=1 -->
+```c
+volatile unsigned int r;
+volatile unsigned char done;
+static unsigned int twice(unsigned int x) { return x * 2; }
+void __interrupt() isr(void) { r = twice(r); }
+int main(void) { r = twice(21); done = 1; return 0; }
 ```
 
-XC8 makes a second copy of such a function. In `cpic`, write the second copy yourself, or keep the work in one place. The
-functions of the standard headers (chapter 9) are ordinary functions and the rule applies to them too: a program may not call
-`memcpy` both in an interrupt routine and in the main line.
+Two things stop a copy, and are refused (`E-UNSUPPORTED`): a label in the inline assembly of a shared function, which cannot be
+written twice, and an assembly module's routine reached from an interrupt routine (section 5.12.4).
 
-The integer arithmetic routines the compiler adds (section 5.5.3) are different: they keep their working values only in the
-scratch bytes, which an interrupt routine saves and restores, so a 32-bit multiplication or division may be done on both
-sides. The `float` and `long long` operations, and `printf`, are done by routines written in C, with frames like any function,
-so each may be done on one side only:
-
-```
-cpic: error: `float` arithmetic is done in an interrupt routine and the main line: the routines that do it keep their values in storage both would use at once; keep it in one of them
-```
+The integer arithmetic routines the compiler adds (section 5.5.3) are not copied: they keep their working values only in the
+scratch bytes, which an interrupt routine saves and restores.
 
 ### 5.9.5 Context saving
 
@@ -1652,7 +1743,7 @@ void pulse(void)
 ```
 
 At file scope the only `asm` accepted is `asm("NAME equ VALUE");`, which Microchip's device headers use, and which is dropped.
-There are no separate assembly modules: a program is its C source files.
+Routines in files of their own are assembly modules (section 5.12.4).
 
 ### 5.12.2 Symbols
 
@@ -1682,6 +1773,36 @@ C names have the prefix `C_` in the assembly (section 6.3):
 * **Calls.** A function the assembly calls (`asm("call C_f")`) is kept in the program, but its frame and stack depth are not
   counted for that call: call only a function without parameters, from a function that has room on the return stack.
 * **Branches.** Do not jump out of the `asm` statement to a C label.
+
+### 5.12.4 Assembly modules
+
+Files ending in `.s`, `.S`, `.asm` or `.as` named on the command line are assembled by `pic-as` and linked with the program
+(`.S` files are preprocessed, with the `-I` and `-D` options given to `cpic`):
+
+```
+cpic main.c fast.S --device 18F27Q10 -o main.hex
+```
+
+* **Routines.** A routine a module defines with the label `_name:`, and declares `GLOBAL _name`, is the C function declared
+  `void name(void);`. It takes no parameters and gives no result (`E-UNSUPPORTED` otherwise): values pass in objects. It ends
+  with `return`.
+* **Objects.** A module names a C object `C_name` and declares it `GLOBAL` (section 5.12.2). An object a module names is kept,
+  and is treated as `volatile`. Select its bank with `banksel` (section 5.12.3).
+* **Its own memory.** Code and data go in relocatable sections (`PSECT name,class=CODE,reloc=2`, `PSECT udata_acs`,
+  `PSECT udata_bank0`, ...), which the linker places clear of what the compiler has placed. Start-up does not promise to
+  clear or initialise a module's RAM.
+* **Registers.** As for inline assembly (section 5.12.3): `FSR2` must be preserved in a program with recursion, and so must the
+  scratch bytes `__A` to `__D`.
+* **Included files.** Files a module includes that are beside it or in a `-I` folder are read as part of it when the compiler
+  looks for its labels and the C names it uses. Names that only a macro builds are not seen.
+* **Limits.** A module cannot call a C function (`E-UNSUPPORTED`), and no interrupt routine can reach a module's code, by a
+  call, through a pointer or by an instruction in `asm()`. The
+  return-stack levels a module's routine uses for its own calls are not counted.
+* **Names.** A module may not have the name of the output file (`main.s` beside `-o main.hex`, whose `main.S` the compiler
+  writes), nor of another module.
+
+The routine's own calling convention is `cpic`'s, not XC8's: a module written for XC8 that reads its parameters, or that
+names C objects `_name`, has to be changed.
 
 ## 5.13 Optimizations
 

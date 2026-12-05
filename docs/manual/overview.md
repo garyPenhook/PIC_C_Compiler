@@ -52,7 +52,7 @@ address (DS40002043F 11.1.1). Two addresses matter to every program:
 | 000018h | the low-priority interrupt vector |
 
 (DS40002043F figure 11-1; DS40001412H 9.3. On the PIC18-Q41 the same two addresses are used when the vector table is switched
-off, `MVECEN = OFF`, DS40002214G 11.3.3.)
+off, `MVECEN = OFF`, DS40002214G 11.3.3; routines that name `irq()` use the table instead, section 5.9.3.)
 
 The ID locations (200000h on), the configuration words (300000h on) and, on the PIC18F27Q10, the data EEPROM (310000h on)
 are in the program memory space too, above the code. Program memory is read by a *table read*: the address goes into the

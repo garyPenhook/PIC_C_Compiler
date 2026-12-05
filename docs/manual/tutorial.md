@@ -239,8 +239,8 @@ this.
 
 * Make the interrupt routine toggle the LED itself (`LATBbits.LATB0 ^= 1;`) and take everything out of `main` but the setup and
   an empty `for (;;);`.
-* Call a function from the interrupt routine. It is allowed. Then call the same function from `main` too, and read the
-  compiler's explanation of why that is refused (section 5.9.4).
+* Call a function from the interrupt routine. Then call the same function from `main` too, and find the two copies the
+  compiler makes of it in the `--report` listing (section 5.9.4).
 
 ---
 

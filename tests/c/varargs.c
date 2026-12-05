@@ -84,6 +84,19 @@ static int depth(int n, ...)
 
 static unsigned char bump(unsigned char *p) { return ++*p; }
 
+/* one named parameter that fits in a byte: it must not be the only thing a call passes */
+static int byte_count(unsigned char n, ...)
+{
+    va_list ap;
+    int t = 0;
+    va_start(ap, n);
+    while (n--)
+        t += va_arg(ap, int);
+    va_end(ap);
+    return t;
+}
+volatile int by_byte;
+
 int main(void)
 {
     struct pt p = { 7, 3 };
@@ -117,6 +130,9 @@ int main(void)
 #endif
     /* arguments are evaluated once, in order */
     CHECK(sum(3, bump(&k), bump(&k), bump(&k)) == 6 && k == 3);
+    by_byte = byte_count(3, 100, 200, 300);
+    if (by_byte != 600 || byte_count(2, 1, 2) != 3)
+        fail = __LINE__;
     done = 1;
     return 0;
 }

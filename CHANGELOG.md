@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+* Fixed: label addresses written in the `.S` listing (and sizes in `--report`) were wrong after a `GLOBAL` or `EXTRN` line,
+  and after a label with an instruction on the same line, in inline assembly.
+* The vector table of the PIC18-Q41: `__interrupt(irq(...), base(...))`, with `default`, the source-number parameter, several
+  tables and any number of routines per priority.
+* A function that an interrupt routine shares with the main line, or two routines share, is now copied for each routine, as
+  XC8 does, instead of refused: also the `float`, `long long` and `printf` routines.
+* Fixed: a variadic function whose only named parameter is one byte lost its variable arguments when optimised.
+* Assembly modules (`.s`, `.S`, `.asm`, `.as`) on the command line are assembled and linked with the program: a routine
+  labelled `_name:` is the C function `void name(void)`, and modules name C objects `C_name`.
+* `printf` and `sprintf` take `%e`, `%E`, `%g`, `%G`, `%p`, and `*` for a width or a precision.
+* XC8's `__persistent` is supported: such an object is not cleared at start-up. `__near`, `__far` and `__bank(n)` are
+  accepted and ignored, as XC8 does by default; `__section` is ignored with a warning (`W-SECTION`).
 * The user's guide is rewritten after the MPLAB XC8 user's guide, chapter for chapter: preface, overview, a How To chapter,
   the driver with an example command line for every option, the C language, the generated assembly, assembling and linking,
   the build output, the library (every header and function), messages, the implementation-defined behaviour of C99 annex

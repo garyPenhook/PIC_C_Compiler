@@ -2467,6 +2467,8 @@ pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> 
 }
 
 mod array_init;
+mod duplicate;
+pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};
 
 /// A routine called once, as a statement of its caller, that is handed one of the caller's own variables
 /// (`Digits(n)` inside `FmtDec`, `OledGoto(line)` inside `OledTextGoto`) uses that variable as its parameter when the
@@ -4223,7 +4225,7 @@ fn pool_literals(p: &mut Program) {
         let total = data.len() as u32;
         let ty = Ty::Array(Box::new(Ty::Int(8, false)), total);
         let pool = p.vars.len();
-        p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false });
+        p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false, persistent: false });
         let f = p.flash.len();
         p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None });
         let first = used[0].0;
@@ -4307,9 +4309,9 @@ mod local_storage_tests {
         Program { reserved: Vec::new(), structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
-                by_ref: false, volatile: false }).collect(),
+                by_ref: false, volatile: false, persistent: false }).collect(),
             funcs: vec![func.clone()], flash: vec![], main: Func { body: vec![], ..func }, label_names: vec![],
-            device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![], isrs: vec![], n_saves: 0,
+            device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![], isrs: vec![], ivt: vec![], n_saves: 0,
             isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false }
     }
     #[test]
@@ -4327,7 +4329,7 @@ mod local_storage_tests {
         // `b = base; *b = 7;` with `base` a parameter: the copy goes and the access through `b` goes through `base`
         let tgt = crate::codegen::Target { ram: vec![(0x100, 0x400)], access: (0, 0x60),
             access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false, ipen: None,
-            prog_bytes: 0, data_top: 0x1000, hw_stack: 31, soft_stack: None, stkovf: None, opt: true, keep_vars: false,
+            prog_bytes: 0, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt: true, keep_vars: false,
             debug_files: vec![], pic16: None, dspic: None };
         let mut p = fixture();
         p.vars[0].kind = VarKind::Param;
@@ -4344,7 +4346,7 @@ mod local_storage_tests {
     fn absolute_reads_outside_the_routine_prevent_local_reuse() {
         let tgt = crate::codegen::Target { ram: vec![(0x100, 0x400)], access: (0, 0x60),
             access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false, ipen: None,
-            prog_bytes: 0, data_top: 0x1000, hw_stack: 31, soft_stack: None, stkovf: None, opt: true, keep_vars: false,
+            prog_bytes: 0, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt: true, keep_vars: false,
             debug_files: vec![], pic16: None, dspic: None };
         for (addr, name) in [(0x20, "RAM"), (0xfef, "INDF0")] {
             let mut p = fixture();
@@ -4358,7 +4360,7 @@ mod local_storage_tests {
     fn reset_page_source_proof_covers_aliases_shadow_registers_and_wide_accesses() {
         let tgt = crate::codegen::Target { ram: vec![(0x20, 0x70)], access: (0x70, 0x80),
             access_sfr: (0, 0), sfr: [("PCLATH_SHAD".into(), 0x1fe7)].into_iter().collect(), hw_context: false, ipen: None,
-            prog_bytes: 0, data_top: 0x2000, hw_stack: 16, soft_stack: None, stkovf: None, opt: true, keep_vars: false,
+            prog_bytes: 0, data_top: 0x2000, hw_stack: 16, soft_stack: None, linked_modules: false, stkovf: None, opt: true, keep_vars: false,
             debug_files: vec![], pic16: Some(crate::codegen::Pic16Mem { gpr: vec![(0x20, 0x70)], common: (0x70, 0x80), prog_words: 16384 }), dspic: None };
         assert!(preserves_page_zero(&fixture(), &tgt));
         for addr in [0, 1, 2, 10, 0x18a, 0x1fe7] {

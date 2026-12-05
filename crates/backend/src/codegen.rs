@@ -45,6 +45,8 @@ pub struct Target {
     /// Bytes of the software stack that holds the frames and return addresses of recursive routines; `None` gives
     /// room for `SOFT_LEVELS` levels of the deepest frame.
     pub soft_stack: Option<u32>,
+    /// Assembly modules are linked with the program, and their data goes in the RAM the program leaves free.
+    pub linked_modules: bool,
     /// The stack-overflow flag (register and bit, from the device's own bit names) a software-stack overflow sets
     /// before its `RESET`, as a hardware-stack overflow would; `None` when the part names none.
     pub stkovf: Option<(String, u8)>,
@@ -1434,6 +1436,9 @@ impl<'p> Gen<'p> {
                 !other.contains(f)
                     && !p.isrs.iter().any(|x| x.0 == *f)
                     && func.params.len() == 1
+                    // a variadic function takes more than its one named parameter: calls store the rest in an area of
+                    // its own, which is a parameter too though it is not listed
+                    && !p.vars.iter().enumerate().any(|(i, v)| v.owner == Some(*f) && v.kind == VarKind::Param && i != func.params[0])
                     && matches!(&p.vars[func.params[0]], v if !v.by_ref && v.bytes == 1 && matches!(v.ty, crate::types::Ty::Int(8, _) | crate::types::Ty::Bool | crate::types::Ty::Char))
             })
             .collect()
@@ -5824,6 +5829,11 @@ impl<'p> Gen<'p> {
     /// With the vectored interrupt controller each of the two levels has its own shadow set, so
     /// `RETFIE, FAST` is always safe `[DS40002214G p.120-121]`.
     fn isr_shadow(&self, level: Level) -> bool {
+        // with vector tables the controller has put the vector number in `WREG` before the first instruction of the handler
+        // `[DS40002214G 11.7 p.121]`: only its own copy holds what the interrupted code had there
+        if !self.p.ivt.is_empty() {
+            return true;
+        }
         if self.tgt.hw_context {
             return self.p.isr_shadow;
         }
@@ -5843,8 +5853,16 @@ impl<'p> Gen<'p> {
         self.bsr = None;
         let start = self.items.len();
         self.items.push(Item::Comment(format!("Interrupt {}", func.name)));
-        self.label(if level == Level::Low { "__ISR_L" } else { "__ISR_H" });
+        if p.ivt.is_empty() {
+            self.label(if level == Level::Low { "__ISR_L" } else { "__ISR_H" });
+        }
         self.label(&func.asm);
+        // the controller leaves the vector number in `WREG` `[DS40002214G 11.7 p.121]`: it goes to the routine's parameter
+        // before anything else uses the register
+        if let [v] = func.params[..] {
+            let m = self.mem_obj(v, p.vars[v].asm.clone());
+            self.fo("movwf", &m);
+        }
         let shadow = self.isr_shadow(level);
         let mut syms: Vec<String> = Vec::new();
         if !shadow {
@@ -7043,7 +7061,29 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
     // `[DS40002214G p.114]`: a handler written straight at 0008h is entered with the return address
     // pushed twice, so it runs twice (seen in the MPLAB X simulator), as Microchip's own compiler
     // places a `goto` there as well.
-    if !p.isrs.is_empty() {
+    if !p.ivt.is_empty() {
+        // Vector tables: a word per source holding its handler's address / 4. A handler's address need not be a multiple
+        // of four, so each is entered through a two-word `goto` of its own, in a row after the last table that starts on one.
+        // A source without a handler keeps the erased word, which points outside the program memory: the part resets
+        // `[DS40002214G 11.3.4 p.115]`.
+        g.items.push(Item::Br(Cc::Always, "__reset".into()));
+        let end = p.ivt.iter().map(|t| t.base + 2 * t.entries.len() as u32).max().unwrap_or(0);
+        let stubs = end.div_ceil(4) * 4;
+        for t in &p.ivt {
+            g.items.push(Item::Org(t.base / 2));
+            let words = t.entries.iter().map(|e| e.map_or(0xFFFF, |k| ((stubs + 4 * k as u32) >> 2) as u16));
+            g.items.push(Item::Data(words.flat_map(u16::to_le_bytes).collect()));
+        }
+        g.items.push(Item::Org(stubs / 2));
+        for (k, &(f, _)) in p.isrs.iter().enumerate() {
+            g.items.push(Item::Label(format!("__vstub{k}")));
+            g.items.push(Item::Ins(Ins::new(format!("goto {}", p.funcs[f].asm))));
+        }
+        for j in 0..p.isrs.len() {
+            g.gen_isr(j);
+        }
+        g.bsr = Some(0);
+    } else if !p.isrs.is_empty() {
         let vic = g.tgt.hw_context;
         let jump = |label: &str| if vic { Item::Ins(Ins::new(format!("goto {label}"))) } else { Item::Br(Cc::Always, label.into()) };
         g.items.push(Item::Br(Cc::Always, "__reset".into()));
@@ -7157,6 +7197,19 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
 impl<'p> Gen<'p> {
     /// Zeroing of variables and initial values, then the body.
     fn startup(&mut self) {
+        // The table the controller reads is the one at `IVTBASE`, which a reset leaves at 8 `[DS40002214G 11.13.3 p.129]`:
+        // the lowest table of the program is made the active one, before anything can be enabled.
+        if let Some(base) = self.p.ivt.first().map(|t| t.base).filter(|&b| b != 8) {
+            for (k, name) in ["IVTBASEL", "IVTBASEH", "IVTBASEU"].into_iter().enumerate() {
+                let Some(&addr) = self.tgt.sfr.get(name) else {
+                    self.err(format!("the device has no register {name}"));
+                    continue;
+                };
+                let m = Mem { sym: name.to_string(), addr: Some(addr), obj: None, reg: true };
+                self.ins(format!("movlw 0x{:02X}", (base >> (8 * k)) & 0xFF));
+                self.fo("movwf", &m);
+            }
+        }
         // Priority levels are switched on before anything can be enabled (IPEN: INTCON bit 5, RCON bit 7 on the K22).
         if self.p.isrs.iter().any(|x| x.1 != Level::Single) {
             match self.tgt.ipen.clone() {
@@ -7180,7 +7233,7 @@ impl<'p> Gen<'p> {
         let mut ranges: Vec<(u32, u32)> = Vec::new();
         for (i, v) in self.p.vars.iter().enumerate() {
             // A routine's own variables share overlaid storage and are cleared on entry instead.
-            if v.owner.is_none() && let Some(a) = layout.addr[i] {
+            if v.owner.is_none() && !v.persistent && let Some(a) = layout.addr[i] {
                 ranges.push((a, a + v.bytes));
             }
         }
@@ -7219,6 +7272,9 @@ impl<'p> Gen<'p> {
         // Two spans with only this program's own storage between them (overlaid locals, scratch,
         // temporaries: all free to hold zero at reset) are cleared as one when that is no longer.
         let mut own: Vec<(u32, u32)> = layout.addr.iter().zip(&layout.size).filter_map(|(a, &n)| a.filter(|_| n > 0).map(|a| (a, a + n))).collect();
+        // `__persistent` objects keep what they hold: no span may run over one
+        let kept: Vec<(u32, u32)> = self.p.vars.iter().zip(&layout.addr).filter_map(|(v, a)| a.filter(|_| v.persistent).map(|a| (a, a + v.bytes))).collect();
+        own.retain(|r| !kept.contains(r));
         own.sort();
         let mut joined: Vec<(u32, u32)> = Vec::new();
         for (s, e) in own {
@@ -7239,7 +7295,7 @@ impl<'p> Gen<'p> {
             }
         }
         // the bytes of objects placed with `__at` are the program's to keep: a block stops at them
-        for &(rs, re) in &self.p.reserved {
+        for &(rs, re) in self.p.reserved.iter().chain(&kept) {
             blocks = blocks.into_iter().flat_map(|(s, e)| [(s, e.min(rs)), (s.max(re), e)]).filter(|(s, e)| s < e).collect();
         }
         // Runs `i..=j` of `all` may be cleared as one span when the bytes between them are this program's own storage,
@@ -7615,7 +7671,8 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
         }
         // Every level of recursion pushes a return address (three bytes) and at most `soft` bytes of frames.
         // Unsized, it is placed with room for one level and then takes the largest block of RAM left free (`grow_soft_stack`);
-        let grow = tgt.soft_stack.is_none();
+        // with assembly modules the free RAM is the linker's to place their data in: the stack then keeps its usual size
+        let grow = tgt.soft_stack.is_none() && !tgt.linked_modules;
         let sw_bytes = match (swret, tgt.soft_stack) {
             (false, _) => 0,
             (true, Some(n)) => n,
@@ -7702,6 +7759,9 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
         let closed_entries = Some({
             let mut v: Vec<String> = ["__reset", "__ISR_H", "__ISR_L", "__v_hi", "__v_lo"].iter().map(|s| s.to_string()).collect();
             v.extend(p.isrs.iter().map(|(f, _)| p.funcs[*f].asm.clone()));
+            if !p.ivt.is_empty() {
+                v.extend((0..p.isrs.len()).map(|k| format!("__vstub{k}")));
+            }
             v
         });
         crate::peephole::optimise(items, &crate::peephole::Env { plain, access: tgt.access, access_sfr: tgt.access_sfr, keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: p.isrs.is_empty(), speed: p.speed, closed_entries })
@@ -7950,7 +8010,7 @@ mod tests {
     fn indexed_add_and_clear_use_the_index() {
         use crate::types::{Ty, BYTE, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2,
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false,
         };
         let idx = Ex::new(ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: BYTE }), 16, false);
         let elem = |ty: Ty| Place { base: Base::Var(0), off: 0, bit: None, idx: Some(Box::new(idx.clone())), dbit: None, ty };
@@ -7966,10 +8026,10 @@ mod tests {
         let p = Program { reserved: Vec::new(), structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
-            isrs: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
+            isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
         for opt in [false, true] {
             let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,
-                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, stkovf: None, opt, keep_vars: true, debug_files: vec![], pic16: None, dspic: None };
+                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt, keep_vars: true, debug_files: vec![], pic16: None, dspic: None };
             let g = generate(&p, &tgt);
             assert!(g.errors.is_empty(), "opt={opt}: {:?}", g.errors);
             let text = &g.out.text;
@@ -7989,7 +8049,7 @@ mod tests {
     fn every_ram_object_is_global_with_or_without_debug_files() {
         use crate::types::{Ty, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2,
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false,
         };
         let s = |st: St| S { st, span: Default::default() };
         let one = |v: usize, ty: Ty| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty };
@@ -8002,10 +8062,10 @@ mod tests {
         let p = Program { reserved: Vec::new(), structs: Default::default(),
             vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
-            isrs: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
+            isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
         for debug in [false, true] {
             let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,
-                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, stkovf: None, opt: false, keep_vars: true,
+                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt: false, keep_vars: true,
                 debug_files: if debug { vec!["t.c".into()] } else { vec![] }, pic16: None, dspic: None };
             let g = generate(&p, &tgt);
             assert!(g.errors.is_empty(), "debug={debug}: {:?}", g.errors);

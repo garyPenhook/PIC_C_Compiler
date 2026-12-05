@@ -23,8 +23,8 @@ peephole passes, for a type whose operations are slow on an 8-bit core in any ca
 * A call that returns a 64-bit value copies the result out of the callee's destination at once. In a recursion cycle the
   destination is a global, because the back end restores the caller's variables after the call; this lets recursive functions
   return `long long`, which structures cannot yet.
-* A 64-bit access is not atomic, and the routines are shared functions, so 64-bit arithmetic may not be used both in an
-  interrupt routine and in the main line.
+* A 64-bit access is not atomic. The routines are functions like any other, which the compiler copies for an interrupt
+  routine that shares them with the main line.
 * The type is not an integer for the places that need a number of known width (bit-field, pointer conversion); those give
   `E-TYPE`. An array index and a pointer offset are cut to 32 bits; a `switch` compares both words.
 

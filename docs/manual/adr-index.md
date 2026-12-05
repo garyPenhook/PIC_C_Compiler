@@ -89,7 +89,8 @@ library is. Each operator calls a routine with the addresses of its operands and
 **What it means for you.** `long long`, `unsigned long long`, the `ll` suffix, `int64_t` and `uint64_t`, `%lld` in `printf` all
 work. A 64-bit operation costs a call and some copying, so it is slow and large next to `long`: keep `long` where 32 bits are
 enough. A 64-bit access is not atomic, and the routines are shared like any function, so a program may not use `long long`
-arithmetic in an interrupt routine and in the main line.
+arithmetic in an interrupt routine and in the main line. (Since then the compiler copies the routines for an interrupt routine
+that shares them, section 5.9.4.)
 
 **Status.** In use. The record planned a 64-bit width in the IR; the library approach does the same job without touching the
 back end.
