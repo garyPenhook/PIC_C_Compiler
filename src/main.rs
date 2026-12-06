@@ -304,8 +304,11 @@ fn real_main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if dev.device.family == "dspic33" {
-        if !modules.files.is_empty() {
-            return fail("assembly modules are not supported on the dsPIC33 yet".to_string());
+        for d in &fo.include_dirs[..user_includes] {
+            modules.options.push(format!("-I{}", d.display()));
+        }
+        for (n, v) in &fo.defines {
+            modules.options.push(format!("-D{n}={v}"));
         }
         let gcc = match toolchain::resolve_xc_dsc(None) {
             Ok(p) => p,
@@ -326,7 +329,7 @@ fn real_main() -> ExitCode {
             }
             Err(e) => return fail(e),
         };
-        match backend::driver::run_xc_dsc(&gcc, &dev, &asm_path, &pack, &hex, &map_path) {
+        match backend::driver::run_xc_dsc(&gcc, &dev, &asm_path, &modules, &pack, &hex, &map_path) {
             Ok(run) => {
                 for line in run.output.lines().filter(|l| !run.ok || l.contains("error") || l.contains("warning")) {
                     eprintln!("xc-dsc: {line}");

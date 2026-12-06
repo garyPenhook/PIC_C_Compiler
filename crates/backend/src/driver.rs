@@ -212,7 +212,7 @@ pub fn run_pic_as_with(pic_as: &Path, dev: &Device, asm: &Path, modules: &Module
 /// Assembles and links the dsPIC33 output with `xc-dsc-gcc` (no start-up code or libraries: the generated start-up is the
 /// reset code) and converts the result to Intel hex.
 ///
-pub fn run_xc_dsc(gcc: &Path, dev: &Device, asm: &Path, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
+pub fn run_xc_dsc(gcc: &Path, dev: &Device, asm: &Path, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
     let cpu = dev.device.name.strip_prefix("DSPIC").unwrap_or(&dev.device.name).to_string();
     let gld = ["dsPIC33C", "dsPIC33E", "dsPIC33F", "PIC24E", "PIC24F", "PIC24H"]
         .iter()
@@ -223,7 +223,10 @@ pub fn run_xc_dsc(gcc: &Path, dev: &Device, asm: &Path, dfp: &Path, hex: &Path, 
     let mut cmd = Command::new(gcc);
     cmd.arg(format!("-mcpu={cpu}")).arg(format!("-mdfp={}", dfp.display()));
     cmd.arg("-nostartfiles").arg("-nodefaultlibs");
+    // the assembly modules (`.S` ones preprocessed with the program's `-I` and `-D` options) are linked with the program
+    cmd.args(&modules.options);
     cmd.arg(format!("-Wl,-T,{},-Map={},--no-check-sections", gld.display(), map.display())).arg("-o").arg(&elf).arg(asm);
+    cmd.args(&modules.files);
     // The soft-float routines (only the archive members that are named are linked in).
     cmd.arg("-lc99-pic30-elf").arg("-lgcc");
     let out = cmd.output().map_err(|e| format!("cannot run {}: {e}", gcc.display()))?;

@@ -158,7 +158,7 @@ Not provided on the PIC16: the vector table of the Q41 and the data EEPROM routi
 
 ### 2.1.8 The dsPIC33
 
-The dsPIC33CK64MC105 is described (`devices/DSPIC33CK64MC105.toml`, from the device pack dsPIC33CK-MC_DFP). Its code is
+The six parts of the dsPIC33CK64MC105 family (DS70005399D table 1, p.3) are described: dsPIC33CK32MC102, 32MC103, 32MC105, 64MC102, 64MC103 and 64MC105 (`devices/DSPIC33CK*.toml`, from the device pack dsPIC33CK-MC_DFP). All have 8 Kbytes of RAM at 0x1000; the program memory is 32 or 64 Kbytes. Its code is
 written as assembly and assembled and linked by the MPLAB XC-DSC compiler's `xc-dsc-gcc` (found as `CPIC_XCDSC`, `xc-dsc`
 in the settings file, `PATH`, or `/opt/microchip/xc-dsc`), with the linker script of the pack's `xc16` folder (`--dfp`
 or `CPIC_DFP` names it); no XC-DSC start-up code or library is linked except the soft-float routines.
@@ -171,7 +171,9 @@ or `CPIC_DFP` names it); no XC-DSC start-up code or library is linked except the
   compares sizes and offsets with XC-DSC's.
 * **Interrupts.** A routine is named after its source or trap: `void __interrupt() T1(void)`, `AddressError`, `U1RX`
   (the names of the `IFSx` flags and traps; XC-DSC's `_T1Interrupt` is accepted too). It is placed in the vector the linker
-  script names `__T1Interrupt`. `ei()` and `di()` set and clear GIE in INTCON2. `irq()` and `base()` are refused.
+  script names `__T1Interrupt`. `irq(SOURCE)` names the source or trap instead, so the routine may be called anything:
+  `void __interrupt(irq(T1)) on_timer(void)`; `base()` is refused. `ei()` and `di()` set and clear GIE, bit 15 of INTCON2
+  (DS70005399D Register 7-4, p.95).
 * **Registers** are found by name, with `REGbits.FIELD` for a field (`IFS0bits.T1IF`); a register is 16 bits.
 * `__at` objects in RAM (which starts at 0x1000) are reserved: nothing else is put there and start-up does not clear them. The stack starts above the highest of them, so an `__at` object high in RAM
   leaves the RAM below it unused by the stack (an object at the very top leaves no stack, which is an error).
@@ -179,7 +181,17 @@ or `CPIC_DFP` names it); no XC-DSC start-up code or library is linked except the
 * Constant data and string literals are in program memory and read with table reads (`TBLPAG` stays 0: program memory is
   under 64 Kbytes).
 * `#pragma config` takes the configuration settings of the part (`FWDTEN`, `ICS`, ...); the PIC18 ones are refused.
-* Not supported: assembly modules on the command line, `_Alignas` of more than 1, and the alternate interrupt vector table.
+* `_Alignas(2)`, or `_Alignas` of a type of two bytes or more, puts an object of any size on an even address; a larger
+  alignment is refused.
+* **Assembly modules** (`.s`, `.S`) on the command line are assembled by `xc-dsc-gcc` and linked with the program, with
+  the convention of the PIC18: a routine labelled `_name:` is the C function `void name(void)`, and the module names C
+  objects `C_name` (an absolute symbol, `volatile` from then on). It may change `W0` to `W7` and must keep the other
+  registers, and returns with `return`. The program takes RAM from 0x1000 up to 64 bytes short of the end and the linker
+  has the rest: its own stack and guard band (32 bytes) and what data (`.bss`) the modules need there, so a module has
+  about 32 bytes of its own; more fails to link ("Could not allocate section .bss").
+* Not supported: the alternate interrupt vector table, and calling C from a module.
+* Errata (DS80000910C, read for this family): the CPU erratum is that `div.sd` may not set the overflow bit. The code
+  generator divides with `div.sw` and `div.uw` only, so it is not affected; assembly of your own that uses `div.sd` is.
 
 The tests are `tests/dspic.rs`: every program of `tests/c` and `tests/cdspic` that applies runs in the simulator, and the
 results are compared with XC-DSC's where it has the same meaning (not for XC8-only syntax or the places where cpic follows

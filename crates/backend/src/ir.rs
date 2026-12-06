@@ -45,6 +45,8 @@ pub struct Var {
     /// XC8 `__persistent`: start-up does not clear the object, so it keeps its value over a reset. Such an object has no
     /// `init`, and is `volatile` (nothing may be assumed about what it holds).
     pub persistent: bool,
+    /// `_Alignas(2)` on a target that aligns words (the dsPIC33): the object is on an even address whatever its size.
+    pub even: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1799,6 +1799,14 @@ pub fn generate(p: &Program, tgt: &Target) -> Generated {
 
 fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool) {
     let mem = tgt.dspic.as_ref().expect("the dsPIC33 generator needs the dsPIC33 memory description");
+    // With assembly modules the linker keeps the top of RAM for itself: its own stack and guard band (16 bytes each) and the
+    // data of the modules. The program's objects and its stack end below it (SPLIM too), and the section that holds the
+    // program's RAM below makes the linker place the rest there.
+    let mut cut = mem.clone();
+    if tgt.linked_modules {
+        cut.ram.1 -= 64;
+    }
+    let mem = &cut;
     let nf = p.funcs.len();
     // Data layout: variables in order from the start of RAM; anything of two bytes or more on an even address.
     let mut addr = Vec::new();
@@ -1824,7 +1832,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         if v.persistent {
             continue;
         }
-        let even = v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
+        let even = v.even || v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
         at = skip_reserved(at, v.bytes, even, &reserved);
         addr[i] = at;
         at += v.bytes;
@@ -1857,7 +1865,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     at = (at + 1) & !1;
     let clear_end = at;
     for (i, v) in p.vars.iter().enumerate().filter(|(_, v)| v.persistent) {
-        let even = v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
+        let even = v.even || v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
         at = skip_reserved(at, v.bytes, even, &reserved);
         addr[i] = at;
         at += v.bytes;
@@ -2117,6 +2125,9 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     // Variables as constants, the stack, and the configuration words.
     let mut text = String::new();
     let mut head: Vec<String> = Vec::new();
+    // Assembly modules are linked with the program: every address of RAM is the program's, so a module of its own data
+    // (which the linker would put at the first free address) does not link instead of overwriting a variable.
+    let tail_reserve = tgt.linked_modules.then(|| format!("        .section __cpic_ram,bss,address(0x{:X})\n        .space {}", mem.ram.0, mem.ram.1 - mem.ram.0));
     for (i, v) in p.vars.iter().enumerate() {
         head.push(format!("        .equ {}, 0x{:X}    ; {} ({} bytes)", v.asm, addr[i], v.name, v.bytes));
     }
@@ -2133,6 +2144,10 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     text.push('\n');
     text.push_str(&cfg.join("\n"));
     text.push('\n');
+    if let Some(r) = tail_reserve {
+        text.push_str(&r);
+        text.push('\n');
+    }
     let words = count(&g.out);
     let mut errors = g.errors;
     if errors.is_empty() && words > mem.prog_words {

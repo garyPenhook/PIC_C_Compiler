@@ -186,7 +186,7 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
 fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>> {
     // The simulator knows the PIC18 parts; the PIC16 ones it reads from this repository's descriptions. Handing it the
     // descriptions of a PIC18 part too changes how it runs some (the vectored interrupts of the Q41).
-    let pic16 = extra.windows(2).any(|w| w[0] == "--device" && is_pic16(w[1]));
+    let pic16 = extra.windows(2).any(|w| w[0] == "--device" && (is_pic16(w[1]) || is_dspic(w[1])));
     let mut cmd = Command::new(sim_path());
     cmd.arg(image).args(extra);
     if pic16 {

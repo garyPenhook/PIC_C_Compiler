@@ -147,6 +147,11 @@ pub struct Lower<'a> {
     pub(crate) isrs: Vec<(FuncId, IsrPrio, Span)>,
     /// The vector numbers (`None`: default) and table addresses of the routines that give `irq()`.
     vectors: HashMap<FuncId, (Vec<(Option<u32>, Span)>, Vec<(u32, Span)>)>,
+    /// The dsPIC33: the interrupt source or trap an `irq(NAME)` gives a routine, which the code generator takes as its name.
+    dspic_source: HashMap<FuncId, String>,
+    /// Declaration specifiers (by span) with an `_Alignas` of 2 or more, which the dsPIC33 honours.
+    even_specs: HashSet<Span>,
+    even_vars: HashSet<VarId>,
     /// Functions whose address is taken, in the order it was first taken: the function pointer `k + 1` names `fn_ids[k]`.
     pub(crate) fn_ids: Vec<FuncId>,
     /// One dispatcher per signature called through a pointer: the type and the hidden function that does the call.
@@ -266,6 +271,9 @@ impl<'a> Lower<'a> {
             agg_types: std::collections::HashMap::new(),
             isrs: Vec::new(),
             vectors: Default::default(),
+            dspic_source: Default::default(),
+            even_specs: Default::default(),
+            even_vars: Default::default(),
             fn_ids: Vec::new(),
             dispatchers: Vec::new(),
             pragmas: Vec::new(),
@@ -416,7 +424,7 @@ impl<'a> Lower<'a> {
             init: None,
             by_ref: false,
             volatile,
-            persistent: false,
+            persistent: false, even: false,
         });
         self.vars.len() - 1
     }
@@ -446,10 +454,17 @@ impl<'a> Lower<'a> {
     /// nothing. A larger power of two is an extended alignment, which the data layout does not support (C11 6.2.8p4 lets an
     /// implementation refuse it), so it is an error and the object is never placed unaligned.
     fn check_align(&mut self, spec: &DeclSpec) {
+        // the dsPIC33 puts what is two bytes or more on an even address, so a request of 2, or for the alignment of such
+        // a type, is one it can keep for any object
+        let word = self.dev.device.family == "dspic33";
         for a in &spec.align {
             match a {
                 AlignAs::Type(t, _) => {
-                    self.type_name(t);
+                    if let Some(ty) = self.type_name(t)
+                        && ty.align(word) > 1
+                    {
+                        self.even_specs.insert(spec.span);
+                    }
                 }
                 AlignAs::Expr(e, sp) => {
                     let Some(v) = self.const_expr(e) else {
@@ -462,13 +477,15 @@ impl<'a> Lower<'a> {
                             e.span,
                             format!("{n} is not a valid alignment: it must be zero or a power of two"),
                         );
+                    } else if n == 2 && word {
+                        self.even_specs.insert(spec.span);
                     } else if n > 1 {
                         let d = self.diags.error_with(
                             "E-UNSUPPORTED",
                             *sp,
-                            format!("_Alignas({n}) is not supported: this target aligns nothing, and data is placed at the next free address"),
+                            format!("_Alignas({n}) is not supported: this target aligns {}, and data is placed at the next free address", if word { "to 2 bytes at most" } else { "nothing" }),
                         );
-                        d.help("an alignment of 0 or 1 is accepted; so is the alignment of a type, which is always 1");
+                        d.help(if word { "an alignment of 0, 1 or 2 is accepted; so is the alignment of a type" } else { "an alignment of 0 or 1 is accepted; so is the alignment of a type, which is always 1" });
                         self.failed = true;
                     }
                 }
@@ -1616,7 +1633,7 @@ impl<'a> Lower<'a> {
         let info = &self.fsyms[id];
         self.funcs[id] = Some(Func {
             asm: info.asm.clone(),
-            name: name.clone(),
+            name: self.dspic_source.get(&id).cloned().unwrap_or_else(|| name.clone()),
             params: info
                 .params
                 .iter()
@@ -3287,6 +3304,9 @@ impl<'a> Lower<'a> {
         let found = if self.fid.is_none() { self.scopes[0].get(name) } else { self.scopes.last().unwrap().get(name) };
         let Some(Sym::Obj(Obj { loc: Loc::Var(v), .. })) = found else { return };
         let v = *v;
+        if self.even_specs.contains(&spec.span) {
+            self.even_vars.insert(v);
+        }
         if has_init {
             self.initialised.insert(v);
         }
@@ -3663,6 +3683,7 @@ impl<'a> Lower<'a> {
         if modules.is_empty() {
             return;
         }
+        let dspic = self.dev.device.family == "dspic33";
         let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$' || c == '?';
         let mut labels = HashSet::new();
         let mut named = std::collections::BTreeMap::new();
@@ -3687,7 +3708,7 @@ impl<'a> Lower<'a> {
                 self.err("E-UNSUPPORTED", sp, format!("{file} names the C function '{f}': an assembly module cannot call C"));
             } else if let Some(v) = self.vars.iter().position(|v| v.asm == *name && v.owner.is_none()) {
                 self.vars[v].volatile = true;
-                kept.push(format!("GLOBAL {name}"));
+                kept.push(if dspic { format!(".global {name}") } else { format!("GLOBAL {name}") });
             }
         }
         if !kept.is_empty() {
@@ -3714,7 +3735,7 @@ impl<'a> Lower<'a> {
                 params: vec![],
                 result: None,
                 body: vec![
-                    S { st: St::Asm(vec![format!("GLOBAL {routine}"), format!("call {routine}")]), span: sp },
+                    S { st: St::Asm(if dspic { vec![format!(".global {routine}"), format!("call {routine}")] } else { vec![format!("GLOBAL {routine}"), format!("call {routine}")] }), span: sp },
                     S { st: St::Return, span: sp },
                 ],
                 span: sp,
@@ -3894,6 +3915,16 @@ impl<'a> Lower<'a> {
 
     /// The `irq()` and `base()` of one routine, as numbers.
     fn read_vectors(&mut self, id: FuncId, v: &IsrVectors, at: Span) {
+        if self.dev.device.family == "dspic33" {
+            // a vector is a source or a trap, named: `irq(T1)` makes the routine the handler of `__T1Interrupt`
+            match (v.irqs.as_slice(), v.bases.is_empty()) {
+                ([(Some(Expr { k: ExprK::Ident(n), .. }), _)], true) => {
+                    self.dspic_source.insert(id, n.clone());
+                }
+                _ => self.err("E-ISR", at, "on the dsPIC33 write `irq(SOURCE)` with one interrupt source or trap (T1, INT0, U1RX, AddressError, ...) and no base()".to_string()),
+            }
+            return;
+        }
         let Some(count) = self.vector_count() else {
             self.unsupported(at, "'irq()' or 'base()' on a device without a vectored interrupt controller");
             return;
@@ -4099,6 +4130,9 @@ impl<'a> Lower<'a> {
                 reg: false,
                 no_inline: false,
             }));
+        }
+        for &v in &self.even_vars {
+            self.vars[v].even = true;
         }
         for &v in self.persistent.difference(&self.initialised) {
             self.vars[v].persistent = true;

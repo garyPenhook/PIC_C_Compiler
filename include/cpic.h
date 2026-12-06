@@ -10,7 +10,7 @@
 #define SLEEP() asm("sleep")
 #define RESET() asm("reset")
 /* ei(), di(): set and clear the global interrupt enable (GIEH when priorities are used, which gates every interrupt). */
-#ifdef __dsPIC33__  /* GIE, bit 15 of INTCON2: the global interrupt enable the dsPIC33 code generator sets for a program with a handler */
+#ifdef __dsPIC33__  /* GIE, bit 15 of INTCON2: all interrupts when set (DS70005399D Register 7-4, p.95) */
 #ifndef ei
 #define ei() (INTCON2bits.GIE = 1)
 #endif

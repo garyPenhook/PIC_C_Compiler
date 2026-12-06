@@ -8012,7 +8012,7 @@ mod tests {
     fn indexed_add_and_clear_use_the_index() {
         use crate::types::{Ty, BYTE, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false,
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false,
         };
         let idx = Ex::new(ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: BYTE }), 16, false);
         let elem = |ty: Ty| Place { base: Base::Var(0), off: 0, bit: None, idx: Some(Box::new(idx.clone())), dbit: None, ty };
@@ -8051,7 +8051,7 @@ mod tests {
     fn every_ram_object_is_global_with_or_without_debug_files() {
         use crate::types::{Ty, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false,
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false,
         };
         let s = |st: St| S { st, span: Default::default() };
         let one = |v: usize, ty: Ty| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty };

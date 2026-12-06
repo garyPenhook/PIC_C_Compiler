@@ -1,7 +1,9 @@
 # Changelog
 
 ## Unreleased
-* The dsPIC33: the DSPIC33CK64MC105 builds and runs (section 2.1.8). Assembled and linked with `xc-dsc-gcc`. Structures and
+* The dsPIC33: the six parts of the dsPIC33CK64MC105 family build and run (section 2.1.8); `irq(SOURCE)` names an interrupt
+  source, `_Alignas(2)` is honoured, and assembly modules are linked with the program.
+  The dsPIC33CK64MC105 builds and runs. Assembled and linked with `xc-dsc-gcc`. Structures and
   `_Alignof` follow XC-DSC's alignment on this part. Reads through pointers into program memory, `__at` objects in RAM,
   `__persistent`, handlers named after the interrupt source or trap, `ei()` and `di()` work. Tests: `tests/dspic.rs`, with
   XC-DSC as the oracle. Fixed on the way: a constant stored in a bit took its truth, not its lowest bit; the stack could

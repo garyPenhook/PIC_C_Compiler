@@ -29,7 +29,7 @@ fn all_programs() -> Vec<String> {
     v
 }
 
-fn run(names: Vec<String>) -> Vec<String> {
+fn run(names: Vec<String>, device: &str) -> Vec<String> {
     let next = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
@@ -39,7 +39,7 @@ fn run(names: Vec<String>) -> Vec<String> {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(name) = names.get(i) else { break };
-                    let r = std::panic::catch_unwind(|| common::compare_on_with(name, &program(name), DEVICE, !WITHOUT_ORACLE.contains(&name.as_str())));
+                    let r = std::panic::catch_unwind(|| common::compare_on_with(name, &program(name), device, !WITHOUT_ORACLE.contains(&name.as_str())));
                     let msg = match r {
                         Ok(Ok(())) => continue,
                         Ok(Err(e)) => e,
@@ -58,7 +58,7 @@ fn run(names: Vec<String>) -> Vec<String> {
 /// Programs that name PIC18 or PIC16 registers, vectors or configuration bits, which this part does not have. Where the
 /// feature matters here it has a program of its own in `tests/cdspic`.
 const NOT_FOR_THIS_PART: &[&str] = &[
-    "asm_module", "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "eidi", "isr", "isr1",
+    "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "eidi", "isr1",
     "isr_calls", "isr_shared", "isr_shared2", "priorities",
 ];
 
@@ -69,11 +69,15 @@ const NOT_FOR_THIS_PART: &[&str] = &[
 const WITHOUT_ORACLE: &[&str] = &[
     "at", "bit_assign", "place_qualifiers", "div_pow2", "blink", "bitfields", "bitfields2", "conf_consts", "conf_limits", "conf_pp",
     "enums", "printf", "printf_eg", "printf_float", "printf_length", "printf_ll", "sprintf_only", "conf_c11", "conf_constexpr",
-    "conf_decl", "flexible", "structs", "init", "isr_trap", "at_ram",
+    "conf_decl", "flexible", "structs", "init", "isr_trap", "isr", "isr_irq", "alignas", "at_ram", "asm_module",
 ];
 
 fn run_set(names: Vec<String>) {
-    let f = run(names.clone());
+    run_set_on(names, DEVICE);
+}
+
+fn run_set_on(names: Vec<String>, device: &str) {
+    let f = run(names.clone(), device);
     assert!(f.is_empty(), "{} of {} programs failed:\n{}", f.len(), names.len(), f.join("\n"));
 }
 
@@ -84,4 +88,29 @@ fn programs_of_the_c_tests_run() {
     }
     let names: Vec<String> = all_programs().into_iter().filter(|n| !NOT_FOR_THIS_PART.contains(&n.as_str())).collect();
     run_set(names);
+}
+
+/// Every part of the family (DS70005399D Table 1, p.3) has a description, and runs what does not depend on its peripherals.
+#[test]
+fn every_part_of_the_family_runs_the_core_programs() {
+    if !common::require_sim("the dsPIC33 parts") {
+        return;
+    }
+    let core: Vec<String> = ["smoke", "structs", "fnptr", "pointers", "isr", "isr_irq", "alignas", "at_ram", "asm_module", "flexible"].iter().map(|s| s.to_string()).collect();
+    for part in ["DSPIC33CK32MC102", "DSPIC33CK32MC103", "DSPIC33CK32MC105", "DSPIC33CK64MC102", "DSPIC33CK64MC103"] {
+        run_set_on(core.clone(), part);
+    }
+}
+
+/// A module that keeps more data than the linker has left is refused with the linker's own message, not linked over the
+/// program's objects.
+#[test]
+fn a_module_with_too_much_data_does_not_link() {
+    let dir = common::scratch("dspic-bigmod");
+    let c = dir.join("m.c");
+    let s = dir.join("big_mod.S");
+    std::fs::write(&c, "void big(void);\nint main(void) { big(); return 0; }\n").unwrap();
+    std::fs::write(&s, "\t.section .bss,bss\nbig:\t.space 400\n\t.text\n\t.global _big\n_big:\n\treturn\n").unwrap();
+    let err = common::cpic_build_for(DEVICE, &c, &dir, &[s.to_str().unwrap()]).unwrap_err();
+    assert!(err.contains("the assembler or linker failed"), "{err}");
 }
