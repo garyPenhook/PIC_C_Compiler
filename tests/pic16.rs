@@ -13,8 +13,9 @@ fn all_devices() -> Vec<String> {
         .unwrap()
         .filter_map(|e| e.ok())
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with("16") && n.ends_with(".toml") && !n.ends_with(".expect.toml"))
+        .filter(|n| n.ends_with(".toml") && !n.ends_with(".expect.toml"))
         .map(|n| n.trim_end_matches(".toml").to_string())
+        .filter(|n| common::is_pic16(n))
         .collect();
     v.sort();
     v

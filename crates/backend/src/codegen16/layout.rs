@@ -50,7 +50,14 @@ pub fn ram_ranges16(objs: &[Obj], layout: &Layout) -> Vec<(u32, u32)> {
                     k += len;
                 }
             }
-            None => r.push((a, a + o.bytes)),
+            None => {
+                r.push((a, a + o.bytes));
+                // common RAM seen through another bank is the bytes at x70-x7F of bank 0 as well
+                let (lo, hi) = (a & 0x7F, (a + o.bytes - 1) & 0x7F);
+                if a >= 0x80 && a >> 7 == (a + o.bytes - 1) >> 7 && lo >= 0x70 && hi >= 0x70 {
+                    r.push((lo, hi + 1));
+                }
+            }
         }
     }
     r.sort();

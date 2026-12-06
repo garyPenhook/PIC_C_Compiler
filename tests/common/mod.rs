@@ -42,6 +42,13 @@ pub fn sim_path() -> PathBuf {
         .unwrap_or_else(|| root().join("../picsim/target/release/basil-sim"))
 }
 
+/// Whether `device` (with or without a `PIC` prefix, in any case) is an enhanced mid-range PIC16, by its description.
+pub fn is_pic16(device: &str) -> bool {
+    let name = device.to_ascii_uppercase();
+    let name = name.strip_prefix("PIC").unwrap_or(&name);
+    devdesc::Device::load(&root().join("devices").join(format!("{name}.toml"))).is_ok_and(|d| d.device.family == "pic16e")
+}
+
 /// The target vendor's compiler and device pack, used as an oracle when present.
 pub fn oracle() -> Option<(PathBuf, PathBuf)> {
     oracle_for("18F27Q10")
@@ -49,6 +56,8 @@ pub fn oracle() -> Option<(PathBuf, PathBuf)> {
 
 /// The vendor compiler and the pack of `device` (the pack and version its description names, else the newest installed).
 pub fn oracle_for(device: &str) -> Option<(PathBuf, PathBuf)> {
+    let upper = device.to_ascii_uppercase();
+    let device = upper.strip_prefix("PIC").unwrap_or(&upper);
     let dev = devdesc::Device::load(&root().join("devices").join(format!("{device}.toml")))
         .unwrap_or_else(|e| panic!("the description of {device} does not load: {e:?}"));
     let cc = std::env::var_os("CPIC_XC8")
@@ -157,7 +166,7 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
 fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>> {
     // The simulator knows the PIC18 parts; the PIC16 ones it reads from this repository's descriptions. Handing it the
     // descriptions of a PIC18 part too changes how it runs some (the vectored interrupts of the Q41).
-    let pic16 = extra.windows(2).any(|w| w[0] == "--device" && w[1].starts_with("16"));
+    let pic16 = extra.windows(2).any(|w| w[0] == "--device" && is_pic16(w[1]));
     let mut cmd = Command::new(sim_path());
     cmd.arg(image).args(extra);
     if pic16 {
@@ -213,7 +222,7 @@ pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Re
             .find_map(|l| l.strip_prefix(&format!("C_{n} equ 0x")))
             .and_then(|r| u32::from_str_radix(r.split_whitespace().next()?, 16).ok());
         match at {
-            Some(a) if device.starts_with("16") && (0x20..0x70).contains(&(a & 0x7F)) => {
+            Some(a) if is_pic16(device) && (0x20..0x70).contains(&(a & 0x7F)) => {
                 let (mut a, mut left) = (a, *size as u32);
                 while left > 0 {
                     let len = (0x70 - (a & 0x7F)).min(left);
@@ -301,7 +310,7 @@ pub fn try_oracle_on(
     let mut pieces: Vec<(usize, String)> = Vec::new();
     for (i, (n, size, _)) in spec.results.iter().enumerate() {
         let a = u32::from_str_radix(addrs[format!("_{n}").as_str()], 16).unwrap();
-        if device.starts_with("16") && a >= 0x2000 {
+        if is_pic16(device) && a >= 0x2000 {
             let (mut k, end) = (a - 0x2000, a - 0x2000 + *size as u32);
             while k < end {
                 let (bank, off) = (k / 80, k % 80);
@@ -315,7 +324,7 @@ pub fn try_oracle_on(
     }
     let dump = pieces.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(",");
     let _ = name;
-    let got = if device.starts_with("16") { run_sim(&elf, &dump, &["--device", device], false) } else { run_sim(&elf, &dump, &[], false) };
+    let got = if is_pic16(device) { run_sim(&elf, &dump, &["--device", device], false) } else { run_sim(&elf, &dump, &[], false) };
     let mut out = vec![Vec::new(); spec.results.len()];
     for ((i, _), bytes) in pieces.iter().zip(got) {
         out[*i].extend(bytes);

@@ -3510,6 +3510,13 @@ impl<'a> Lower<'a> {
         let end = addr + if bits.is_some() { 1 } else { ty.size().unwrap_or(1).max(1) };
         if self.dev.memory.data.gpr.iter().any(|g| !g.system && addr < g.end && g.start < end) {
             self.at_ranges.push((addr, end));
+        } else if self.dev.device.family == "pic16e" {
+            // The common RAM (x70-x7F) is the same bytes in every bank; the description lists the one in bank 0.
+            let (lo, hi) = (addr & 0x7F, (end - 1) & 0x7F);
+            let common = |a: u32| (0x70..0x80).contains(&a);
+            if addr >= 0x80 && addr >> 7 == (end - 1) >> 7 && common(lo) && common(hi) {
+                self.at_ranges.push((lo, hi + 1));
+            }
         }
         let ob = Obj {
             ty,
