@@ -87,6 +87,7 @@ exec_tests!(
     structval_rec,
     float,
     float2,
+    for_loops,
     float_chain,
     float_alias,
     printf_float,

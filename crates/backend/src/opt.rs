@@ -3331,6 +3331,146 @@ fn share_counters(p: &mut Program) -> bool {
     changed
 }
 
+/// Whether these statements write variable `v` or take its address (a write through a pointer reaches `v` only by an
+/// address taken somewhere, which the caller's "no mention outside the loops" test excludes).
+fn writes_var(b: &[S], v: VarId) -> bool {
+    struct W(VarId, bool);
+    impl Visit for W {
+        fn ex(&mut self, e: &Ex) {
+            if let ExK::Addr(p) = &e.k {
+                self.1 |= matches!(p.base, Base::Var(x) if x == self.0);
+            }
+        }
+        fn place(&mut self, p: &Place, a: Acc) {
+            self.1 |= a != Acc::Read && matches!(p.base, Base::Var(x) if x == self.0);
+        }
+        fn stmt(&mut self, s: &S) {
+            self.1 |= matches!(s.st, St::Asm(_));
+        }
+    }
+    let mut w = W(v, false);
+    w_block(&mut w, b);
+    w.1
+}
+
+/// A C `for` loop reaches the optimiser as `i = a; while (i < c) { body; i += s; }`. Written as a `St::For` it gets
+/// everything the counted loops get: no entry test when it surely runs, the end test as an equality, the step before
+/// the test, a walk through an array by FSR0 and a `decfsz` count. The two differ only after the loop (a `For` leaves the
+/// last value taken, C one step past), so `free_loop_ends` calls this for a variable only to keep the change when
+/// nothing reads the variable outside such loops.
+///
+/// The loop must be exactly that shape: the variable a whole scalar, the start not reading it, the test a comparison of
+/// the variable with a constant, the last statement of the body the step by a constant of at most 127, nothing else in
+/// the body writing the variable or taking its address, no raw assembly, `goto` or label (but for the `continue` label
+/// just before the step, which becomes `St::Continue` when no loop lies between it and the jump), and the limit and
+/// the steps never leave the type (C would wrap, a `For` stops). Returns whether a loop was changed.
+fn recover_for(body: &mut Vec<S>, v: VarId, vars: &[Var]) -> bool {
+    let root = body.clone();
+    recover_in(body, v, vars, &root)
+}
+
+/// Whether some `while` of `body` tests `v`: the only loops `recover_for` can change (a cheap test before it clones).
+fn while_on(body: &[S], v: VarId) -> bool {
+    body.iter().any(|s| matches!(&s.st, St::While(c, _) if c.touches(v, true)) || sub_blocks_of(&s.st).into_iter().any(|b| while_on(b, v)))
+}
+
+fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
+    fn jumps_ok(b: &[S], lab: Option<crate::ir::LabelId>, in_loop: bool) -> bool {
+        b.iter().all(|s| match &s.st {
+            St::Goto(l) => Some(*l) == lab && !in_loop,
+            // In a `while` a `continue` skips the step written at the end of the body, in a `For` it would run it (the
+            // `continue` of a C `for` is a jump to the label before the step).
+            St::Continue => in_loop,
+            St::Label(_) | St::GoSub(_) | St::SubRet | St::Asm(_) | St::Save { .. } => false,
+            St::While(..) | St::Repeat(..) | St::For { .. } | St::Count { .. } => sub_blocks_of(&s.st).into_iter().all(|x| jumps_ok(x, lab, true)),
+            _ => sub_blocks_of(&s.st).into_iter().all(|x| jumps_ok(x, lab, in_loop)),
+        })
+    }
+    fn gotos(b: &[S], lab: crate::ir::LabelId) -> usize {
+        b.iter().map(|s| usize::from(matches!(s.st, St::Goto(l) if l == lab)) + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, lab)).sum::<usize>()).sum()
+    }
+    fn to_continue(b: &mut Vec<S>, lab: crate::ir::LabelId) {
+        for s in b.iter_mut() {
+            if matches!(s.st, St::Goto(l) if l == lab) {
+                s.st = St::Continue;
+            }
+            for x in blocks_mut(&mut s.st) {
+                to_continue(x, lab);
+            }
+        }
+    }
+    fn as_for(init: &S, lp: &S, v: VarId, vars: &[Var], root: &[S]) -> Option<S> {
+        let St::Assign(vp, from) = &init.st else { return None };
+        let St::While(cond, wb) = &lp.st else { return None };
+        let ExK::Cmp(kind, a, b) = &cond.k else { return None };
+        let ExK::Load(cp) = &a.k else { return None };
+        let (w, sg) = (a.w, a.signed);
+        if whole_var(vp, vars) != Some(v) || whole_var(cp, vars) != Some(v) || vp.width() != w || vp.signed() != sg || from.w != w || from.touches(v, true) {
+            return None;
+        }
+        let c = b.as_const().filter(|_| b.w == w && b.signed == sg)?;
+        let St::Add(sp, k) = &wb.last()?.st else { return None };
+        if whole_var(sp, vars) != Some(v) {
+            return None;
+        }
+        let step = as_i64(*k, w, true);
+        if step == 0 || step.abs() > 127 || !(8..=32).contains(&w) {
+            return None;
+        }
+        let (min, max) = if sg { (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1) } else { (0, (1i64 << w) - 1) };
+        let c = as_i64(c, w, sg);
+        let l = match (kind, step > 0) {
+            (CmpKind::Lt, true) => c - 1,
+            (CmpKind::Le, true) => c,
+            (CmpKind::Gt, false) => c + 1,
+            (CmpKind::Ge, false) => c,
+            _ => return None,
+        };
+        if l < min || l > max || l + step < min || l + step > max {
+            return None;
+        }
+        let mut inner = wb[..wb.len() - 1].to_vec();
+        let lab = match inner.last().map(|s| &s.st) {
+            Some(St::Label(l)) => Some(*l),
+            _ => None,
+        };
+        if lab.is_some() {
+            inner.pop();
+        }
+        if !jumps_ok(&inner, lab, false) || writes_var(&inner, v) {
+            return None;
+        }
+        // The label is the one `continue` jumps to only when every jump to it is inside the loop (and there is one): a
+        // label of the program's own at the end of the body, jumped to from elsewhere, must stay.
+        if let Some(l) = lab
+            && (gotos(&inner, l) == 0 || gotos(&inner, l) != gotos(root, l))
+        {
+            return None;
+        }
+        if let Some(l) = lab {
+            to_continue(&mut inner, l);
+        }
+        let limit = Ex::konst(l as u32, w, sg);
+        Some(S { st: St::For { var: vp.clone(), from: from.clone(), limit, step, body: inner, free: false }, span: lp.span })
+    }
+    let mut any = false;
+    for s in body.iter_mut() {
+        for b in blocks_mut(&mut s.st) {
+            any |= recover_in(b, v, vars, root);
+        }
+    }
+    let mut i = 0;
+    while i + 1 < body.len() {
+        if let Some(f) = as_for(&body[i], &body[i + 1], v, vars, root) {
+            body[i] = f;
+            body.remove(i + 1);
+            any = true;
+        }
+        i += 1;
+    }
+    any
+}
+
 /// Marks the `For` loops whose variable nothing reads after the loop (`St::For::free`). The test is on mentions, not
 /// on paths: every mention of the variable in its routine is the loop variable of a `For` or lies in the body of one,
 /// so each use is preceded by that loop's own store of the start value. The variable is a whole scalar that is not
@@ -3379,7 +3519,7 @@ fn free_loop_ends(p: &mut Program) {
         (0..vars.len()).map(|v| bodies.iter().map(|b| crate::ir::mentions(b, v)).collect()).collect()
     };
     for bi in 0..n_bodies {
-        let body: &[S] = if bi < p.funcs.len() { &p.funcs[bi].body } else { &p.main.body };
+        let mut work: Vec<S> = if bi < p.funcs.len() { p.funcs[bi].body.clone() } else { p.main.body.clone() };
         let mut ok = HashSet::new();
         for (v, var) in vars.iter().enumerate() {
             // A routine's result is read by its callers (a parameter can be one, `coalesce_results`).
@@ -3389,12 +3529,20 @@ fn free_loop_ends(p: &mut Program) {
             if var.kind == VarKind::Global && (named[v].iter().filter(|x| **x).count() != 1 || seen.as_ref().is_none_or(|s| s.contains(&v))) {
                 continue;
             }
-            if !outside(body, v, &vars) {
+            if !outside(&work, v, &vars) {
                 ok.insert(v);
+            } else if while_on(&work, v) {
+                // Loops from C: `while` forms of counted loops over `v`; kept as `For` only when that frees `v`.
+                let mut trial = work.clone();
+                if recover_for(&mut trial, v, &vars) && !outside(&trial, v, &vars) {
+                    work = trial;
+                    ok.insert(v);
+                }
             }
         }
+        mark(&mut work, &ok, &vars);
         let body: &mut Vec<S> = if bi < p.funcs.len() { &mut p.funcs[bi].body } else { &mut p.main.body };
-        mark(body, &ok, &vars);
+        *body = work;
     }
 }
 
@@ -4066,7 +4214,7 @@ fn specialize_best<B: Send>(p: &mut Program, size: &Size<B>) -> Option<(Program,
     // winner need not be finished and built again.
     let measure = |q: &Program| {
         let mut r = q.clone();
-        optimize_post(&mut r);
+        optimize_post(&mut r, true);
         size(&r).map(|(w, b)| (w, (r, b)))
     };
     let size: &Size<(Program, B)> = &measure;
@@ -4119,9 +4267,9 @@ fn specialize_best<B: Send>(p: &mut Program, size: &Size<B>) -> Option<(Program,
     Some(best_b)
 }
 
-pub fn optimize(p: &mut Program) {
+pub fn optimize(p: &mut Program, share_results: bool) {
     optimize_core(p);
-    optimize_post(p);
+    optimize_post(p, share_results);
 }
 
 /// `optimize`, with calls that pass constants given copies of their routine where `size` says that is smaller (see
@@ -4135,7 +4283,7 @@ pub fn optimize_sized<B: Send>(p: &mut Program, size: &(dyn Fn(&Program) -> Opti
         *p = finished;
         return Some(b);
     }
-    optimize_post(p);
+    optimize_post(p, true);
     None
 }
 
@@ -4160,11 +4308,12 @@ fn optimize_core(p: &mut Program) {
     }
 }
 
-/// The passes that settle storage and loops; nothing is propagated after them.
-fn optimize_post(p: &mut Program) {
+/// The passes that settle storage and loops; nothing is propagated after them. `share` lets a routine that ends in
+/// a call use that callee's `Result` object (`share_results`).
+fn optimize_post(p: &mut Program, share: bool) {
     share_counters(p);
     coalesce_results(p);
-    if share_results(p) {
+    if share && share_results(p) {
         drop_dead(p);
     }
     // Last: later passes would not know about a table walk.

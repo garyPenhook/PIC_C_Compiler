@@ -95,7 +95,7 @@ fn one_part_of_each_data_sheet_runs_the_wide_set() {
 /// the vendor compiler's where the program has no hand-computed values.
 const LARGE: &[&str] = &[
     "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "regptr", "xchdr", "blink",
-    "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "float_alias", "float_chain", "ll", "ll2", "ll_const",
+    "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "float_alias", "float_chain", "ll", "ll2", "ll_const",
     "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "review_misc", "stdlib", "stdlib_end", "string",
     "strings", "varargs", "vla", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16",
 ];

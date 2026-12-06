@@ -233,13 +233,18 @@ fn real_main() -> ExitCode {
     }
     let compiled = front::compile_files(&files, &dev, &fo);
     eprint!("{}", compiled.report);
-    let Some(program) = compiled.program else {
+    let Some(mut program) = compiled.program else {
         return fail(format!(
             "{} error{}; nothing was written",
             compiled.errors,
             if compiled.errors == 1 { "" } else { "s" }
         ));
     };
+    if optimise {
+        // The enhanced mid-range code generator does not yet keep a result shared with its callee's (`float2` on the
+        // 16F15386 and 16F18076 gives a wrong value), so there each routine keeps its own.
+        backend::opt::optimize(&mut program, dev.device.family != "pic16e");
+    }
     if dump_ir {
         for f in program.funcs.iter().chain(std::iter::once(&program.main)) {
             println!("fn {} params={:?} result={:?}", f.name, f.params, f.result);

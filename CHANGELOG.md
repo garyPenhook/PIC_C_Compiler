@@ -1,6 +1,14 @@
 # Changelog
 
 ## Unreleased
+* The optimiser now runs on the C program (it was built but never called, though section 5.13 of the manual describes it):
+  constants are propagated through arguments and results, calls made from one place are folded in, and a counted `for`
+  loop whose counter nothing reads afterwards becomes a counting loop (no entry jump, an equality test at the end, or a
+  `decfsz` count). On a 3,000-word test program of 16 pieces of firmware code the image is 5% smaller (6412 to 6078 bytes)
+  and 3% faster, and the results are unchanged. `-O0` still turns it off. The enhanced mid-range PIC16 does not yet share a
+  routine's `Result` with its callee's (`float2` on the 16F15386 and 16F18076 gives a wrong value when it does).
+* Fixed, enhanced mid-range PIC16: the routines an interrupt routine calls share RAM with nothing, as on the PIC18. They
+  could share it with the main line's locals, so an interrupt in the middle of a loop could change its counter.
 * The dsPIC33: the six parts of the dsPIC33CK64MC105 family build and run (section 2.1.8); `irq(SOURCE)` names an interrupt
   source, `_Alignas(2)` is honoured, and assembly modules are linked with the program.
   The dsPIC33CK64MC105 builds and runs. Assembled and linked with `xc-dsc-gcc`. Structures and

@@ -487,7 +487,17 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     for &(f, _) in &p.isrs {
         isr_mask[f] = true;
     }
-    let indep = independent(&crate::codegen::with_indirect_calls(p, &g1.calls), &isr_mask);
+    let all_calls = crate::codegen::with_indirect_calls(p, &g1.calls);
+    if p.isr_callees {
+        // What a handler reaches runs whenever the interrupt comes, so its frame is kept apart from every other (as on
+        // the PIC18): a routine of the main line that shares those bytes would be overwritten in the middle of a statement.
+        for &(h, _) in &p.isrs {
+            for c in crate::codegen::reach_unsaved(p, &all_calls, h) {
+                isr_mask[c] = true;
+            }
+        }
+    }
+    let indep = independent(&all_calls, &isr_mask);
     let pass1_errors = g1.errors.clone();
     drop(g1);
     let mut errors: Vec<(Span, String)> = Vec::new();
