@@ -182,13 +182,13 @@ fn other_cores_are_refused_for_now() {
     let (ok, err) = cpic(&[
         root().join("examples/empty.c").to_str().unwrap(),
         "--device",
-        "16F17146",
+        "DSPIC33CK64MC105",
         "-S",
         "-o",
         out.to_str().unwrap(),
     ]);
     assert!(!ok);
-    assert!(err.contains("only pic18"), "{err}");
+    assert!(err.contains("only the PIC18 and the enhanced mid-range PIC16"), "{err}");
 }
 
 #[test]

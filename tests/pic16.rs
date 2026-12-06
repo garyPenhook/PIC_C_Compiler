@@ -1,0 +1,120 @@
+//! The enhanced mid-range PIC16 parts: every part of the family builds and runs programs in the simulator, and the
+//! results are checked against hand-computed values and, for the larger programs, against the vendor compiler.
+
+mod common;
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+/// Every enhanced mid-range part that has a description (`devices/16*.toml`).
+fn all_devices() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(common::root().join("devices"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("16") && n.ends_with(".toml") && !n.ends_with(".expect.toml"))
+        .map(|n| n.trim_end_matches(".toml").to_string())
+        .collect();
+    v.sort();
+    v
+}
+
+fn program(name: &str) -> PathBuf {
+    let own = common::root().join("tests/c16").join(format!("{name}.c"));
+    if own.exists() { own } else { common::root().join("tests/c").join(format!("{name}.c")) }
+}
+
+/// Runs `(program, device)` pairs on several threads and reports every one that does not agree.
+fn run(jobs: Vec<(String, String)>, oracle: bool) {
+    if !common::require_sim("the PIC16 programs") {
+        return;
+    }
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(8);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((name, device)) = jobs.get(i) else { break };
+                    let r = std::panic::catch_unwind(|| common::compare_on_with(name, &program(name), device, oracle));
+                    let bad = match r {
+                        Ok(Ok(())) => continue,
+                        Ok(Err(e)) => e,
+                        Err(_) => "the test harness panicked (the program did not stop?)".to_string(),
+                    };
+                    failures.lock().unwrap().push(format!("{name} on {device}: {bad}"));
+                }
+            });
+        }
+    });
+    let mut failures = failures.into_inner().unwrap();
+    failures.sort();
+    assert!(failures.is_empty(), "{} of {} runs failed:\n{}", failures.len(), jobs.len(), failures.join("\n"));
+}
+
+fn cross(programs: &[&str], devices: &[String]) -> Vec<(String, String)> {
+    devices.iter().flat_map(|d| programs.iter().map(move |p| (p.to_string(), d.clone()))).collect()
+}
+
+/// What every part must do, whatever its size (the smallest has 2K words and 256 bytes of RAM): arithmetic, structures,
+/// pointers and function pointers, constant data in flash, `__at` objects, `__persistent`, an interrupt routine, and an
+/// assembly module.
+const CORE: &[&str] = &["smoke", "structs", "fnptr", "pointers", "enums", "place_qualifiers", "isr", "at_ram", "flash", "asm_module"];
+
+#[test]
+fn every_part_runs_the_core_programs() {
+    run(cross(CORE, &all_devices()), false);
+}
+
+/// One part from each data sheet runs every program of tests/c that fits the smallest part and has hand-computed results.
+const WIDE: &[&str] = &[
+    "alias", "arg_order", "arrays", "bit_assign", "bitfields", "conf_c11", "conf_constexpr", "conf_decl", "conf_expr", "conf_func",
+    "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
+    "generic", "globals", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "smoke", "sprintf_only", "stack_overflow",
+    "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide",
+    "xcmacros",
+];
+
+/// The part named first in each data sheet's list, and an LF part of a family that has them.
+const ONE_PER_DATA_SHEET: &[&str] = &[
+    "16F13113", "16F13214", "16F15213", "16F15313", "16LF15324", "16F15325", "16F15354", "16F15356", "16F17126", "16F18056",
+    "16F18313", "16LF18324", "16F18325", "16F18326",
+];
+
+#[test]
+fn one_part_of_each_data_sheet_runs_the_wide_set() {
+    let devices: Vec<String> = ONE_PER_DATA_SHEET.iter().map(|s| s.to_string()).collect();
+    run(cross(WIDE, &devices), false);
+}
+
+/// The largest parts (2 KB of RAM, 16K words) run the rest of the C programs too, and their results are compared with
+/// the vendor compiler's where the program has no hand-computed values.
+const LARGE: &[&str] = &[
+    "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "regptr", "xchdr", "blink",
+    "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "float_alias", "float_chain", "ll", "ll2", "ll_const",
+    "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "review_misc", "stdlib", "stdlib_end", "string",
+    "strings", "varargs", "vla", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16",
+];
+
+#[test]
+fn the_largest_parts_run_the_larger_programs() {
+    let devices: Vec<String> = ["16F18076", "16F15386"].iter().map(|s| s.to_string()).collect();
+    run(cross(LARGE, &devices), true);
+    run(cross(WIDE, &devices), true);
+}
+
+/// `#pragma config` writes the configuration words, from 8007h on (a word is two bytes of the hex file at twice its
+/// address, 1000Eh): PIC16F15313 with `FEXTOSC = OFF` (100), `RSTOSC = HFINT1` (110) and `WDTE = OFF` (00) has
+/// CONFIG1 = 3FECh and CONFIG3 = 3F9Fh, every other bit being 1 (DS40001897C registers 5-1 to 5-3, pages 76-78).
+#[test]
+fn configuration_words_are_written_as_the_data_sheet_has_them() {
+    let dir = common::scratch("pic16-config");
+    let src = dir.join("c.c");
+    std::fs::write(&src, "#pragma config FEXTOSC = OFF, RSTOSC = HFINT1, WDTE = OFF\nint main(void) { return 0; }\n").unwrap();
+    let hex = common::cpic_build_for("16F15313", &src, &dir, &[]).unwrap();
+    let text = std::fs::read_to_string(hex).unwrap();
+    assert!(text.contains(":0A000E00EC3FFF3F9F3FFF3FFF3F25"), "{text}");
+}

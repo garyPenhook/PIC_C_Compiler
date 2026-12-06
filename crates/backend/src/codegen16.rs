@@ -36,7 +36,7 @@ mod opt;
 mod paging;
 mod stmt;
 
-pub use layout::plan_layout16;
+pub use layout::{plan_layout16, ram_ranges16};
 
 /// A run of data memory starting at byte `off` of a symbol: the symbol written to the assembly and the data address of
 /// the symbol itself (known once the layout is).
@@ -451,6 +451,9 @@ fn generate_banked(p: &Program, tgt: &Target, pow2_div: bool) -> (Generated, boo
 
 fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) -> (Generated, bool) {
     let mem = tgt.pic16.as_ref().expect("the PIC16 generator needs the enhanced mid-range memory description");
+    // RAM taken by objects placed with `__at` is not for the compiler's own objects.
+    let mem_with_reserved = crate::codegen::Pic16Mem { reserved: p.reserved.clone(), ..mem.clone() };
+    let mem = &mem_with_reserved;
     let nvars = p.vars.len();
     let nf = p.funcs.len();
     // What this core does not have: interrupt priorities (one vector).

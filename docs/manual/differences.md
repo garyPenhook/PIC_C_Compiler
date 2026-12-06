@@ -84,7 +84,7 @@ XC8's library is the Microchip Unified Standard Library, with the hosted headers
 | debugging | ELF with C source lines | ELF with assembly lines and symbols; no C source lines | 7.5 |
 | optimisation levels | `-O0` to `-O3`, `-Os` | the optimiser on, or off with `-O0` | 4.6.10, 5.13 |
 | messages | numbered messages (chapter 10 of DS-50002737L) | named codes such as `E-TYPE` (chapter 10 of this guide) | 10 |
-| parts | the PIC10, PIC12, PIC16 and PIC18 families | the PIC18 parts of section 2.1 | 2.1 |
+| parts | the PIC10, PIC12, PIC16 and PIC18 families | the PIC18 parts of section 2.1.1 and the enhanced mid-range PIC16 parts of section 2.1.7 | 2.1 |
 
 ## 12.6 Limits
 

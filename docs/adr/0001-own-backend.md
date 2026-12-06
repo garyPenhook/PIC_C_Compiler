@@ -13,4 +13,4 @@ are the assembler (`pic-as`) and the device pack, and, for the tests, a simulato
 ## Consequences
 * A back-end fix made elsewhere does not arrive by itself.
 * The back end can be changed to suit C without regard to any other user.
-* The PIC16 and dsPIC33 generators are present and unit-tested, but the front end accepts only the PIC18.
+* The PIC16 and dsPIC33 generators were written first and unit-tested; the front end now accepts the PIC18 and the enhanced mid-range PIC16, and not yet the dsPIC33.

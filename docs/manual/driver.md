@@ -186,7 +186,7 @@ Problems that are not in the source are given on one line that starts with `cpic
 | Message | Cause |
 |---|---|
 | `cpic: no --device given` | `--device` is missing |
-| `cpic: unknown device 18F99Q10; the PIC18 parts described are ...` | the part has no description (section 2.1.1) |
+| `cpic: unknown device 18F99Q10; the PIC18 and PIC16 parts described are ...` | the part has no description (section 2.1.1) |
 | `cpic: unknown option -x` | an option `cpic` does not have |
 | `cpic: -o needs a file` | an option that takes a value is the last argument |
 | `cpic: the hardware return stack can need 33 levels but the device has 31` | calls nest too deeply (section 5.7.1) |

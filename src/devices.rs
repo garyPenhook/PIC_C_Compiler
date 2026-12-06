@@ -19,12 +19,12 @@ pub fn load(part: &str, dir: Option<&Path>) -> Result<Device, String> {
                 .iter()
                 .find(|(n, _)| n.eq_ignore_ascii_case(bare))
                 .ok_or_else(|| {
-                    let pic18: Vec<&str> = DEVICES
+                    let known: Vec<&str> = DEVICES
                         .iter()
-                        .filter(|(_, text)| Device::from_toml(text).is_ok_and(|d| d.device.family == "pic18"))
+                        .filter(|(_, text)| Device::from_toml(text).is_ok_and(|d| matches!(d.device.family.as_str(), "pic18" | "pic16e")))
                         .map(|(n, _)| *n)
                         .collect();
-                    format!("unknown device {part}; the PIC18 parts described are {}", pic18.join(", "))
+                    format!("unknown device {part}; the PIC18 and PIC16 parts described are {}", known.join(", "))
                 })?;
             (format!("the built-in {name}"), Device::from_toml(text))
         }

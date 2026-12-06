@@ -56,7 +56,7 @@ pub fn target_of(dev: &Device) -> Target {
                 gpr.push((g.start, g.end));
             }
         }
-        crate::codegen::Pic16Mem { gpr, common, prog_words: dev.memory.program.size }
+        crate::codegen::Pic16Mem { gpr, common, prog_words: dev.memory.program.size, reserved: Vec::new() }
     });
     Target {
         ram,

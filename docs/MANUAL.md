@@ -1,6 +1,6 @@
 # cpic C Compiler User's Guide
 
-`cpic` compiles C99 and C11 programs for PIC18 microcontrollers. This guide describes it completely: how to install and run it,
+`cpic` compiles C99 and C11 programs for PIC18 and enhanced mid-range PIC16 microcontrollers. This guide describes it completely: how to install and run it,
 every option, every language feature and extension, the code and files it produces, its library, every message, and every
 choice the C standard leaves to it.
 

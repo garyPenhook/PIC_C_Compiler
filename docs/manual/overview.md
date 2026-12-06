@@ -2,7 +2,7 @@
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-`cpic` is an optimising C compiler for the PIC18 family. It translates C99 or C11 source into PIC18 assembly, and runs the
+`cpic` is an optimising C compiler for the PIC18 family and the enhanced mid-range PIC16F and PIC16LF parts. It translates C99 or C11 source into PIC18 or PIC16 assembly, and runs the
 assembler and linker of MPLAB XC8 (`pic-as`) to make the hex file that is programmed into the device. It is a *whole-program*
 compiler: every source file of the program is compiled together, each time, so that the compiler sees every call and every
 use of every variable. That is what lets it give each function its variables at fixed addresses, share RAM between functions
@@ -10,7 +10,7 @@ that are never active together, and leave out everything nothing uses ([ADR 0002
 
 ## 2.1 Device description
 
-This section describes the PIC18 architecture as far as it shapes the C a program can use and the code the compiler writes.
+This section describes the PIC18 architecture, and section 2.1.7 the enhanced mid-range PIC16, as far as it shapes the C a program can use and the code the compiler writes.
 The data sheet of each part is the full description.
 
 ### 2.1.1 The supported parts
@@ -37,7 +37,7 @@ note 2) but which holds no variables.
 
 The test suite runs every execution test on the PIC18F27Q10, and the interrupt tests also on the PIC18F46K22 and PIC18F16Q41.
 For every part it checks the register declarations of `<cpic.h>` against Microchip's headers (section 5.2.3). A part of
-another family is refused: `cpic` compiles for the PIC18 only.
+another family (the dsPIC33, the PIC10, PIC12 and PIC16 parts that are not enhanced mid-range, the PIC24) is refused with a message.
 
 ### 2.1.2 Program memory
 
@@ -107,6 +107,54 @@ The K22 and PIC18F27Q10 parts have two interrupt vectors: with the interrupt pri
 000008h; with it set, each source is high or low priority, and a high-priority interrupt can interrupt a low-priority
 routine (DS40001412H 9.1 to 9.3). The PIC18-Q41 has a vectored interrupt controller with a vector for each source; `cpic` uses it
 in its compatible mode, with the same two vectors (section 5.9). Interrupt routines are written in C with `__interrupt()`.
+
+### 2.1.7 The enhanced mid-range PIC16
+
+The PIC16F and PIC16LF parts of these families are supported (sizes from Table 1 of each data sheet; an LF part has the
+figures of its F twin):
+
+| Parts | Program memory | Data RAM | Data EEPROM | Data sheet |
+|---|---|---|---|---|
+| 16F18325, 16F18345, 16LF18325, 16LF18345 | 8 K words | 1024 bytes | 256 bytes | DS40001795K |
+| 16F18313, 16F18323, 16LF18313, 16LF18323 | 2 K words | 256 bytes | 256 bytes | DS40001799F |
+| 16F18324, 16F18344, 16LF18324, 16LF18344 | 4 K words | 512 bytes | 256 bytes | DS40001800E |
+| 16F18326, 16F18346, 16LF18326, 16LF18346 | 16 K words | 2048 bytes | 256 bytes | DS40001839E |
+| 16F15354, 16LF15354 | 4 K words | 512 bytes | none | DS40001853E |
+| 16F15355, 16LF15355 | 8 K words | 1024 bytes | none | DS40001853E |
+| 16F15325, 16F15345, 16LF15325, 16LF15345 | 8 K words | 1024 bytes | none | DS40001865F |
+| 16F15375, 16F15385, 16LF15375, 16LF15385 | 8 K words | 1024 bytes | none | DS40001866E |
+| 16F15356, 16F15376, 16F15386, 16LF15356, 16LF15376, 16LF15386 | 16 K words | 2048 bytes | none | DS40001866E |
+| 16F15324, 16F15344, 16LF15324, 16LF15344 | 4 K words | 512 bytes | none | DS40001889E |
+| 16F15313, 16F15323, 16LF15313, 16LF15323 | 2 K words | 256 bytes | none | DS40001897C |
+| 16F15213, 16F15223, 16F15243 | 2 K words | 256 bytes | none | DS40002195E |
+| 16F15214, 16F15224, 16F15244 | 4 K words | 512 bytes | none | DS40002195E |
+| 16F18056, 16F18076 | 16 K words | 2048 bytes | 256 bytes | DS40002325C |
+| 16F17126, 16F17146 | 16 K words | 2048 bytes | 256 bytes | DS40002343F |
+| 16F13113, 16F13123, 16F13143 | 2 K words | 256 bytes | none | DS40002519D |
+| 16F13114, 16F13124, 16F13144 | 4 K words | 512 bytes | none | DS40002519D |
+| 16F13115, 16F13125, 16F13145 | 8 K words | 1024 bytes | none | DS40002519D |
+| 16F13214, 16F13224, 16F13244 | 4 K words | 512 bytes | 256 bytes | DS40002686B |
+| 16F13215, 16F13225, 16F13245 | 8 K words | 1024 bytes | 256 bytes | DS40002686B |
+
+The test suite builds and runs a set of programs on every one of these parts, and checks the register declarations of
+`<cpic.h>` against Microchip's headers. What differs from the PIC18, as it shows in C:
+
+* **One interrupt vector,** at 0004h. There are no priorities: `__interrupt(high_priority)` and `__interrupt(low_priority)`
+  are refused, and a second routine for the vector is an error (`E-ISR`). The core saves the context itself on an interrupt
+  (the data sheet's "Automatic Interrupt Context Saving"), so the routine needs no prologue for it.
+* **A 16-level hardware return stack.** `cpic` reports the depth the program can need, and a deeper one is an error as on the
+  PIC18; recursion uses the software stack (ADR 0008).
+* **Banked RAM** in blocks of 80 bytes (addresses 20h to 6Fh of each bank) and 16 bytes common to all banks (70h to 7Fh). The
+  compiler places objects and selects banks itself; an object may be larger than a bank, and is reached through the linear
+  data memory that starts at 2000h.
+* **Program memory is read through the FSRs** (an address of 8000h or more), so a pointer to `const` data is the same
+  three-byte generic pointer as on the PIC18 (ADR 0003), and a `const` table costs no RAM.
+* **Sizes.** `int` is 16 bits, `long` 32 and a data pointer 16, as on the PIC18.
+* **`#pragma config`** writes the configuration words, from 8007h on; the setting names are those of the device pack.
+* **Assembly modules** work as on the PIC18 (section 5.12.4) but are written in the mid-range instruction set, and name C objects
+  `C_name` the same way. Put a module's RAM in a psect of class `RAM` (`PSECT mydata,class=RAM,space=1,delta=1`).
+
+Not provided on the PIC16: the vector table of the Q41 and the data EEPROM routines (use the registers).
 
 ## 2.2 C standards
 

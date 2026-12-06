@@ -32,6 +32,38 @@ pub fn phys_off(addr: u32, off: u32) -> u32 {
     }
 }
 
+/// The data address ranges the objects occupy, banked ones split where they cross from one bank to the next (the gap
+/// between 70h and A0h is not theirs), merged and sorted: what a linker must leave alone.
+pub fn ram_ranges16(objs: &[Obj], layout: &Layout) -> Vec<(u32, u32)> {
+    let mut r: Vec<(u32, u32)> = Vec::new();
+    for (i, o) in objs.iter().enumerate() {
+        let Some(Some(a)) = layout.addr.get(i).copied() else { continue };
+        if o.bytes == 0 {
+            continue;
+        }
+        match lin(a) {
+            Some(l) => {
+                let (mut k, end) = (l, l + o.bytes);
+                while k < end {
+                    let len = (BLOCK - k % BLOCK).min(end - k);
+                    r.push((phys(k), phys(k) + len));
+                    k += len;
+                }
+            }
+            None => r.push((a, a + o.bytes)),
+        }
+    }
+    r.sort();
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (s, e) in r {
+        match out.last_mut() {
+            Some(l) if s <= l.1 => l.1 = l.1.max(e),
+            _ => out.push((s, e)),
+        }
+    }
+    out
+}
+
 struct Region {
     /// Placed blocks: start, length, owner.
     placed: Vec<(u32, u32, Option<usize>)>,
@@ -49,6 +81,14 @@ impl Region {
         c.into_iter().filter(|&a| fits(a, n) && self.placed.iter().all(|&(s, l, o)| a + n <= s || s + l <= a || matches!((owner, o), (Some(x), Some(y)) if indep[x][y])))
             .max_by_key(|&a| (score(a), std::cmp::Reverse(a)))
     }
+}
+
+/// The linear coordinates of the banked RAM bytes the program placed with `__at`.
+fn reserved_linear(mem: &Pic16Mem) -> Vec<u32> {
+    let mut v: Vec<u32> = mem.reserved.iter().flat_map(|&(s, e)| s..e).filter_map(lin).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
 }
 
 pub fn plan_layout16(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>]) -> Result<Layout, String> {
@@ -82,6 +122,13 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], edges: &[(usize, usiz
     let mut banked = Region { placed: Vec::new() };
     let mut common = Region { placed: Vec::new() };
     let (clo, chi) = mem.common;
+    // What the program placed itself with `__at` is taken before anything else (no owner: nothing may share it).
+    for l in reserved_linear(mem) {
+        banked.placed.push((l, 1, None));
+    }
+    for a in mem.reserved.iter().flat_map(|&(s, e)| s..e).filter(|a| (clo..chi).contains(a)) {
+        common.placed.push((a, 1, None));
+    }
     let fits_common = |a: u32, n: u32| a >= clo && a + n <= chi;
     for (i, o) in objs.iter().enumerate() {
         if o.force_access && o.bytes > 0 {
@@ -168,7 +215,7 @@ mod tests {
         Obj { name: name.into(), bytes, weight, force_access: false, zero: true, owner, addressed: false }
     }
     fn memory() -> Pic16Mem {
-        Pic16Mem { gpr: vec![(0x20, 0x70), (0xa0, 0xf0), (0x120, 0x170)], common: (0x70, 0x80), prog_words: 8192 }
+        Pic16Mem { gpr: vec![(0x20, 0x70), (0xa0, 0xf0), (0x120, 0x170)], common: (0x70, 0x80), prog_words: 8192, reserved: Vec::new() }
     }
     fn accesses() -> Vec<Item> {
         ["movf A, w", "movwf __A0", "movlw 1", "movwf C+1"].map(|s| Item::Ins(s.into())).to_vec()
@@ -233,6 +280,9 @@ pub fn grow_soft_stack(layout: &mut Layout, objs: &mut [Obj], mem: &Pic16Mem) {
     }
     let lin_end = (top_bank + 1) * BLOCK;
     let mut free: Vec<bool> = (0..lin_end).map(|l| l % BLOCK < blen[(l / BLOCK) as usize]).collect();
+    for l in reserved_linear(mem).into_iter().filter(|&l| l < lin_end) {
+        free[l as usize] = false;
+    }
     for i in (0..objs.len()).filter(|&i| i != k) {
         if let (Some(a), n) = (layout.addr[i], layout.size[i])
             && let Some(l) = lin(a)

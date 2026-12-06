@@ -3498,7 +3498,8 @@ impl<'a> Lower<'a> {
         };
         // address 0 is what a null data pointer holds: `&name` would compare equal to it (XC8 DS-50002737L 5.4.4.1 says
         // not to place an object there)
-        if addr == 0 && bits.is_none() {
+        // (not for a register the device really has there: INDF0 of the PIC16, which the device header declares)
+        if addr == 0 && bits.is_none() && !self.dev.sfr.iter().any(|s| s.addr == 0 && (s.name == name || format!("{}bits", s.name) == name)) {
             self.diags.warn(
                 "W-AT",
                 span,

@@ -44,6 +44,13 @@ pub fn sim_path() -> PathBuf {
 
 /// The target vendor's compiler and device pack, used as an oracle when present.
 pub fn oracle() -> Option<(PathBuf, PathBuf)> {
+    oracle_for("18F27Q10")
+}
+
+/// The vendor compiler and the pack of `device` (the pack and version its description names, else the newest installed).
+pub fn oracle_for(device: &str) -> Option<(PathBuf, PathBuf)> {
+    let dev = devdesc::Device::load(&root().join("devices").join(format!("{device}.toml")))
+        .unwrap_or_else(|e| panic!("the description of {device} does not load: {e:?}"));
     let cc = std::env::var_os("CPIC_XC8")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/microchip/xc8/v4.00/bin/xc8-cc"));
@@ -51,7 +58,7 @@ pub fn oracle() -> Option<(PathBuf, PathBuf)> {
         .map(PathBuf::from)
         .or_else(|| {
             let base =
-                PathBuf::from(std::env::var_os("HOME")?).join(".mchp_packs/Microchip/PIC18F-Q_DFP");
+                PathBuf::from(std::env::var_os("HOME")?).join(".mchp_packs/Microchip").join(&dev.device.pack);
             let mut v: Vec<PathBuf> = std::fs::read_dir(base)
                 .ok()?
                 .filter_map(|e| e.ok())
@@ -148,9 +155,15 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
 }
 
 fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>> {
-    let r = Command::new(sim_path())
-        .arg(image)
-        .args(extra)
+    // The simulator knows the PIC18 parts; the PIC16 ones it reads from this repository's descriptions. Handing it the
+    // descriptions of a PIC18 part too changes how it runs some (the vectored interrupts of the Q41).
+    let pic16 = extra.windows(2).any(|w| w[0] == "--device" && w[1].starts_with("16"));
+    let mut cmd = Command::new(sim_path());
+    cmd.arg(image).args(extra);
+    if pic16 {
+        cmd.arg("--devices").arg(root().join("devices"));
+    }
+    let r = cmd
         .args(["--max-cycles", "3000000", "--dump", dump])
         .output()
         .expect("run basil-sim");
@@ -190,21 +203,38 @@ pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Re
         .collect();
     let also: Vec<&str> = also.iter().map(String::as_str).collect();
     let hex = cpic_build_for(device, src_path, &dir, &also)?;
-    let dump = spec
-        .results
-        .iter()
-        .map(|(n, s, _)| format!("C_{n}:{s}"))
-        .collect::<Vec<_>>()
-        .join(",");
+    // An enhanced mid-range object may lie across banks, which the simulator's symbol dump does not follow: read the
+    // pieces by their data addresses.
+    let listing = std::fs::read_to_string(hex.with_extension("S")).unwrap_or_default();
+    let mut pieces: Vec<(usize, String)> = Vec::new();
+    for (i, (n, size, _)) in spec.results.iter().enumerate() {
+        let at = listing
+            .lines()
+            .find_map(|l| l.strip_prefix(&format!("C_{n} equ 0x")))
+            .and_then(|r| u32::from_str_radix(r.split_whitespace().next()?, 16).ok());
+        match at {
+            Some(a) if device.starts_with("16") && (0x20..0x70).contains(&(a & 0x7F)) => {
+                let (mut a, mut left) = (a, *size as u32);
+                while left > 0 {
+                    let len = (0x70 - (a & 0x7F)).min(left);
+                    pieces.push((i, format!("0x{a:X}:{len}")));
+                    left -= len;
+                    a = (a & !0x7F) + 0x80 + 0x20;
+                }
+            }
+            _ => pieces.push((i, format!("C_{n}:{size}"))),
+        }
+    }
+    let dump = pieces.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(",");
     // `// no-halt`: the program ends in a trap, not by returning from `main`
     let halts = !std::fs::read_to_string(src_path).is_ok_and(|s| s.contains("// no-halt"));
     let got = run_sim(&hex, &dump, &["--device", device], halts);
-    assert_eq!(
-        got.len(),
-        spec.results.len(),
-        "the simulator did not print every result of {name}"
-    );
-    Ok(got)
+    assert_eq!(got.len(), pieces.len(), "the simulator did not print every result of {name}");
+    let mut out = vec![Vec::new(); spec.results.len()];
+    for ((i, _), bytes) in pieces.iter().zip(got) {
+        out[*i].extend(bytes);
+    }
+    Ok(out)
 }
 
 /// The same, built by the vendor compiler.
@@ -221,7 +251,16 @@ pub fn try_oracle(
     spec: &Spec,
     name: &str,
 ) -> Result<Option<Vec<Vec<u8>>>, String> {
-    let Some((cc, dfp)) = oracle() else {
+    try_oracle_on(src_path, spec, name, "18F27Q10")
+}
+
+pub fn try_oracle_on(
+    src_path: &Path,
+    spec: &Spec,
+    name: &str,
+    device: &str,
+) -> Result<Option<Vec<Vec<u8>>>, String> {
+    let Some((cc, dfp)) = oracle_for(device) else {
         return Ok(None);
     };
     let dir = scratch(&format!("{name}-xc8"));
@@ -231,7 +270,7 @@ pub fn try_oracle(
     let src = std::fs::read_to_string(src_path).map_err(|e| e.to_string())?;
     std::fs::write(&wrapped, format!("#define main cb_user_main\n#line 1\n{src}\n#undef main\nint main(void) {{ cb_user_main(); for (;;) ; }}\n")).map_err(|e| e.to_string())?;
     let r = Command::new(cc)
-        .args(["-mcpu=18F27Q10", "-std=c99", "-O1"])
+        .args([format!("-mcpu={device}").as_str(), "-std=c99", "-O1"])
         .arg(format!("-mdfp={}", dfp.display()))
         .arg(&wrapped)
         .arg(format!("-I{}", src_path.parent().unwrap().display()))
@@ -258,14 +297,30 @@ pub fn try_oracle(
             Some((p.next()?, p.next()?))
         })
         .collect();
-    let dump = spec
-        .results
-        .iter()
-        .map(|(n, s, _)| format!("0x{}:{s}", addrs[format!("_{n}").as_str()]))
-        .collect::<Vec<_>>()
-        .join(",");
+    // An enhanced mid-range object may lie across banks (linear data memory): read it in banked pieces.
+    let mut pieces: Vec<(usize, String)> = Vec::new();
+    for (i, (n, size, _)) in spec.results.iter().enumerate() {
+        let a = u32::from_str_radix(addrs[format!("_{n}").as_str()], 16).unwrap();
+        if device.starts_with("16") && a >= 0x2000 {
+            let (mut k, end) = (a - 0x2000, a - 0x2000 + *size as u32);
+            while k < end {
+                let (bank, off) = (k / 80, k % 80);
+                let len = (80 - off).min(end - k);
+                pieces.push((i, format!("0x{:X}:{len}", bank * 0x80 + 0x20 + off)));
+                k += len;
+            }
+        } else {
+            pieces.push((i, format!("0x{a:X}:{size}")));
+        }
+    }
+    let dump = pieces.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(",");
     let _ = name;
-    Ok(Some(run_sim(&elf, &dump, &[], false)))
+    let got = if device.starts_with("16") { run_sim(&elf, &dump, &["--device", device], false) } else { run_sim(&elf, &dump, &[], false) };
+    let mut out = vec![Vec::new(); spec.results.len()];
+    for ((i, _), bytes) in pieces.iter().zip(got) {
+        out[*i].extend(bytes);
+    }
+    Ok(Some(out))
 }
 
 pub fn value_of(bytes: &[u8]) -> u128 {
@@ -353,3 +408,38 @@ pub fn check_path(name: &str, path: &Path) {
     }
     assert!(problems.is_empty(), "{name}:\n  {}", problems.join("\n  "));
 }
+
+/// Builds a program for `device`, runs it, and compares its results with the expected values and, unless the program
+/// opts out, with the vendor compiler's build for the same part. `Err` holds what differs.
+pub fn compare_on(name: &str, path: &Path, device: &str) -> Result<(), String> {
+    compare_on_with(name, path, device, true)
+}
+
+/// The same, with the vendor compiler's build only when `oracle` says so.
+pub fn compare_on_with(name: &str, path: &Path, device: &str, oracle: bool) -> Result<(), String> {
+    let spec = spec_of(&std::fs::read_to_string(path).unwrap());
+    let got = run_cpic_on(path, &spec, &format!("{name}-{device}"), device)?;
+    let mut problems = unexpected(&spec, &got);
+    if spec.oracle && oracle {
+        match try_oracle_on(path, &spec, &format!("{name}-{device}"), device) {
+            Ok(Some(theirs)) => {
+                for (i, (n, _, _)) in spec.results.iter().enumerate() {
+                    if got[i] != theirs[i] && !spec.skip.contains(n) {
+                        let diff: Vec<String> = got[i].iter().zip(&theirs[i]).enumerate().filter(|(_, (a, b))| a != b).map(|(k, (a, b))| format!("[{k}] cpic {a:02X} oracle {b:02X}")).collect();
+                        // the hand-computed values decide when the program has them: the vendor compiler's PIC16 output is not
+                        // always right (a call through a function pointer with arguments, for one)
+                        if spec.expect.is_empty() {
+                            problems.push(format!("{n}: {}", diff.join(", ")));
+                        } else {
+                            eprintln!("note: {name} on {device}: {n} differs from the oracle: {}", diff.join(", "));
+                        }
+                    }
+                }
+            }
+            Ok(None) => {}
+            Err(e) => problems.push(format!("the oracle compiler rejected it: {e}")),
+        }
+    }
+    if problems.is_empty() { Ok(()) } else { Err(problems.join("\n  ")) }
+}
+

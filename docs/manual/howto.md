@@ -790,8 +790,8 @@ You do not: the compiler places every object and selects every bank. An object m
 
 ### 3.5.9 How do I use linear memory?
 
-Linear memory is a feature of the enhanced mid-range PIC16 parts; the PIC18 addresses its whole RAM with the FSRs, and the
-compiler does so for arrays and pointers.
+Linear memory is a feature of the enhanced mid-range PIC16 parts; the PIC18 addresses its whole RAM with the FSRs. On both the
+compiler uses the FSRs for arrays and pointers (on the PIC16 through linear memory), so a program does not choose.
 
 ### 3.5.10 What devices are supported by the compiler?
 

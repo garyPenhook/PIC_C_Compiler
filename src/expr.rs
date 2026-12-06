@@ -2829,7 +2829,15 @@ impl Lower<'_> {
                         }
                     }
                 };
-                let ex = Ex::boolean(ExK::Cmp(cmpkind(op), Box::new(a.ex), Box::new(b.ex)));
+                // a generic pointer (24 bits, bit 23 set for data memory) against a data pointer (16 bits): compare both as
+                // generic, or the data pointer would lack the bit and always be the smaller
+                let widen = |from: &Val, other: &Val| from.ty.is_pointer() && !from.ty.is_generic() && !from.ty.is_fnptr() && other.ty.is_generic();
+                let (ea, eb) = match (widen(&a, &b), widen(&b, &a)) {
+                    (true, _) => (generic_of_data(a.ex.clone()), b.ex.clone()),
+                    (_, true) => (a.ex.clone(), generic_of_data(b.ex.clone())),
+                    _ => (a.ex.clone(), b.ex.clone()),
+                };
+                let ex = Ex::boolean(ExK::Cmp(cmpkind(op), Box::new(ea), Box::new(eb)));
                 Some(self.bool_val(ex))
             }
             _ => bad(self, &a, &b),

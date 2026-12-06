@@ -197,9 +197,9 @@ fn real_main() -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    if dev.device.family != "pic18" {
+    if !matches!(dev.device.family.as_str(), "pic18" | "pic16e") {
         return fail(format!(
-            "{} is a {} part: only pic18 is supported so far",
+            "{} is a {} part: only the PIC18 and the enhanced mid-range PIC16 are supported so far",
             dev.device.name, dev.device.family
         ));
     }
@@ -327,7 +327,11 @@ fn real_main() -> ExitCode {
         }
         Err(e) => return fail(e),
     };
-    modules.reserved = ram_ranges(&generated.objs, &generated.layout);
+    modules.reserved = if dev.device.family == "pic16e" {
+        backend::codegen16::ram_ranges16(&generated.objs, &generated.layout)
+    } else {
+        ram_ranges(&generated.objs, &generated.layout)
+    };
     modules.reserved.extend(program.reserved.iter().copied());
     for d in &fo.include_dirs[..user_includes] {
         modules.options.push(format!("-I{}", d.display()));

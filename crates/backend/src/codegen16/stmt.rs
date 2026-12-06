@@ -145,7 +145,16 @@ impl<'p> G<'p> {
             St::StrSet { dst, cap, parts, keep } => self.str_set(dst, *cap, parts, *keep),
             St::Direction { place, output } => self.direction(place, *output),
             St::Call(f, args) => self.call_func(*f, args, false),
-            St::FlashSeekAt(_) => self.unsupported("a pointer into program memory"),
+            St::FlashSeekAt(e) => {
+                // A generic pointer (24 bits): FSR1 takes its low 16 bits. A program memory address has bit 15 set,
+                // which makes `moviw` read the flash word's low byte; a data address reads data memory.
+                self.ev(e);
+                let (a0, a1) = (self.a(0), self.a(1));
+                self.fop("movf", &a0, "w");
+                self.ins("movwf FSR1L");
+                self.fop("movf", &a1, "w");
+                self.ins("movwf FSR1H");
+            }
             St::FlashSeek(i, n, idx) => {
                 // FSR1 is the table pointer; `Base::FlashNext` loads read through it and advance it.
                 let p = Place { base: Base::Flash(*i), off: *n, bit: None, idx: idx.clone().map(Box::new), dbit: None, ty: crate::types::BYTE };
@@ -1509,8 +1518,9 @@ impl<'p> G<'p> {
         // Zero ranges in the address space an FSR sees: all allocated program-wide variables, merged.
         let mut ranges: Vec<(u32, u32)> = Vec::new();
         for (i, v) in self.p.vars.iter().enumerate() {
-            // A routine's own variables share overlaid storage and are cleared on entry instead.
-            if v.owner.is_none() && let Some(a) = layout.addr[i] {
+            // A routine's own variables share overlaid storage and are cleared on entry instead. A `__persistent` object is
+            // not cleared at all: it keeps what it held over a reset.
+            if v.owner.is_none() && !v.persistent && let Some(a) = layout.addr[i] {
                 if v.bytes > 0 {
                     ranges.push((fsr_addr(a), v.bytes));
                 }

@@ -83,6 +83,8 @@ pub struct Pic16Mem {
     pub common: (u32, u32),
     /// Program memory in words.
     pub prog_words: u32,
+    /// Data addresses `[start, end)` that objects placed with `__at` occupy: nothing else is put there.
+    pub reserved: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug, Default)]
