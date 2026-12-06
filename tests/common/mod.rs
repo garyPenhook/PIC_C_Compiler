@@ -49,6 +49,26 @@ pub fn is_pic16(device: &str) -> bool {
     devdesc::Device::load(&root().join("devices").join(format!("{name}.toml"))).is_ok_and(|d| d.device.family == "pic16e")
 }
 
+/// Whether `device` is a dsPIC33, by its description.
+pub fn is_dspic(device: &str) -> bool {
+    let name = device.to_ascii_uppercase();
+    devdesc::Device::load(&root().join("devices").join(format!("{name}.toml"))).is_ok_and(|d| d.device.family == "dspic33")
+}
+
+/// The XC-DSC compiler and the `xc16` folder of the device pack of a dsPIC33, used as an oracle when present.
+pub fn dspic_oracle(device: &str) -> Option<(PathBuf, PathBuf)> {
+    let dev = devdesc::Device::load(&root().join("devices").join(format!("{}.toml", device.to_ascii_uppercase()))).ok()?;
+    let cc = std::env::var_os("CPIC_XCDSC").map(PathBuf::from).or_else(|| {
+        let mut v: Vec<PathBuf> = std::fs::read_dir("/opt/microchip/xc-dsc").ok()?.filter_map(|e| e.ok()).map(|e| e.path().join("bin/xc-dsc-gcc")).filter(|p| p.is_file()).collect();
+        v.sort();
+        v.pop()
+    })?;
+    let pack = PathBuf::from(std::env::var_os("HOME")?).join(".mchp_packs/Microchip").join(&dev.device.pack);
+    let mut v: Vec<PathBuf> = std::fs::read_dir(pack).ok()?.filter_map(|e| e.ok()).map(|e| e.path().join("xc16")).filter(|p| p.is_dir()).collect();
+    v.sort();
+    Some((cc, v.pop()?))
+}
+
 /// The target vendor's compiler and device pack, used as an oracle when present.
 pub fn oracle() -> Option<(PathBuf, PathBuf)> {
     oracle_for("18F27Q10")
@@ -269,6 +289,9 @@ pub fn try_oracle_on(
     name: &str,
     device: &str,
 ) -> Result<Option<Vec<Vec<u8>>>, String> {
+    if is_dspic(device) {
+        return try_oracle_dspic(src_path, spec, name, device);
+    }
     let Some((cc, dfp)) = oracle_for(device) else {
         return Ok(None);
     };
@@ -330,6 +353,54 @@ pub fn try_oracle_on(
         out[*i].extend(bytes);
     }
     Ok(Some(out))
+}
+
+/// The same, built by XC-DSC for a dsPIC33: its start-up code runs, `main` is wrapped so the program parks when it returns.
+fn try_oracle_dspic(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Result<Option<Vec<Vec<u8>>>, String> {
+    let Some((cc, dfp)) = dspic_oracle(device) else {
+        return Ok(None);
+    };
+    let dir = scratch(&format!("{name}-xcdsc"));
+    let elf = dir.join("o.elf");
+    let wrapped = dir.join("o.c");
+    let src = std::fs::read_to_string(src_path).map_err(|e| e.to_string())?;
+    std::fs::write(&wrapped, format!("#define main cb_user_main\n#line 1\n{src}\n#undef main\nint main(void) {{ cb_user_main(); for (;;) ; }}\n")).map_err(|e| e.to_string())?;
+    let cpu = device.to_ascii_uppercase().trim_start_matches("DSPIC").to_string();
+    let gld = ["dsPIC33C", "dsPIC33E"].iter().map(|d| dfp.join("support").join(d).join("gld").join(format!("p{cpu}.gld"))).find(|p| p.is_file()).ok_or("no linker script")?;
+    let r = Command::new(&cc)
+        .args([format!("-mcpu={cpu}").as_str(), "-std=c99", "-O1", "-funsigned-char", "-D__XC_ORACLE__"])
+        .arg(format!("-mdfp={}", dfp.display()))
+        .arg(&wrapped)
+        .arg(format!("-I{}", src_path.parent().unwrap().display()))
+        .arg(format!("-I{}", root().join("tests/oracle").display()))
+        .args(spec.also.iter().map(|f| src_path.with_file_name(f)))
+        .arg(format!("-Wl,-T,{}", gld.display()))
+        .arg("-o")
+        .arg(&elf)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !r.status.success() || !elf.exists() {
+        let text = String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr);
+        return Err(text.lines().filter(|l| l.contains("error") || l.contains("undefined")).collect::<Vec<_>>().join("\n"));
+    }
+    let conv = Command::new(cc.with_file_name("xc-dsc-bin2hex")).arg("-a").arg(format!("-mdfp={}", dfp.display())).arg(&elf).output().map_err(|e| e.to_string())?;
+    if !conv.status.success() {
+        return Err(String::from_utf8_lossy(&conv.stderr).into_owned());
+    }
+    // the simulator does not read the symbols of this ELF file: the addresses come from the linker's own tool
+    let nm = Command::new(cc.with_file_name("xc-dsc-nm")).arg(&elf).output().map_err(|e| e.to_string())?;
+    let nm = String::from_utf8_lossy(&nm.stdout).into_owned();
+    let addrs: BTreeMap<&str, &str> = nm.lines().filter_map(|l| {
+        let mut p = l.split_whitespace();
+        let (a, _, n) = (p.next()?, p.next()?, p.next()?);
+        Some((n, a))
+    }).collect();
+    let mut dump = Vec::new();
+    for (n, size, _) in &spec.results {
+        let a = addrs.get(format!("_{n}").as_str()).ok_or_else(|| format!("the oracle build has no symbol _{n}"))?;
+        dump.push(format!("0x{:X}:{size}", u32::from_str_radix(a, 16).map_err(|e| e.to_string())?));
+    }
+    Ok(Some(run_sim(&elf, &dump.join(","), &["--device", device], false)))
 }
 
 pub fn value_of(bytes: &[u8]) -> u128 {
@@ -437,7 +508,7 @@ pub fn compare_on_with(name: &str, path: &Path, device: &str, oracle: bool) -> R
                         let diff: Vec<String> = got[i].iter().zip(&theirs[i]).enumerate().filter(|(_, (a, b))| a != b).map(|(k, (a, b))| format!("[{k}] cpic {a:02X} oracle {b:02X}")).collect();
                         // the hand-computed values decide when the program has them: the vendor compiler's PIC16 output is not
                         // always right (a call through a function pointer with arguments, for one)
-                        if spec.expect.is_empty() {
+                        if spec.expect.is_empty() || is_dspic(device) {
                             problems.push(format!("{n}: {}", diff.join(", ")));
                         } else {
                             eprintln!("note: {name} on {device}: {n} differs from the oracle: {}", diff.join(", "));

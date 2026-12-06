@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-`cpic` compiles C99 and C11 programs for PIC18 and enhanced mid-range PIC16 (PIC16F/LF) microcontrollers. It is self-contained: front end, back end and device
+`cpic` compiles C99 and C11 programs for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK64MC105 microcontrollers. It is self-contained: front end, back end and device
 descriptions are all in this repository. Assembling uses `pic-as` and a Microchip device pack, which you install separately.
 
 ```

@@ -2,7 +2,7 @@
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-`cpic` is an optimising C compiler for the PIC18 family and the enhanced mid-range PIC16F and PIC16LF parts. It translates C99 or C11 source into PIC18 or PIC16 assembly, and runs the
+`cpic` is an optimising C compiler for the PIC18 family, the enhanced mid-range PIC16F and PIC16LF parts and the dsPIC33CK64MC105. It translates C99 or C11 source into PIC18, PIC16 or dsPIC33 assembly, and runs the
 assembler and linker of MPLAB XC8 (`pic-as`) to make the hex file that is programmed into the device. It is a *whole-program*
 compiler: every source file of the program is compiled together, each time, so that the compiler sees every call and every
 use of every variable. That is what lets it give each function its variables at fixed addresses, share RAM between functions
@@ -10,7 +10,7 @@ that are never active together, and leave out everything nothing uses ([ADR 0002
 
 ## 2.1 Device description
 
-This section describes the PIC18 architecture, and section 2.1.7 the enhanced mid-range PIC16, as far as it shapes the C a program can use and the code the compiler writes.
+This section describes the PIC18 architecture, section 2.1.7 the enhanced mid-range PIC16 and section 2.1.8 the dsPIC33, as far as it shapes the C a program can use and the code the compiler writes.
 The data sheet of each part is the full description.
 
 ### 2.1.1 The supported parts
@@ -37,7 +37,7 @@ note 2) but which holds no variables.
 
 The test suite runs every execution test on the PIC18F27Q10, and the interrupt tests also on the PIC18F46K22 and PIC18F16Q41.
 For every part it checks the register declarations of `<cpic.h>` against Microchip's headers (section 5.2.3). A part of
-another family (the dsPIC33, the PIC10, PIC12 and PIC16 parts that are not enhanced mid-range, the PIC24) is refused with a message.
+another family (the PIC10, PIC12 and PIC16 parts that are not enhanced mid-range, the PIC24, the other dsPIC33 parts) is refused with a message.
 
 ### 2.1.2 Program memory
 
@@ -155,6 +155,35 @@ The test suite builds and runs a set of programs on every one of these parts, an
   `C_name` the same way. Put a module's RAM in a psect of class `RAM` (`PSECT mydata,class=RAM,space=1,delta=1`).
 
 Not provided on the PIC16: the vector table of the Q41 and the data EEPROM routines (use the registers).
+
+### 2.1.8 The dsPIC33
+
+The dsPIC33CK64MC105 is described (`devices/DSPIC33CK64MC105.toml`, from the device pack dsPIC33CK-MC_DFP). Its code is
+written as assembly and assembled and linked by the MPLAB XC-DSC compiler's `xc-dsc-gcc` (found as `CPIC_XCDSC`, `xc-dsc`
+in the settings file, `PATH`, or `/opt/microchip/xc-dsc`), with the linker script of the pack's `xc16` folder (`--dfp`
+or `CPIC_DFP` names it); no XC-DSC start-up code or library is linked except the soft-float routines.
+
+* The core has sixteen working registers, 24-bit instructions and a data space of bytes. `int` is 16 bits, `long` 32 and
+  `long long` 64, as on the PIC18; `float` and `double` are 32 bits.
+* **Alignment follows XC-DSC.** A member of two bytes or more (an `int`, `long`, `float`, pointer, `long long` or a structure
+  holding one) is on an even address, and the size of a structure is a multiple of its alignment, so `struct { char c; int i; }`
+  is 4 bytes here and 3 on the PIC18. `_Alignof` gives 2 for those types. Bit-fields keep the XC8 layout. The test suite
+  compares sizes and offsets with XC-DSC's.
+* **Interrupts.** A routine is named after its source or trap: `void __interrupt() T1(void)`, `AddressError`, `U1RX`
+  (the names of the `IFSx` flags and traps; XC-DSC's `_T1Interrupt` is accepted too). It is placed in the vector the linker
+  script names `__T1Interrupt`. `ei()` and `di()` set and clear GIE in INTCON2. `irq()` and `base()` are refused.
+* **Registers** are found by name, with `REGbits.FIELD` for a field (`IFS0bits.T1IF`); a register is 16 bits.
+* `__at` objects in RAM (which starts at 0x1000) are reserved: nothing else is put there and start-up does not clear them. The stack starts above the highest of them, so an `__at` object high in RAM
+  leaves the RAM below it unused by the stack (an object at the very top leaves no stack, which is an error).
+  `__persistent` objects are placed after the others and are not cleared.
+* Constant data and string literals are in program memory and read with table reads (`TBLPAG` stays 0: program memory is
+  under 64 Kbytes).
+* `#pragma config` takes the configuration settings of the part (`FWDTEN`, `ICS`, ...); the PIC18 ones are refused.
+* Not supported: assembly modules on the command line, `_Alignas` of more than 1, and the alternate interrupt vector table.
+
+The tests are `tests/dspic.rs`: every program of `tests/c` and `tests/cdspic` that applies runs in the simulator, and the
+results are compared with XC-DSC's where it has the same meaning (not for XC8-only syntax or the places where cpic follows
+XC8: the size of an enumeration, bit-field layout, `__STDC_HOSTED__`).
 
 ## 2.2 C standards
 

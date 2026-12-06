@@ -75,7 +75,7 @@ fn compile_files_inner(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptio
     for m in [
         format!("_{name}"),
         format!("__{name}"),
-        "__PIC18__".to_string(),
+        if dev.device.family == "dspic33" { "__dsPIC33__" } else { "__PIC18__" }.to_string(),
     ] {
         defines.push((m, "1".into()));
     }

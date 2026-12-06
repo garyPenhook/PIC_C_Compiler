@@ -694,6 +694,7 @@ impl<'a> Lower<'a> {
                             );
                             return None;
                         }
+                        let off = off.next_multiple_of(mty.align(self.dev.device.family == "dspic33"));
                         members.push(Member {
                             name: Some(name),
                             ty: mty,
@@ -738,11 +739,17 @@ impl<'a> Lower<'a> {
         }
         let flexible = members.iter().any(|m| matches!(m.ty, CTy::Array(_, None)))
             || a.is_union && members.iter().any(|m| m.ty.has_flexible());
+        // the dsPIC33 aligns a member of two bytes or more to an even address, and a structure's size is a multiple of its
+        // alignment, as XC-DSC lays it out
+        let word = self.dev.device.family == "dspic33";
+        let align = members.iter().filter(|m| m.bits.is_none()).map(|m| m.ty.align(word)).max().unwrap_or(1);
+        let size = size.next_multiple_of(align);
         *rc.def.borrow_mut() = Some(AggDef {
             size,
             members,
             has_union,
             flexible,
+            align,
         });
         self.complete_objects(&ty);
         Some(ty)
@@ -921,6 +928,9 @@ impl<'a> Lower<'a> {
             return None;
         }
         *has_union |= ty.has_union();
+        if !union {
+            *off = (*off).next_multiple_of(ty.align(self.dev.device.family == "dspic33"));
+        }
         let at = if union { 0 } else { *off };
         members.push(Member {
             name,

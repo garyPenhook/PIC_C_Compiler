@@ -34,6 +34,16 @@ pub const TRAPS: [&str; 7] = ["OscillatorFail", "AddressError", "HardTrapError",
 /// The vector symbol of a handler named `name` (an interrupt source of `sources`, or a trap of `TRAPS`), compared without
 /// regard to case.
 pub fn vector_symbol(sources: &[String], name: &str) -> Option<String> {
+    // an exact name first; XC-DSC spells a handler `_T1Interrupt` (a trap `_AddressError`), which is that without the decoration
+    if let Some(v) = vector_symbol_exact(sources, name) {
+        return Some(v);
+    }
+    let bare = name.strip_prefix('_').unwrap_or(name);
+    let bare = bare.strip_suffix("Interrupt").filter(|b| !b.is_empty()).unwrap_or(bare);
+    vector_symbol_exact(sources, bare)
+}
+
+fn vector_symbol_exact(sources: &[String], name: &str) -> Option<String> {
     if let Some(s) = sources.iter().find(|v| v.eq_ignore_ascii_case(name)) {
         return Some(format!("__{s}Interrupt"));
     }
@@ -960,7 +970,7 @@ impl<'p> G<'p> {
         let pl = &Self::byte_bit(pl);
         if let Some(b) = pl.bit {
             if let Some(v) = e.as_const() {
-                return self.set_bit(pl, b, v != 0);
+                return self.set_bit(pl, b, v & 1 != 0);
             }
             // A run-time value: set or clear by its truth.
             let (clr, end) = (self.fresh(), self.fresh());
@@ -1164,7 +1174,16 @@ impl<'p> G<'p> {
                     self.i(l);
                 }
             }
-            St::FlashSeekAt(_) => self.err("a pointer into program memory is not supported on the dsPIC33"),
+            St::FlashSeekAt(e) => {
+                // The address is a 24-bit generic pointer with bit 23 clear; the program memory of the part is below 64K
+                // bytes, so its low word is the table offset (TBLPAG stays 0).
+                let Some(tp) = self.tblp else {
+                    self.need_tblp = true;
+                    return;
+                };
+                self.ev(e);
+                self.i(format!("mov W0,0x{tp:X}"));
+            }
             St::FlashSeek(t, off, idx) => {
                 let Some(tp) = self.tblp else {
                     self.need_tblp = true;
@@ -1756,6 +1775,19 @@ impl<'p> G<'p> {
     }
 }
 
+/// The first address at or after `at` where `bytes` bytes (on an even address when `even`) touch none of the `reserved` ranges.
+fn skip_reserved(mut at: u32, bytes: u32, even: bool, reserved: &[(u32, u32)]) -> u32 {
+    loop {
+        if even {
+            at = (at + 1) & !1;
+        }
+        match reserved.iter().find(|&&(s, e)| at < e && s < at + bytes.max(1)) {
+            Some(&(_, e)) => at = e,
+            None => return at,
+        }
+    }
+}
+
 pub fn generate(p: &Program, tgt: &Target) -> Generated {
     let (g, need) = generate_with(p, tgt, false);
     if !need {
@@ -1772,18 +1804,35 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     let mut addr = Vec::new();
     let mut objs = Vec::new();
     let mut at = mem.ram.0;
-    for v in &p.vars {
-        if v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..)) {
-            at = (at + 1) & !1;
+    // Objects the program placed with `__at` in RAM: nothing else is put there, and start-up does not clear them.
+    let reserved: Vec<(u32, u32)> = {
+        let mut r: Vec<(u32, u32)> = p.reserved.iter().map(|&(s, e)| (s.max(mem.ram.0), e.min(mem.ram.1))).filter(|(s, e)| s < e).collect();
+        r.sort();
+        let mut m: Vec<(u32, u32)> = Vec::new();
+        for (s, e) in r {
+            match m.last_mut() {
+                Some(l) if s <= l.1 => l.1 = l.1.max(e),
+                _ => m.push((s, e)),
+            }
         }
-        addr.push(at);
-        objs.push(Obj { name: v.asm.clone(), bytes: v.bytes, weight: 0, force_access: false, zero: true, owner: v.owner, addressed: false });
+        m
+    };
+    // `__persistent` objects are placed last, outside the range start-up clears, so they keep what they held over a reset.
+    addr.resize(p.vars.len(), 0);
+    for (i, v) in p.vars.iter().enumerate() {
+        objs.push(Obj { name: v.asm.clone(), bytes: v.bytes, weight: 0, force_access: false, zero: !v.persistent, owner: v.owner, addressed: false });
+        if v.persistent {
+            continue;
+        }
+        let even = v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
+        at = skip_reserved(at, v.bytes, even, &reserved);
+        addr[i] = at;
         at += v.bytes;
     }
     at = (at + 1) & !1;
     let tblp = want_tblp.then(|| {
-        let a = at;
-        at += 2;
+        let a = skip_reserved(at, 2, true, &reserved);
+        at = a + 2;
         addr.push(a);
         objs.push(Obj { name: "__tblp".into(), bytes: 2, weight: 0, force_access: false, zero: true, owner: None, addressed: false });
         a
@@ -1799,13 +1848,22 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         lines.iter().any(|l| l.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).any(|t| t.starts_with("___")))
     };
     let errno = uses_libc.then(|| {
-        at = (at + 1) & !1;
-        let a = at;
-        at += 2;
+        let a = skip_reserved(at, 2, true, &reserved);
+        at = a + 2;
         addr.push(a);
         objs.push(Obj { name: "_errno".into(), bytes: 2, weight: 0, force_access: false, zero: true, owner: None, addressed: false });
         a
     });
+    at = (at + 1) & !1;
+    let clear_end = at;
+    for (i, v) in p.vars.iter().enumerate().filter(|(_, v)| v.persistent) {
+        let even = v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
+        at = skip_reserved(at, v.bytes, even, &reserved);
+        addr[i] = at;
+        at += v.bytes;
+    }
+    // The stack grows up from here to the end of RAM, so it starts above every object placed with `__at`.
+    at = (at.max(reserved.last().map_or(0, |r| r.1)) + 1) & !1;
     let stack_base = at;
     // Which routines each routine can reach: a call from a routine to one that reaches it again is a recursive call.
     let direct: Vec<BTreeSet<FuncId>> = p
@@ -1902,12 +1960,40 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         Some(a) => g.i(format!("mov W0,0x{a:X}")),
         None => g.errors.push((Span::default(), "the device description has no SPLIM".into())),
     }
-    if at > mem.ram.0 {
-        let words = (at - mem.ram.0).div_ceil(2);
-        g.i(format!("mov #0x{:X},W0", mem.ram.0));
-        // `repeat` counts to 16383; RAM is 4 K words.
-        g.i(format!("repeat #{}", words - 1));
-        g.i("clr [W0++]");
+    // Zero the RAM the variables take, around what `__at` objects hold. A span of whole words is cleared by `repeat`; a
+    // byte at either end of a span (a reserved range need not be even) by itself.
+    let mut spans: Vec<(u32, u32)> = Vec::new();
+    let mut from = mem.ram.0;
+    for &(s, e) in &reserved {
+        if s > from {
+            spans.push((from, s.min(clear_end)));
+        }
+        from = from.max(e);
+    }
+    if from < clear_end {
+        spans.push((from, clear_end));
+    }
+    for (mut s, mut e) in spans.into_iter().filter(|(s, e)| s < e) {
+        if s % 2 == 1 {
+            g.i(format!("mov #0x{s:X},W0"));
+            g.i("clr.b [W0]");
+            s += 1;
+        }
+        let tail = (e % 2 == 1 && e > s).then(|| {
+            e -= 1;
+            e
+        });
+        if e > s {
+            let words = (e - s) / 2;
+            g.i(format!("mov #0x{s:X},W0"));
+            // `repeat` counts to 16383; RAM is 4 K words.
+            g.i(format!("repeat #{}", words - 1));
+            g.i("clr [W0++]");
+        }
+        if let Some(t) = tail {
+            g.i(format!("mov #0x{t:X},W0"));
+            g.i("clr.b [W0]");
+        }
     }
     for (i, v) in p.vars.iter().enumerate() {
         if let (Some(init), VarKind::Global) = (v.init, v.kind) {

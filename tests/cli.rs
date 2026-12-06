@@ -177,18 +177,11 @@ fn several_source_files_make_one_program() {
 }
 
 #[test]
-fn other_cores_are_refused_for_now() {
+fn the_dspic33_is_accepted() {
     let out = scratch("core").join("y.hex");
-    let (ok, err) = cpic(&[
-        root().join("examples/empty.c").to_str().unwrap(),
-        "--device",
-        "DSPIC33CK64MC105",
-        "-S",
-        "-o",
-        out.to_str().unwrap(),
-    ]);
-    assert!(!ok);
-    assert!(err.contains("only the PIC18 and the enhanced mid-range PIC16"), "{err}");
+    let (ok, err) = cpic(&[root().join("examples/empty.c").to_str().unwrap(), "--device", "DSPIC33CK64MC105", "-S", "-o", out.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    assert!(out.with_extension("S").exists());
 }
 
 #[test]

@@ -9,8 +9,8 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
 2. `<math.h>` and the other features chapter 12 of the manual lists as refused.
 3. Re-check `docs/CONFORMANCE.md` row by row.
-4. dsPIC33. Its code generator is in `crates/backend`; the front end does not accept those parts yet. (The enhanced
-   mid-range PIC16 is done: `tests/pic16.rs`.)
+4. More dsPIC33 parts (only the CK64MC105 is described), assembly modules and `irq()` on it. (The enhanced mid-range
+   PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)
 
 ## Rules
 * Nothing in this repository depends on a source tree outside it.

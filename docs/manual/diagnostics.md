@@ -38,7 +38,7 @@ These are reported by the driver after the front end has accepted the program, o
 | `cpic: warning: device pack NAME VERSION is not installed; using ...` | the pack version the device description names is missing, and another installed version is used (section 4.7.2) |
 | `pic-as: ...` | a message from the assembler or linker (section 4.5.3). With the assembly the compiler writes, one means a fault of the compiler: please report it |
 | `cpic: no --device given`, `cpic: unknown option ...`, `cpic: no source file` | command-line mistakes (section 4.1) |
-| `cpic: unknown device NAME; the PIC18 and PIC16 parts described are ...` | the part named with `--device` has no description; the message lists the parts that have one (section 4.6.1) |
+| `cpic: unknown device NAME; the PIC18, PIC16 and dsPIC33 parts described are ...` | the part named with `--device` has no description; the message lists the parts that have one (section 4.6.1) |
 | `cpic: FILE is an assembly include file ...` | a `.inc` file was named on the command line (section 4.1) |
 | `cpic: FILE has the same name as ...` | an assembly module has the name of the output's assembly file, or of another module (section 5.12.4) |
 

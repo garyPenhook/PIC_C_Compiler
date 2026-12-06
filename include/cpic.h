@@ -10,7 +10,14 @@
 #define SLEEP() asm("sleep")
 #define RESET() asm("reset")
 /* ei(), di(): set and clear the global interrupt enable (GIEH when priorities are used, which gates every interrupt). */
-#ifdef INTCON0  /* the vectored interrupt controller of the PIC18-Q41 (DS40002214G p.127) */
+#ifdef __dsPIC33__  /* GIE, bit 15 of INTCON2: the global interrupt enable the dsPIC33 code generator sets for a program with a handler */
+#ifndef ei
+#define ei() (INTCON2bits.GIE = 1)
+#endif
+#ifndef di
+#define di() (INTCON2bits.GIE = 0)
+#endif
+#elif defined(INTCON0)  /* the vectored interrupt controller of the PIC18-Q41 (DS40002214G p.127) */
 #ifndef ei
 #define ei() (INTCON0bits.GIE = 1)
 #endif

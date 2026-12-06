@@ -197,9 +197,9 @@ fn real_main() -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(e),
     };
-    if !matches!(dev.device.family.as_str(), "pic18" | "pic16e") {
+    if !matches!(dev.device.family.as_str(), "pic18" | "pic16e" | "dspic33") {
         return fail(format!(
-            "{} is a {} part: only the PIC18 and the enhanced mid-range PIC16 are supported so far",
+            "{} is a {} part: only the PIC18, the enhanced mid-range PIC16 and the dsPIC33 are supported",
             dev.device.name, dev.device.family
         ));
     }
@@ -301,6 +301,50 @@ fn real_main() -> ExitCode {
             asm_path.display(),
             generated.out.words
         );
+        return ExitCode::SUCCESS;
+    }
+    if dev.device.family == "dspic33" {
+        if !modules.files.is_empty() {
+            return fail("assembly modules are not supported on the dsPIC33 yet".to_string());
+        }
+        let gcc = match toolchain::resolve_xc_dsc(None) {
+            Ok(p) => p,
+            Err(e) => return fail(e),
+        };
+        let pack = match toolchain::resolve_dspic_dfp(dfp.as_deref(), &[], &dev.device.pack, &dev.device.pack_version) {
+            Ok(d) => {
+                if !d.exact {
+                    eprintln!(
+                        "cpic: warning: device pack {} {} is not installed; using {} ({})",
+                        dev.device.pack,
+                        dev.device.pack_version,
+                        d.version,
+                        d.dir.display()
+                    );
+                }
+                d.dir
+            }
+            Err(e) => return fail(e),
+        };
+        match backend::driver::run_xc_dsc(&gcc, &dev, &asm_path, &pack, &hex, &map_path) {
+            Ok(run) => {
+                for line in run.output.lines().filter(|l| !run.ok || l.contains("error") || l.contains("warning")) {
+                    eprintln!("xc-dsc: {line}");
+                }
+                if !run.ok {
+                    return fail(format!("the assembler or linker failed; see {}", asm_path.display()));
+                }
+            }
+            Err(e) => return fail(e),
+        }
+        eprintln!(
+            "cpic: {} -> {} ({} words)",
+            files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "),
+            hex.display(),
+            generated.out.words
+        );
+        let color = std::io::IsTerminal::is_terminal(&std::io::stderr()) && std::env::var_os("NO_COLOR").is_none();
+        eprint!("{}", usage_summary(&dev, &generated, color));
         return ExitCode::SUCCESS;
     }
     let pic_as = match toolchain::resolve_pic_as(pic_as.as_deref()) {

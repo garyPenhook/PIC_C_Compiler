@@ -2144,9 +2144,10 @@ impl Lower<'_> {
                 self.size_of(&t, span)
             }
             ExprK::AlignofType(t) => {
-                self.type_name(t)?;
-                // an 8-bit core has no alignment requirements
-                Some(self.cv(UINT, 1))
+                let ty = self.type_name(t)?;
+                // an 8-bit core has no alignment requirements; the dsPIC33 aligns what is two bytes or more to a word
+                let a = ty.align(self.dev.device.family == "dspic33");
+                Some(self.cv(UINT, i128::from(a)))
             }
         }
     }

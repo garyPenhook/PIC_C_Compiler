@@ -46,6 +46,8 @@ pub struct AggDef {
     /// A structure that ends in a flexible array member, or a union with such a structure among its members (C99
     /// 6.7.2.1p2, p16): it is no array element and no member of a structure. The member is not counted in `size`.
     pub flexible: bool,
+    /// The alignment in bytes: 1 where the target has no alignment rule (PIC18, PIC16), else the largest of the members'.
+    pub align: u32,
 }
 
 #[derive(Clone)]
@@ -229,6 +231,7 @@ fn ll_type(signed: bool) -> CTy {
             members: vec![],
             has_union: false,
             flexible: false,
+            align: 1,
         })),
         ll: Some(signed),
     }))
@@ -317,6 +320,19 @@ impl CTy {
             CTy::Ptr(..) if self.is_fnptr() => Some(1),
             CTy::Ptr(..) => Some(if self.is_generic() { 3 } else { 2 }),
             CTy::Agg(a) => a.def.borrow().as_ref().map(|d| d.size),
+        }
+    }
+    /// The alignment in bytes of an object of this type. `word` is the target's rule that an object of two bytes or more
+    /// sits at an even address (the dsPIC33); without it everything is 1, as on the PIC18 and PIC16.
+    pub fn align(&self, word: bool) -> u32 {
+        if !word {
+            return 1;
+        }
+        match self {
+            CTy::Array(e, _) => e.align(word),
+            CTy::Agg(a) if a.ll.is_some() => 2,
+            CTy::Agg(a) => a.def.borrow().as_ref().map_or(1, |d| d.align),
+            t => if t.size().is_some_and(|n| n >= 2) { 2 } else { 1 },
         }
     }
     /// The backend's type for a scalar or an array of scalars.

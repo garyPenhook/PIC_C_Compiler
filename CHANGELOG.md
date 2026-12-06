@@ -1,9 +1,14 @@
 # Changelog
 
 ## Unreleased
+* The dsPIC33: the DSPIC33CK64MC105 builds and runs (section 2.1.8). Assembled and linked with `xc-dsc-gcc`. Structures and
+  `_Alignof` follow XC-DSC's alignment on this part. Reads through pointers into program memory, `__at` objects in RAM,
+  `__persistent`, handlers named after the interrupt source or trap, `ei()` and `di()` work. Tests: `tests/dspic.rs`, with
+  XC-DSC as the oracle. Fixed on the way: a constant stored in a bit took its truth, not its lowest bit; the stack could
+  start at an odd address.
 * The enhanced mid-range PIC16: all 67 PIC16F/PIC16LF parts with a description (13xxx, 15xxx, 17xxx, 18xxx families) are accepted.
   Interrupts (one vector), `__at` objects (their RAM is reserved), `__persistent`, pointers to program memory, `#pragma config`
-  and assembly modules work as on the PIC18; section 2.1.7. A dsPIC33 is still refused.
+  and assembly modules work as on the PIC18; section 2.1.7.
 * Fixed: a comparison of a data pointer with a pointer that may point to either memory compared only the low bytes of the
   data pointer, so `memmove` of overlapping buffers could copy in the wrong direction.
 * Fixed: label addresses written in the `.S` listing (and sizes in `--report`) were wrong after a `GLOBAL` or `EXTRN` line,

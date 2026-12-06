@@ -21,10 +21,10 @@ pub fn load(part: &str, dir: Option<&Path>) -> Result<Device, String> {
                 .ok_or_else(|| {
                     let known: Vec<&str> = DEVICES
                         .iter()
-                        .filter(|(_, text)| Device::from_toml(text).is_ok_and(|d| matches!(d.device.family.as_str(), "pic18" | "pic16e")))
+                        .filter(|(_, text)| Device::from_toml(text).is_ok_and(|d| matches!(d.device.family.as_str(), "pic18" | "pic16e" | "dspic33")))
                         .map(|(n, _)| *n)
                         .collect();
-                    format!("unknown device {part}; the PIC18 and PIC16 parts described are {}", known.join(", "))
+                    format!("unknown device {part}; the PIC18, PIC16 and dsPIC33 parts described are {}", known.join(", "))
                 })?;
             (format!("the built-in {name}"), Device::from_toml(text))
         }
