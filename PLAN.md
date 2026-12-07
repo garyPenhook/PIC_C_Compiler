@@ -22,9 +22,16 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    PIC18 does, `shared_with_isr`); the copying of shared functions should make it unreachable, but that is unchecked.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
-9. The SDCC regression suite (tests/sdcc/README.md): work through the `fail` rows of `tests/sdcc/results/*.tsv` (19 on
-   the 18F27Q10, 58 on the 16F18345, 48 of them bit-field template cases), several of which are wrong code or C that
-   is ignored rather than refused; then the `timeout` rows. Gate each fix with `sdcc_regress.py compare`.
+9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). None
+   has been analysed; write a small program of our own in tests/c for each that proves to be a bug.
+   * Possibly wrong code: `swap`, `dilithium-ntt`, `gcrypt-serpent`, `smallserpent`, `bug3183823`, `bug3474855`, the gcc
+     torture tests `920429-1`, `991227-1`, `20000412-2`, `20041011-1`, `20101013-1`, `lto-tbaa-1`, `pr99751`, and
+     `0039-sizeof` (QuickC), `86_memory-model` (TinyCC).
+   * `#pragma push_macro` and `pop_macro` are ignored without a message; `__func__` is not of type `const char *` in
+     `_Generic` (`bug-1952`).
+   * PIC16F18345 only: 48 bit-field cases fail (templates `bitfields-bits1`, `-checks`, `-nibbles`).
+   * Ran past the cycle or time limit: `bug-2732`; on the PIC16 also `strncmp-1`, `bitfields-dead-loop`, `reentrant`,
+     `0042-prime`, `122_vla_reuse`.
 10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
    changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested

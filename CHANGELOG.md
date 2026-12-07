@@ -11,8 +11,7 @@
   Each variable argument now takes a whole number of words.
 * Fixed: a data address read from a `volatile` object or returned by a call and converted to a generic pointer
   (`const char *g = vp;`) was read twice.
-* The SDCC regression suite (tests/sdcc, run by tools/sdcc-regress) and a size benchmark against XC8 and SDCC
-  (benchmarks/size, tools/size-bench).
+* A size benchmark against XC8 and SDCC (benchmarks/size, tools/size-bench).
 * The optimiser now runs on the C program (it was built but never called, though section 5.13 of the manual describes it):
   constants are propagated through arguments and results, calls made from one place are folded in, and a counted `for`
   loop whose counter nothing reads afterwards becomes a counting loop (no entry jump, an equality test at the end, or a
