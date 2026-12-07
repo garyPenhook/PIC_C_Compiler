@@ -4548,6 +4548,19 @@ fn movlb_flow(items: &mut Vec<Item>, outside: Option<&Vec<String>>) -> bool {
             if let Some(k) = edge {
                 push(&mut inb, k, s, &mut changed);
             }
+            // A branch to a local label can still land in another routine's code (`printf` shared between its
+            // clones, a merged tail): the returns found from there are this routine's too.
+            let into_other: &[usize] = match m {
+                M::Table(ks) => ks,
+                M::Jump { to: Target::Local(k), .. } | M::Cond(k) | M::Skip(k) => std::slice::from_ref(k),
+                _ => &[],
+            };
+            for &k in into_other {
+                if routine[i] != usize::MAX && k < n && routine[k] != routine[i] {
+                    let b = exit[slot(routine[k])];
+                    exit_in(routine[i], b, &mut exit, &mut changed);
+                }
+            }
             if falls && i < n {
                 push(&mut inb, i + 1, out, &mut changed);
                 if let Some(nx) = into {
@@ -6706,7 +6719,8 @@ fn kind(t: &str) -> Option<&str> {
 /// cannot happen. `movlw highword(S); movwf X; movlw 0; addwfc X, f` becomes `clrf X` and `movlw highword(S);
 /// movwf X` becomes `clrf X`. The clear stays, because a flash write elsewhere may have left `TBLPTRU` non-zero.
 /// `clrf` sets Z and leaves W alone, so the rewrite needs the next instruction to be one that neither reads Z nor
-/// W (`W` held `highword`, which is zero, but nothing may count on it).
+/// W. The code replaced left zero in W, and the passes before this one may count on it further on (`pass_wreg` drops a
+/// second `movlw 0`), so a `movlw 0` stays unless W is plainly overwritten before anything could read it.
 pub fn narrow_highword(items: Vec<Item>) -> Vec<Item> {
     let neutral = |it: Option<&Item>| match it {
         Some(Item::Ins(t)) => {
@@ -6732,6 +6746,9 @@ pub fn narrow_highword(items: Vec<Item>) -> Vec<Item> {
             let n = if carry { 4 } else { 2 };
             if neutral(items.get(i + n)) {
                 out.push(Item::Ins(Ins::new(format!("clrf {x}"))));
+                if !w_overwritten(&items[i + n..]) {
+                    out.push(Item::Ins(Ins::new("movlw 0".into())));
+                }
                 i += n;
                 continue;
             }
@@ -6740,6 +6757,24 @@ pub fn narrow_highword(items: Vec<Item>) -> Vec<Item> {
         i += 1;
     }
     out
+}
+
+/// Whether the straight run `items` writes W before reading it, or ends the program. A statement end does not count:
+/// `pass_wreg` carries what W holds across it. Nor can a label, branch or call be followed.
+fn w_overwritten(items: &[Item]) -> bool {
+    for it in items {
+        match it {
+            Item::Comment(_) | Item::Fence => {}
+            Item::Ins(t) => match effect(t) {
+                Some(e) if e.reads.contains(&Loc::W) => return false,
+                Some(e) if e.writes.contains(&Loc::W) => return true,
+                Some(_) => {}
+                None => return false,
+            },
+            _ => return false,
+        }
+    }
+    true
 }
 
 /// Runs one pass of a fixed-point loop, unless it already reported no change on exactly the items it would see now:
@@ -7276,6 +7311,9 @@ mod tests {
         assert_eq!(r.len(), 2, "{r:?}");
         let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf __A2, c"), ins("clrf __A3, c")]);
         assert!(matches!(&r[0], Item::Ins(t) if t == "clrf __A2, c") && r.len() == 2, "{r:?}");
+        // W was zero after the code replaced, and a later instruction reads it
+        let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf TBLPTRU, c"), ins("movlw 0"), ins("addwfc TBLPTRU, f, c"), ins("tblrd*+"), ins("addwfc X, f, c")]);
+        assert!(matches!(&r[1], Item::Ins(t) if t == "movlw 0") && r.len() == 4, "{r:?}");
         // the next instruction reads W or a flag: left alone
         let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf __A2, c"), ins("movwf __A3, c")]);
         assert_eq!(r.len(), 3);
@@ -8407,6 +8445,35 @@ mod tests {
         v.push(Item::Label("_L3".into()));
         v.extend(join);
         v
+    }
+
+    #[test]
+    fn a_return_reached_in_another_routines_code_counts_for_the_caller() {
+        // `C_b` branches to a local label inside `C_c`, where bank 2 joins bank 1 before the `return`. So the bank after
+        // `call C_b` is not known, and the `movlb 1` there stays.
+        let l = |t: &str| Item::Label(t.into());
+        let mut s = vec![
+            l("C_main"), Item::Call("C_b".into()), ins("movlb 1"), ins("movf X, w, b"), ins("return"),
+            l("C_b"), ins("movlb 1"), Item::Br(Cc::Z, "_L1".into()), ins("return"),
+            l("C_c"), ins("movlb 2"), l("_L1"), ins("return"),
+        ];
+        pass_redundant_movlb_flow(&mut s);
+        assert_eq!(s.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movlb 1")).count(), 2, "{:?}", texts(&s));
+    }
+
+    #[test]
+    fn a_skip_onto_the_next_routine_counts_its_bank_for_the_caller() {
+        // `C_a` ends in a skip over a `bra`: taken, it runs on into `C_b`, which leaves bank 2. `C_x` leaves bank 1. So the
+        // bank after `call C_a` is not known.
+        let l = |t: &str| Item::Label(t.into());
+        let mut s = vec![
+            l("C_main"), Item::Call("C_a".into()), ins("movlb 1"), ins("movf X, w, b"), ins("return"),
+            l("C_a"), ins("btfsc F, 0, c"), Item::Br(Cc::Always, "C_x".into()),
+            l("C_b"), ins("movlb 2"), ins("return"),
+            l("C_x"), ins("movlb 1"), ins("return"),
+        ];
+        pass_redundant_movlb_flow(&mut s);
+        assert_eq!(s.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movlb 1")).count(), 2, "{:?}", texts(&s));
     }
 
     #[test]

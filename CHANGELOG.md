@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+* Fixed, wrong code in optimised builds: a function that returns its own parameter (`return p;`) could be called without
+  the argument, and return an old value.
+* Fixed, wrong code in optimised PIC18 builds: arithmetic after a read from a `const` table (`-tab[k]` of a `long`) could
+  take the table's address for 0 in its carries.
+* Fixed, wrong code in optimised PIC18 builds: a bank selection could be removed after a call of a function whose code is
+  split among others (`printf`), so that a variable of another bank was read or written.
 * Fixed: `#pragma push_macro` and `pop_macro` were ignored without a message, so a macro kept the definition given in
   between. They now save and restore it, in the `_Pragma` form too.
 * Fixed: `_Pragma("once")` was ignored, and a macro argument named more than once in the body was expanded each time, so

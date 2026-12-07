@@ -22,15 +22,22 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    PIC18 does, `shared_with_isr`); the copying of shared functions should make it unreachable, but that is unchecked.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
-9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). None
-   below has been analysed; write a small program of our own in tests/c for each that proves to be a bug. Some may only
-   assume a 32-bit `int`, as `swap` did (not a bug: XC8 gives the same results).
-   * Possibly wrong code: `dilithium-ntt`, `gcrypt-serpent`, `smallserpent`, `bug3183823`, `bug3474855`, the gcc
-     torture tests `920429-1`, `991227-1`, `20000412-2`, `20041011-1`, `20101013-1`, `lto-tbaa-1`, `pr99751`, and
-     `0039-sizeof` (QuickC), `86_memory-model` (TinyCC).
+9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those
+   listed for the PIC18F27Q10 as possible wrong code, analysed on 2026-12-07; the three optimiser bugs found are fixed.
+   Open:
+   * `20000412-2`: in a recursive routine, `&x` of a local passed to the next level of the recursion points at the object
+     the next level uses for its own `x`, so it reads the wrong value, without a message.
+   * `991227-1`: a string literal reached through `?:` and converted to `char *` is only warned about (`W-PTR-QUAL`), and
+     then reads the wrong memory; without the `?:` it is an error.
    * `__func__` is not of type `const char *` in `_Generic` (`bug-1952`).
-   * PIC16F18345 only: 48 bit-field cases fail (templates `bitfields-bits1`, `-checks`, `-nibbles`).
-   * Ran past the cycle or time limit: `bug-2732`; on the PIC16 also `strncmp-1`, `bitfields-dead-loop`, `reentrant`,
+   * Not bugs: `gcrypt-serpent`, `0039-sizeof` (assume a 32-bit `int` or 8-byte pointers), `920429-1` (drops `const`,
+     which is warned about), `bug3183823`, `bug3474855` (denormals read as zero, docs/DIALECT.md), `swap` (XC8 gives the
+     same results), `77_push_pop_macro` (the suite renames its `main`, which then returns no value); `86_memory-model`
+     passes.
+   * To check: `pass_w_return` takes a branch to a local label to stay in its routine, which is not always so (the bank
+     analysis did the same and was wrong). No failure has been seen.
+   * Not analysed: on the PIC16F18345, 48 bit-field cases fail (templates `bitfields-bits1`, `-checks`, `-nibbles`);
+     `bug-2732` ran past the cycle or time limit, on the PIC16 also `strncmp-1`, `bitfields-dead-loop`, `reentrant`,
      `0042-prime`, `122_vla_reuse`.
 10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
    changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).

@@ -74,7 +74,7 @@ fn every_part_runs_the_core_programs() {
 const WIDE: &[&str] = &[
     "alias", "arg_order", "arrays", "bit_assign", "bitfields", "conf_c11", "conf_constexpr", "conf_decl", "conf_expr", "conf_func",
     "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
-    "generic", "globals", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "smoke", "sprintf_only", "stack_overflow",
+    "generic", "globals", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
     "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide",
     "xcmacros",
 ];

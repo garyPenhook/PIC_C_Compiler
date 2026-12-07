@@ -2071,6 +2071,8 @@ fn drop_dead(p: &mut Program) -> bool {
         }
         all.read.extend(f.read);
     }
+    // A parameter that is also its routine's result (`coalesce_results`) is read by the callers, through the call.
+    all.read.extend(p.funcs.iter().filter_map(|f| f.result));
     // A `Save` copies the frames of the routines it reaches as they stand: their variables stay.
     let saved = saved_funcs(p);
     let dead = |vars: &[Var], v: VarId| {
