@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+* Fixed: `#pragma push_macro` and `pop_macro` were ignored without a message, so a macro kept the definition given in
+  between. They now save and restore it, in the `_Pragma` form too.
+* Fixed: `_Pragma("once")` was ignored, and a macro argument named more than once in the body was expanded each time, so
+  `__COUNTER__` in it gave different numbers.
 * Variable arguments: a pointer to an object is now passed as a generic pointer (3 bytes; ADR 0006), and `va_arg` of a
   pointer to a non-`const` object converts it back, so `const` need not match between the call and `va_arg`. Fixed: a
   string literal taken with `va_arg(ap, char *)`, or a `char *` taken as `const char *`, read the wrong bytes with no

@@ -126,6 +126,8 @@ pub struct Pp {
     /// `#pragma` lines (and `_Pragma` strings), in order, without the word `pragma`.
     pub pragmas: Vec<(Span, String)>,
     macros: HashMap<String, Macro>,
+    /// What `#pragma push_macro` saved, per name; `None` where the name was not a macro.
+    saved_macros: HashMap<String, Vec<Option<Macro>>>,
     files: Vec<FileState>,
     conds: Vec<Cond>,
     pending: VecDeque<Token>,
@@ -159,6 +161,7 @@ impl Pp {
             diags: Diagnostics::default(),
             pragmas: Vec::new(),
             macros: HashMap::new(),
+            saved_macros: HashMap::new(),
             files: Vec::new(),
             conds: Vec::new(),
             pending: VecDeque::new(),
@@ -460,14 +463,7 @@ impl Pp {
                     .warn("W-PP-WARNING", hash.span, format!("#warning {text}"));
             }
             "pragma" => {
-                let text = join(rest);
-                if text == "once" {
-                    if let Some(p) = self.current_path() {
-                        self.once.insert(p);
-                    }
-                } else {
-                    self.pragmas.push((hash.span, text));
-                }
+                self.pragma(hash.span, join(rest));
             }
             "line" => self.do_line(rest, span),
             "ident" | "sccs" => {}
@@ -762,8 +758,48 @@ impl Pp {
             );
         }
         let bytes = unescape(body_of(&s.text), s.span, &mut self.diags);
-        self.pragmas
-            .push((at.span, String::from_utf8_lossy(&bytes).trim().to_string()));
+        self.pragma(at.span, String::from_utf8_lossy(&bytes).trim().to_string());
+    }
+
+    /// A pragma from either form: `once`, `push_macro` and `pop_macro` act here, the rest are kept for later.
+    fn pragma(&mut self, span: Span, text: String) {
+        if text == "once" {
+            if let Some(p) = self.current_path() {
+                self.once.insert(p);
+            }
+            return;
+        }
+        let word = text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next().unwrap_or("");
+        if word != "push_macro" && word != "pop_macro" {
+            return self.pragmas.push((span, text));
+        }
+        let name = text[word.len()..]
+            .trim()
+            .strip_prefix('(')
+            .and_then(|t| t.strip_suffix(')'))
+            .and_then(|t| t.trim().strip_prefix('"'))
+            .and_then(|t| t.strip_suffix('"'))
+            .filter(|n| {
+                n.starts_with(crate::lex::is_id_start) && n.chars().all(crate::lex::is_id)
+            });
+        let Some(name) = name else {
+            return self.diags.error("E-PP", span, format!("#pragma {word} needs (\"name\")"));
+        };
+        if word == "push_macro" {
+            let now = self.macros.get(name).cloned();
+            self.saved_macros.entry(name.to_string()).or_default().push(now);
+            return;
+        }
+        // a pop without a push leaves the macro as it is
+        match self.saved_macros.get_mut(name).and_then(Vec::pop) {
+            Some(Some(m)) => {
+                self.macros.insert(name.to_string(), m);
+            }
+            Some(None) => {
+                self.macros.remove(name);
+            }
+            None => {}
+        }
     }
 
     /// The expansion of the macro named by `name`, or `None` when a function-like macro is not followed by `(`.
@@ -896,6 +932,8 @@ impl Pp {
         };
         let placemarker = |at: &Token| Token::new(Tk::Other, "", at.span);
         let mut out: Vec<Token> = Vec::new();
+        // each argument is expanded once, however often the body names it: a `_Pragma` or `__COUNTER__` in it acts once
+        let mut expanded: Vec<Option<Vec<Token>>> = vec![None; args.len()];
         let body = &m.body;
         let mut i = 0;
         while i < body.len() {
@@ -957,7 +995,7 @@ impl Pp {
                 let mut toks = if operand_of_paste {
                     args[p].clone()
                 } else {
-                    self.expand_tokens(args[p].clone())
+                    expanded[p].get_or_insert_with(|| self.expand_tokens(args[p].clone())).clone()
                 };
                 if operand_of_paste && toks.is_empty() {
                     toks.push(placemarker(at));
@@ -1537,6 +1575,53 @@ mod tests {
             pp.pragmas.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(),
             ["config WDT = OFF", "intrinsic(x)"]
         );
+    }
+
+    #[test]
+    fn push_and_pop_macro() {
+        // object-like, redefined and restored
+        assert_eq!(ok("#define X 1\n#pragma push_macro(\"X\")\n#undef X\n#define X 2\nX\n#pragma pop_macro(\"X\")\nX"), "2 1");
+        // function-like, and nested pushes come back in reverse order
+        assert_eq!(
+            ok("#define f(a) a+1\n#pragma push_macro(\"f\")\n#undef f\n#define f 2\n#pragma push_macro(\"f\")\n#undef f\nf\n#pragma pop_macro(\"f\")\nf\n#pragma pop_macro(\"f\")\nf(3)"),
+            "f 2 3 + 1"
+        );
+        // a name that was no macro at the push is none after the pop
+        assert_eq!(ok("#pragma push_macro(\"Y\")\n#define Y 1\n#pragma pop_macro ( \"Y\" )\nY"), "Y");
+        // a pop without a push changes nothing
+        assert_eq!(ok("#define Z 1\n#pragma pop_macro(\"Z\")\nZ"), "1");
+        // the operator form; neither form is kept as a pragma, and skipped text does nothing
+        let (s, pp) = run("#define X 1\n_Pragma(\"push_macro(\\\"X\\\")\")\n#undef X\n#if 0\n#pragma pop_macro(\"X\")\n#endif\nX\n_Pragma(\"pop_macro(\\\"X\\\")\") X");
+        assert_eq!(s, "X 1");
+        assert!(pp.pragmas.is_empty() && !pp.diags.has_errors());
+        for bad in ["push_macro", "push_macro(X)", "pop_macro(\"\")", "push_macro(\"1x\")", "pop_macro(\"X\") y"] {
+            assert!(run(&format!("#pragma {bad}\n")).1.diags.has_code("E-PP"), "{bad}");
+        }
+        // a name may hold `$`, as the lexer allows
+        assert_eq!(ok("#define A$B 1\n#pragma push_macro(\"A$B\")\n#undef A$B\n#pragma pop_macro(\"A$B\")\nA$B"), "1");
+        // in an argument used twice the operator acts once: one pop undoes one push
+        assert_eq!(
+            ok("#define TWICE(a) a a\n#define X 1\n#pragma push_macro(\"X\")\n#undef X\n#define X 2\nTWICE(_Pragma(\"push_macro(\\\"X\\\")\"))\n#undef X\n#pragma pop_macro(\"X\")\nX\n#pragma pop_macro(\"X\")\nX"),
+            "2 1"
+        );
+        assert_eq!(ok("#define TWICE(a) a a\nTWICE(__COUNTER__) __COUNTER__"), "0 0 1");
+        // another pragma that only begins alike is left alone
+        assert!(!run("#pragma push_macros\n").1.diags.has_errors());
+    }
+
+    #[test]
+    fn pragma_once_in_either_form() {
+        let dir = std::env::temp_dir().join(format!("cpic-pp-once-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, line) in [("a.h", "#pragma once"), ("b.h", "_Pragma(\"once\")")] {
+            std::fs::write(dir.join(name), format!("{line}\nonce_{}\n", &name[..1])).unwrap();
+        }
+        let mut pp = Pp::new(Std::C11, vec![dir.clone()], &[]);
+        let toks = pp.run_text("t.c", "#include <a.h>\n#include <a.h>\n#include <b.h>\n#include <b.h>\n", PathBuf::new());
+        std::fs::remove_dir_all(&dir).unwrap();
+        let words: Vec<&str> = toks.iter().filter(|t| t.k != Tk::Eof).map(|t| t.text.as_str()).collect();
+        assert_eq!(words, ["once_a", "once_b"]);
+        assert!(!pp.diags.has_errors() && pp.pragmas.is_empty());
     }
 
     #[test]

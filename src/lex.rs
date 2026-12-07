@@ -168,10 +168,10 @@ fn splice(src: &str, changed: &mut Trigraphs) -> Vec<(char, u32, u32)> {
     out
 }
 
-fn is_id_start(c: char) -> bool {
+pub(crate) fn is_id_start(c: char) -> bool {
     c.is_ascii_alphabetic() || c == '_' || c == '$'
 }
-fn is_id(c: char) -> bool {
+pub(crate) fn is_id(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
 }
 

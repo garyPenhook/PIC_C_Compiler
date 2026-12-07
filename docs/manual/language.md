@@ -32,7 +32,7 @@ and unions; wide and Unicode string literals.
 | `register` | only its rule that the address of such an object cannot be taken (section 5.4.7) |
 | `_Alignas(1)`, `_Alignas(0)`, `_Alignas(type)` | every type has alignment 1, so these change nothing |
 | `static` and qualifiers in an array parameter, `int a[static 4]` | the qualifiers are the pointer's own; `static` is a promise the compiler does not check |
-| `#pragma` other than `config` and `once` | ignored, as C99 6.10.6 allows (section 5.14.4) |
+| `#pragma` other than `config`, `once`, `push_macro` and `pop_macro` | ignored, as C99 6.10.6 allows (section 5.14.4) |
 
 ### 5.1.3 Features refused
 
@@ -1892,9 +1892,11 @@ SOURCE_DATE_EPOCH=1764806400 cpic main.c --device 18F27Q10    # __DATE__ is "Dec
 |---|---|
 | `#pragma config ...` | configuration bits and ID locations (section 5.2.4) |
 | `#pragma once` | the file is not included again |
+| `#pragma push_macro("NAME")` | the definition of `NAME`, or that it has none, is saved |
+| `#pragma pop_macro("NAME")` | the definition saved last for `NAME` comes back; without a saved one nothing changes |
 | any other | ignored, as C99 6.10.6 allows |
 
-`_Pragma("config WDTE = OFF")` is the same as the directive. XC8's `#pragma warning`, `#pragma intrinsic`, `#pragma
+`_Pragma("config WDTE = OFF")` is the same as the directive, as for every pragma above. XC8's `#pragma warning`, `#pragma intrinsic`, `#pragma
 interrupt_level` and the rest are ignored.
 
 ### 5.14.5 Trigraphs and digraphs

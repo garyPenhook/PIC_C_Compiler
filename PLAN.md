@@ -23,12 +23,12 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). None
-   has been analysed; write a small program of our own in tests/c for each that proves to be a bug.
-   * Possibly wrong code: `swap`, `dilithium-ntt`, `gcrypt-serpent`, `smallserpent`, `bug3183823`, `bug3474855`, the gcc
+   below has been analysed; write a small program of our own in tests/c for each that proves to be a bug. Some may only
+   assume a 32-bit `int`, as `swap` did (not a bug: XC8 gives the same results).
+   * Possibly wrong code: `dilithium-ntt`, `gcrypt-serpent`, `smallserpent`, `bug3183823`, `bug3474855`, the gcc
      torture tests `920429-1`, `991227-1`, `20000412-2`, `20041011-1`, `20101013-1`, `lto-tbaa-1`, `pr99751`, and
      `0039-sizeof` (QuickC), `86_memory-model` (TinyCC).
-   * `#pragma push_macro` and `pop_macro` are ignored without a message; `__func__` is not of type `const char *` in
-     `_Generic` (`bug-1952`).
+   * `__func__` is not of type `const char *` in `_Generic` (`bug-1952`).
    * PIC16F18345 only: 48 bit-field cases fail (templates `bitfields-bits1`, `-checks`, `-nibbles`).
    * Ran past the cycle or time limit: `bug-2732`; on the PIC16 also `strncmp-1`, `bitfields-dead-loop`, `reentrant`,
      `0042-prime`, `122_vla_reuse`.
