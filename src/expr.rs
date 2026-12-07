@@ -567,6 +567,110 @@ impl Lower<'_> {
         self.fcall(n, vec![x, y], CTy::Float, span)
     }
 
+    // A string literal has type `char[]` in C, so a program may give it to a `char *`. A literal is in program memory,
+    // which a data pointer does not reach: one used that way gets a copy in RAM.
+
+    /// The address a generic pointer value was made from, following pointer arithmetic on its pointer side only (the
+    /// left one: `ptr_arith` puts a literal there). The offsets are not looked into: a difference with another literal
+    /// is a number.
+    fn pointer_base(ex: &Ex) -> &Ex {
+        match &ex.k {
+            ExK::Conv(x) if ex.w >= 24 && (x.w == 24 || matches!(x.k, ExK::FlashAddr(..))) => Self::pointer_base(x),
+            ExK::Bin(BinKind::Add | BinKind::Sub, a, _) if ex.w == 24 => Self::pointer_base(a),
+            _ => ex,
+        }
+    }
+
+    /// The literal a program-memory address is written as (`"ab"`, `"ab" + n`), as an index into `flash`.
+    fn literal_of(&self, ex: &Ex) -> Option<usize> {
+        match Self::pointer_base(ex).k {
+            ExK::FlashAddr(f, _) => self.str_lits.values().any(|&x| x == f).then_some(f),
+            _ => None,
+        }
+    }
+
+    /// The literals a `?:` may have chosen from, when the value is that of one, moved along or not.
+    fn literals_chosen(&self, ex: &Ex) -> Option<std::collections::BTreeSet<usize>> {
+        match &Self::pointer_base(ex).k {
+            ExK::Load(Place { base: Base::Var(t), idx: None, .. }) => self.lit_temps.get(t).cloned(),
+            _ => None,
+        }
+    }
+
+    /// Whether `ex` is a literal, or a choice of literals, that no arithmetic has moved.
+    fn unmoved_literal(ex: &Ex) -> bool {
+        match &ex.k {
+            ExK::Conv(x) => Self::unmoved_literal(x),
+            ExK::FlashAddr(_, n) => *n == 0,
+            ExK::Load(_) => true,
+            _ => false,
+        }
+    }
+
+    /// `ex` with its pointer base replaced by the data address `base`: the same offsets, in 16 bits.
+    fn rebased(ex: &Ex, base: &Ex) -> Ex {
+        if std::ptr::eq(ex, Self::pointer_base(ex)) {
+            return base.clone();
+        }
+        match &ex.k {
+            ExK::Conv(x) => Self::rebased(x, base),
+            ExK::Bin(op, a, b) => Ex::new(ExK::Bin(*op, Box::new(Self::rebased(a, base)), Box::new(conv((**b).clone(), 16, b.signed))), 16, false),
+            _ => base.clone(),
+        }
+    }
+
+    /// The RAM copy of literal `f`, made and filled at start-up when first asked for.
+    fn literal_ram(&mut self, f: usize) -> VarId {
+        if let Some(&v) = self.lit_ram.get(&f) {
+            return v;
+        }
+        let data = self.flash[f].bytes.clone();
+        let ty = CTy::Array(Box::new(CTy::Int(8, false)), Some(data.len() as u32));
+        let v = self.new_var("C_STRRAM".to_string(), "(string literal copy)", &ty, VarKind::Global, None, false);
+        // static storage starts as zeros
+        for (i, &b) in data.iter().enumerate().filter(|(_, b)| **b != 0) {
+            let at = Place { base: Base::Var(v), off: i as u32, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+            self.startup.push(S { st: St::Assign(at, konst(i128::from(b), 8, false)), span: self.span });
+        }
+        self.lit_ram.insert(f, v);
+        v
+    }
+
+    fn literal_address(&mut self, f: usize, off: u32) -> Ex {
+        let v = self.literal_ram(f);
+        let at = Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+        Ex::new(ExK::Addr(at), 16, false)
+    }
+
+    /// The data address for an expression that `literal_of` accepts: the same arithmetic on the copy.
+    fn in_ram(&mut self, ex: &Ex) -> Ex {
+        let base = match Self::pointer_base(ex).k {
+            ExK::FlashAddr(f, n) => self.literal_address(f, n),
+            _ => return conv(ex.clone(), 16, false),
+        };
+        Self::rebased(ex, &base)
+    }
+
+    /// The same for an expression that `literals_chosen` accepts. Which literal it is, or whether it is data, is only
+    /// known when the program runs: the start of a literal becomes the start of its copy, and any other base (a data
+    /// address, or null) keeps its low 16 bits. The offsets are applied after.
+    fn chosen_in_ram(&mut self, ex: &Ex, literals: std::collections::BTreeSet<usize>) -> Ex {
+        let var = |t: VarId, w: u8| Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, false) };
+        let (from, to) = (self.temp(24, false), self.temp(16, false));
+        let (from, to) = (var(from, 24), var(to, 16));
+        let load = |p: &Place, w: u8| Ex::new(ExK::Load(p.clone()), w, false);
+        self.emit(St::Assign(from.clone(), Self::pointer_base(ex).clone()));
+        self.emit(St::Assign(to.clone(), conv(load(&from, 24), 16, false)));
+        for f in literals {
+            let start = conv(Ex::new(ExK::FlashAddr(f, 0), 32, false), 24, false);
+            let this = Ex::boolean(ExK::Cmp(CmpKind::Eq, Box::new(load(&from, 24)), Box::new(start)));
+            let copy = self.literal_address(f, 0);
+            let st = S { st: St::Assign(to.clone(), copy), span: self.span };
+            self.emit(St::If(vec![(this, vec![st])], Vec::new()));
+        }
+        Self::rebased(ex, &load(&to, 16))
+    }
+
     /// Conversions with a pointer on either side (C99 6.5.16.1, 6.3.2.3). `implicit` is an assignment, argument or return;
     /// a cast may do all of these.
     fn convert_ptr(&mut self, v: Val, to: &CTy, span: Span, implicit: bool) -> Option<Val> {
@@ -589,8 +693,12 @@ impl Lower<'_> {
                         return None;
                     }
                 }
+                // a string literal given to a `char *` is ordinary C: its copy in RAM is what the pointer gets
+                let unqualified = v.ty.is_generic() && !to.is_generic();
+                let literal = unqualified && self.literal_of(&v.ex).is_some();
+                let chosen = if unqualified && !literal { self.literals_chosen(&v.ex) } else { None };
                 if implicit
-                    && ((aq.is_const && !bq.is_const) || (aq.is_volatile && !bq.is_volatile))
+                    && ((aq.is_const && !bq.is_const && !literal && chosen.is_none()) || (aq.is_volatile && !bq.is_volatile))
                 {
                     self.diags.warn(
                         "W-PTR-QUAL",
@@ -624,6 +732,8 @@ impl Lower<'_> {
                         };
                         generic_of_data(ex)
                     }
+                    (true, false) if literal => self.in_ram(&v.ex),
+                    (true, false) if chosen.is_some() => self.chosen_in_ram(&v.ex, chosen.unwrap_or_default()),
                     (true, false) => {
                         if is_flash_address(&v.ex) {
                             self.err("E-TYPE", span, format!("cannot convert '{}' to '{}': the address is in program memory, which a data pointer cannot reach", v.ty.name(), to.name()));
@@ -2760,8 +2870,10 @@ impl Lower<'_> {
                 if op == BinOp::Add && a.ty.is_integer() && b.ty.is_pointer() {
                     let size = elem_size(self, &b.ty)?;
                     let d = scaled(self, &a, size);
+                    // `n + "abc"`: the pointer goes on the left, where `pointer_base` looks (a literal has no effects)
+                    let (l, r) = if self.literal_of(&b.ex).is_some() || self.literals_chosen(&b.ex).is_some() { (b.ex, d) } else { (d, b.ex) };
                     let ex = Ex::new(
-                        ExK::Bin(BinKind::Add, Box::new(d), Box::new(b.ex)),
+                        ExK::Bin(BinKind::Add, Box::new(l), Box::new(r)),
                         pw,
                         false,
                     );
@@ -3092,11 +3204,29 @@ impl Lower<'_> {
             self.emit(St::If(vec![(cond, sa)], sb));
             return Some(self.ll_val(&t));
         }
+        // a pointer to const chosen from literals and data (or null) can still become a `char *` later: not so when an
+        // arm may be another address in program memory
+        let mut literals = std::collections::BTreeSet::new();
+        let mut only_literals = rt.is_generic();
+        for v in [&va, &vb] {
+            if let Some(f) = self.literal_of(&v.ex) {
+                literals.insert(f);
+                only_literals &= Self::unmoved_literal(&v.ex);
+            } else if let Some(more) = self.literals_chosen(&v.ex) {
+                literals.extend(more);
+                only_literals &= Self::unmoved_literal(&v.ex);
+            } else {
+                only_literals &= v.k == Some(0) || !v.ty.is_generic();
+            }
+        }
         let (va, vb) = (
             self.convert(va, &rt, span, false)?,
             self.convert(vb, &rt, span, false)?,
         );
         let t = self.temp(rt.width(), rt.signed());
+        if only_literals && !literals.is_empty() {
+            self.lit_temps.insert(t, literals);
+        }
         let place = Place {
             base: Base::Var(t),
             off: 0,

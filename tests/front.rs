@@ -661,7 +661,19 @@ fn pointer_misuse_is_diagnosed() {
         "const int t[2] = { 1, 2 }; int main(void) { int *p = (int *)t; return *p; }",
         "E-TYPE",
     );
-    rejects("int main(void) { char *s = \"abc\"; return *s; }", "E-TYPE");
+    // a string literal is `char[]` in C: given to a `char *` it gets a copy in RAM, with no diagnostic
+    for body in [
+        "int main(void) { char *s = \"abc\"; return *s; }",
+        "char *s = \"abc\"; int main(void) { return *s; }",
+        "volatile int x; int main(void) { char *s = 1 + (x ? \"abc\" : \"de\"); return *s; }",
+        "volatile int x; char b[2]; int main(void) { char *s = x ? b : x ? \"de\" : 0; return *s; }",
+    ] {
+        let o = build(body);
+        assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);
+    }
+    // not so once it is held as a pointer to const, or chosen along with another address in program memory
+    warns("int main(void) { const char *c = \"abc\"; char *s = c; return *s; }", "W-PTR-QUAL");
+    warns("static const char t[] = \"ab\"; volatile int x; int main(void) { char *s = x ? t : \"c\"; return *s; }", "W-PTR-QUAL");
 }
 
 #[test]

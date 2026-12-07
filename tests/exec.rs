@@ -10,6 +10,7 @@ macro_rules! exec_tests {
 exec_tests!(
     smoke,
     result_param,
+    literal_char_ptr,
     table_negate,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,

@@ -150,6 +150,10 @@ pub struct Lower<'a> {
     pub(crate) flash: Vec<FlashObj>,
     /// String literals already placed in program memory, by content (index into `flash`).
     pub(crate) str_lits: std::collections::HashMap<Vec<u8>, usize>,
+    /// The RAM copy of each string literal used as a pointer to non-`const` (by index into `flash`).
+    pub(crate) lit_ram: HashMap<usize, VarId>,
+    /// The temporaries of `?:` that may point into string literals, and into nothing else in program memory.
+    pub(crate) lit_temps: HashMap<VarId, std::collections::BTreeSet<usize>>,
     /// The type each `enum` occurrence in the source defined or named (by `EnumSpec::id`).
     pub(crate) enum_types: std::collections::HashMap<usize, CTy>,
     /// The type each `struct` or `union` occurrence in the source defined or named (by `AggSpec::id`).
@@ -281,6 +285,8 @@ impl<'a> Lower<'a> {
             fsyms: Vec::new(),
             flash: Vec::new(),
             str_lits: std::collections::HashMap::new(),
+            lit_ram: HashMap::new(),
+            lit_temps: HashMap::new(),
             enum_types: std::collections::HashMap::new(),
             agg_types: std::collections::HashMap::new(),
             isrs: Vec::new(),

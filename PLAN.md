@@ -29,9 +29,8 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
      goes by way of a global or of an object reached through a pointer, a structure result included. The check does not
      follow the order of statements, so it also refuses a variable that held the address earlier (section 5.7.3 of the
      manual).
-   * `991227-1`: a string literal reached through `?:` and converted to `char *` is only warned about (`W-PTR-QUAL`), and
-     then reads the wrong memory; without the `?:` it is an error.
-   * `__func__` is not of type `const char *` in `_Generic` (`bug-1952`).
+   * `__func__` is lowered as a string literal: it is not of type `const char *` in `_Generic` (`bug-1952`), and given to a
+     `char *` it gets a RAM copy without the warning a `const` array should get.
    * Not bugs: `gcrypt-serpent`, `0039-sizeof` (assume a 32-bit `int` or 8-byte pointers), `920429-1` (drops `const`,
      which is warned about), `bug3183823`, `bug3474855` (denormals read as zero, docs/DIALECT.md), `swap` (XC8 gives the
      same results), `77_push_pop_macro` (the suite renames its `main`, which then returns no value); `86_memory-model`

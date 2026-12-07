@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+* A string literal may be given to a `char *`, as C allows: it then gets a copy in RAM (section 5.3.8.5). Written
+  directly this was an error; through `?:` it was only warned about, and the pointer read the wrong memory.
 * The address of a local of a recursive function passed into a call that can come back to that function is now refused
   (`E-UNSUPPORTED`). It was compiled without a message, and the next level read and wrote its own object instead.
 * Fixed, wrong code in optimised builds: a function that returns its own parameter (`return p;`) could be called without

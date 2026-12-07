@@ -680,7 +680,8 @@ int main(void)
 }
 ```
 
-A string literal is in program memory and is a `const char *`. Writing through a generic pointer is refused (it points to
+A string literal is in program memory and is read there as a `const char *`; one given to a `char *` gets a copy in RAM
+(section 5.3.8.5). Writing through a generic pointer is refused (it points to
 `const`). Converting a generic pointer to a data pointer (a cast that drops `const`) gives the low 16 bits; it is meaningful only
 when the pointer points to RAM.
 
@@ -726,6 +727,19 @@ int main(void)
     return 0;
 }
 ```
+
+#### 5.3.8.5 String literals as `char *`
+
+C gives a string literal the type `char[]`, so `char *p = "yes";` is valid, as is passing or returning a literal where a
+`char *` is wanted. A data pointer cannot reach program memory, so a literal used this way gets a copy in RAM, filled at
+start-up, and the pointer is to that copy. There is one copy of a literal however often it is used, and none of a literal
+only used as `const char *`. The copy takes RAM for the whole run and some program memory to fill it: declare `const char *`
+where the text is only read. This holds for a literal written there, moved along (`"abc" + 1`) or chosen by `?:`, from
+other literals, data pointers and null. C leaves writing to a literal undefined; here it changes the copy.
+
+It does not hold for a pointer that already is `const char *` when it is converted (a variable, a parameter, a result, or
+`&"abc"[1]`), nor for a `?:` one of whose arms is such a pointer, a `const` object or a literal already moved along: that conversion is warned about (`W-PTR-QUAL`), and an
+address in program memory is lost by it.
 
 ### 5.3.9 Variable length arrays
 
@@ -803,8 +817,8 @@ A floating constant is decimal (`1.5`, `.5`, `2e-3`, `1.0f`). Without a suffix i
   (`W-MULTICHAR`); its value is the characters' values, the first in the high byte.
 * The escapes of C are supported: `\n \t \r \a \b \f \v \\ \' \" \?`, octal `\0` to `\377`, hexadecimal `\x41`, and the
   universal character names `é` and `\U0001F600`.
-* A string literal is an array of `char` in program memory, ended with a zero byte; its type is `const char[]`. Two literals next
-  to each other are joined. Characters outside ASCII are stored as their UTF-8 bytes; `u8"..."` says so explicitly.
+* A string literal is an array of `char` in program memory, ended with a zero byte; used as a value it is a `const char *`. Two
+  literals next to each other are joined. Characters outside ASCII are stored as their UTF-8 bytes; `u8"..."` says so explicitly.
 * Wide and Unicode literals (C11): `L"..."` is an array of `wchar_t` (`long`, 32 bits, as in XC8), `u"..."` of `char16_t`
   (`unsigned int`, UTF-16), `U"..."` of `char32_t` (`unsigned long`, UTF-32). `L'x'`, `u'x'` and `U'x'` likewise. `<uchar.h>`
   has the two types and no conversion functions.
