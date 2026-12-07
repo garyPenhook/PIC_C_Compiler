@@ -3810,11 +3810,14 @@ impl Lower<'_> {
             let a = self.addr_of(&lv, span)?;
             out.push((self.param_place(rp, &fty.ret), a));
             self.emit(St::Call(id, out));
+            if fty.ret.is_ll()
+                && let (Some(caller), Loc::Var(g)) = (self.fid, &lv.loc)
+            {
+                // registered even when the value is not used: the callee is given its address either way
+                self.ll_results.push((caller, id, *g));
+            }
             if value && fty.ret.is_ll() {
                 // copy the result out of the callee's destination at once (see `ll_results`)
-                if let (Some(caller), Loc::Var(g)) = (self.fid, &lv.loc) {
-                    self.ll_results.push((caller, id, *g));
-                }
                 let l = self.ll_temp(&fty.ret);
                 let (dst, src) = (self.ll_place_pub(&l), self.place_of(&lv));
                 self.emit(St::Copy { dst, src, bytes: 8 });

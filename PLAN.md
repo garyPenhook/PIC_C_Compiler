@@ -25,8 +25,10 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those
    listed for the PIC18F27Q10 as possible wrong code, analysed on 2026-12-07; the three optimiser bugs found are fixed.
    Open:
-   * `20000412-2`: in a recursive routine, `&x` of a local passed to the next level of the recursion points at the object
-     the next level uses for its own `x`, so it reads the wrong value, without a message.
+   * The address of a local of a recursive routine passed into the recursion (`20000412-2`) is refused, but not one that
+     goes by way of a global or of an object reached through a pointer, a structure result included. The check does not
+     follow the order of statements, so it also refuses a variable that held the address earlier (section 5.7.3 of the
+     manual).
    * `991227-1`: a string literal reached through `?:` and converted to `char *` is only warned about (`W-PTR-QUAL`), and
      then reads the wrong memory; without the `?:` it is an error.
    * `__func__` is not of type `const char *` in `_Generic` (`bug-1952`).

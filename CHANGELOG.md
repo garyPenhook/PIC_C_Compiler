@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+* The address of a local of a recursive function passed into a call that can come back to that function is now refused
+  (`E-UNSUPPORTED`). It was compiled without a message, and the next level read and wrote its own object instead.
 * Fixed, wrong code in optimised builds: a function that returns its own parameter (`return p;`) could be called without
   the argument, and return an old value.
 * Fixed, wrong code in optimised PIC18 builds: arithmetic after a read from a `const` table (`-tab[k]` of a `long`) could

@@ -1303,7 +1303,14 @@ case.
 
 **Pointers to locals.** A local of a recursive function is in its frame, which the next call that comes back to the function
 reuses; its old value is on the software stack until that call returns. So a pointer to a local of a recursive function is
-not valid across a call that can come back to the function. A function that returns a structure may not be recursive.
+not valid inside a call that can come back to the function. It may be used before and after such a call, and passed to
+functions that do not come back. Passing it into such a call is refused (`E-UNSUPPORTED`): make the object `static` or
+global, or pass its value. The compiler follows the address through the function's own variables, structure members,
+pointer arithmetic and the pointers functions return. It does not follow the order of the statements, so a variable that
+ever holds such an address is refused in a call that comes back, even after it is given another value: use a second
+variable. It does not follow an address stored in a global, or in an object reached through a pointer (a structure that a
+function returns included), and reading it in the next level then gives that level's object. A function that returns a
+structure may not be recursive.
 
 ### 5.7.4 The pool of variable length arrays
 

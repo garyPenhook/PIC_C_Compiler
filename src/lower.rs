@@ -3733,6 +3733,30 @@ impl<'a> Lower<'a> {
         self.va_ptrs = uses;
     }
 
+    /// A pointer to a local of a recursive function is not valid in the next level (section 5.7.3 of the manual), which
+    /// has its own object at the same address: refused where the address is handed to a call that can come back.
+    fn check_recursive_addresses(&mut self) {
+        let fsyms = &self.fsyms;
+        let found = backend::opt::frame_addresses_into_recursion(&self.funcs, &self.vars, &|g| fsyms.get(g).is_some_and(|f| f.ty.ret.is_pointer()));
+        let mut said = HashSet::new();
+        for (f, span, v) in found {
+            if !said.insert((span.file, span.line, span.col)) {
+                continue;
+            }
+            let func = self.fsyms[f].name.clone();
+            let var = &self.vars[v];
+            // a temporary or a compound literal has no name to give
+            let what = if var.kind == VarKind::Hidden { "a temporary object".to_string() } else { format!("'{}'", var.name) };
+            let d = self.diags.error_with(
+                "E-UNSUPPORTED",
+                span,
+                format!("the address of {what}, a local of the recursive function '{func}', may be passed here to a call that can come back to '{func}'"),
+            );
+            d.help("the next level has its own object at the same address (user's guide, section 5.7.3): make it 'static' or a global, or pass its value");
+            self.failed = true;
+        }
+    }
+
     /// The result of a function that returns a structure is written through an address of a variable of the caller. When the
     /// call can come back round to the caller (recursion), the back end restores the caller's variables after the call and the
     /// result would be lost, so such a call is refused.
@@ -4188,6 +4212,7 @@ impl<'a> Lower<'a> {
         self.build_dispatchers();
         // after the dispatchers: a routine reached through a pointer counts as well
         self.check_vla_interrupts();
+        self.check_recursive_addresses();
         self.check_undefined_objects();
         let isrs = self.interrupt_levels();
         let ivt = self.vector_tables(&isrs);

@@ -1763,3 +1763,44 @@ fn qualifiers_that_place_objects() {
     }
     errors("int main(void) { return (__persistent int)1; }", &["E-SYNTAX"]);
 }
+
+#[test]
+fn the_address_of_a_local_is_not_passed_round_a_recursion() {
+    const END: &str = "int main(void) { return f(3, 0); }";
+    // the next level has its own `x` at the same address
+    for body in [
+        "int f(int n, int *y) { int x = n; if (!n) return *y; return f(n - 1, &x); }",
+        "int f(int n, int *y) { int a[2]; int *p = a + 1; a[1] = n; if (!n) return *y; return f(n - 1, p); }",
+        "int f(int n, const int *y) { int x = n; if (!n) return *y; return f(n - 1, &x); }",
+        "int g; int f(int n, int *y) { int x = n; if (!n) return *y; return f(n - 1, n & 1 ? &x : &g); }",
+        "int f(int n, int *y) { if (!n) return *y; return f(n - 1, &(int){n}); }",
+        "int *id(int *p) { return p; } int f(int n, int *y) { int x = n; if (!n) return *y; return f(n - 1, id(&x)); }",
+        "int f(int n, int *y); int h(int *y) { return f(*y - 1, y); } int f(int n, int *y) { int x = n; return n ? h(&x) : *y; }",
+        "int f(int n, int *y); int (*fp)(int, int *) = f; int f(int n, int *y) { int x = n; return n ? fp(n - 1, &x) : *y; }",
+    ] {
+        rejects(&format!("{body} {END}"), "E-UNSUPPORTED");
+    }
+    // in a member of a structure, small (passed as one value) and large (copied)
+    for pad in ["int k;", "int k[6];"] {
+        rejects(
+            &format!("struct s {{ {pad} int *p; }}; int f(int n, struct s v) {{ int x = n; struct s w, z; if (!n) return *v.p; w = v; w.p = &x; z = w; return f(n - 1, z); }} int main(void) {{ struct s v = {{0}}; return f(3, v); }}"),
+            "E-UNSUPPORTED",
+        );
+    }
+    // the pointer stays in its own level, or goes to a function that does not come back, or is not what is passed
+    for body in [
+        "void set(int *p) { *p = 1; } int f(int n, int *y) { int x; set(&x); return n ? x + f(n - 1, y) : x; }",
+        "int f(int n, int *y) { int x = n; int *p = &x; int r = n ? f(n - 1, y) : 0; return r + *p; }",
+        "int f(int n, int *y) { static int s; int g = n; if (!n) return *y + g; return f(n - 1, &s); }",
+        "int f(int n, int *y) { int a[3]; int *p = a; a[0] = n; return n ? f(*p - 1, y) + f(a[0] - 1, y) : 0; }",
+        "int f(int n, int *y) { char b[4]; char *e = b + 3; return n ? f((int)(e - b) - 3, y) : 0; }",
+        "struct s { int k; int *p; }; int f(int n, int *y) { int x = n; struct s w; w.k = n - 1; w.p = &x; return n ? f(w.k, y) + *w.p : 0; }",
+        "int sum(int *p, int n) { return n ? *p + sum(p, n - 1) : 0; } int f(int n, int *y) { int x = n; return n ? sum(&x, 2) + f(n - 1, y) : 0; }",
+        // a 64-bit result is written through a hidden address, which is not one of these, used or not
+        "long long g(int n) { if (n) g(n - 1); return n; } int f(int n, int *y) { return (int)g(n); }",
+        // a structure assigned to a parameter is not passed anywhere by that
+        "int g; struct s { int *p; int k[6]; }; int h(int n, struct s v) { int x = n; struct s w = v; w.p = &x; v = w; *v.p += 1; struct s other = {&g}; return n ? h(n - 1, other) : x; } int f(int n, int *y) { struct s v = {&g}; return h(n, v); }",
+    ] {
+        accepts(&format!("{body} {END}"));
+    }
+}
