@@ -21,4 +21,11 @@ which `tools/devgen` generates from the device packs (`cargo run -p devgen -- ge
 `../picsim/target/release/basil-sim` (`CPIC_SIM` names another path); when XC8 is installed they also compare results
 with it.
 
+Two larger checks run apart from `cargo test`:
+
+* [SDCC's regression suite](tests/sdcc/README.md), 4,954 programs with known results:
+  `tools/sdcc-regress/sdcc_regress.py run`, with the last recorded results in `tests/sdcc/results/`.
+* [The size benchmark](benchmarks/size/README.md), flash and RAM next to XC8 and SDCC 4.6.5:
+  `tools/size-bench/size_bench.py`.
+
 Licence: GPL-3.0 (see `LICENSE`).

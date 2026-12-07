@@ -1,0 +1,10 @@
+program	part	compiler	flags	flash	unit	ram
+fixmath	18F45K22	sdcc-4.6.5	default	3334	B	314
+fixmath	18F45K22	sdcc-4.6.5	opt	3272	B	314
+fixmath	16F18345	sdcc-4.6.5	default	1571	words	144
+kernels	18F45K22	sdcc-4.6.5	default	1042	B	333
+kernels	18F45K22	sdcc-4.6.5	opt	992	B	333
+kernels	16F18345	sdcc-4.6.5	default	440	words	109
+textproto	18F45K22	sdcc-4.6.5	default	2324	B	304
+textproto	18F45K22	sdcc-4.6.5	opt	2238	B	304
+textproto	16F18345	sdcc-4.6.5	default	1187	words	124

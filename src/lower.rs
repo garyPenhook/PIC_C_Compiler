@@ -39,6 +39,17 @@ pub(crate) enum Loc {
     Rom(u32),
 }
 
+/// A pointer among variable arguments (`Lowerer::va_ptrs`).
+#[derive(Clone)]
+pub(crate) enum VaPtr {
+    /// A call passed a pointer to `const`; `flash`: an address known to be in program memory.
+    Passed { flash: bool },
+    /// `va_arg` takes a data pointer, of this type (its name).
+    ReadData(String),
+    /// `va_arg` takes a pointer to `const` (a generic pointer).
+    ReadGeneric,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Obj {
     pub ty: CTy,
@@ -200,6 +211,9 @@ pub struct Lower<'a> {
     pub(crate) ret_ptr: Option<VarId>,
     /// Every direct call: (the function it is in, the function called, where).
     pub(crate) call_edges: Vec<(FuncId, FuncId, Span)>,
+    /// Pointers among variable arguments, checked once the whole program is lowered (`check_va_pointers`): a pointer to
+    /// `const` passed to a function's `...`, and a `va_arg` that takes a data pointer. Undone with `call_edges`.
+    pub(crate) va_ptrs: Vec<(FuncId, Span, VaPtr)>,
     /// A call of a function that returns a 64-bit integer: the caller, the callee, and the hidden variable the callee writes
     /// its result to (made a global when the call is in a recursion cycle, so that the restore of the caller's variables after
     /// the call does not undo it).
@@ -301,6 +315,7 @@ impl<'a> Lower<'a> {
             ret_ty: CTy::Void,
             ret_ptr: None,
             call_edges: Vec::new(),
+            va_ptrs: Vec::new(),
             ll_results: Vec::new(),
             agg_ret: None,
             result: None,
@@ -1411,14 +1426,23 @@ impl<'a> Lower<'a> {
 
     /// The hidden parameter of the variadic function `id` that holds its variable arguments. Calls make it larger.
     fn va_area(&mut self, asm: &str, id: FuncId) -> VarId {
-        self.new_var(
+        let v = self.new_var(
             format!("{asm}__VA"),
             "(variable arguments)",
             &CTy::Array(Box::new(CTy::Int(8, false)), Some(1)),
             VarKind::Param,
             Some(id),
             false,
-        )
+        );
+        // on the dsPIC33 every argument starts on an even address (`va_slot`), so the area does
+        self.vars[v].even = self.dev.device.family == "dspic33";
+        v
+    }
+
+    /// The bytes a variable argument of `size` bytes takes in the area: on the dsPIC33, which reads a word only at an even
+    /// address, a whole number of words, so that every argument starts on an even address; elsewhere its size.
+    pub(crate) fn va_slot(&self, size: u32) -> u32 {
+        if self.dev.device.family == "dspic33" { size.next_multiple_of(2) } else { size }
     }
 
     /// The variable arguments of a call of `id` take `bytes`: its area grows to hold them.
@@ -3651,6 +3675,64 @@ impl<'a> Lower<'a> {
         id
     }
 
+    /// A variable argument that is a pointer goes as a generic pointer, and `va_arg` of a data pointer converts it back
+    /// (ADR 0006): right for a data address, but a program-memory address has no data form. Which `va_arg` takes which
+    /// argument is not known, so this is decided for each function: a pointer to `const` passed to a function with a
+    /// `va_arg` of a data pointer may be lost. Refused when the argument is known to be in program memory (a string
+    /// literal, a `const` object) and every `va_arg` of a pointer in the function takes a data pointer; otherwise warned
+    /// about, as converting a pointer to `const` to a data pointer without a cast is. A `va_list` may be handed on: the
+    /// `va_arg`s of functions without `...` that the function reaches count too, for the warning only (they may read
+    /// other lists).
+    fn check_va_pointers(&mut self) {
+        let uses = std::mem::take(&mut self.va_ptrs);
+        let mut said = HashSet::new();
+        for &(f, span, ref u) in &uses {
+            let VaPtr::Passed { flash } = *u else { continue };
+            if !said.insert((f, span.file, span.line, span.col)) {
+                continue;
+            }
+            // the reads of f itself, then those of the functions without `...` it reaches
+            let reads_of = |g: FuncId| g == f || (self.fsyms[g].va.is_none() && self.reaches(f, g));
+            let mut own_data = None;
+            let mut other_data = None;
+            let mut generic = false;
+            for (g, s, u) in &uses {
+                if !matches!(u, VaPtr::ReadData(_) | VaPtr::ReadGeneric) || !reads_of(*g) {
+                    continue;
+                }
+                match u {
+                    VaPtr::ReadData(t) if *g == f => own_data = own_data.or(Some((*s, t.clone()))),
+                    VaPtr::ReadData(t) => other_data = other_data.or(Some((*s, t.clone()))),
+                    _ => generic = true,
+                }
+            }
+            let Some((at, ty)) = own_data.clone().or(other_data) else { continue };
+            let name = self.fsyms[f].name.clone();
+            if flash && !generic && own_data.is_some() {
+                let d = self.diags.error_with(
+                    "E-TYPE",
+                    span,
+                    format!(
+                        "this argument is an address in program memory, and '{name}' takes its variable arguments with va_arg as '{ty}', a data pointer, which cannot reach it"
+                    ),
+                );
+                d.note(at, "va_arg takes a data pointer here");
+                d.help("take a pointer to const: va_arg(ap, const ...)");
+                self.failed = true;
+            } else {
+                let d = self.diags.warn_with(
+                    "W-PTR-QUAL",
+                    span,
+                    format!(
+                        "a pointer to const passed to '{name}', where a variable argument is taken with va_arg as '{ty}': if this one is, the qualifier is discarded, and an address in program memory would be lost"
+                    ),
+                );
+                d.note(at, "va_arg takes a data pointer here");
+            }
+        }
+        self.va_ptrs = uses;
+    }
+
     /// The result of a function that returns a structure is written through an address of a variable of the caller. When the
     /// call can come back round to the caller (recursion), the back end restores the caller's variables after the call and the
     /// result would be lost, so such a call is refused.
@@ -4102,6 +4184,7 @@ impl<'a> Lower<'a> {
             self.check_declarations();
         }
         self.check_struct_results();
+        self.check_va_pointers();
         self.build_dispatchers();
         // after the dispatchers: a routine reached through a pointer counts as well
         self.check_vla_interrupts();

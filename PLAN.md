@@ -22,7 +22,12 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    PIC18 does, `shared_with_isr`); the copying of shared functions should make it unreachable, but that is unchecked.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
-9. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
+9. The SDCC regression suite (tests/sdcc/README.md): work through the `fail` rows of `tests/sdcc/results/*.tsv` (19 on
+   the 18F27Q10, 58 on the 16F18345, 48 of them bit-field template cases), several of which are wrong code or C that
+   is ignored rather than refused; then the `timeout` rows. Gate each fix with `sdcc_regress.py compare`.
+10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
+   changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).
+11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
    on very large ones.
 
 ## Rules

@@ -1433,6 +1433,15 @@ int main(void)
   `va_arg(ap, char)` is an error (`E-TYPE`).
 * Integers of every size, `long long`, floating values, pointers and structures may be passed. The area is as large as the call
   that passes the most; its address is taken, so it is not optimised.
+* A pointer to an object is passed as a pointer to `const` (3 bytes, section 5.3.8.2), which holds an address in data or program
+  memory, and `va_arg` of a pointer to a non-`const` object converts it back. So a `char *` argument may be taken as
+  `const char *` and the reverse. A data pointer cannot reach program memory. Which `va_arg` takes which argument is not
+  known to the compiler, so it decides for each function: a string literal or `const` object, written as the argument,
+  passed to a function whose every `va_arg` of a pointer takes a data pointer is an error (`E-TYPE`); any other pointer to
+  `const` passed to a function with such a `va_arg`, or that hands its `va_list` to one, is warned about (`W-PTR-QUAL`),
+  even when that argument is taken as `const`. Take `const char *` for strings.
+* Pointers take 3 bytes among the variable arguments (4 on the dsPIC33, where each argument takes whole words): taking a
+  pointer argument with `va_arg` of an integer type, which C leaves undefined, reads the wrong bytes.
 * A `va_list` may be passed to another function, `va_copy` copies one, and a variadic function may be recursive.
 * A variadic function cannot be called through a function pointer (`E-UNSUPPORTED`).
 

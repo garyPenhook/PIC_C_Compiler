@@ -72,6 +72,7 @@ impl Lower<'_> {
         let mark = self.cur.len();
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
         let edges = self.call_edges.len();
+        let va_marks = self.va_ptrs.len();
         // the size is lowered again where it is used, and gives its warnings there
         let said = self.diags.items.len();
         let r = self.quietly(|l| l.rv(e));
@@ -85,6 +86,7 @@ impl Lower<'_> {
             f.called = c;
         }
         self.call_edges.truncate(edges);
+        self.va_ptrs.truncate(va_marks);
         // a size with a comma operator is not a constant expression (C99 6.6p3), whatever its value
         matches!(r, Some(v) if v.ty.is_integer() && (v.k.is_none() || self.not_constant_for_comma(e)))
     }

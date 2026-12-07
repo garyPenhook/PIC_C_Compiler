@@ -527,3 +527,33 @@ fn an_object_whose_address_is_taken_is_not_at_address_0() {
     let line = asm.lines().find(|l| l.starts_with("C_x equ")).expect("C_x is placed");
     assert!(!line.starts_with("C_x equ 0x000 "), "{line}");
 }
+
+/// A data address converted to a generic pointer is used twice (the address, and whether it is null); when it comes from a
+/// volatile object it is read once, into a temporary, and the same for a variable argument (which goes as a generic pointer).
+#[test]
+fn a_volatile_data_pointer_made_generic_is_read_once() {
+    let d = scratch("volgeneric");
+    let src = d.join("x.c");
+    let out = d.join("x.hex");
+    for body in [
+        "const char *g = vp; r = g[0];",
+        "r = f(0, vp);",
+    ] {
+        let text = format!(
+            "#include <stdarg.h>\nchar buf[2];\nchar * volatile vp = buf;\nvolatile char r;\n\
+             char f(int n, ...) {{ va_list a; const char *p; va_start(a, n); p = va_arg(a, const char *); va_end(a); return p[0]; }}\n\
+             int main(void) {{ {body} return 0; }}\n"
+        );
+        std::fs::write(&src, &text).unwrap();
+        let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
+        assert!(ok, "{err}");
+        let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+        // reads of the low byte: everything naming C_vp but its definition, its initialisation (movwf) and the symbol lines
+        let reads = asm
+            .lines()
+            .filter(|l| l.contains("C_vp") && !l.contains("C_vp+1") && !l.contains("equ") && !l.contains("GLOBAL")
+                && !l.starts_with(";") && !l.contains("movwf C_vp"))
+            .count();
+        assert_eq!(reads, 1, "{body}\n{asm}");
+    }
+}

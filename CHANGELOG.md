@@ -1,6 +1,18 @@
 # Changelog
 
 ## Unreleased
+* Variable arguments: a pointer to an object is now passed as a generic pointer (3 bytes; ADR 0006), and `va_arg` of a
+  pointer to a non-`const` object converts it back, so `const` need not match between the call and `va_arg`. Fixed: a
+  string literal taken with `va_arg(ap, char *)`, or a `char *` taken as `const char *`, read the wrong bytes with no
+  diagnostic. A program-memory address that `va_arg` takes as a data pointer is now an error or a warning (section 5.8.5).
+  This changes the layout of the variable arguments: a program that takes a pointer argument with `va_arg` of an integer
+  type (undefined in C) now reads the wrong bytes.
+* Fixed, dsPIC33: a variable argument after one of an odd size (`f(n, "abc", 5)`) was read at an odd address, which traps.
+  Each variable argument now takes a whole number of words.
+* Fixed: a data address read from a `volatile` object or returned by a call and converted to a generic pointer
+  (`const char *g = vp;`) was read twice.
+* The SDCC regression suite (tests/sdcc, run by tools/sdcc-regress) and a size benchmark against XC8 and SDCC
+  (benchmarks/size, tools/size-bench).
 * The optimiser now runs on the C program (it was built but never called, though section 5.13 of the manual describes it):
   constants are propagated through arguments and results, calls made from one place are folded in, and a counted `for`
   loop whose counter nothing reads afterwards becomes a counting loop (no entry jump, an equality test at the end, or a

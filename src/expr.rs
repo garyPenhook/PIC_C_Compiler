@@ -604,7 +604,26 @@ impl Lower<'_> {
                 }
                 let ex = match (v.ty.is_generic(), to.is_generic()) {
                     _ if v.k == Some(0) => konst(0, to.width(), false),
-                    (false, true) => generic_of_data(v.ex.clone()),
+                    (false, true) => {
+                        // the address is used twice (itself, and whether it is null) unless it names an object: one that
+                        // is read from a volatile object or made by a call is read once, into a temporary
+                        let ex = if names_an_object(&v.ex) || pure(&v.ex, &self.vars) {
+                            v.ex.clone()
+                        } else {
+                            let t = self.temp(16, false);
+                            let place = Place {
+                                base: Base::Var(t),
+                                off: 0,
+                                bit: None,
+                                idx: None,
+                                dbit: None,
+                                ty: Ty::Int(16, false),
+                            };
+                            self.emit(St::Assign(place.clone(), v.ex.clone()));
+                            Ex::new(ExK::Load(place), 16, false)
+                        };
+                        generic_of_data(ex)
+                    }
                     (true, false) => {
                         if is_flash_address(&v.ex) {
                             self.err("E-TYPE", span, format!("cannot convert '{}' to '{}': the address is in program memory, which a data pointer cannot reach", v.ty.name(), to.name()));
@@ -868,6 +887,7 @@ impl Lower<'_> {
         // sizeof does not evaluate its operand, so it must not count as a call either
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
         let edges = self.call_edges.len();
+        let va_marks = self.va_ptrs.len();
         // an object is looked at as an lvalue (an array stays an array); an enumeration constant is an `int` value
         let enum_const = matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(_))));
         let t = if !enum_const
@@ -896,6 +916,7 @@ impl Lower<'_> {
             f.called = c;
         }
         self.call_edges.truncate(edges);
+        self.va_ptrs.truncate(va_marks);
         t
     }
 
@@ -2162,6 +2183,7 @@ impl Lower<'_> {
         let mark = self.cur.len();
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
         let edges = self.call_edges.len();
+        let va_marks = self.va_ptrs.len();
         let is_obj = match &e.k {
             ExprK::Ident(n) => matches!(self.lookup(n), Some(Sym::Obj(_))),
             ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _) => true,
@@ -2192,6 +2214,7 @@ impl Lower<'_> {
             f.called = c;
         }
         self.call_edges.truncate(edges);
+        self.va_ptrs.truncate(va_marks);
         let (ty, q) = r?;
         Some(match ty {
             CTy::Array(el, _) => CTy::Ptr(el, Quals { is_restrict: false, ..q }),
@@ -3698,6 +3721,17 @@ impl Lower<'_> {
                         return None;
                     }
                     ty = promote(&v.ty);
+                    // an object pointer goes as a generic pointer, which holds any address, so that `va_arg` reads it the
+                    // same way whatever the qualifiers on either side (ADR 0006); see `check_va_pointers`
+                    if let CTy::Ptr(p, q) = ty.clone() {
+                        if !ty.is_fnptr() {
+                            if q.is_const {
+                                self.va_ptrs.push((id, a.span, VaPtr::Passed { flash: is_flash_address(&v.ex) }));
+                            } else {
+                                ty = CTy::Ptr(p, Quals { is_const: true, ..q });
+                            }
+                        }
+                    }
                     val = Some(v);
                 }
                 for (p, _) in &mut own {
@@ -3721,7 +3755,7 @@ impl Lower<'_> {
                     let v = self.convert(v, &ty, a.span, false)?;
                     va_vals.push((at, v, a.span));
                 }
-                at += size;
+                at += self.va_slot(size);
             }
             self.va_need(va, at.max(1));
         }
@@ -4014,6 +4048,17 @@ impl Lower<'_> {
             self.fail();
             return None;
         }
+        // a pointer argument went as a generic pointer (see the call): a data pointer is converted from it
+        let slot = match &t {
+            CTy::Ptr(p, q) if !t.is_fnptr() => {
+                if let Some(f) = self.fid {
+                    let u = if q.is_const { VaPtr::ReadGeneric } else { VaPtr::ReadData(t.name()) };
+                    self.va_ptrs.push((f, span, u));
+                }
+                CTy::Ptr(p.clone(), Quals { is_const: true, ..*q })
+            }
+            _ => t.clone(),
+        };
         let pv = self.rv(ap)?;
         let list = CTy::Ptr(Box::new(CTy::Int(8, false)), Quals::default());
         if !matches!(&pv.ty, CTy::Ptr(p, _) if **p == list) {
@@ -4039,12 +4084,51 @@ impl Lower<'_> {
         self.emit(St::Assign(tplace.clone(), at));
         let cur = Ex::new(ExK::Load(tplace), 16, false);
         let next = Ex::new(
-            ExK::Bin(BinKind::Add, Box::new(cur.clone()), Box::new(konst(i128::from(t.size()?), 16, false))),
+            ExK::Bin(BinKind::Add, Box::new(cur.clone()), Box::new(konst(i128::from(self.va_slot(slot.size()?)), 16, false))),
             16,
             false,
         );
         let place = self.place_of(&lv);
         self.emit(St::Assign(place, next));
+        if slot != t {
+            // the data pointer, converted from the generic one, in a variable whose address is the result
+            let at = Val {
+                ty: CTy::Ptr(Box::new(slot), Quals::default()),
+                ex: cur,
+                k: None,
+                boolean: false,
+            };
+            let g = self.deref_lval(at, span)?;
+            let g = self.read(&g, span)?;
+            let d = self.convert(g, &t, span, false)?;
+            let held = self.temp_agg(&t);
+            let place = Place {
+                base: Base::Var(held),
+                off: 0,
+                bit: None,
+                idx: None,
+                dbit: None,
+                ty: t.ir(),
+            };
+            let d = self.full(&d);
+            self.emit(St::Assign(place, d));
+            let lv = LVal {
+                loc: Loc::Var(held),
+                off: 0,
+                idx: None,
+                ty: t.clone(),
+                q: Quals::default(),
+                name: "(va_arg)".into(),
+                bits: None,
+            };
+            let ex = self.addr_of(&lv, span)?;
+            return Some(Val {
+                ty: CTy::Ptr(Box::new(t), Quals::default()),
+                ex,
+                k: None,
+                boolean: false,
+            });
+        }
         Some(Val {
             ty: CTy::Ptr(Box::new(t), Quals::default()),
             ex: cur,

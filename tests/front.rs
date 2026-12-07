@@ -1535,6 +1535,30 @@ fn the_rest_of_c99_is_checked() {
     }
     rejects(&format!("{va}int f(int n, ...) {{ int x; return *__builtin_va_arg(&x, (int *)0); }}\nint main(void) {{ return f(1, 2); }}"), "E-TYPE");
     warns(&format!("{va}int f(int n, int m, ...) {{ va_list a; va_start(a, n); return va_arg(a, int); }}\nint main(void) {{ return f(1, 2, 3); }}"), "W-VA");
+    // a pointer to const among variable arguments that va_arg takes as a data pointer: refused when it is known to be in
+    // program memory and the function takes no pointer to const; warned about otherwise; silent when nothing reads one
+    let data = format!("{va}char f(int n, ...) {{ va_list a; char *p; va_start(a, n); p = va_arg(a, char *); return *p; }}\n");
+    rejects(&format!("{data}int main(void) {{ return f(0, \"abc\"); }}"), "E-TYPE");
+    rejects(&format!("{data}static const char t[] = \"abc\";\nint main(void) {{ return f(0, t); }}"), "E-TYPE");
+    warns(&format!("{data}char b[2]; int main(void) {{ const char *c = b; return f(0, c); }}"), "W-PTR-QUAL");
+    warns(
+        &format!("{va}char f(int n, ...) {{ va_list a; char *p; const char *q; va_start(a, n); p = va_arg(a, char *); q = va_arg(a, const char *); return *p + *q; }}\nchar b[2]; int main(void) {{ return f(0, b, \"abc\"); }}"),
+        "W-PTR-QUAL",
+    );
+    let o = build(&format!("{data}char b[2]; int main(void) {{ return f(0, b); }}"));
+    assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);
+    let o = build(&format!("{va}char f(int n, ...) {{ va_list a; const char *p; va_start(a, n); p = va_arg(a, const char *); return *p; }}\nint main(void) {{ return f(0, \"abc\"); }}"));
+    assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);
+    // a va_list handed to a function that reads a data pointer from it: warned about (that function may read other lists)
+    warns(
+        &format!("{va}char vf(va_list ap) {{ char *p = va_arg(ap, char *); return *p; }}\nchar f(int n, ...) {{ va_list a; char c; va_start(a, n); c = vf(a); va_end(a); return c; }}\nint main(void) {{ return f(0, \"abc\"); }}"),
+        "W-PTR-QUAL",
+    );
+    // a literal through ?: is not known to be in program memory here, but is still warned about
+    warns(&format!("{data}volatile int x; int main(void) {{ return f(0, x ? \"abc\" : \"de\"); }}"), "W-PTR-QUAL");
+    // inside sizeof the call is not made, and is not checked
+    let o = build(&format!("{data}int main(void) {{ return (int)sizeof(f(0, \"abc\")); }}"));
+    assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);
     // a warning of a variable argument is given once
     let once = build(&format!("{va}int f(int n, ...) {{ return n; }}\nint main(void) {{ int x = 1; return f(1, x << 20); }}"));
     assert_eq!(once.codes.iter().filter(|c| **c == "W-SHIFT").count(), 1, "{}", once.report);

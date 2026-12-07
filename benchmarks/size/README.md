@@ -1,0 +1,45 @@
+# Size benchmark
+
+Flash and RAM of cpic on three portable programs, next to XC8 and SDCC on the same programs and parts, so that the
+size gap is tracked from release to release and a change that makes code larger shows.
+
+| Program | What it exercises |
+|---|---|
+| `kernels.c` | CRC-16 over a generic pointer, a struct-array walk, an indexed store loop, signed clamping |
+| `fixmath.c` | 16/32-bit multiply and divide, integer square root, Q8.8 multiply, an IIR filter, BCD |
+| `textproto.c` | A UART-style command parser: state machine, string tables, decimal formatting |
+
+The programs use no device header, so the same source builds with every compiler.
+
+## Running
+
+```sh
+cargo build --release
+tools/size-bench/size_bench.py                                     # the table
+tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv  # and the change; exit 1 if a cpic row grew
+tools/size-bench/size_bench.py --write benchmarks/size/baseline.tsv    # new reference (say why in the commit)
+```
+
+Parts: PIC18F45K22 and PIC16F18345, the parts SDCC 4.6.5 was measured on. Flash is in bytes on the PIC18 and words on
+the PIC16; RAM is bytes. `x XC8` is the row's flash divided by XC8's `-Os` on the same program and part.
+
+| Column | Built | Where the numbers come from |
+|---|---|---|
+| `cpic` | here | `target/release/cpic`, its Flash and RAM report |
+| `xc8 -O2`, `xc8 -Os` | here, when XC8 is installed | `xc8-cc` (v4.00 when recorded), its memory summary |
+| `sdcc-4.6.5` | no | `sdcc-4.6.5.tsv`: SDCC 4.6.5 r17356 with gputils 1.5.2, `default` flags and, on the PIC18, `opt` (`--optimize-cmp --optimize-df --obanksel=2`); measured once, kept as a fixed reference |
+
+`baseline.tsv` holds the cpic and XC8 rows of the last recorded run.
+
+## Where it stands (2026-12-06)
+
+| Program | Part | cpic | XC8 -Os | SDCC 4.6.5 |
+|---|---|---|---|---|
+| kernels | 18F45K22 | 336 B (1.13×) | 298 B | 1042 B (3.50×) |
+| fixmath | 18F45K22 | 910 B (0.90×) | 1006 B | 3334 B (3.31×) |
+| textproto | 18F45K22 | 964 B (1.37×) | 706 B | 2324 B (3.29×) |
+| kernels | 16F18345 | 244 words (1.39×) | 175 words | 440 words (2.51×) |
+| fixmath | 16F18345 | 503 words (0.90×) | 562 words | 1571 words (2.80×) |
+| textproto | 16F18345 | 765 words (1.74×) | 440 words | 1187 words (2.70×) |
+
+RAM: cpic 42–92 bytes, XC8 42–77, SDCC 109–333.
