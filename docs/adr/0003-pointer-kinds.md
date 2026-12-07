@@ -47,7 +47,8 @@ this because the whole program is known, but predictability is worth more than t
 ## Implemented (M3b)
 Generic pointers exist as `const T *` (3 bytes). `__rom`/`__ram` pointers and the 2-byte Flash kind are not implemented yet;
 the front end has Data (`T *`) and Generic (`const T *`) only. Conversions: Data to Generic ORs in bit 23 (null stays 0);
-Generic to Data truncates, and is an error when the source is a known program-memory address. Reads through a generic pointer
+Generic to Data truncates, and is an error when the source is a known program-memory address, other than a string literal:
+C types a literal `char[]`, so one converted to a data pointer gets a copy in RAM, filled at start-up. Reads through a generic pointer
 test bit 23; an integer cast to a generic pointer is taken as a data address (a program-memory address can only come from
 an object); stores through one do not exist (the pointee is const). Back end: `St::FlashSeekAt` (PIC18 only).
 

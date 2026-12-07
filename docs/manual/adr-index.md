@@ -58,7 +58,8 @@ each time.
 
 A pointer's size depends only on its declared type, never on what is assigned to it. Conversions: a data pointer converts to a
 generic pointer implicitly; a generic pointer converts to a data pointer by a cast, and the compiler refuses it when the
-source is a known program-memory address; dropping `const` warns.
+source is a known program-memory address; dropping `const` warns. A string literal is the exception: used as a `char *` it
+gets a copy in RAM (section 5.3.8.5).
 
 **What it means for you.** A function that reads text through a `const char *` works on a string literal in program memory and on a
 buffer in RAM, with the same code. A `const` table of integers lives in program memory and costs no RAM. A function that

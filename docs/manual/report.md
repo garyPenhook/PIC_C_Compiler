@@ -141,6 +141,8 @@ in brackets.
   `C_gcd__b` and `__icall0__a0` all share `0x007`), so one set of bytes serves them all. This is what the whole-program build
   makes possible, and what the `total` line counts once. It is also why a variable of a function does not keep its value
   between calls unless it is `static`.
+* `C_STRRAM`, listed as `((string literal copy))`, is the RAM copy of a string literal that the program uses as a `char *`
+  (section 5.3.8.5), one for each such literal. If you did not mean to spend the RAM, declare the pointer `const char *`.
 * `__SWSTK` is the software stack (section 5.7.3); its size is the `--stack-size` you gave, or all the RAM left.
 * `total N bytes` is the RAM used, which is the figure the summary shows.
 

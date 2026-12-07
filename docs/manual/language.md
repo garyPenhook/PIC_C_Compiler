@@ -730,16 +730,43 @@ int main(void)
 
 #### 5.3.8.5 String literals as `char *`
 
-C gives a string literal the type `char[]`, so `char *p = "yes";` is valid, as is passing or returning a literal where a
-`char *` is wanted. A data pointer cannot reach program memory, so a literal used this way gets a copy in RAM, filled at
-start-up, and the pointer is to that copy. There is one copy of a literal however often it is used, and none of a literal
-only used as `const char *`. The copy takes RAM for the whole run and some program memory to fill it: declare `const char *`
-where the text is only read. This holds for a literal written there, moved along (`"abc" + 1`) or chosen by `?:`, from
-other literals, data pointers and null. C leaves writing to a literal undefined; here it changes the copy.
+C gives a string literal the type `char[]`, so `char *p = "yes";` is valid. A data pointer cannot reach program memory, so a
+literal used this way gets a copy in RAM, filled at start-up, and the pointer is to that copy. This holds where the literal
+is assigned, initialises an object, is passed to a parameter, returned or cast, whether it is written alone, moved along
+(`"abc" + 1`) or chosen by `?:` from other literals, data pointers and null:
 
-It does not hold for a pointer that already is `const char *` when it is converted (a variable, a parameter, a result, or
-`&"abc"[1]`), nor for a `?:` one of whose arms is such a pointer, a `const` object or a literal already moved along: that conversion is warned about (`W-PTR-QUAL`), and an
-address in program memory is lost by it.
+<!-- check: results r:3/1 done:1; expect r[0]=89 r[1]=101 r[2]=111 done=1 -->
+```c
+volatile unsigned char r[3], done, on = 1;
+static char *answer = "yes";
+
+static char first(char *s) { return s[0]; }
+
+int main(void)
+{
+    char *p = on ? "no" : "maybe";
+    answer[0] = 'Y';          /* the copy is in RAM */
+    r[0] = answer[0];
+    r[1] = answer[1];
+    r[2] = first(p + 1);
+    done = 1;
+    return 0;
+}
+```
+
+There is one copy of a literal however often it is used, and none of a literal only used as `const char *`. The copy takes
+RAM for the whole run and program memory to fill it, and is listed as `(string literal copy)` (section 8.2.2): declare
+`const char *` where the text is only read. C leaves writing to a literal undefined; here it changes the copy, which every
+other use of that literal as `char *` sees, and not the one in program memory.
+
+No copy serves in these cases:
+
+* A pointer that already is `const char *` when it is converted: a variable, a parameter, a result, or `&"abc"[1]`.
+* A `?:` one of whose arms is such a pointer, a `const` object, or a literal already moved along (`c ? "ab" + 1 : "cd"`).
+* A literal among the variable arguments, taken with `va_arg` of `char *` (section 5.8.5).
+
+The first two are warned about (`W-PTR-QUAL`), and an address in program memory is lost by the conversion: the pointer then
+reads the wrong memory. The third is an error (`E-TYPE`) or a warning, as section 5.8.5 says.
 
 ### 5.3.9 Variable length arrays
 
@@ -844,7 +871,7 @@ An object declared `const` cannot be changed by the program. Where it is kept de
 | A `float` or `double`, a pointer, a structure or union, a 64-bit integer, or an array of any of these | RAM, given its value at start-up |
 | An automatic scalar | RAM, like any local |
 | An object placed with `__at` | program memory (section 5.4.4) |
-| A string literal | program memory (section 5.3.12) |
+| A string literal | program memory (section 5.3.12); also in RAM when it is used as a `char *` (section 5.3.8.5) |
 
 So `const char *const names[] = { "a", "b" };` keeps the strings in program memory and the array of pointers to them in RAM.
 XC8 keeps all of these in program memory; a table of `float` that should take no RAM can be kept as scaled integers instead.

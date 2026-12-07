@@ -939,7 +939,11 @@ data pointer, or one that hands its `va_list` to such a function (section 5.8.5)
 argument, so it is also given when this argument is taken as `const`. A string literal or `const` object passed to a
 function whose every pointer `va_arg` takes a data pointer is an error (`E-TYPE`).
 
-**What to do.** Keep the `const` on the destination pointer, or cast if you know the object is writable.
+A string literal given directly to a `char *` is not warned about: the pointer is to a copy of it in RAM (section
+5.3.8.5). Held in a `const char *` first, as in the example, it stays in program memory.
+
+**What to do.** Keep the `const` on the destination pointer, or cast if the object is in RAM. A cast does not move an
+object out of program memory: a data pointer made from such an address reads the wrong memory.
 
 ### W-PTR-CMP
 
