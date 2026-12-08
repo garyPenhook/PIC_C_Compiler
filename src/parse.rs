@@ -1686,7 +1686,7 @@ impl Parser<'_> {
                 self.next();
                 // `__func__` is a `char` array holding the name of the function (C99 6.4.2.2)
                 let k = match &self.func_name {
-                    Some(name) if t.text == "__func__" => ExprK::Str(name.clone().into_bytes()),
+                    Some(name) if t.text == "__func__" => ExprK::FuncName(name.clone().into_bytes()),
                     _ => ExprK::Ident(t.text),
                 };
                 Ok(Expr { k, span })

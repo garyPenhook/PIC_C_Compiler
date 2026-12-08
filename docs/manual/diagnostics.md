@@ -936,8 +936,9 @@ example.c:4:15: warning[W-PTR-QUAL]: converting 'const unsigned char *' to 'unsi
 
 The same warning is given for a pointer to `const` passed among the variable arguments of a function with a `va_arg` of a
 data pointer, or one that hands its `va_list` to such a function (section 5.8.5). It is decided for the function, not the
-argument, so it is also given when this argument is taken as `const`. A string literal or `const` object passed to a
-function whose every pointer `va_arg` takes a data pointer is an error (`E-TYPE`).
+argument, so it is also given when this argument is taken as `const`. A `const` object passed to a function whose every
+pointer `va_arg` takes a data pointer is an error (`E-TYPE`). A string literal passed to such a function is copied to RAM,
+with no diagnostic.
 
 A string literal given directly to a `char *` is not warned about: the pointer is to a copy of it in RAM (section
 5.3.8.5). Held in a `const char *` first, as in the example, it stays in program memory.

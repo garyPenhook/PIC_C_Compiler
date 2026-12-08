@@ -23,17 +23,20 @@ specialised.
   padding, as part of the call, so they are evaluated with the other arguments. The whole program is compiled at once (ADR
   0002), so the area is as large as the most any call passes.
 * A pointer to an object among the variable arguments is stored as a generic pointer (ADR 0003, 3 bytes): a data pointer is
-  converted as it would be by assignment. `va_arg` of a pointer to `const` reads it as it is; `va_arg` of a data pointer reads
-  the generic pointer and converts it to a data pointer (in a hidden variable, whose address `__builtin_va_arg` gives). So
-  the two sides need not agree on `const`, which C programs commonly do not (a string literal is `char *` in C, and read so;
-  before 2026-12-06 such a program read 2 bytes of a 3-byte argument, silently). A program-memory address has no data form:
-  once the whole program is lowered, a call that passes an address known to be in program memory (a string literal, a
-  `const` object, written as the argument) to a function whose every pointer `va_arg` takes a data pointer is refused
-  (`E-TYPE`), and any other pointer to `const` passed to a function with such a `va_arg`, or to one that reaches a
-  function without `...` with one (a `va_list` handed on), is warned about (`W-PTR-QUAL`), as the same conversion by
-  assignment is. Which `va_arg` takes which argument is not followed, so the check is per function: a function that takes
-  some pointers as data and some as `const` warns at every call passing a pointer to `const`. A pointer taken with
-  `va_arg` of an integer type (undefined in C) worked while data pointers were 2 bytes; it no longer does.
+  converted as it would be by assignment. `va_arg` of a pointer to `const` reads it as it is; `va_arg` of a data pointer
+  reads the generic pointer and converts it to a data pointer (in a hidden variable, whose address `__builtin_va_arg`
+  gives). So the two sides need not agree on `const`, which C programs commonly do not (a string literal is `char *` in C,
+  and read so; before 2026-12-06 such a program read 2 bytes of a 3-byte argument, silently). A program-memory address has
+  no data form: a string literal passed to a function that has, or reaches a function that may be handed its list and has, a
+  `va_arg` of a data pointer is passed as the address of its copy in RAM (ADR 0003). That is only known once the whole
+  program is lowered, so the program is then lowered a second time, and the call is made with the copy. A call that passes
+  another address known to be in program memory (a `const` object, written as the argument) to a function whose every
+  pointer `va_arg` takes a data pointer is refused (`E-TYPE`), and any other pointer to `const` passed to a function with
+  such a `va_arg`, or to one whose list may be handed to a function with one (one without `...`, or with a `va_list`
+  parameter), is warned about (`W-PTR-QUAL`), as the same conversion by assignment is. Which `va_arg` takes which argument
+  is not followed, so the check is per function: a function that takes some pointers as data and some as `const` warns at
+  every call passing a pointer to `const`. A pointer taken with `va_arg` of an integer type (undefined in C) worked while
+  data pointers were 2 bytes; it no longer does.
 * On the dsPIC33, which reads a word only at an even address, each variable argument takes a whole number of words (a
   generic pointer 4 bytes, the last unused) and the area is on an even address, so that every argument starts on one; on
   the PIC18 and PIC16 they are packed. (Before 2026-12-06 a word after an argument of odd size, such as `f(n, "abc", 5)`,

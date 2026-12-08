@@ -282,6 +282,8 @@ pub enum ExprK {
     /// `L'x'`, `u'x'` or `U'x'`: the code, and which of the three.
     WChar(i64, WKind),
     Str(Vec<u8>),
+    /// `__func__`: the name of the function being read.
+    FuncName(Vec<u8>),
     /// `L"..."`, `u"..."` or `U"..."`: the units without the terminating zero.
     WStr(Vec<u32>, WKind),
     Ident(String),

@@ -581,10 +581,10 @@ impl Lower<'_> {
         }
     }
 
-    /// The literal a program-memory address is written as (`"ab"`, `"ab" + n`), as an index into `flash`.
+    /// The literal or `__func__` a program-memory address is written as (`"ab"`, `"ab" + n`), as an index into `flash`.
     fn literal_of(&self, ex: &Ex) -> Option<usize> {
         match Self::pointer_base(ex).k {
-            ExK::FlashAddr(f, _) => self.str_lits.values().any(|&x| x == f).then_some(f),
+            ExK::FlashAddr(f, _) => self.str_lits.values().chain(self.func_names.values()).any(|&x| x == f).then_some(f),
             _ => None,
         }
     }
@@ -594,6 +594,16 @@ impl Lower<'_> {
         match &Self::pointer_base(ex).k {
             ExK::Load(Place { base: Base::Var(t), idx: None, .. }) => self.lit_temps.get(t).cloned(),
             _ => None,
+        }
+    }
+
+    /// Whether `ex` is a string literal, moved along or not, or a `?:` of literals. `__func__` is not one.
+    fn is_literal_value(&self, ex: &Ex) -> bool {
+        let named = |f: &usize| self.func_names.values().any(|x| x == f);
+        match (self.literal_of(ex), self.literals_chosen(ex)) {
+            (Some(f), _) => !named(&f),
+            (None, Some(chosen)) => !chosen.iter().any(named),
+            (None, None) => false,
         }
     }
 
@@ -697,8 +707,13 @@ impl Lower<'_> {
                 let unqualified = v.ty.is_generic() && !to.is_generic();
                 let literal = unqualified && self.literal_of(&v.ex).is_some();
                 let chosen = if unqualified && !literal { self.literals_chosen(&v.ex) } else { None };
+                // `__func__` gets one too, but it is a `const` array, so it is warned about as any other would be
+                let is_name = |f: &usize| self.func_names.values().any(|x| x == f);
+                let named = literal && self.literal_of(&v.ex).as_ref().is_some_and(is_name)
+                    || chosen.as_ref().is_some_and(|c| c.iter().any(is_name));
+                let from_literal = (literal || chosen.is_some()) && !named;
                 if implicit
-                    && ((aq.is_const && !bq.is_const && !literal && chosen.is_none()) || (aq.is_volatile && !bq.is_volatile))
+                    && ((aq.is_const && !bq.is_const && !from_literal) || (aq.is_volatile && !bq.is_volatile))
                 {
                     self.diags.warn(
                         "W-PTR-QUAL",
@@ -919,6 +934,7 @@ impl Lower<'_> {
             | ExprK::Char(_)
             | ExprK::WChar(..)
             | ExprK::Str(_)
+            | ExprK::FuncName(_)
             | ExprK::WStr(..)
             | ExprK::Ident(_)
             | ExprK::SizeofExpr(_)
@@ -984,7 +1000,7 @@ impl Lower<'_> {
             }
             _ => {}
         }
-        if let ExprK::Str(b) = &e.k {
+        if let ExprK::Str(b) | ExprK::FuncName(b) = &e.k {
             return Some(CTy::Array(
                 Box::new(CTy::Int(8, !self.opts.unsigned_char)),
                 Some(b.len() as u32 + 1),
@@ -2144,6 +2160,7 @@ impl Lower<'_> {
                 let ch = CTy::Int(8, !self.opts.unsigned_char);
                 Some(self.flash_string(data, ch))
             }
+            ExprK::FuncName(name) => Some(self.func_name_value(name)),
             ExprK::WChar(v, k) => Some(self.cv(wide_ty(*k), i128::from(*v))),
             ExprK::WStr(units, k) => {
                 // the same, with elements of 16 or 32 bits, least significant byte first
@@ -2301,13 +2318,14 @@ impl Lower<'_> {
         };
         let r = if is_obj {
             self.lval(e).map(|l| (l.ty, l.q))
-        } else if let ExprK::Str(b) = &e.k {
+        } else if let ExprK::Str(b) | ExprK::FuncName(b) = &e.k {
+            // a literal is a `char` array, `__func__` a `const char` one
             Some((
                 CTy::Array(
                     Box::new(CTy::Int(8, !self.opts.unsigned_char)),
                     Some(b.len() as u32 + 1),
                 ),
-                Quals::default(),
+                Quals { is_const: matches!(e.k, ExprK::FuncName(_)), ..Quals::default() },
             ))
         } else if let ExprK::WStr(u, k) = &e.k {
             Some((
@@ -2445,16 +2463,26 @@ impl Lower<'_> {
         let f = match self.str_lits.get(&data) {
             Some(f) => *f,
             None => {
-                let asm = self.unique("C_STR".to_string());
-                self.flash.push(FlashObj {
-                    asm,
-                    bytes: data.clone(),
-                    alias: None,
-                });
-                self.str_lits.insert(data, self.flash.len() - 1);
-                self.flash.len() - 1
+                let f = self.flash_object(data.clone());
+                self.str_lits.insert(data, f);
+                f
             }
         };
+        self.flash_pointer(f, elem)
+    }
+
+    fn flash_object(&mut self, bytes: Vec<u8>) -> usize {
+        let asm = self.unique("C_STR".to_string());
+        self.flash.push(FlashObj {
+            asm,
+            bytes,
+            alias: None,
+        });
+        self.flash.len() - 1
+    }
+
+    /// The pointer to `const` that program-memory object `f` is used as.
+    fn flash_pointer(&mut self, f: usize, elem: CTy) -> Val {
         let ex = conv(Ex::new(ExK::FlashAddr(f, 0), 32, false), 24, false);
         Val {
             ty: CTy::Ptr(
@@ -2468,6 +2496,22 @@ impl Lower<'_> {
             k: None,
             boolean: false,
         }
+    }
+
+    /// `__func__`: a `static const char` array of its own (C99 6.4.2.2), apart from a literal of the same text, so that
+    /// giving it to a `char *` can be told from giving one a literal.
+    fn func_name_value(&mut self, name: &[u8]) -> Val {
+        let mut data = name.to_vec();
+        data.push(0);
+        let f = match self.func_names.get(&data) {
+            Some(f) => *f,
+            None => {
+                let f = self.flash_object(data.clone());
+                self.func_names.insert(data, f);
+                f
+            }
+        };
+        self.flash_pointer(f, CTy::Int(8, !self.opts.unsigned_char))
     }
 
     fn size_of(&mut self, t: &CTy, span: Span) -> Option<Val> {
@@ -2560,10 +2604,10 @@ impl Lower<'_> {
             UnOp::AddrOf if matches!(&x.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) => {
                 self.rv(x)
             }
-            UnOp::AddrOf if matches!(x.k, ExprK::Str(_) | ExprK::WStr(..)) => {
+            UnOp::AddrOf if matches!(x.k, ExprK::Str(_) | ExprK::FuncName(_) | ExprK::WStr(..)) => {
                 // `&"ab"`, and so `&__func__`: a pointer to the whole array
                 let n = match &x.k {
-                    ExprK::Str(b) => b.len(),
+                    ExprK::Str(b) | ExprK::FuncName(b) => b.len(),
                     ExprK::WStr(u, _) => u.len(),
                     _ => unreachable!(),
                 } as u32 + 1;
@@ -3845,10 +3889,17 @@ impl Lower<'_> {
                     self.agg_arg(a, &ty, va, &mut own)?;
                 } else {
                     // a value as an operand has it: arrays and functions are pointers, small integers `int`
-                    let v = self.rv(a)?;
+                    let mut v = self.rv(a)?;
                     if v.ty == CTy::Void {
                         self.err("E-TYPE", a.span, "a void expression is no argument");
                         return None;
+                    }
+                    // a literal that may be taken as a data pointer gets its copy in RAM, as one given to a `char *` does
+                    if self.va_copy.contains(&id)
+                        && self.is_literal_value(&v.ex)
+                        && let CTy::Ptr(p, q) = v.ty.clone()
+                    {
+                        v = self.convert(v, &CTy::Ptr(p, Quals { is_const: false, ..q }), a.span, false)?;
                     }
                     ty = promote(&v.ty);
                     // an object pointer goes as a generic pointer, which holds any address, so that `va_arg` reads it the
@@ -3856,7 +3907,8 @@ impl Lower<'_> {
                     if let CTy::Ptr(p, q) = ty.clone() {
                         if !ty.is_fnptr() {
                             if q.is_const {
-                                self.va_ptrs.push((id, a.span, VaPtr::Passed { flash: is_flash_address(&v.ex) }));
+                                let literal = self.is_literal_value(&v.ex);
+                                self.va_ptrs.push((id, a.span, VaPtr::Passed { flash: is_flash_address(&v.ex), literal }));
                             } else {
                                 ty = CTy::Ptr(p, Quals { is_const: true, ..q });
                             }
@@ -4364,7 +4416,7 @@ impl Lower<'_> {
             self.err("E-ARGS", span, format!("'{name}' needs a format string"));
             return None;
         };
-        let ExprK::Str(fmt) = &fe.k else {
+        let (ExprK::Str(fmt) | ExprK::FuncName(fmt)) = &fe.k else {
             let d = self.diags.error_with(
                 "E-PRINTF",
                 fe.span,

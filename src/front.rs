@@ -218,23 +218,35 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
                 sfr_fallback: fo.sfr_fallback,
                 vla_size: fo.vla_size,
             };
-            let mut lower = Lower::new(dev, &opts, &mut diags);
-            lower.pragmas = pragmas;
-            lower.asm_modules = fo.asm_modules.clone();
-            lower.pragma_ends = pragma_ends;
-            // the headers built into the compiler are named `<...>`
-            lower.builtin_files = sm
-                .names()
-                .enumerate()
-                .filter(|(_, n)| n.starts_with('<'))
-                .map(|(i, _)| i as u32)
-                .collect();
-            for items in &files {
-                lower.begin_unit();
-                lower.run(items);
-                lower.end_unit();
+            // lowered a second time when the first finds string literals that need a copy in RAM (`va_copy`)
+            let mut va_copy = std::collections::HashSet::new();
+            let said = diags.items.len();
+            loop {
+                let mut lower = Lower::new(dev, &opts, &mut diags);
+                lower.pragmas = pragmas.clone();
+                lower.asm_modules = fo.asm_modules.clone();
+                lower.pragma_ends = pragma_ends.clone();
+                lower.va_copy = va_copy.clone();
+                // the headers built into the compiler are named `<...>`
+                lower.builtin_files = sm
+                    .names()
+                    .enumerate()
+                    .filter(|(_, n)| n.starts_with('<'))
+                    .map(|(i, _)| i as u32)
+                    .collect();
+                for items in &files {
+                    lower.begin_unit();
+                    lower.run(items);
+                    lower.end_unit();
+                }
+                let mut wanted = std::collections::HashSet::new();
+                program = lower.finish(&dev.device.name, &mut wanted);
+                if wanted.is_subset(&va_copy) {
+                    break;
+                }
+                va_copy.extend(wanted);
+                diags.items.truncate(said);
             }
-            program = lower.finish(&dev.device.name);
         }
     }
     let mut report = String::new();

@@ -18,8 +18,9 @@ globals: `__vla_pool`, `--vla-size` bytes (256 by default), and `__vla_top`, the
   `RESET` when they fail, as the software stack does.
 * A scope that declares an array keeps `__vla_top` as it found it on entry (a hidden local, so a recursive function keeps one
   per activation) and puts it back when it ends. `break`, `continue` and `return` put back the value of the outermost scope
-  they leave that has declared an array before that point in the text. A `goto` out of a scope does not; the arrays stay in the
-  pool until a scope that encloses the label ends. That wastes pool, never gives back what is still used.
+  they leave that has declared an array before that point in the text. A `goto` that leaves the scope of an array (out of its
+  block, or back to before its declaration) sets `__vla_top` to where the first array it leaves starts; a forward `goto` is
+  filled in once the label has been seen. A `for` is a scope of its own, for an array declared in its first clause.
 * Only the first dimension may vary, the element type has a constant size, and the object is automatic. Everything else the
   standard allows (a pointer to a variable length array, a variable inner dimension, a typedef, a parameter whose inner
   dimension varies) is refused with `E-VLA` or `E-UNSUPPORTED`. A parameter `int a[n]` is the pointer it always was.
@@ -42,5 +43,5 @@ could share with the software stack.
 
 ## Tests
 `tests/c/vla.c` (sizes, structures, two dimensions, recursion, `return`, `break`, `continue`, a loop that takes more than the
-pool in all), `vla_pool.c` (an array of exactly the pool, three times), `vla_trap.c` and `vla_trap_long.c` (the reset),
+pool in all), `vla_goto.c` (loops built with `goto`, and an array declared in a `for`), `vla_pool.c` (an array of exactly the pool, three times), `vla_trap.c` and `vla_trap_long.c` (the reset),
 `tests/front.rs::variable_length_arrays_are_checked`.

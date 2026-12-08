@@ -673,6 +673,16 @@ fn pointer_misuse_is_diagnosed() {
     }
     // not so once it is held as a pointer to const, or chosen along with another address in program memory
     warns("int main(void) { const char *c = \"abc\"; char *s = c; return *s; }", "W-PTR-QUAL");
+    // `__func__` is a `const char` array, also next to a literal of the same text
+    warns("int main(void) { char *s = \"main\"; char *t = __func__; return *s + *t; }", "W-PTR-QUAL");
+    warns("volatile int x; int main(void) { char *s = x ? __func__ : \"c\"; return *s; }", "W-PTR-QUAL");
+    accepts("int main(void) { _Static_assert(_Generic(__func__, const char *: 1, default: 0), \"\"); return 0; }");
+    rejects("int main(void) { char s[] = __func__; return s[0]; }", "E-INIT");
+    rejects("int main(void) { char s[8] = {__func__}; return s[0]; }", "E-INIT");
+    rejects("struct S { char n[8]; int k; }; int main(void) { struct S s = { __func__, 3 }; return s.k; }", "E-INIT");
+    rejects("struct S { char n[8]; int k; }; int main(void) { static struct S s = { __func__, 3 }; return s.k; }", "E-INIT");
+    rejects("int main(void) { char s[2][8] = { __func__ }; return s[0][0]; }", "E-INIT");
+    accepts("struct S { const char *n; int k; }; int main(void) { struct S s = { __func__, 3 }; return s.k + *s.n; }");
     warns("static const char t[] = \"ab\"; volatile int x; int main(void) { char *s = x ? t : \"c\"; return *s; }", "W-PTR-QUAL");
 }
 
@@ -1550,24 +1560,41 @@ fn the_rest_of_c99_is_checked() {
     // a pointer to const among variable arguments that va_arg takes as a data pointer: refused when it is known to be in
     // program memory and the function takes no pointer to const; warned about otherwise; silent when nothing reads one
     let data = format!("{va}char f(int n, ...) {{ va_list a; char *p; va_start(a, n); p = va_arg(a, char *); return *p; }}\n");
-    rejects(&format!("{data}int main(void) {{ return f(0, \"abc\"); }}"), "E-TYPE");
+    // a literal is `char[]` in C: it gets a copy in RAM, with no diagnostic, also when the list is handed on
+    let quiet = |src: String| {
+        let o = build(&src);
+        assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{src}\n{}", o.report);
+    };
+    quiet(format!("{data}volatile int x; int main(void) {{ return f(0, \"abc\") + f(0, \"abc\" + 1) + f(0, x ? \"a\" : \"b\"); }}"));
+    quiet(format!("{va}char g(va_list *a) {{ return *va_arg(*a, char *); }} char f(int n, ...) {{ va_list a; va_start(a, n); return g(&a); }}\nint main(void) {{ return f(0, \"abc\"); }}"));
+    rejects(&format!("{data}int main(void) {{ return f(0, __func__); }}"), "E-TYPE");
     rejects(&format!("{data}static const char t[] = \"abc\";\nint main(void) {{ return f(0, t); }}"), "E-TYPE");
     warns(&format!("{data}char b[2]; int main(void) {{ const char *c = b; return f(0, c); }}"), "W-PTR-QUAL");
     warns(
-        &format!("{va}char f(int n, ...) {{ va_list a; char *p; const char *q; va_start(a, n); p = va_arg(a, char *); q = va_arg(a, const char *); return *p + *q; }}\nchar b[2]; int main(void) {{ return f(0, b, \"abc\"); }}"),
+        &format!("{va}char f(int n, ...) {{ va_list a; char *p; const char *q; va_start(a, n); p = va_arg(a, char *); q = va_arg(a, const char *); return *p + *q; }}\nstatic const char t[] = \"abc\"; char b[2]; int main(void) {{ return f(0, b, t); }}"),
         "W-PTR-QUAL",
     );
     let o = build(&format!("{data}char b[2]; int main(void) {{ return f(0, b); }}"));
     assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);
     let o = build(&format!("{va}char f(int n, ...) {{ va_list a; const char *p; va_start(a, n); p = va_arg(a, const char *); return *p; }}\nint main(void) {{ return f(0, \"abc\"); }}"));
     assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);
-    // a va_list handed to a function that reads a data pointer from it: warned about (that function may read other lists)
-    warns(
-        &format!("{va}char vf(va_list ap) {{ char *p = va_arg(ap, char *); return *p; }}\nchar f(int n, ...) {{ va_list a; char c; va_start(a, n); c = vf(a); va_end(a); return c; }}\nint main(void) {{ return f(0, \"abc\"); }}"),
-        "W-PTR-QUAL",
-    );
-    // a literal through ?: is not known to be in program memory here, but is still warned about
-    warns(&format!("{data}volatile int x; int main(void) {{ return f(0, x ? \"abc\" : \"de\"); }}"), "W-PTR-QUAL");
+    // a va_list handed to a function that reads a data pointer from it: a `const` object is warned about (that function may
+    // read other lists), a literal is copied
+    let handed = format!("{va}char vf(va_list ap) {{ char *p = va_arg(ap, char *); return *p; }}\nchar f(int n, ...) {{ va_list a; char c; va_start(a, n); c = vf(a); va_end(a); return c; }}\n");
+    warns(&format!("{handed}static const char t[] = \"abc\";\nint main(void) {{ return f(0, t); }}"), "W-PTR-QUAL");
+    quiet(format!("{handed}int main(void) {{ return f(0, \"abc\"); }}"));
+    // another variadic function reading its own list does not make a literal be copied; one that is handed the list does
+    let copies = |src: String| {
+        let o = build(&src);
+        let p = o.program.unwrap_or_else(|| panic!("{src}\n{}", o.report));
+        p.vars.iter().filter(|v| v.asm.starts_with("C_STRRAM")).count()
+    };
+    let own = format!("{va}int *get(int n, ...) {{ va_list a; va_start(a, n); return va_arg(a, int *); }}\nint f(int n, ...) {{ va_list a; int v; va_start(a, n); return *va_arg(a, const char *) + (get(1, &v) != 0); }}\nint main(void) {{ return f(0, \"abc\"); }}");
+    assert_eq!(copies(own), 0);
+    let to_variadic = format!("{va}char g(va_list *p, ...) {{ return *va_arg(*p, char *); }}\nchar f(int n, ...) {{ va_list a; va_start(a, n); return g(&a); }}\nint main(void) {{ return f(0, \"abc\"); }}");
+    assert_eq!(copies(to_variadic), 1);
+    // a literal through ?: with an arm that is a `const` object is not copied
+    warns(&format!("{data}static const char t[] = \"abc\"; volatile int x; int main(void) {{ return f(0, x ? t : \"de\"); }}"), "W-PTR-QUAL");
     // inside sizeof the call is not made, and is not checked
     let o = build(&format!("{data}int main(void) {{ return (int)sizeof(f(0, \"abc\")); }}"));
     assert!(o.program.is_some() && o.errors == 0 && !o.codes.contains(&"W-PTR-QUAL"), "{}", o.report);

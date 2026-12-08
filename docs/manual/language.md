@@ -733,7 +733,8 @@ int main(void)
 C gives a string literal the type `char[]`, so `char *p = "yes";` is valid. A data pointer cannot reach program memory, so a
 literal used this way gets a copy in RAM, filled at start-up, and the pointer is to that copy. This holds where the literal
 is assigned, initialises an object, is passed to a parameter, returned or cast, whether it is written alone, moved along
-(`"abc" + 1`) or chosen by `?:` from other literals, data pointers and null:
+(`"abc" + 1`) or chosen by `?:` from other literals, data pointers and null. A literal among the variable arguments of a
+function that may take one with `va_arg` of a data pointer is copied too (section 5.8.5):
 
 <!-- check: results r:3/1 done:1; expect r[0]=89 r[1]=101 r[2]=111 done=1 -->
 ```c
@@ -763,10 +764,9 @@ No copy serves in these cases:
 
 * A pointer that already is `const char *` when it is converted: a variable, a parameter, a result, or `&"abc"[1]`.
 * A `?:` one of whose arms is such a pointer, a `const` object, or a literal already moved along (`c ? "ab" + 1 : "cd"`).
-* A literal among the variable arguments, taken with `va_arg` of `char *` (section 5.8.5).
 
-The first two are warned about (`W-PTR-QUAL`), and an address in program memory is lost by the conversion: the pointer then
-reads the wrong memory. The third is an error (`E-TYPE`) or a warning, as section 5.8.5 says.
+These are warned about (`W-PTR-QUAL`), and an address in program memory is lost by the conversion: the pointer then reads the
+wrong memory.
 
 ### 5.3.9 Variable length arrays
 
@@ -804,9 +804,8 @@ int main(void)
   arrays are refused. A function an interrupt routine can reach may not declare one.
 * An array that does not fit what is left of the pool resets the part, as a too-deep recursion does (section 5.7.3). Size the
   pool for the worst case.
-* `break`, `continue`, `return` and the end of the block give the arrays back; `goto` out of a block does not, until the block
-  that holds the label ends. Neither does a `goto` back to before the declaration within its block: a loop built that way
-  takes more of the pool on every pass, until the part resets. Use `for`, `while` or `do` around a block.
+* `break`, `continue`, `return` and the end of the block give the arrays back, and so does a `goto` that leaves the block or
+  goes back to before the declaration. An array declared in the first clause of a `for` is given back when the loop ends.
 
 ### 5.3.10 Enumerations
 
@@ -1485,10 +1484,13 @@ int main(void)
 * A pointer to an object is passed as a pointer to `const` (3 bytes, section 5.3.8.2), which holds an address in data or program
   memory, and `va_arg` of a pointer to a non-`const` object converts it back. So a `char *` argument may be taken as
   `const char *` and the reverse. A data pointer cannot reach program memory. Which `va_arg` takes which argument is not
-  known to the compiler, so it decides for each function: a string literal or `const` object, written as the argument,
-  passed to a function whose every `va_arg` of a pointer takes a data pointer is an error (`E-TYPE`); any other pointer to
-  `const` passed to a function with such a `va_arg`, or that hands its `va_list` to one, is warned about (`W-PTR-QUAL`),
-  even when that argument is taken as `const`. Take `const char *` for strings.
+  known to the compiler, so it decides for each function. A string literal passed to a function that has a `va_arg` of a
+  data pointer, or calls a function that has one and could be handed its `va_list` (a function without `...`, or one with a
+  parameter of type `va_list` or `va_list *`), is passed as the address of a copy in RAM
+  (section 5.3.8.5), whichever way that argument is taken. A `const` object, written as the argument, passed to a function
+  whose every `va_arg` of a pointer takes a data pointer is an error (`E-TYPE`); any other pointer to `const` passed to a
+  function with such a `va_arg`, or that hands its `va_list` to one, is warned about (`W-PTR-QUAL`), even when that argument
+  is taken as `const`. Take `const char *` for strings: no RAM is spent on them then.
 * Pointers take 3 bytes among the variable arguments (4 on the dsPIC33, where each argument takes whole words): taking a
   pointer argument with `va_arg` of an integer type, which C leaves undefined, reads the wrong bytes.
 * A `va_list` may be passed to another function, `va_copy` copies one, and a variadic function may be recursive.
@@ -1922,7 +1924,8 @@ int CAT(main, ) (void)
 ### 5.14.2 Predefined macros
 
 The macros the compiler defines are listed in section 4.6.18. In a function, `__func__` is its name, as a `static const char`
-array.
+array. It is not a string literal: its type is `const char *` in `_Generic`, it cannot initialise an array, and giving it to a
+`char *` is warned about (`W-PTR-QUAL`), though the pointer gets a copy in RAM as it would for a literal (section 5.3.8.5).
 
 ### 5.14.3 `__DATE__` and `__TIME__`
 

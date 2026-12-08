@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+* A string literal among the variable arguments can now be taken with `va_arg` of `char *`: it gets a copy in RAM, as one
+  given to a `char *` does. It was an error or a warning.
+* `__func__` is now a `const char` array, as in C, not a string literal: `_Generic` sees `const char *`, giving it to a
+  `char *` is warned about, and it can no longer initialise an array (`char s[] = __func__;`).
+* A variable length array is now given back by a `goto` that leaves its block or goes back to before its declaration,
+  and one declared in a `for` when the loop ends. Such loops took more of the pool on every pass until the part reset.
 * `%s` of 256 characters or more no longer hangs `printf` and `sprintf`.
 * A `goto` to a label inside a branch that a constant condition skips (`if (0) { here: ... }`) no longer fails to link
   on the PIC18 and the dsPIC33.

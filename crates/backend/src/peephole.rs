@@ -4737,6 +4737,26 @@ fn w_holds(items: &[Item], at: usize, sym: &str) -> bool {
     false
 }
 
+/// Whether a branch or call to a local label leads into `body` from outside it or the reverse: code of one routine
+/// that another shares (`printf` between its clones, a merged tail), so a `return` there is not the routine's alone.
+fn crosses(items: &[Item], body: std::ops::Range<usize>) -> bool {
+    let at: std::collections::HashMap<&str, usize> = items
+        .iter()
+        .enumerate()
+        .filter_map(|(k, it)| match it {
+            Item::Label(l) if local_label(l) => Some((l.as_str(), k)),
+            _ => None,
+        })
+        .collect();
+    items.iter().enumerate().any(|(k, it)| {
+        let to = match it {
+            Item::Br(_, l) | Item::Call(l) | Item::SkipBr(_, l) => at.get(l.as_str()),
+            _ => None,
+        };
+        to.is_some_and(|t| body.contains(t) != body.contains(&k))
+    })
+}
+
 /// A routine with a one-byte `Result` hands it back in `WREG` as well as in its variable, and the code that
 /// called it does not load it again: `rcall F / movf F__RESULT,w` loses the load. A `return` that does not
 /// already have the value in `WREG` gets a `movf F__RESULT,w` first. A load whose Z (and N) the caller goes on to
@@ -4782,7 +4802,13 @@ fn pass_w_return(items: &mut Vec<Item>, env: &Env) -> bool {
             Some(Item::Ins(t)) => t.trim() == "return",
             _ => false,
         };
-        if !ok || !closed || returns.is_empty() {
+        // A skip before that exit leaves a path that runs on all the same.
+        let skipped = (r + 1..end)
+            .rev()
+            .filter(|&k| matches!(items[k], Item::Ins(_) | Item::Br(..) | Item::Call(_) | Item::SkipBr(..) | Item::Raw(_) | Item::Data(_) | Item::Org(_)))
+            .nth(1)
+            .is_some_and(|k| matches!(&items[k], Item::Ins(t) if is_skip(t)));
+        if !ok || !closed || skipped || returns.is_empty() || crosses(items, r + 1..end) {
             continue;
         }
         let missing: Vec<usize> = returns.iter().copied().filter(|&k| !w_holds(items, k, sym)).collect();
@@ -8244,6 +8270,30 @@ mod tests {
         src.extend(callee.iter().cloned());
         let r = run_w(&src);
         assert_eq!(&r[..2], ["call F", "movf FR, w, c"], "{r:?}");
+    }
+
+    #[test]
+    fn result_in_wreg_is_not_assumed_where_code_crosses_routines() {
+        let l = |t: &str| Item::Label(t.into());
+        let call = || [Item::Call("F".into()), ins("movf FR, w, c"), ins("movwf Y, c")];
+        let unchanged = |routines: &[Item]| {
+            let mut s: Vec<Item> = vec![l("C_main")];
+            s.extend(call());
+            s.extend(call());
+            s.push(ins("return"));
+            s.extend_from_slice(routines);
+            let before = texts(&s);
+            assert!(!pass_w_return(&mut s, &w_env()), "{:?}", texts(&s));
+            assert_eq!(texts(&s), before);
+        };
+        // `F` can leave by the `return` of `G`, where W is not its result.
+        unchanged(&[l("F"), ins("movwf FR, c"), Item::Br(Cc::Z, "_L1".into()), ins("return"), l("C_g"), ins("movlw 1"), l("_L1"), ins("return")]);
+        // `G` leaves by a `return` of `F`: a load of `F`'s result there would replace what `G` has in W.
+        unchanged(&[l("F"), ins("movwf FR, c"), ins("clrf X, c"), l("_L1"), ins("return"), l("C_g"), ins("movlw 1"), Item::Br(Cc::Always, "_L1".into())]);
+        // The last `return` of `F` is skipped on one path, which runs on into `G`.
+        unchanged(&[l("F"), ins("movwf FR, c"), ins("btfsc X, 0, c"), ins("return"), l("C_g"), ins("movlw 1"), ins("return")]);
+        // The same with a label between the skip and the `return`.
+        unchanged(&[l("F"), ins("movwf FR, c"), ins("btfsc X, 0, c"), l("_L2"), ins("return"), l("C_g"), ins("movlw 1"), ins("return")]);
     }
 
     #[test]

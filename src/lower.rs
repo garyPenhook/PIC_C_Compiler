@@ -42,8 +42,9 @@ pub(crate) enum Loc {
 /// A pointer among variable arguments (`Lowerer::va_ptrs`).
 #[derive(Clone)]
 pub(crate) enum VaPtr {
-    /// A call passed a pointer to `const`; `flash`: an address known to be in program memory.
-    Passed { flash: bool },
+    /// A call passed a pointer to `const`; `flash`: an address known to be in program memory; `literal`: that of a string
+    /// literal, which can have a copy in RAM instead.
+    Passed { flash: bool, literal: bool },
     /// `va_arg` takes a data pointer, of this type (its name).
     ReadData(String),
     /// `va_arg` takes a pointer to `const` (a generic pointer).
@@ -133,6 +134,16 @@ pub(crate) struct Breakable {
     pub vla: usize,
 }
 
+/// A `goto` with variable length arrays in scope.
+pub(crate) struct VmGoto {
+    pub name: String,
+    pub live: Vec<u32>,
+    pub span: Span,
+    /// Where the jump goes until the label has been seen and it is known which arrays it leaves; `None` when there are
+    /// none to leave.
+    pub stand_in: Option<LabelId>,
+}
+
 pub(crate) struct SwitchCtx {
     pub labels: VecDeque<LabelId>,
     /// How many variable length arrays were in scope at the `switch`.
@@ -150,6 +161,8 @@ pub struct Lower<'a> {
     pub(crate) flash: Vec<FlashObj>,
     /// String literals already placed in program memory, by content (index into `flash`).
     pub(crate) str_lits: std::collections::HashMap<Vec<u8>, usize>,
+    /// The `__func__` arrays, by content, apart from the literals.
+    pub(crate) func_names: std::collections::HashMap<Vec<u8>, usize>,
     /// The RAM copy of each string literal used as a pointer to non-`const` (by index into `flash`).
     pub(crate) lit_ram: HashMap<usize, VarId>,
     /// The temporaries of `?:` that may point into string literals, and into nothing else in program memory.
@@ -206,6 +219,9 @@ pub struct Lower<'a> {
     /// A `static main`, taken when no file has an external one.
     pub(crate) static_main: Option<FuncId>,
     pub builtin_files: HashSet<u32>,
+    /// The variadic functions whose string literal arguments are copied to RAM, found by lowering the program once before
+    /// (`finish`).
+    pub va_copy: HashSet<FuncId>,
     pub(crate) startup: Vec<S>,
     // the function being lowered
     pub(crate) cur: Vec<S>,
@@ -236,11 +252,14 @@ pub struct Lower<'a> {
     /// them has declared a variable length array (see `vla.rs`).
     pub(crate) vla_save: Vec<Option<VarId>>,
     /// The variable length arrays in scope, by number; the labels of the function with the ones in scope there, and its
-    /// `goto`s with theirs. No jump may enter the scope of one (C99 6.8.6.1p1, 6.8.4.2p2).
+    /// `goto`s with theirs. No jump may enter the scope of one (C99 6.8.6.1p1, 6.8.4.2p2), and a `goto` that leaves the
+    /// scope of one gives it back (`vla_gotos`).
     pub(crate) vm_live: Vec<u32>,
     pub(crate) vm_next: u32,
-    vm_labels: HashMap<String, Vec<u32>>,
-    vm_gotos: Vec<(String, Vec<u32>, Span)>,
+    pub(crate) vm_labels: HashMap<String, Vec<u32>>,
+    pub(crate) vm_gotos: Vec<VmGoto>,
+    /// For each array number, the hidden pointer variable that holds where it starts.
+    pub(crate) vm_base: HashMap<u32, VarId>,
     /// Objects declared `register`: their address cannot be taken.
     pub(crate) register_vars: HashSet<VarId>,
     /// The size of the array the declarator being resolved has, when it is a variable length one.
@@ -285,6 +304,7 @@ impl<'a> Lower<'a> {
             fsyms: Vec::new(),
             flash: Vec::new(),
             str_lits: std::collections::HashMap::new(),
+            func_names: std::collections::HashMap::new(),
             lit_ram: HashMap::new(),
             lit_temps: HashMap::new(),
             enum_types: std::collections::HashMap::new(),
@@ -322,6 +342,7 @@ impl<'a> Lower<'a> {
             ret_ptr: None,
             call_edges: Vec::new(),
             va_ptrs: Vec::new(),
+            va_copy: HashSet::new(),
             ll_results: Vec::new(),
             agg_ret: None,
             result: None,
@@ -337,6 +358,7 @@ impl<'a> Lower<'a> {
             vm_next: 0,
             vm_labels: HashMap::new(),
             vm_gotos: Vec::new(),
+            vm_base: HashMap::new(),
             register_vars: HashSet::new(),
             vla_dim: None,
             vla_allowed: false,
@@ -1632,21 +1654,14 @@ impl<'a> Lower<'a> {
         self.vm_live.clear();
         self.vm_labels.clear();
         self.vm_gotos.clear();
+        self.vm_base.clear();
         self.vla_scope(|l| {
             for item in &f.body {
                 l.block_item(item);
             }
         });
         self.scopes.pop();
-        for (name, from, span) in std::mem::take(&mut self.vm_gotos) {
-            if self.vm_labels.get(&name).is_some_and(|at| !from.starts_with(at)) {
-                self.err(
-                    "E-VLA",
-                    span,
-                    format!("this goto jumps to '{name}', into the scope of a variable length array"),
-                );
-            }
-        }
+        self.vla_gotos();
         for (n, (_, def)) in std::mem::take(&mut self.labels) {
             if def.is_none() {
                 self.err(
@@ -2166,6 +2181,16 @@ impl<'a> Lower<'a> {
         Some(())
     }
 
+    /// `__func__` is an array, not a string literal: it cannot fill a character array, and brace elision must not take it
+    /// for the array's first element.
+    fn not_func_name(&mut self, elem: &CTy, e: &Expr) -> Option<()> {
+        if matches!(e.k, ExprK::FuncName(_)) && matches!(elem, CTy::Int(8, _)) {
+            self.err("E-INIT", e.span, "an array cannot be initialised with __func__, which is not a string literal");
+            return None;
+        }
+        Some(())
+    }
+
     /// The `n` of `T name[] = ...`.
     pub(crate) fn infer_len(&mut self, elem: &CTy, init: &Init) -> Option<u32> {
         match unbraced(elem, init) {
@@ -2430,7 +2455,8 @@ impl<'a> Lower<'a> {
                     }
                     *pos += 1;
                 }
-                (CTy::Array(..), Init::Expr(_)) => {
+                (CTy::Array(el, _), Init::Expr(e)) => {
+                    self.not_func_name(el, e)?;
                     // brace elision: the following scalars fill the nested array
                     self.fill(elem, items, pos, out, slot, false, rt)?;
                 }
@@ -3067,7 +3093,10 @@ impl<'a> Lower<'a> {
                     });
                     *pos += 1;
                 }
-                Init::Expr(_) => {
+                Init::Expr(e) => {
+                    if let CTy::Array(el, _) = ty {
+                        self.not_func_name(el, e)?;
+                    }
                     // brace elision: the following items fill this object
                     self.init_into(ty, items, pos, off, false, rt, out)?;
                 }
@@ -3681,24 +3710,48 @@ impl<'a> Lower<'a> {
         id
     }
 
+    /// The variadic functions that are passed a string literal and may take a pointer as a data pointer, which cannot
+    /// reach program memory: the literal needs a copy in RAM, and the call has to be lowered again with one (`va_copy`).
+    /// The `va_arg`s that count are those that may read its list (`may_read_list`); a copy that turns out not to be needed
+    /// costs only RAM.
+    fn va_literals_to_copy(&self) -> HashSet<FuncId> {
+        let reads: Vec<FuncId> = self.va_ptrs.iter().filter(|u| matches!(u.2, VaPtr::ReadData(_))).map(|u| u.0).collect();
+        self.va_ptrs
+            .iter()
+            .filter(|(f, _, u)| matches!(u, VaPtr::Passed { literal: true, .. }) && reads.iter().any(|&g| self.may_read_list(*f, g)))
+            .map(|u| u.0)
+            .collect()
+    }
+
+    /// Whether a `va_arg` in `g` may read the variable arguments of `f`: it is `f`, or `f` reaches it and its list can be
+    /// handed on to it, which for a function with `...` of its own takes a parameter of the type of a `va_list` (or of a
+    /// pointer to one).
+    fn may_read_list(&self, f: FuncId, g: FuncId) -> bool {
+        let list = |t: &CTy| matches!(t, CTy::Ptr(c, q) if matches!(**c, CTy::Int(8, false)) && !q.is_const);
+        let takes_list = |t: &CTy| list(t) || matches!(t, CTy::Ptr(p, _) if list(p));
+        let info = &self.fsyms[g];
+        g == f || (info.va.is_none() || info.ty.params.iter().any(takes_list)) && self.reaches(f, g)
+    }
+
     /// A variable argument that is a pointer goes as a generic pointer, and `va_arg` of a data pointer converts it back
     /// (ADR 0006): right for a data address, but a program-memory address has no data form. Which `va_arg` takes which
     /// argument is not known, so this is decided for each function: a pointer to `const` passed to a function with a
     /// `va_arg` of a data pointer may be lost. Refused when the argument is known to be in program memory (a string
     /// literal, a `const` object) and every `va_arg` of a pointer in the function takes a data pointer; otherwise warned
-    /// about, as converting a pointer to `const` to a data pointer without a cast is. A `va_list` may be handed on: the
-    /// `va_arg`s of functions without `...` that the function reaches count too, for the warning only (they may read
+    /// about, as converting a pointer to `const` to a data pointer without a cast is. A literal has a copy in RAM by now
+    /// and is not here (`va_literals_to_copy`). A `va_list` may be handed on: the
+    /// `va_arg`s of other functions that may read it (`may_read_list`) count too, for the warning only (they may read
     /// other lists).
     fn check_va_pointers(&mut self) {
         let uses = std::mem::take(&mut self.va_ptrs);
         let mut said = HashSet::new();
         for &(f, span, ref u) in &uses {
-            let VaPtr::Passed { flash } = *u else { continue };
+            let VaPtr::Passed { flash, .. } = *u else { continue };
             if !said.insert((f, span.file, span.line, span.col)) {
                 continue;
             }
-            // the reads of f itself, then those of the functions without `...` it reaches
-            let reads_of = |g: FuncId| g == f || (self.fsyms[g].va.is_none() && self.reaches(f, g));
+            // the reads of f itself, then those of the functions its list may be handed to
+            let reads_of = |g: FuncId| self.may_read_list(f, g);
             let mut own_data = None;
             let mut other_data = None;
             let mut generic = false;
@@ -4178,7 +4231,9 @@ impl<'a> Lower<'a> {
     }
 
     /// The finished program, or `None` when anything was reported.
-    pub fn finish(mut self, device: &str) -> Option<Program> {
+    /// `va_copy` is given the functions for which the program has to be lowered again (the field of that name); the
+    /// program and the diagnostics of this time then count for nothing.
+    pub fn finish(mut self, device: &str, va_copy: &mut HashSet<FuncId>) -> Option<Program> {
         // from here on a function has the type of its definition, not of whatever the last file declared
         for f in &mut self.fsyms {
             if let Some(t) = &f.def_ty {
@@ -4214,9 +4269,10 @@ impl<'a> Lower<'a> {
             self.check_declarations();
         }
         self.check_struct_results();
-        self.check_va_pointers();
         self.build_dispatchers();
         // after the dispatchers: a routine reached through a pointer counts as well
+        va_copy.extend(self.va_literals_to_copy());
+        self.check_va_pointers();
         self.check_vla_interrupts();
         self.check_recursive_addresses();
         self.check_undefined_objects();
@@ -4380,8 +4436,15 @@ impl<'a> Lower<'a> {
             }
             StmtK::Goto(name) => {
                 let id = self.label_id(name);
-                self.vm_gotos.push((name.clone(), self.vm_live.clone(), s.span));
-                self.emit(St::Goto(id));
+                // with arrays in scope the jump may leave one: it is filled in once the label has been seen
+                let stand_in = (!self.vm_live.is_empty()).then(|| self.new_label());
+                self.vm_gotos.push(VmGoto {
+                    name: name.clone(),
+                    live: self.vm_live.clone(),
+                    span: s.span,
+                    stand_in,
+                });
+                self.emit(St::Goto(stand_in.unwrap_or(id)));
             }
             StmtK::Break => match self.brk.last() {
                 None => self.err("E-STMT", s.span, "'break' outside a loop or switch"),
@@ -4638,8 +4701,12 @@ impl<'a> Lower<'a> {
     }
 
     fn for_stmt(&mut self, init: &ForInit, c: Option<&Expr>, step: Option<&Expr>, b: &Stmt) {
+        // a variable length array declared in the first clause ends with the loop
+        self.vla_scope(|l| l.for_loop(init, c, step, b));
+    }
+
+    fn for_loop(&mut self, init: &ForInit, c: Option<&Expr>, step: Option<&Expr>, b: &Stmt) {
         let span = b.span;
-        let vm = self.vm_live.len();
         self.scopes.push(HashMap::new());
         match init {
             ForInit::None => {}
@@ -4674,7 +4741,6 @@ impl<'a> Lower<'a> {
         let mut body = self.body(b);
         self.brk.pop();
         self.scopes.pop();
-        self.vm_live.truncate(vm);
         self.span = span;
         if let Some(l) = cont {
             body.push(S {
@@ -5055,7 +5121,8 @@ fn unbraced<'a>(elem: &CTy, init: &'a Init) -> &'a Init {
         && let [InitItem { desig, init: inner @ Init::Expr(e) }] = items.as_slice()
         && desig.is_empty()
         && match &e.k {
-            ExprK::Str(_) => matches!(elem, CTy::Int(8, _)),
+            // `__func__` as well, to be refused as an array's initialiser rather than taken for its first element
+            ExprK::Str(_) | ExprK::FuncName(_) => matches!(elem, CTy::Int(8, _)),
             ExprK::WStr(_, w) => *elem == wide_ty(*w),
             _ => false,
         }

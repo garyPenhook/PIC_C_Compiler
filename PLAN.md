@@ -29,20 +29,15 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
      goes by way of a global or of an object reached through a pointer, a structure result included. The check does not
      follow the order of statements, so it also refuses a variable that held the address earlier (section 5.7.3 of the
      manual).
-   * `__func__` is lowered as a string literal: it is not of type `const char *` in `_Generic` (`bug-1952`), and given to a
-     `char *` it gets a RAM copy without the warning a `const` array should get.
    * Not bugs: `gcrypt-serpent`, `0039-sizeof` (assume a 32-bit `int` or 8-byte pointers), `920429-1` (drops `const`,
      which is warned about), `bug3183823`, `bug3474855` (denormals read as zero, docs/DIALECT.md), `swap` (XC8 gives the
      same results), `77_push_pop_macro` (the suite renames its `main`, which then returns no value); `86_memory-model`
      passes.
-   * To check: `pass_w_return` takes a branch to a local label to stay in its routine, which is not always so (the bank
-     analysis did the same and was wrong). No failure has been seen.
    * Analysed, PIC16F18345: the 48 bit-field failures and the `bitfields-dead-loop` timeouts come from the test's fixed
      address `0xCA00`, which is program memory there (all pass with it moved to RAM). `0042-prime` and `strncmp-1` are
      restarted by the watchdog, which the tests leave on; `reentrant` (long long) needs more RAM than the part has;
-     `122_vla_reuse` assumes a 32-bit `int` and meets the next item. `bug-2732` was the `%s` hang, fixed.
-   * A `goto` back to before a variable length array in its block does not give the array back (manual 5.3.9): C ends its
-     life there.
+     `122_vla_reuse` never ends with a 16-bit `int` (`n < 100000`; with a
+     `long` counter its `goto` loop over an array runs as it should, on the PIC18F27Q10). `bug-2732` was the `%s` hang, fixed.
 10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
    changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested

@@ -14,9 +14,9 @@
 //! cannot be initialised, `static`, `extern`, a member, a typedef, or reach an interrupt routine, and `&a` and a pointer to
 //! one are not supported (all diagnosed, E-VLA or E-UNSUPPORTED).
 //!
-//! `goto` out of a scope leaves its arrays in the pool until the scope that holds the label ends, and a `goto` back to a
-//! label before a declaration allocates again without giving back: the pool runs short, but nothing in use is ever given
-//! back. A jump into the scope of an array, past its declaration, is not valid C and is refused.
+//! A `goto` out of the scope of an array, a block it leaves or a label before the declaration, gives back that array and
+//! every one taken after it (`vla_gotos`). A jump into the scope of an array, past its declaration, is not valid C and is
+//! refused.
 
 use crate::ast::*;
 use crate::ctype::*;
@@ -24,6 +24,7 @@ use crate::lower::*;
 use backend::diag::Span;
 use backend::ir::*;
 use backend::types::Ty;
+use std::collections::HashMap;
 
 fn var_place(v: VarId, w: u8) -> Place {
     Place {
@@ -38,6 +39,35 @@ fn var_place(v: VarId, w: u8) -> Place {
 
 fn load16(v: VarId) -> Ex {
     Ex::new(ExK::Load(var_place(v, 16)), 16, false)
+}
+
+/// Replaces each jump to a stand-in label by the jump it stands for, after what it gives back.
+fn resolve_jumps(body: &mut Vec<S>, jumps: &HashMap<LabelId, (LabelId, Option<St>)>) {
+    let mut i = 0;
+    while i < body.len() {
+        let span = body[i].span;
+        match &mut body[i].st {
+            St::Goto(l) => {
+                if let Some((to, release)) = jumps.get(l) {
+                    *l = *to;
+                    if let Some(st) = release {
+                        body.insert(i, S { st: st.clone(), span });
+                        i += 1;
+                    }
+                }
+            }
+            St::If(arms, els) => {
+                for (_, b) in arms {
+                    resolve_jumps(b, jumps);
+                }
+                resolve_jumps(els, jumps);
+            }
+            St::While(_, b) | St::Repeat(b, _) => resolve_jumps(b, jumps),
+            St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => resolve_jumps(body, jumps),
+            _ => {}
+        }
+        i += 1;
+    }
 }
 
 impl Lower<'_> {
@@ -118,6 +148,56 @@ impl Lower<'_> {
             .and_then(|s| s.iter().flatten().next().copied());
         if let (Some(sv), Some((_, top))) = (first, self.vla_pool) {
             self.emit(St::Assign(var_place(top, 16), load16(sv)));
+        }
+    }
+
+    /// Fills in the `goto`s of the function whose body is in `cur`, now that every label has been seen. The arrays in
+    /// scope at the label are the first of those in scope at the `goto` (anything else enters the scope of one); the pool
+    /// position goes back to where the first of the others starts.
+    pub(crate) fn vla_gotos(&mut self) {
+        let mut jumps = HashMap::new();
+        for g in std::mem::take(&mut self.vm_gotos) {
+            // a label that was never defined is reported by the caller
+            let Some(&(to, _)) = self.labels.get(&g.name) else {
+                continue;
+            };
+            let mut release = None;
+            if let Some(at) = self.vm_labels.get(&g.name) {
+                if !g.live.starts_with(at) {
+                    self.err(
+                        "E-VLA",
+                        g.span,
+                        format!("this goto jumps to '{}', into the scope of a variable length array", g.name),
+                    );
+                } else if let Some(first) = g.live.get(at.len())
+                    && let Some((pool, top)) = self.vla_pool
+                {
+                    let start = Ex::new(
+                        ExK::Addr(Place {
+                            base: Base::Var(pool),
+                            off: 0,
+                            bit: None,
+                            idx: None,
+                            dbit: None,
+                            ty: Ty::Int(8, false),
+                        }),
+                        16,
+                        false,
+                    );
+                    let used = Ex::new(
+                        ExK::Bin(BinKind::Sub, Box::new(load16(self.vm_base[first])), Box::new(start)),
+                        16,
+                        false,
+                    );
+                    release = Some(St::Assign(var_place(top, 16), used));
+                }
+            }
+            if let Some(l) = g.stand_in {
+                jumps.insert(l, (to, release));
+            }
+        }
+        if !jumps.is_empty() {
+            resolve_jumps(&mut self.cur, &jumps);
         }
     }
 
@@ -258,6 +338,7 @@ impl Lower<'_> {
         self.vla_sizes.insert(p, n);
         self.vm_next += 1;
         self.vm_live.push(self.vm_next);
+        self.vm_base.insert(self.vm_next, p);
         let ob = Obj {
             ty: CTy::Array(Box::new(elem), None),
             q,
