@@ -805,7 +805,8 @@ int main(void)
 * An array that does not fit what is left of the pool resets the part, as a too-deep recursion does (section 5.7.3). Size the
   pool for the worst case.
 * `break`, `continue`, `return` and the end of the block give the arrays back; `goto` out of a block does not, until the block
-  that holds the label ends.
+  that holds the label ends. Neither does a `goto` back to before the declaration within its block: a loop built that way
+  takes more of the pool on every pass, until the part resets. Use `for`, `while` or `do` around a block.
 
 ### 5.3.10 Enumerations
 

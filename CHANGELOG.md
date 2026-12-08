@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+* `%s` of 256 characters or more no longer hangs `printf` and `sprintf`.
+* A `goto` to a label inside a branch that a constant condition skips (`if (0) { here: ... }`) no longer fails to link
+  on the PIC18 and the dsPIC33.
 * A string literal may be given to a `char *`, as C allows: it then gets a copy in RAM (section 5.3.8.5). Written
   directly this was an error; through `?:` it was only warned about, and the pointer read the wrong memory.
 * The address of a local of a recursive function passed into a call that can come back to that function is now refused

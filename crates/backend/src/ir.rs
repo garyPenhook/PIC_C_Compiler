@@ -575,6 +575,30 @@ pub fn has_jump_target(body: &[S]) -> bool {
     body.iter().any(|s| matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet) || sub_blocks(&s.st).into_iter().any(has_jump_target))
 }
 
+/// Whether a `Goto` outside `inside` enters it: code that a constant condition skips must still be there then. A label
+/// only jumped to from within, as those of a `switch` are, does not count. Label numbers are unique in the program.
+pub fn entered_from_outside(p: &Program, inside: &[&[S]]) -> bool {
+    fn labels(body: &[S], out: &mut Vec<LabelId>) {
+        for s in body {
+            if let St::Label(l) = s.st {
+                out.push(l);
+            }
+            sub_blocks(&s.st).into_iter().for_each(|b| labels(b, out));
+        }
+    }
+    fn jumps(body: &[S], to: LabelId) -> usize {
+        body.iter()
+            .map(|s| usize::from(matches!(s.st, St::Goto(l) | St::GoSub(l) if l == to)) + sub_blocks(&s.st).into_iter().map(|b| jumps(b, to)).sum::<usize>())
+            .sum()
+    }
+    let mut here = Vec::new();
+    inside.iter().for_each(|b| labels(b, &mut here));
+    here.into_iter().any(|l| {
+        let all: usize = p.funcs.iter().map(|f| jumps(&f.body, l)).sum::<usize>() + jumps(&p.main.body, l);
+        all > inside.iter().map(|b| jumps(b, l)).sum()
+    })
+}
+
 /// Whether the scalar `var` is certainly assigned before anything reads it: the first top-level
 /// statement that mentions it is a plain assignment of the whole variable from an expression that
 /// does not mention it, and the body has no `Goto`/label that could jump over that assignment.

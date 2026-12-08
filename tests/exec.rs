@@ -77,6 +77,8 @@ exec_tests!(
     place_qualifiers,
     div_pow2,
     printf_length,
+    printf_long_string,
+    goto_dead,
     printf_eg,
     isr_shared,
     isr_shared2,

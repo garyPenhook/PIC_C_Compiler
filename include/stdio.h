@@ -54,7 +54,8 @@ static void __pf_lit(const char *s)
 static void __pf_s(const char *s, unsigned char width, unsigned char flags)
 {
     unsigned char n = 0;
-    while (s[n])
+    /* the length matters only up to the width: a longer string must not wrap the count */
+    while (n < width && s[n])
         n++;
     if (!(flags & 1) && width > n)
         __pf_pad(width - n, ' ');

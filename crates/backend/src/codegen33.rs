@@ -1207,8 +1207,11 @@ impl<'p> G<'p> {
             St::If(arms, otherwise) => {
                 let end = self.fresh();
                 let mut done = false;
+                // a constant condition decides at compile time, unless a `goto` can enter what it skips
+                let blocks: Vec<&[S]> = arms.iter().map(|(_, b)| b.as_slice()).chain(std::iter::once(otherwise.as_slice())).collect();
+                let entered = arms.iter().any(|(c, _)| c.as_const().is_some()) && crate::ir::entered_from_outside(self.p, &blocks);
                 for (i, (c, body)) in arms.iter().enumerate() {
-                    if let Some(v) = c.as_const() {
+                    if let Some(v) = c.as_const().filter(|_| !entered) {
                         if v != 0 {
                             self.block(body);
                             done = true;

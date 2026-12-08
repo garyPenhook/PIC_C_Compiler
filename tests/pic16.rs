@@ -74,7 +74,7 @@ fn every_part_runs_the_core_programs() {
 const WIDE: &[&str] = &[
     "alias", "arg_order", "arrays", "bit_assign", "bitfields", "conf_c11", "conf_constexpr", "conf_decl", "conf_expr", "conf_func",
     "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
-    "generic", "globals", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
+    "generic", "globals", "goto_dead", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
     "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide",
     "xcmacros",
 ];
@@ -97,7 +97,7 @@ const LARGE: &[&str] = &[
     "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "regptr", "xchdr", "blink",
     "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "float_alias", "float_chain", "ll", "ll2", "ll_const",
     "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "review_misc", "stdlib", "stdlib_end", "string",
-    "strings", "varargs", "varargs_ptr", "vla", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "literal_char_ptr",
+    "strings", "printf_long_string", "varargs", "varargs_ptr", "vla", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "literal_char_ptr",
 ];
 
 #[test]
