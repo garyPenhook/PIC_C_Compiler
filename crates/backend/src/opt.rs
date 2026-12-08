@@ -18,7 +18,7 @@
 
 use crate::ir::*;
 use crate::types::{Ty, WORD};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Acc {
@@ -27,12 +27,13 @@ enum Acc {
     Both,
 }
 
-/// A call in a recursion that is given the address of one of its caller's own automatic objects. The frame of a
-/// recursive routine is at one address (ADR 0004): the next level uses that object for its own, so the pointer would
-/// read and write the wrong one. `returns_pointer` says whether a routine's result may be one of its pointer
-/// arguments. Followed: the routine's variables the address is stored in (by member offset), arithmetic on it, and
-/// pointer results. Not followed: a global, or an object reached through a pointer (a structure result included), that
-/// the address is stored in. The order of statements is not followed: a variable that ever holds the address counts.
+/// A place where the address of an automatic object of a recursive routine may get to another level of the recursion.
+/// The frame of a recursive routine is at one address (ADR 0004): the next level uses that object for its own, so the
+/// pointer would read and write the wrong one. Found: a call that can come back and is given the address, and a store of
+/// it outside the routine's own variables (a global, a `static`, anything reached through a pointer), by the routine or
+/// by a function it gives the address to, or gives a pointer to an object holding the address. `returns_pointer` says
+/// whether a routine's result may be one of its pointer arguments, or what is behind one. An address is followed behind
+/// any number of pointers. The order of statements is not followed: a variable that ever holds the address counts.
 /// Gives (the calling routine, the statement, the object).
 pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], returns_pointer: &dyn Fn(FuncId) -> bool) -> Vec<(FuncId, crate::diag::Span, VarId)> {
     struct Calls(HashSet<FuncId>);
@@ -63,68 +64,169 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
         false
     };
 
-    /// (variable, byte offset) to the object whose address is held there; `None` as offset: somewhere in the variable.
-    type Held = HashMap<(VarId, Option<u32>), VarId>;
+    /// (variable, byte offset) to the objects whose addresses may be held there; `None` as offset: somewhere in the variable.
+    type Objects = BTreeSet<VarId>;
+    type Held = HashMap<(VarId, Option<u32>), Objects>;
     struct Flow<'a> {
         f: FuncId,
         vars: &'a [Var],
         returns_pointer: &'a dyn Fn(FuncId) -> bool,
         held: Held,
+        /// Set while asking what a routine does with one of its parameters: only that (`GIVEN`) is reported.
+        summing: bool,
+        /// Compiler temporaries that only ever hold the address of one place of the routine (`va_arg` writes `ap` so).
+        aliases: HashMap<VarId, Option<Place>>,
     }
+    /// What such a run follows, in `held` in place of an object: what was given, a pointer to it, and a pointer that
+    /// reaches it through two or more pointers (however many). They are no variable's number.
+    const GIVEN: VarId = VarId::MAX;
+    const BEHIND: VarId = VarId::MAX - 1;
+    const DEEPER: VarId = VarId::MAX - 2;
     impl Flow<'_> {
         fn automatic(&self, v: VarId) -> bool {
             self.vars[v].owner == Some(self.f) && self.vars[v].kind != VarKind::Global
         }
         /// The addresses held in the `bytes` bytes at `p`: (offset from `p` when known, object). A small structure is
         /// loaded whole, so every member in the range counts.
-        fn within(&self, p: &Place, bytes: u32) -> Vec<(Option<u32>, VarId)> {
+        fn within(&self, p: &Place, bytes: u32) -> Vec<(Option<u32>, Objects)> {
             let Base::Var(v) = p.base else { return Vec::new() };
             let indexed = p.idx.is_some();
             self.held
                 .iter()
                 .filter(|((x, at), _)| *x == v && at.is_none_or(|a| indexed || (a >= p.off && a < p.off + bytes)))
-                .map(|((_, at), &o)| (at.filter(|_| !indexed).map(|a| a - p.off), o))
+                .map(|((_, at), o)| (at.filter(|_| !indexed).map(|a| a - p.off), o.clone()))
                 .collect()
         }
-        fn at(&self, p: &Place, bytes: u32) -> Option<VarId> {
-            self.within(p, bytes).into_iter().map(|(_, o)| o).min()
+        fn at(&self, p: &Place, bytes: u32) -> Objects {
+            self.within(p, bytes).into_iter().flat_map(|(_, o)| o).collect()
+        }
+        fn add(&mut self, key: (VarId, Option<u32>), objects: Objects) -> bool {
+            if objects.is_empty() {
+                return false;
+            }
+            let held = self.held.entry(key).or_default();
+            let before = held.len();
+            held.extend(objects);
+            held.len() > before
         }
         /// The `bytes` bytes at `src` are copied to `dst`, members keeping their places.
         fn copy(&mut self, dst: &Place, src: &Place, bytes: u32) -> bool {
+            let dst = &self.direct(dst);
             let Base::Var(to) = dst.base else { return false };
             if !self.automatic(to) {
                 return false;
             }
+            let src = &self.direct(src);
+            if let Base::Ptr(_) = src.base {
+                // from behind a pointer: where in the bytes each address is, is not known
+                let o = self.read(src, bytes);
+                return self.add((to, None), o);
+            }
             let mut grew = false;
             for (at, o) in self.within(src, bytes) {
                 let at = at.filter(|_| dst.idx.is_none()).map(|a| a + dst.off);
-                grew |= self.held.insert((to, at), o).is_none();
+                grew |= self.add((to, at), o);
             }
             grew
         }
-        /// The object whose address the value of `e` may be.
-        fn carries(&self, e: &Ex) -> Option<VarId> {
-            match &e.k {
-                ExK::Addr(p) => match p.base {
-                    Base::Var(v) if self.automatic(v) => Some(v),
-                    Base::Ptr(t) => self.held.get(&(t, Some(0))).or_else(|| self.held.get(&(t, None))).copied(),
-                    _ => None,
-                },
-                ExK::Load(p) => self.at(p, p.bytes()),
-                ExK::Conv(x) => self.carries(x),
-                ExK::Bin(BinKind::Add | BinKind::Or | BinKind::And, a, b) => self.carries(a).or_else(|| self.carries(b)),
-                // the difference of two pointers is a number
-                ExK::Bin(BinKind::Sub, a, b) => self.carries(a).filter(|_| self.carries(b).is_none()),
-                ExK::Call(g, args) if (self.returns_pointer)(*g) => args.iter().find_map(|(_, a)| self.carries(a)),
-                _ => None,
+        fn find_aliases(&mut self, b: &[S]) {
+            for s in b {
+                if let St::Assign(Place { base: Base::Var(t), .. }, e) = &s.st {
+                    if self.vars[*t].kind == VarKind::Hidden {
+                        let to = match &e.k {
+                            ExK::Addr(q) if q.idx.is_none() && matches!(q.base, Base::Var(v) if self.automatic(v)) => Some(q.clone()),
+                            _ => None,
+                        };
+                        let known = self.aliases.entry(*t).or_insert_with(|| to.clone());
+                        if *known != to {
+                            *known = None;
+                        }
+                    }
+                }
+                for inner in sub_blocks_of(&s.st) {
+                    self.find_aliases(inner);
+                }
             }
         }
-        fn store(&mut self, p: &Place, object: VarId) -> bool {
+        /// `p`, as the variable it is when it is reached through such a temporary.
+        fn direct(&self, p: &Place) -> Place {
+            let mut p = p.clone();
+            if let Base::Ptr(t) = p.base {
+                if let Some(Some(q)) = self.aliases.get(&t) {
+                    p.base = q.base.clone();
+                    p.off += q.off;
+                }
+            }
+            p
+        }
+        /// What is held behind a pointer to any of `objects`.
+        fn behind(&self, objects: &Objects) -> Objects {
+            let mut out = Objects::new();
+            for &o in objects {
+                match o {
+                    GIVEN => {}
+                    BEHIND => {
+                        out.insert(GIVEN);
+                    }
+                    DEEPER => out.extend([BEHIND, DEEPER]),
+                    _ => out.extend(self.held.iter().filter(|((x, _), _)| *x == o).flat_map(|(_, h)| h.iter().copied())),
+                }
+            }
+            out
+        }
+        /// `objects` and all that is behind them, however far.
+        fn closure(&self, mut objects: Objects) -> Objects {
+            loop {
+                let more = self.behind(&objects);
+                if more.is_subset(&objects) {
+                    return objects;
+                }
+                objects.extend(more);
+            }
+        }
+        /// What is held in the bytes of `src`, reached directly or through a pointer.
+        fn read(&self, src: &Place, bytes: u32) -> Objects {
+            match self.direct(src).base {
+                Base::Ptr(t) => self.behind(&self.at_var(t)),
+                _ => self.at(&self.direct(src), bytes),
+            }
+        }
+        /// The objects whose addresses the value of `e` may be.
+        fn carries(&self, e: &Ex) -> Objects {
+            let both = |a: &Ex, b: &Ex| {
+                let mut o = self.carries(a);
+                o.extend(self.carries(b));
+                o
+            };
+            match &e.k {
+                ExK::Addr(p) => match p.base {
+                    Base::Var(v) if self.automatic(v) => Objects::from([v]),
+                    Base::Ptr(t) => self.at_var(t),
+                    _ => Objects::new(),
+                },
+                ExK::Load(p) => self.read(p, p.bytes()),
+                ExK::Conv(x) => self.carries(x),
+                ExK::Bin(BinKind::Add | BinKind::Or | BinKind::And, a, b) => both(a, b),
+                // the difference of two pointers is a number
+                ExK::Bin(BinKind::Sub, a, b) if self.carries(b).is_empty() => self.carries(a),
+                // `return p;` or `return *pp;`
+                ExK::Call(g, args) if (self.returns_pointer)(*g) => self.closure(args.iter().flat_map(|(_, a)| self.carries(a)).collect()),
+                _ => Objects::new(),
+            }
+        }
+        /// What the pointer variable `t` holds.
+        fn at_var(&self, t: VarId) -> Objects {
+            let mut o = self.held.get(&(t, Some(0))).cloned().unwrap_or_default();
+            o.extend(self.held.get(&(t, None)).into_iter().flatten());
+            o
+        }
+        fn store(&mut self, p: &Place, objects: Objects) -> bool {
+            let p = &self.direct(p);
             let Base::Var(v) = p.base else { return false };
             if !self.automatic(v) {
                 return false;
             }
-            self.held.insert((v, p.idx.is_none().then_some(p.off)), object).is_none()
+            self.add((v, p.idx.is_none().then_some(p.off)), objects)
         }
         /// One round of the assignments; true when something new is held.
         fn spread(&mut self, b: &[S]) -> bool {
@@ -133,9 +235,8 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
                 match &s.st {
                     St::Assign(p, Ex { k: ExK::Load(q), .. }) if matches!(q.base, Base::Var(_)) => grew |= self.copy(p, q, q.bytes()),
                     St::Assign(p, e) => {
-                        if let Some(o) = self.carries(e) {
-                            grew |= self.store(p, o);
-                        }
+                        let o = self.carries(e);
+                        grew |= self.store(p, o);
                     }
                     St::Copy { dst, src, bytes } => grew |= self.copy(dst, src, *bytes),
                     _ => {}
@@ -148,66 +249,136 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
         }
     }
 
+    /// (parameter, depth) that a routine may keep beyond its own variables: what the parameter holds (0), what it points
+    /// to (1), or what is behind two or more pointers (2).
+    type Kept = HashSet<(VarId, u8)>;
     struct Find<'a, 'b> {
         flow: Flow<'a>,
         again: &'b dyn Fn(FuncId) -> bool,
+        kept: &'b Kept,
         params: &'b [VarId],
         span: crate::diag::Span,
         found: Vec<(FuncId, crate::diag::Span, VarId)>,
     }
     impl Find<'_, '_> {
-        fn report(&mut self, object: VarId) {
-            self.found.push((self.flow.f, self.span, object));
+        fn report(&mut self, objects: &Objects) {
+            // summing up a routine, only what it was given counts: its own objects are gone when it returns
+            let summing = self.flow.summing;
+            if let Some(&o) = objects.iter().find(|&&o| if summing { o == GIVEN } else { o < DEEPER }) {
+                self.found.push((self.flow.f, self.span, o));
+            }
         }
-        /// A parameter, or the variable arguments, of a routine that can come back to this one, written outside the
-        /// argument list of its call.
-        fn argument_area(&self, p: &Place) -> bool {
-            let Base::Var(v) = p.base else { return false };
+        /// `objects`, the addresses that go into the parameter `v` (of any routine).
+        fn given(&mut self, v: VarId, objects: &Objects) {
+            if self.kept.contains(&(v, 0)) {
+                self.report(objects);
+            }
+            let behind = self.flow.behind(objects);
+            if self.kept.contains(&(v, 1)) {
+                self.report(&behind);
+            }
+            if self.kept.contains(&(v, 2)) {
+                self.report(&self.flow.closure(self.flow.behind(&behind)));
+            }
+        }
+        /// `object` is written to `dst` by a statement.
+        fn written(&mut self, dst: &Place, object: &Objects) {
+            let Base::Var(v) = self.flow.direct(dst).base else {
+                // through a pointer, or to a fixed address
+                return self.report(object);
+            };
             let var = &self.flow.vars[v];
             // this routine's own named parameters are ordinary variables of it
-            var.kind == VarKind::Param && var.owner.is_some_and(|g| (self.again)(g) && (g != self.flow.f || !self.params.contains(&v)))
+            let own = var.owner == Some(self.flow.f) && var.kind != VarKind::Global && (var.kind != VarKind::Param || self.params.contains(&v));
+            if var.kind == VarKind::Param && !own {
+                // the argument area of a call, written outside its argument list
+                if var.owner.is_some_and(|g| (self.again)(g)) {
+                    self.report(object);
+                }
+                self.given(v, object);
+            } else if !own || (self.flow.summing && var.kind == VarKind::Result && !(self.flow.returns_pointer)(self.flow.f)) {
+                // (a result that is not a pointer is not followed by the caller: a structure, say)
+                self.report(object);
+            }
         }
     }
     impl Visit for Find<'_, '_> {
         fn stmt(&mut self, s: &S) {
             self.span = s.span;
             match &s.st {
-                St::Assign(p, e) if self.argument_area(p) => {
-                    if let Some(o) = self.flow.carries(e) {
-                        self.report(o);
-                    }
+                St::Assign(p, e) => {
+                    let o = self.flow.carries(e);
+                    self.written(p, &o);
                 }
-                St::Copy { dst, src, bytes } if self.argument_area(dst) => {
-                    if let Some(o) = self.flow.at(src, *bytes) {
-                        self.report(o);
-                    }
+                St::Copy { dst, src, bytes } => {
+                    let o = self.flow.read(src, *bytes);
+                    self.written(dst, &o);
                 }
                 _ => {}
             }
         }
         fn call(&mut self, g: FuncId, args: &[(Place, Ex)]) {
-            if (self.again)(g) {
-                if let Some(o) = args.iter().find_map(|(_, a)| self.flow.carries(a)) {
-                    self.report(o);
+            for (p, a) in args {
+                let o = self.flow.carries(a);
+                if (self.again)(g) {
+                    self.report(&o);
+                }
+                if let Base::Var(v) = p.base {
+                    self.given(v, &o);
                 }
             }
         }
     }
 
-    let mut found = Vec::new();
-    for (f, func) in funcs.iter().enumerate() {
-        let Some(func) = func else { continue };
-        // only a routine that is part of a recursion has levels
-        if !calls[f].iter().any(|&g| reaches(g, f)) {
-            continue;
+    // only a routine that is part of a recursion has levels
+    let recursive: Vec<bool> = (0..funcs.len()).map(|f| calls[f].iter().any(|&g| reaches(g, f))).collect();
+    if !recursive.contains(&true) {
+        return Vec::new();
+    }
+    let run = |f: FuncId, func: &Func, seed: Option<(VarId, u8)>, kept: &Kept| {
+        let mut held = HashMap::new();
+        if let Some((v, depth)) = seed {
+            held.insert((v, None), Objects::from([[GIVEN, BEHIND, DEEPER][usize::from(depth)]]));
         }
-        let mut flow = Flow { f, vars, returns_pointer, held: HashMap::new() };
+        let mut flow = Flow { f, vars, returns_pointer, held, summing: seed.is_some(), aliases: HashMap::new() };
+        flow.find_aliases(&func.body);
         // each round holds at least one new place, and there are only so many places
         while flow.spread(&func.body) {}
-        let again = |g: FuncId| reaches(g, f);
-        let mut find = Find { flow, again: &again, params: &func.params, span: func.span, found: Vec::new() };
+        // while summing up a routine, its calls are judged by `kept` alone
+        let again = |g: FuncId| seed.is_none() && reaches(g, f);
+        let mut find = Find { flow, again: &again, kept, params: &func.params, span: func.span, found: Vec::new() };
         w_block(&mut find, &func.body);
-        found.extend(find.found);
+        find.found
+    };
+    // what each routine does with its parameters, until the routines it calls add nothing more
+    let mut kept = Kept::new();
+    loop {
+        let before = kept.len();
+        for (f, func) in funcs.iter().enumerate() {
+            let Some(func) = func else { continue };
+            // routines of the compiler's own headers (reserved names) that have what they are given only while they run:
+            // `__atol` passes a null `end`, and `sprintf` is done with its buffer when it returns
+            if matches!(func.name.as_str(), "__atol" | "__pf_begin") {
+                continue;
+            }
+            // every parameter object of the routine, the one of its variable arguments included
+            for v in (0..vars.len()).filter(|&v| vars[v].owner == Some(f) && vars[v].kind == VarKind::Param) {
+                for depth in 0..3 {
+                    if !kept.contains(&(v, depth)) && !run(f, func, Some((v, depth)), &kept).is_empty() {
+                        kept.insert((v, depth));
+                    }
+                }
+            }
+        }
+        if kept.len() == before {
+            break;
+        }
+    }
+    let mut found = Vec::new();
+    for (f, func) in funcs.iter().enumerate() {
+        if let Some(func) = func.as_ref().filter(|_| recursive[f]) {
+            found.extend(run(f, func, None, &kept));
+        }
     }
     found
 }

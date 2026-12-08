@@ -3809,7 +3809,7 @@ impl<'a> Lower<'a> {
             let d = self.diags.error_with(
                 "E-UNSUPPORTED",
                 span,
-                format!("the address of {what}, a local of the recursive function '{func}', may be passed here to a call that can come back to '{func}'"),
+                format!("the address of {what}, a local of the recursive function '{func}', may be passed or stored here where a call that can come back to '{func}' can use it"),
             );
             d.help("the next level has its own object at the same address (user's guide, section 5.7.3): make it 'static' or a global, or pass its value");
             self.failed = true;

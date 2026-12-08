@@ -25,10 +25,9 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those
    listed for the PIC18F27Q10 as possible wrong code, analysed on 2026-12-07; the three optimiser bugs found are fixed.
    Open:
-   * The address of a local of a recursive routine passed into the recursion (`20000412-2`) is refused, but not one that
-     goes by way of a global or of an object reached through a pointer, a structure result included. The check does not
-     follow the order of statements, so it also refuses a variable that held the address earlier (section 5.7.3 of the
-     manual).
+   * The address of a local of a recursive routine is refused where it can reach another level (section 5.7.3 of the
+     manual). The check does not follow the order of statements, so it refuses
+     some correct programs.
    * Not bugs: `gcrypt-serpent`, `0039-sizeof` (assume a 32-bit `int` or 8-byte pointers), `920429-1` (drops `const`,
      which is warned about), `bug3183823`, `bug3474855` (denormals read as zero, docs/DIALECT.md), `swap` (XC8 gives the
      same results), `77_push_pop_macro` (the suite renames its `main`, which then returns no value); `86_memory-model`

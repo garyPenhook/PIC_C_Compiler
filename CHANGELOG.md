@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+* The address of a local of a recursive function is now also refused (`E-UNSUPPORTED`) where it is stored in a global or
+  through a pointer, by the function or by one it calls, or comes back in a structure result. These were compiled without
+  a message, and a later level could read its own object instead. The check is cautious and refuses some correct
+  programs too (section 5.7.3).
 * Smaller and faster code with optimisation on: a pointer parameter that every call sets to the same object is replaced
   by the object; `a[n++] = x` no longer copies `n` first; the low byte of a 16-bit variable shifted right by 4 to 7 is
   made from its two bytes (PIC18 and PIC16); `if (a & b)` of two 8-bit values is an 8-bit test; a `for` loop that never

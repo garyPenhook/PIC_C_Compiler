@@ -1826,6 +1826,41 @@ fn the_address_of_a_local_is_not_passed_round_a_recursion() {
             "E-UNSUPPORTED",
         );
     }
+    // stored where the next level can find it, by the function or by one it calls
+    for body in [
+        "int *g; int f(int n) { int x = n; if (!n) return *g; g = &x; return f(n - 1); }",
+        "int f(int n) { static int *s; int x = n; if (!n) return *s; s = &x; return f(n - 1); }",
+        "int *g[2]; int f(int n) { int x = n; if (!n) return *g[1]; g[n & 1] = &x; return f(n - 1); }",
+        "struct s { int *p; } g; int f(int n) { int x = n; struct s w; if (!n) return *g.p; w.p = &x; g = w; return f(n - 1); }",
+        "int *g; void put(int **to) { *to = g; } int f(int n) { int x = n; int *p = &x; int **pp = &g; if (!n) return *g; *pp = p; return f(n - 1); }",
+        "int *g; void keep(int *p) { g = p; } int f(int n) { int x = n; if (!n) return *g; keep(&x); return f(n - 1); }",
+        "int *g; void keep(int *p) { int *q = p + 0; g = q; } void via(int *p) { keep(p); } int f(int n) { int x = n; if (!n) return *g; via(&x); return f(n - 1); }",
+        "void set(int **to, int *p) { *to = p; } int f(int n, int *y) { int x = n; int *q = y; if (!n) return *y; set(&q, &x); return f(n - 1, q); }",
+        "int *g; void keep(int **pp) { g = *pp; } int f(int n) { int x = n; int *p = &x; if (!n) return *g; keep(&p); return f(n - 1); }",
+        "struct s { int *p; int k[6]; }; struct s wrap(int *p) { struct s w; w.p = p; return w; } int f(int n, int *y) { int x = n; struct s w; if (!n) return *y; w = wrap(&x); return f(n - 1, w.p); }",
+        "struct s { int *p; }; struct s wrap(int *p) { struct s w; w.p = p; return w; } int f(int n, int *y) { int x = n; struct s w; if (!n) return *y; w = wrap(&x); return f(n - 1, w.p); }",
+        // the callee reaches what it was given through the address of one of its own locals
+        "struct s { int *p; }; int *g; void save(struct s *s) { g = s->p; } void k(int *p) { struct s s; s.p = p; save(&s); } int f(int n) { int x = n; if (!n) return *g; k(&x); return f(n - 1); }",
+        "int *g; void k(int *p) { int *q = p, **qq = &q; g = *qq; } int f(int n) { int x = n; if (!n) return *g; k(&x); return f(n - 1); }",
+        // the second of two objects a pointer may point to
+        "int *g, v; void keep(int **pp) { g = *pp; } int f(int n) { int x = n; int *a = &v, *b = &x; int **pp = &a; if (n & 1) pp = &b; if (!n) return *g; keep(pp); return f(n - 1); }",
+        // behind any number of pointers, returned from behind one, a variable argument, a parameter's own address
+        "int *g; void k(int ***ppp) { g = **ppp; } int f(int n) { int x = n; int *p = &x; int **pp = &p; if (!n) return *g; k(&pp); return f(n - 1); }",
+        "int *g; void k(int ****q) { g = ***q; } int f(int n) { int x = n; int *p = &x; int **pp = &p; int ***ppp = &pp; if (!n) return *g; k(&ppp); return f(n - 1); }",
+        "struct n { struct n *next; int *v; }; int *g; void walk(struct n *h) { while (h->next) h = h->next; g = h->v; } int f(int n) { int x = n; struct n a, b, c; a.next = &b; b.next = &c; c.next = 0; c.v = &x; if (!n) return *g; walk(&a); return f(n - 1); }",
+        "int *g; void k(const int * const * const *q) { g = (int *)**q; } int f(int n) { int x = n; int *p = &x; int **pp = &p; if (!n) return *g; k((const int * const * const *)&pp); return f(n - 1); }",
+        "int *g; int *get(int **pp) { return *pp; } void k(int *p) { int *t = p; g = get(&t); } int f(int n) { int x = n; if (!n) return *g; k(&x); return f(n - 1); }",
+        "#include <stdarg.h>\nint *g; void k(int n, ...) { va_list ap; va_start(ap, n); g = va_arg(ap, int *); va_end(ap); } int f(int n) { int x = n; if (!n) return *g; k(1, &x); return f(n - 1); }",
+        "struct s { int *p; int k[6]; }; int *g; void k(struct s v) { struct s *ps = &v; g = ps->p; } int f(int n) { int x = n; struct s w; w.p = &x; if (!n) return *g; k(w); return f(n - 1); }",
+        "int *g; void deep(int ***q) { g = **q; } void mid(int ***q) { deep(q); } int f(int n) { int x = n; int *p = &x; int **pp = &p; if (!n) return *g; mid(&pp); return f(n - 1); }",
+        // a structure copied from behind a pointer
+        "struct s { int *p; int k[6]; }; int f(int n, int *y) { int x = n; struct s a, b, *pa = &a; a.p = &x; if (!n) return *y; b = *pa; return f(n - 1, b.p); }",
+        "struct s { int *p; int k[6]; }; int *g; void k(struct s *ps) { struct s t = *ps; g = t.p; } int f(int n) { int x = n; struct s w; w.p = &x; if (!n) return *g; k(&w); return f(n - 1); }",
+        "struct s { int *p; int k[6]; }; struct s get(struct s *v) { struct s t = *v; return t; } int f(int n, int *y) { int x = n; struct s w, r; w.p = &x; if (!n) return *y; r = get(&w); return f(n - 1, r.p); }",
+        "int f(int n, int *y) { int x = n; int *p = &x; int **pp = &p; if (!n) return *y; return f(n - 1, *pp); }",
+    ] {
+        rejects(&format!("{body} int main(void) {{ return f(3{}); }}", if body.contains("f(int n, int *y)") { ", 0" } else { "" }), "E-UNSUPPORTED");
+    }
     // the pointer stays in its own level, or goes to a function that does not come back, or is not what is passed
     for body in [
         "void set(int *p) { *p = 1; } int f(int n, int *y) { int x; set(&x); return n ? x + f(n - 1, y) : x; }",
@@ -1839,6 +1874,13 @@ fn the_address_of_a_local_is_not_passed_round_a_recursion() {
         "long long g(int n) { if (n) g(n - 1); return n; } int f(int n, int *y) { return (int)g(n); }",
         // a structure assigned to a parameter is not passed anywhere by that
         "int g; struct s { int *p; int k[6]; }; int h(int n, struct s v) { int x = n; struct s w = v; w.p = &x; v = w; *v.p += 1; struct s other = {&g}; return n ? h(n - 1, other) : x; } int f(int n, int *y) { struct s v = {&g}; return h(n, v); }",
+        // the library's conversions and `sprintf` are done with a pointer when they return
+        "#include <stdio.h>\n#include <stdlib.h>\nint f(int n, int *y) { char b[8]; if (!n) return *y; sprintf(b, \"%d\", n); return atoi(b) + (int)atol(b) + f(n - 1, y); }",
+        // pointers followed any distance without keeping what is at the end
+        "int g; void k(int **q) { g = **q; **q = g + 1; } void k3(int ***q) { ***q = 7; } int f(int n, int *y) { int x = n; int *p = &x; int **pp = &p; k(pp); k3(&pp); return n ? f(n - 1, y) + g : g; }",
+        // callees that only use what they are given, and an object whose value (not address) is stored
+        "int g; void set(int *p) { *p = 1; } void get(const int *p) { g = *p; } void both(int *p) { set(p); get(p); } int f(int n, int *y) { int x = n; both(&x); g = x; return n ? f(n - 1, y) : g; }",
+        "int *g; int v; void keep(int *p) { g = p; } int f(int n, int *y) { int x = n; keep(&v); return n ? f(n - 1, y) + x : x; }",
     ] {
         accepts(&format!("{body} {END}"));
     }

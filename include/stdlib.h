@@ -136,8 +136,10 @@ static long strtol(const char *s, char **end, int base)
 #define strtoul(s, end, base) _Generic((end), const char **: __strtoul_c, default: strtoul)((s), (end), (base))
 #define strtol(s, end, base) _Generic((end), const char **: __strtol_c, default: strtol)((s), (end), (base))
 
-static int atoi(const char *s) { return (int)__strtol_c(s, 0, 10); }
-static long atol(const char *s) { return __strtol_c(s, 0, 10); }
+/* `__strtou` stores into `s` through `end`, which is null here: the compiler knows that `__atol` keeps no pointer. */
+static long __atol(const char *s) { return __strtol_c(s, 0, 10); }
+static int atoi(const char *s) { return (int)__atol(s); }
+static long atol(const char *s) { return __atol(s); }
 
 static unsigned long __rand_state = 1;
 static void srand(unsigned int seed) { __rand_state = seed; }
