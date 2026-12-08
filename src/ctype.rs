@@ -568,6 +568,18 @@ pub fn value_range(ex: &Ex) -> (i128, i128) {
             }
         }
         ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(_) => (0, 1),
+        // Two operands that are never negative: the result is no wider than the wider of them. (Not the narrower one,
+        // true as that is: `compare` would then cut a wide operand down, and a `volatile` object or register pair
+        // must still have all its bytes read.)
+        ExK::Bin(BinKind::And, a, b) => {
+            let (_, max) = range_of(ex.w, ex.signed);
+            let (ra, rb) = (value_range(a), value_range(b));
+            if ra.0 >= 0 && rb.0 >= 0 && ra.1.max(rb.1) <= max {
+                (0, ra.1.max(rb.1))
+            } else {
+                range_of(ex.w, ex.signed)
+            }
+        }
         _ => range_of(ex.w, ex.signed),
     }
 }
@@ -649,6 +661,35 @@ mod tests {
             panic!("{n:?}")
         };
         assert!(matches!(x.k, ExK::Load(_)) && matches!(y.k, ExK::Load(_)));
+    }
+
+    #[test]
+    fn and_of_two_narrow_operands_is_narrow() {
+        let wide = |x: Ex| Ex::new(ExK::Conv(Box::new(x)), 16, true);
+        let and = Ex::new(
+            ExK::Bin(BinKind::And, Box::new(wide(var8())), Box::new(wide(var8()))),
+            16,
+            true,
+        );
+        let (_, hi) = value_range(&and);
+        assert!(hi <= 255, "{hi}");
+        let test = compare(CmpKind::Ne, and, konst(0, 16, true));
+        let ExK::Cmp(_, a, _) = test.k else { panic!("no comparison") };
+        assert_eq!(a.w, 8);
+
+        // a wide operand keeps its width, so that all of it is read
+        let word = Ex::new(
+            ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) }),
+            16,
+            false,
+        );
+        let and = Ex::new(
+            ExK::Bin(BinKind::And, Box::new(word), Box::new(konst(15, 16, false))),
+            16,
+            false,
+        );
+        let ExK::Cmp(_, a, _) = compare(CmpKind::Ne, and, konst(0, 16, false)).k else { panic!("no comparison") };
+        assert_eq!(a.w, 16);
     }
 
     #[test]

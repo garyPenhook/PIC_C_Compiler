@@ -621,6 +621,8 @@ pub fn written_first(body: &[S], var: VarId, after_exit: bool) -> bool {
         // nothing before it can leave the loop.
         St::While(c, inner) if c.as_const().is_some_and(|v| v != 0) => !inner.iter().take_while(|s| !mentions(std::slice::from_ref(s), var)).any(has_break) && written_first(inner, var, after_exit),
         St::Assign(p, e) => matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && !e.touches(var, true),
+        // A `Count` stores its count before the first pass.
+        St::Count { counter: p, step: None, .. } => matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none(),
         // A `For` sets its variable to `from` before the first test.
         St::For { var: p, from, limit, .. } => matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && !from.touches(var, true) && !limit.touches(var, true),
         _ => false,
@@ -993,7 +995,13 @@ fn rbw_block(body: &[S], var: VarId, bytes: u32, after_exit: bool, set: &mut boo
                 }
             }
             St::Count { counter, body, step, .. } => {
-                if !*set && (counter.touches(var, true) || step.as_ref().is_some_and(|(p, _)| p.touches(var, true))) {
+                if !*set && step.as_ref().is_some_and(|(p, _)| p.touches(var, true)) {
+                    return true;
+                }
+                // The loop stores its count before anything else.
+                if whole_of(counter, var, bytes) {
+                    *set = true;
+                } else if counter.touches(var, true) && !*set {
                     return true;
                 }
                 let mut s2 = *set;

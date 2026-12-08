@@ -244,6 +244,9 @@ fn real_main() -> ExitCode {
         // The enhanced mid-range code generator does not yet keep a result shared with its callee's (`float2` on the
         // 16F15386 and 16F18076 gives a wrong value), so there each routine keeps its own.
         backend::opt::optimize(&mut program, dev.device.family != "pic16e");
+        if dev.device.family != "dspic33" {
+            backend::opt::split_narrow_shifts(&mut program);
+        }
     }
     if dump_ir {
         for f in program.funcs.iter().chain(std::iter::once(&program.main)) {

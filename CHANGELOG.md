@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+* Smaller and faster code with optimisation on: a pointer parameter that every call sets to the same object is replaced
+  by the object; `a[n++] = x` no longer copies `n` first; the low byte of a 16-bit variable shifted right by 4 to 7 is
+  made from its two bytes (PIC18 and PIC16); `if (a & b)` of two 8-bit values is an 8-bit test; a `for` loop that never
+  reads its counter counts down with `decfsz`; and a loop counter used again by a loop with a variable limit no longer
+  stops the other loops over it from being optimised.
 * A string literal among the variable arguments can now be taken with `va_arg` of `char *`: it gets a copy in RAM, as one
   given to a `char *` does. It was an error or a warning.
 * `__func__` is now a `const char` array, as in C, not a string literal: `_Generic` sees `const char *`, giving it to a

@@ -97,6 +97,7 @@ exec_tests!(
     float,
     float2,
     for_loops,
+    narrow_opts,
     float_chain,
     float_alias,
     printf_float,

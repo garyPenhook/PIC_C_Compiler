@@ -860,11 +860,34 @@ fn propagate_params(p: &mut Program) -> bool {
     changed
 }
 
+/// Whether the statements read or write anything through the pointer in `pv`.
+fn through(body: &[S], pv: VarId) -> bool {
+    struct T(VarId, bool);
+    impl Visit for T {
+        fn place(&mut self, p: &Place, _: Acc) {
+            self.1 |= p.base == Base::Ptr(self.0);
+        }
+        fn ex(&mut self, e: &Ex) {
+            if let ExK::Load(p) | ExK::Addr(p) = &e.k {
+                self.1 |= p.base == Base::Ptr(self.0);
+            }
+        }
+    }
+    let mut t = T(pv, false);
+    w_block(&mut t, body);
+    t.1
+}
+
 /// A `ByRef` parameter that every call sets to the address of the same global (`Aht30Measure(t, rh)`, or a routine
 /// that passes its own `ByRef` parameter on once that one is settled) names the global directly: the pointer and its
 /// copies go, and accesses through FSR0 become direct ones. Only a global: other passes take a routine's own locals
 /// to change only in that routine or through an address they can see. The rewrite is kept only when nothing in the
 /// routine mentions the parameter afterwards (`drop_dead` then removes the arguments).
+///
+/// A C pointer parameter (a 16-bit value, not `by_ref`) is treated the same when every call passes the start of one
+/// object: an offset into it would let a negative index leave the part of the object a direct access can reach. The
+/// object is `volatile` already (the C front end makes every object whose address is taken so), so a direct access
+/// keeps whatever the access through the pointer promised.
 fn propagate_ref_params(p: &mut Program) -> bool {
     let mut all = Facts::default();
     let mut per: Vec<Facts> = Vec::new();
@@ -894,7 +917,8 @@ fn propagate_ref_params(p: &mut Program) -> bool {
             let var = &p.vars[pv];
             // (Stores through the pointer, and its address passed on as `Addr(Ptr(pv))`, are what the rewrite turns
             // into the global; a store to the pointer itself or its own address is still there afterwards.)
-            if var.kind != VarKind::Param || !var.by_ref || var.volatile || matches!(var.ty, Ty::Str(_)) {
+            let c_pointer = !var.by_ref && var.bytes == 2 && matches!(var.ty, Ty::Int(16, _));
+            if var.kind != VarKind::Param || !(var.by_ref || c_pointer) || var.volatile || matches!(var.ty, Ty::Str(_)) {
                 continue;
             }
             // The one address every call passes.
@@ -922,6 +946,10 @@ fn propagate_ref_params(p: &mut Program) -> bool {
             let Some(target) = target.filter(|_| ok) else { continue };
             let ExK::Addr(tp) = &target.k else { continue };
             let (Base::Var(g), base_off) = (tp.base.clone(), tp.off) else { continue };
+            // A plain 16-bit parameter is a pointer only if something is reached through it.
+            if c_pointer && (base_off != 0 || !p.vars[g].volatile || !through(&p.funcs[fi].body, pv)) {
+                continue;
+            }
             let mut body = p.funcs[fi].body.clone();
             let retarget = |pl: &mut Place| {
                 if pl.base == Base::Ptr(pv) {
@@ -3658,6 +3686,116 @@ fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
     any
 }
 
+/// `a[n++] = v` reaches the optimiser as `t = n; n += 1; a[t] = v`, `t` a temporary of the front end. The step moves past
+/// the statements that use `t`, which then read `n` itself, and `t` goes. Only plain assignments without calls may be
+/// passed, none of which mentions `n`; `n` is not `volatile` (so nothing has its address) and no handler sees it, and
+/// `t` is mentioned nowhere else.
+fn sink_steps(p: &mut Program) {
+    let Some(shared) = interrupt_vars(p) else { return };
+    let vars = p.vars.clone();
+    fn count(body: &[S], t: VarId) -> usize {
+        body.iter()
+            .map(|s| {
+                let mut head = s.clone();
+                for b in blocks_mut(&mut head.st) {
+                    b.clear();
+                }
+                usize::from(crate::ir::mentions(std::slice::from_ref(&head), t)) + sub_blocks_of(&s.st).into_iter().map(|b| count(b, t)).sum::<usize>()
+            })
+            .sum()
+    }
+    fn walk(blk: &mut Vec<S>, vars: &[Var], shared: &HashSet<VarId>, uses: &dyn Fn(VarId) -> usize) {
+        for s in blk.iter_mut() {
+            for sub in blocks_mut(&mut s.st) {
+                walk(sub, vars, shared, uses);
+            }
+        }
+        let mut i = 0;
+        while i + 2 < blk.len() {
+            if let Some(end) = sunk(blk, i, vars, shared, uses) {
+                let (St::Assign(tp, _), St::Add(vp, _)) = (&blk[i].st, &blk[i + 1].st) else { unreachable!() };
+                let (t, v) = (tp.base.clone(), vp.base.clone());
+                let rename = |pl: &mut Place| {
+                    if pl.base == t {
+                        pl.base = v.clone();
+                    }
+                };
+                m_block(&mut blk[i + 2..=end], &mut |e: &mut Ex| {
+                    if let ExK::Load(pl) = &mut e.k {
+                        rename(pl);
+                    }
+                });
+                let step = blk.remove(i + 1);
+                blk.insert(end, step);
+                blk.remove(i);
+            }
+            i += 1;
+        }
+    }
+    /// The last statement the step at `i + 1` can move past, when the rewrite is allowed.
+    fn sunk(blk: &[S], i: usize, vars: &[Var], shared: &HashSet<VarId>, uses: &dyn Fn(VarId) -> usize) -> Option<usize> {
+        let St::Assign(tp, from) = &blk[i].st else { return None };
+        let St::Add(vp, _) = &blk[i + 1].st else { return None };
+        let (t, v) = (whole_var(tp, vars)?, whole_var(vp, vars)?);
+        let ExK::Load(lp) = &from.k else { return None };
+        if whole_var(lp, vars) != Some(v) || vars[t].kind != VarKind::Hidden || vars[t].bytes != vars[v].bytes || t == v {
+            return None;
+        }
+        let var = &vars[v];
+        if var.volatile || var.by_ref || shared.contains(&v) || vars[t].volatile || !matches!(var.kind, VarKind::Global | VarKind::Local | VarKind::Param) {
+            return None;
+        }
+        let uses_in_all = uses(t);
+        let (mut seen, mut end) = (1, None);
+        for (j, s) in blk.iter().enumerate().skip(i + 2) {
+            let St::Assign(dst, e) = &s.st else { break };
+            let one = std::slice::from_ref(s);
+            // `t` is only read here (a store to it, or its address, would not survive the renaming).
+            if crate::ir::mentions(one, v) || e.has_call() || dst.sel().any(Ex::has_call) || whole_var(dst, vars) == Some(t) || dst.base == Base::Var(t) || e.touches(t, false) {
+                break;
+            }
+            // `t` used as a pointer, anywhere in the statement: the renaming above covers loads of `t` only.
+            if through(one, t) {
+                break;
+            }
+            if crate::ir::mentions(one, t) {
+                seen += 1;
+                end = Some(j);
+            }
+        }
+        // All of `t`'s mentions are the copy and the statements passed.
+        end.filter(|_| seen == uses_in_all)
+    }
+    let bodies: Vec<Vec<S>> = p.funcs.iter().map(|f| f.body.clone()).chain(std::iter::once(p.main.body.clone())).collect();
+    let uses = |t: VarId| bodies.iter().map(|b| count(b, t)).sum::<usize>();
+    for (_, body) in all_bodies(p) {
+        walk(body, &vars, &shared, &uses);
+    }
+}
+
+/// Turns a free `For` that runs a known number of times, at most 255, and never mentions its one-byte variable into a
+/// `Count` on that variable (`decfsz`). Not a loop that calls something: the two words saved are nothing beside the call,
+/// and the counter, mentioned less often, can be laid out elsewhere and cost more than that.
+fn count_down(body: &mut [S], vars: &[Var]) {
+    for s in body {
+        for b in blocks_mut(&mut s.st) {
+            count_down(b, vars);
+        }
+        let St::For { var, from, limit, step, body, free: true } = &mut s.st else { continue };
+        let Some(v) = whole_var(var, vars) else { continue };
+        let (Some(a), Some(z)) = (from.as_const(), limit.as_const()) else { continue };
+        let (w, sg) = (from.w, from.signed);
+        let (a, z, k) = (as_i64(a, w, sg), as_i64(z, w, sg), *step);
+        let span = if k > 0 { z - a } else { a - z };
+        if vars[v].bytes != 1 || k == 0 || span < 0 || span / k.abs() >= 255 || blocks_count_loop(body, v, true, true) {
+            continue;
+        }
+        let count = (span / k.abs() + 1) as u8;
+        let body = std::mem::take(body);
+        s.st = St::Count { counter: var.clone(), count, body, step: None };
+    }
+}
+
 /// Marks the `For` loops whose variable nothing reads after the loop (`St::For::free`). The test is on mentions, not
 /// on paths: every mention of the variable in its routine is the loop variable of a `For` or lies in the body of one,
 /// so each use is preceded by that loop's own store of the start value. The variable is a whole scalar that is not
@@ -3666,23 +3804,54 @@ fn free_loop_ends(p: &mut Program) {
     fn is_for_over(st: &St, v: VarId, vars: &[Var]) -> bool {
         matches!(st, St::For { var, .. } if whole_var(var, vars) == Some(v))
     }
-    // A mention of `v` that is not covered by a `For` over it.
-    fn outside(body: &[S], v: VarId, vars: &[Var]) -> bool {
-        body.iter().any(|s| {
+    // A loop over the same variable inside would change what the outer one sees.
+    fn nested(b: &[S], v: VarId, vars: &[Var]) -> bool {
+        b.iter().any(|s| is_for_over(&s.st, v, vars) || matches!(&s.st, St::Count { .. } if crate::ir::mentions(std::slice::from_ref(s), v) && !sub_blocks_of(&s.st).iter().any(|x| crate::ir::mentions(x, v))) || sub_blocks_of(&s.st).into_iter().any(|x| nested(x, v, vars)))
+    }
+    // `v = e; while (..v..) { .. }`, a C loop that stays a `While` (a limit that is no constant): what it reads of `v` it
+    // stored itself, provided no jump enters the loop from outside.
+    fn own_loop(init: &S, lp: &S, v: VarId, vars: &[Var], root: &[S]) -> bool {
+        let (St::Assign(vp, from), St::While(c, b)) = (&init.st, &lp.st) else { return false };
+        whole_var(vp, vars) == Some(v) && !from.touches(v, true) && c.touches(v, true) && !nested(b, v, vars) && !entered(b, root)
+    }
+    // Whether a label inside `inner` is jumped to from elsewhere in the routine, or raw assembly might jump there.
+    fn entered(inner: &[S], root: &[S]) -> bool {
+        fn labels(b: &[S], out: &mut Vec<crate::ir::LabelId>) -> bool {
+            b.iter().any(|s| {
+                if let St::Label(l) = s.st {
+                    out.push(l);
+                }
+                matches!(s.st, St::Asm(_) | St::SubRet) || sub_blocks_of(&s.st).into_iter().any(|x| labels(x, out))
+            })
+        }
+        fn gotos(b: &[S], l: crate::ir::LabelId) -> usize {
+            b.iter().map(|s| usize::from(matches!(s.st, St::Goto(x) | St::GoSub(x) if x == l)) + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, l)).sum::<usize>()).sum()
+        }
+        let mut here = Vec::new();
+        labels(inner, &mut here) || here.into_iter().any(|l| gotos(root, l) != gotos(inner, l))
+    }
+    // A mention of `v` that is not covered by a loop over it.
+    fn outside(body: &[S], v: VarId, vars: &[Var], root: &[S]) -> bool {
+        let mut covered = vec![false; body.len()];
+        for i in 1..body.len() {
+            if own_loop(&body[i - 1], &body[i], v, vars, root) {
+                (covered[i - 1], covered[i]) = (true, true);
+            }
+        }
+        body.iter().zip(covered).any(|(s, covered)| {
+            if covered {
+                return false;
+            }
             if let St::For { from, limit, body: b, .. } = &s.st
                 && is_for_over(&s.st, v, vars)
             {
-                // A loop over the same variable inside would change what this one sees.
-                fn nested(b: &[S], v: VarId, vars: &[Var]) -> bool {
-                    b.iter().any(|s| is_for_over(&s.st, v, vars) || matches!(&s.st, St::Count { .. } if crate::ir::mentions(std::slice::from_ref(s), v) && !sub_blocks_of(&s.st).iter().any(|x| crate::ir::mentions(x, v))) || sub_blocks_of(&s.st).into_iter().any(|x| nested(x, v, vars)))
-                }
                 return from.touches(v, true) || limit.touches(v, true) || nested(b, v, vars);
             }
             let mut head = s.clone();
             for b in blocks_mut(&mut head.st) {
                 b.clear();
             }
-            crate::ir::mentions(std::slice::from_ref(&head), v) || sub_blocks_of(&s.st).into_iter().any(|b| outside(b, v, vars))
+            crate::ir::mentions(std::slice::from_ref(&head), v) || sub_blocks_of(&s.st).into_iter().any(|b| outside(b, v, vars, root))
         })
     }
     fn mark(body: &mut [S], ok: &HashSet<VarId>, vars: &[Var]) {
@@ -3716,18 +3885,21 @@ fn free_loop_ends(p: &mut Program) {
             if var.kind == VarKind::Global && (named[v].iter().filter(|x| **x).count() != 1 || seen.as_ref().is_none_or(|s| s.contains(&v))) {
                 continue;
             }
-            if !outside(&work, v, &vars) {
-                ok.insert(v);
-            } else if while_on(&work, v) {
-                // Loops from C: `while` forms of counted loops over `v`; kept as `For` only when that frees `v`.
+            // Loops from C: `while` forms of counted loops over `v`; kept as `For` only when that frees `v`.
+            if while_on(&work, v) {
                 let mut trial = work.clone();
-                if recover_for(&mut trial, v, &vars) && !outside(&trial, v, &vars) {
+                if recover_for(&mut trial, v, &vars) && !outside(&trial, v, &vars, &trial) {
                     work = trial;
                     ok.insert(v);
+                    continue;
                 }
+            }
+            if !outside(&work, v, &vars, &work) {
+                ok.insert(v);
             }
         }
         mark(&mut work, &ok, &vars);
+        count_down(&mut work, &vars);
         let body: &mut Vec<S> = if bi < p.funcs.len() { &mut p.funcs[bi].body } else { &mut p.main.body };
         *body = work;
     }
@@ -4495,9 +4667,33 @@ fn optimize_core(p: &mut Program) {
     }
 }
 
+/// `(u8)(x >> k)` for a 16-bit variable and `k` of 4 to 7 is `(lo >> k) | (hi << (8 - k))`: no 16-bit shift loop. Only a
+/// plain variable that is not `volatile` (the two bytes are read in no promised order). For the 8-bit targets: the
+/// dsPIC33 shifts a word in one instruction.
+pub fn split_narrow_shifts(p: &mut Program) {
+    let vars = p.vars.clone();
+    let mut rewrite = |e: &mut Ex| {
+        let ExK::Conv(x) = &e.k else { return };
+        let ExK::Bin(BinKind::Shr, a, k) = &x.k else { return };
+        let ExK::Load(pl) = &a.k else { return };
+        let Some(k @ 4..=7) = k.as_const() else { return };
+        if e.w != 8 || x.w != 16 || a.w != 16 || pl.idx.is_some() || pl.bit.is_some() || pl.dbit.is_some() || !matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref) {
+            return;
+        }
+        let byte = |n: u32| Ex::new(ExK::Load(Place { off: pl.off + n, ty: Ty::Int(8, false), ..pl.clone() }), 8, false);
+        let shift = |op, x: Ex, n: u32| Ex::new(ExK::Bin(op, Box::new(x), Box::new(Ex::konst(n, 8, false))), 8, false);
+        let or = Ex::new(ExK::Bin(BinKind::Or, Box::new(shift(BinKind::Shr, byte(0), k)), Box::new(shift(BinKind::Shl, byte(1), 8 - k))), 8, false);
+        *e = if e.signed { Ex::new(ExK::Conv(Box::new(or)), 8, true) } else { or };
+    };
+    for (_, body) in all_bodies(p) {
+        m_block(body, &mut rewrite);
+    }
+}
+
 /// The passes that settle storage and loops; nothing is propagated after them. `share` lets a routine that ends in
 /// a call use that callee's `Result` object (`share_results`).
 fn optimize_post(p: &mut Program, share: bool) {
+    sink_steps(p);
     share_counters(p);
     coalesce_results(p);
     if share && share_results(p) {
