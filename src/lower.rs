@@ -234,6 +234,9 @@ pub struct Lower<'a> {
     /// Pointers among variable arguments, checked once the whole program is lowered (`check_va_pointers`): a pointer to
     /// `const` passed to a function's `...`, and a `va_arg` that takes a data pointer. Undone with `call_edges`.
     pub(crate) va_ptrs: Vec<(FuncId, Span, VaPtr)>,
+    /// The temporaries that hold `printf` arguments, (function, width, signed, object): one call is done with them when
+    /// it ends, so the next one in the function uses them again.
+    pub(crate) pf_temps: Vec<(Option<FuncId>, u8, bool, VarId)>,
     /// A call of a function that returns a 64-bit integer: the caller, the callee, and the hidden variable the callee writes
     /// its result to (made a global when the call is in a recursion cycle, so that the restore of the caller's variables after
     /// the call does not undo it).
@@ -342,6 +345,7 @@ impl<'a> Lower<'a> {
             ret_ptr: None,
             call_edges: Vec::new(),
             va_ptrs: Vec::new(),
+            pf_temps: Vec::new(),
             va_copy: HashSet::new(),
             ll_results: Vec::new(),
             agg_ret: None,

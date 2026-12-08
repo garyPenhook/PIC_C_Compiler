@@ -80,6 +80,7 @@ exec_tests!(
     div_pow2,
     printf_length,
     printf_long_string,
+    printf_order,
     goto_dead,
     printf_eg,
     isr_shared,

@@ -10,6 +10,10 @@ A non-constant format is an error with a fix-it. User-defined variadic functions
 The static-frame ABI has no place for a variable argument list. Specialisation gives smaller code than a run-time
 format parser and moves failures to compile time.
 
+A call is expanded into a call for each piece of the output, so the arguments are first evaluated into temporaries, which
+the calls of one function share: otherwise one could be computed between two pieces, after the output, `putch` or another
+`sprintf` had changed what it depends on.
+
 ## Revisit when
 A project needs run-time formats. Then add an opt-in software-stack varargs implementation (`#option FullPrintf`).
 

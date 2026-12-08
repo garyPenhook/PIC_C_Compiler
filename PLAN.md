@@ -41,6 +41,10 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
    on very large ones.
+12. `printf` and `sprintf` keep their destination in one static (`__pf_sink`), so a `putch` that itself calls either would
+    redirect the rest of the outer output (seen from the code, not tested).
+13. A recursive function that returns the address of its own local is accepted. It is undefined in C, but a diagnostic
+    would help: the caller's level has its own object at that address.
 
 ## Rules
 * Nothing in this repository depends on a source tree outside it.

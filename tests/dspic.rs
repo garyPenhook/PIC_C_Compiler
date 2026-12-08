@@ -68,7 +68,7 @@ const NOT_FOR_THIS_PART: &[&str] = &[
 /// are checked.
 const WITHOUT_ORACLE: &[&str] = &[
     "at", "bit_assign", "place_qualifiers", "div_pow2", "blink", "bitfields", "bitfields2", "conf_consts", "conf_limits", "conf_pp",
-    "enums", "printf", "printf_eg", "printf_float", "printf_length", "printf_ll", "sprintf_only", "conf_c11", "conf_constexpr",
+    "enums", "printf", "printf_eg", "printf_float", "printf_length", "printf_ll", "printf_order", "sprintf_only", "conf_c11", "conf_constexpr",
     "conf_decl", "flexible", "structs", "init", "isr_trap", "isr", "isr_irq", "alignas", "at_ram", "asm_module",
 ];
 

@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+* Fixed, wrong output: `printf` and `sprintf` could evaluate an argument after part of the text had been written. A
+  function in an argument that used `sprintf` (a recursive call included) sent the rest of the text to its own buffer, and
+  `printf` could print what `putch` had changed. An argument of `sprintf` that read the buffer saw the new text. The
+  arguments are now all evaluated first, which takes a little more flash and RAM.
 * The address of a local of a recursive function is now also refused (`E-UNSUPPORTED`) where it is stored in a global or
   through a pointer, by the function or by one it calls, or comes back in a structure result. These were compiled without
   a message, and a later level could read its own object instead. The check is cautious and refuses some correct

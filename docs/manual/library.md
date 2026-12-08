@@ -436,6 +436,8 @@ int main(void)
 }
 ```
 
+As in a call of a function, every argument is evaluated before anything is written.
+
 The floating conversions are done from the exact binary value of the `float`. A program may use `printf` or `sprintf` both in an
 interrupt routine and in the main line: the routines and their state are copied (section 5.9.4).
 

@@ -212,6 +212,17 @@ fn pure(ex: &Ex, vars: &[Var]) -> bool {
     }
 }
 
+/// The value is the same whenever it is computed: nothing is read and nothing called.
+fn fixed(e: &Ex) -> bool {
+    match &e.k {
+        ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => true,
+        ExK::Addr(p) => matches!(p.base, Base::Var(_)) && p.sel().all(fixed),
+        ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => fixed(x),
+        ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => fixed(a) && fixed(b),
+        ExK::Load(_) | ExK::Call(..) | ExK::StrEq(..) => false,
+    }
+}
+
 impl Lower<'_> {
     // ---- values ---------------------------------------------------------------------------------
 
@@ -1064,6 +1075,57 @@ impl Lower<'_> {
             vals.push(v);
         }
         Some(vals)
+    }
+
+    /// Computes the arguments of a `printf` or `sprintf` now, in order. A value that reads nothing and calls nothing (a
+    /// constant, the address of an object or of a literal) is left as it is, and so is one already in a temporary.
+    fn freeze_args(&mut self, vals: &mut [Val]) {
+        let mut taken: Vec<VarId> = Vec::new();
+        for v in vals {
+            if v.k.is_some() || v.ty == CTy::Void {
+                continue;
+            }
+            if v.ty.is_ll() {
+                let src = self.ll_place(v, self.span);
+                if !self.is_temporary(&src) {
+                    let lv = LVal {
+                        loc: Loc::Var(self.pf_temp(64, false, &mut taken)),
+                        off: 0,
+                        idx: None,
+                        ty: v.ty.clone(),
+                        q: Quals::default(),
+                        name: "(printf argument)".into(),
+                        bits: None,
+                    };
+                    let dst = self.ll_place_pub(&lv);
+                    self.emit(St::Copy { dst, src, bytes: 8 });
+                    *v = self.ll_val(&lv);
+                }
+            } else if !fixed(&v.ex) && !matches!(&v.ex.k, ExK::Load(p) if self.is_temporary(p)) {
+                let (w, s) = (v.ex.w, v.ex.signed);
+                let t = self.pf_temp(w, s, &mut taken);
+                let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
+                self.emit(St::Assign(place.clone(), v.ex.clone()));
+                v.ex = Ex::new(ExK::Load(place), w, s);
+            }
+        }
+    }
+
+    /// A temporary of `w` bits for a `printf` argument that this call does not use yet.
+    fn pf_temp(&mut self, w: u8, signed: bool, taken: &mut Vec<VarId>) -> VarId {
+        let free = self.pf_temps.iter().find(|t| (t.0, t.1, t.2) == (self.fid, w, signed) && !taken.contains(&t.3));
+        let t = match free {
+            Some(t) => t.3,
+            None => {
+                let t = if w == 64 { self.temp_agg(&CTy::ll(signed)) } else { self.temp(w, signed) };
+                // not "(temporary)", which is written once
+                self.vars[t].name = "(printf argument)".into();
+                self.pf_temps.push((self.fid, w, signed, t));
+                t
+            }
+        };
+        taken.push(t);
+        t
     }
 
     /// Copies a value computed earlier into a temporary, before the statement at `at`, which moves past the copy.
@@ -4626,7 +4688,11 @@ impl Lower<'_> {
             refs.push(&args[0]);
         }
         refs.extend(args[fi + 1..].iter());
-        let mut vals = self.ordered(&refs)?.into_iter();
+        let mut vals = self.ordered(&refs)?;
+        // C evaluates every argument before the function runs. A value still to be computed here would be computed between
+        // pieces of the output: a call in it may print (and move the sink), and the output or `putch` may change what it reads.
+        self.freeze_args(&mut vals);
+        let mut vals = vals.into_iter();
         let chp = CTy::Ptr(
             Box::new(CTy::Int(8, !self.opts.unsigned_char)),
             Quals::default(),
