@@ -2870,14 +2870,40 @@ impl<'p> Gen<'p> {
 
     /// Puts `l` in `__A` and `r` in `__B` (n bytes each).
     /// True when working out `x` is known to leave `__B` as it is: a constant, a variable, an element of an array of
-    /// variables indexed by such an expression, a widening, a sum with a constant, or a shift left by one.
+    /// variables indexed by such an expression, a widening, a sum with a constant or a variable, a product of two
+    /// bytes, or a shift left by one.
     fn keeps_b(x: &Ex) -> bool {
         match &x.k {
             ExK::Const(_) => true,
             ExK::Conv(i) => Self::keeps_b(i),
             ExK::Load(p) => !p.is_bit() && matches!(p.base, Base::Var(_)) && p.dbit.is_none() && p.idx.as_deref().is_none_or(Self::keeps_b),
             ExK::Bin(BinKind::Shl, a, c) => c.as_const() == Some(1) && Self::keeps_b(a),
-            ExK::Bin(BinKind::Add, a, c) => c.as_const().is_some() && Self::keeps_b(a),
+            ExK::Bin(BinKind::Add, a, c) => (c.as_const().is_some() || Self::plain_operand(c)) && Self::keeps_b(a),
+            // Two zero-extended bytes (a constant of up to 0xFF counts) are one `mullw` / `mulwf` into PRODH:PRODL.
+            ExK::Bin(BinKind::Mul, a, c) if x.w >= 16 => [a, c].iter().all(|f| {
+                let mut f: &Ex = f;
+                while let ExK::Conv(i) = &f.k
+                    && i.w == f.w
+                {
+                    f = i;
+                }
+                match &f.k {
+                    ExK::Conv(i) if i.w == 8 && !i.signed => Self::keeps_b(i),
+                    ExK::Const(v) => *v <= 0xFF,
+                    _ => false,
+                }
+            }),
+            _ => false,
+        }
+    }
+
+    /// A constant, a variable, or the unsigned widening of one: read straight from where it is, with no code that
+    /// could touch `__B`.
+    fn plain_operand(x: &Ex) -> bool {
+        match &x.k {
+            ExK::Const(_) => true,
+            ExK::Load(p) => !p.is_bit() && matches!(p.base, Base::Var(_)) && p.dbit.is_none() && p.idx.is_none(),
+            ExK::Conv(i) => (i.w >= x.w || !i.signed) && Self::plain_operand(i),
             _ => false,
         }
     }

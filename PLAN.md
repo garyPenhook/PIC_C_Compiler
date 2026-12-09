@@ -11,7 +11,7 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. More dsPIC33 families (the CK64MC105 family of six parts is done), and the alternate interrupt vector table. (The enhanced mid-range
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)
-5. Flash and RAM against Basil on the same program (`benchmarks/bench.c` and `bench.bas`, PIC18F27Q10): cpic 5712 bytes,
+5. Flash and RAM against Basil on the same program (`benchmarks/bench.c` and `bench.bas`, PIC18F27Q10): cpic 5702 bytes,
    Basil 5484, RAM equal. What remains: arguments are copied with `movff`/`movlw` pairs where Basil keeps them in place;
    cpic outlines 38 `__PL` helper routines to Basil's 24. A loop whose limit is a variable (`i < n`) is not turned into a
    counting loop (only a constant limit is), but measured on 2026-12-09 that is worth 2 words and the counter's byte
@@ -19,6 +19,8 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    with a 16-bit `n`), so it would not close the gap. `p[i]` with a 16-bit `i` now goes to FSR0 directly (no gain on
    `bench.c` either: it is used once there). A 16 x 16 -> 32 unsigned multiply helper was tried on 2026-12-09 and
    dropped: `bench.c` has two such products, which save about 4 words each, and the helper costs about 25.
+   `prep_ab` no longer spills an operand anywhere in `bench.c` (measured 2026-12-09: the four that were left, the matrix
+   product's `mb[k * 6 + j]`, now go through `__A`), so no more is to be had from its temporaries.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those

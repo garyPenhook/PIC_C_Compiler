@@ -11,6 +11,7 @@ exec_tests!(
     smoke,
     result_param,
     operand_b,
+    operand_b2,
     literal_char_ptr,
     table_negate,
     // one program for each row of docs/CONFORMANCE.md

@@ -3,7 +3,8 @@
 ## Unreleased
 * Smaller PIC18 code: a binary operation whose left operand is an array element (or a variable, a widening, a sum with a
   constant) and whose right operand is any expression with no call works the right one out first and moves it to `__B`
-  through `__A`: four copies, not eight through a temporary. `benchmarks/bench.c` went from 5748 to 5712 bytes.
+  through `__A`: four copies, not eight through a temporary. `benchmarks/bench.c` went from 5748 to 5712 bytes. A left operand
+  that is a sum with a variable, or a product of two bytes (`ma[i * 6 + k]`), counts too: 5712 to 5702.
 * Smaller code on every target: a read through a `const T *` tests whether the address is in data or program memory, and
   keeps both reads. Where every value that can reach the pointer variable is a data address, or every one is a program
   address (a RAM buffer passed to a routine, a string literal passed to another), the test and the unused read are now
