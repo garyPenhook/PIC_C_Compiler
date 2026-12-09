@@ -42,6 +42,40 @@ fn byte_index(e: &Ex) -> Option<&Ex> {
     }
 }
 
+/// The low byte of `e`, built from the low bytes of its operands where the operation allows it (a sum, difference,
+/// product, bitwise operation or left shift has a low byte that depends on nothing else); anything else is evaluated
+/// whole and narrowed.
+pub(crate) fn low8(e: &Ex, vars: &[crate::ir::Var]) -> Ex {
+    let bin = |k: BinKind, a: Ex, b: Ex| Ex::new(ExK::Bin(k, Box::new(a), Box::new(b)), 8, false);
+    match &e.k {
+        ExK::Const(v) => Ex::konst(*v, 8, false),
+        _ if e.w == 8 => e.clone(),
+        ExK::Conv(x) if x.w >= 8 => low8(x, vars),
+        ExK::Bin(k @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), a, b) => {
+            bin(*k, low8(a, vars), low8(b, vars))
+        }
+        // A product by a constant that `muldiv` turns into shifts (and an add) rather than a call: a power of two, or
+        // two set bits of at most 12 with a variable as the other operand.
+        ExK::Bin(BinKind::Mul, a, k)
+            if let Some(c) = k.as_const().map(|c| c & 0xFF)
+                && let la = low8(a, vars)
+                && (c.is_power_of_two() || (c.count_ones() == 2 && c <= 12 && fn_cheap(&la, vars))) =>
+        {
+            bin(BinKind::Mul, la, Ex::konst(c, 8, false))
+        }
+        ExK::Bin(BinKind::Shl, a, k) if k.as_const().is_some_and(|k| k < 8) => {
+            bin(BinKind::Shl, low8(a, vars), Ex::konst(k.as_const().expect("checked"), 8, false))
+        }
+        ExK::Neg(x) => Ex::new(ExK::Neg(Box::new(low8(x, vars))), 8, false),
+        ExK::Com(x) => Ex::new(ExK::Com(Box::new(low8(x, vars))), 8, false),
+        // The low byte of a plain variable is read alone (not a volatile one: all of it is read, as written).
+        ExK::Load(p) if p.bit.is_none() && p.dbit.is_none() && p.idx.is_none() && matches!(p.base, Base::Var(v) if !vars[v].volatile) => {
+            Ex::new(e.k.clone(), 8, e.signed)
+        }
+        _ => fit(e, 8),
+    }
+}
+
 impl<'p> G<'p> {
     // ---- places ---------------------------------------------------------------------------
 
@@ -102,6 +136,9 @@ impl<'p> G<'p> {
             return;
         }
         let (l, h) = (format!("FSR{n}L"), format!("FSR{n}H"));
+        if self.byte_offset_fsr(n, p) {
+            return;
+        }
         // Scale a widened unsigned Byte directly in the destination pointer. Keep the ninth
         // offset bit: indices 128..255 must not wrap as they would in byte arithmetic.
         if self.tgt.opt && let Some(idx) = &p.idx
@@ -249,6 +286,101 @@ impl<'p> G<'p> {
             }
             _ => self.err("this place cannot be reached through a pointer register"),
         }
+    }
+
+    /// An element of a variable or constant table of at most 256 bytes, picked by a run-time index: the element lies in
+    /// the object (C leaves any other access undefined), so its offset from the start is one byte and only the low byte
+    /// of the index is computed. When the object does not cross a 256-byte boundary of the FSR's addresses (a variable
+    /// whose address is known), FSR`n`H is that of the object; otherwise the offset (the place's own offset folded in,
+    /// so it is the whole offset however the index is signed) is added to the low byte of the start and the carry goes
+    /// to the high byte. False, emitting nothing, for any other place.
+    fn byte_offset_fsr(&mut self, n: u32, p: &Place) -> bool {
+        let Some(idx) = &p.idx else { return false };
+        if !self.tgt.opt || p.dbit.is_some() {
+            return false;
+        }
+        // The start as the FSR sees it (a number, or a symbol of program memory), the object's size, and whether its
+        // FSR addresses stay inside one 256-byte page.
+        // Decided before anything is emitted or counted: the general path does its own.
+        let (start, size, one_page) = match &p.base {
+            Base::Var(v) if !self.p.vars[*v].by_ref => {
+                let size = self.p.vars[*v].bytes;
+                match self.layout.and_then(|l| l.addr[*v]) {
+                    Some(a) => {
+                        let f = fsr_addr(a);
+                        (Ok(f), size, size > 0 && f >> 8 == (f + size - 1) >> 8)
+                    }
+                    None => (Ok(0), size, false),
+                }
+            }
+            Base::Flash(i) => (Err(self.p.flash[*i].asm.clone()), self.p.flash[*i].bytes.len() as u32, false),
+            _ => return false,
+        };
+        if size == 0 || size > 256 {
+            return false;
+        }
+        // An unsigned byte index on an object that may cross a page: the general path below adds it with the carry in
+        // as few words.
+        if !one_page && byte_index(idx).is_some() {
+            return false;
+        }
+        match &p.base {
+            Base::Var(v) => {
+                let m = self.var_mem(*v, 0);
+                self.note_address_taken(&m.sym);
+            }
+            Base::Flash(i) => {
+                self.flash_used.insert(*i);
+            }
+            _ => {}
+        }
+        let (l, h) = (format!("FSR{n}L"), format!("FSR{n}H"));
+        let prog = self.p;
+        let vars = &prog.vars;
+        let off8 = if one_page || p.off == 0 {
+            low8(idx, vars)
+        } else {
+            Ex::new(ExK::Bin(BinKind::Add, Box::new(low8(idx, vars)), Box::new(Ex::konst(p.off, 8, false))), 8, false)
+        };
+        self.ev(&off8);
+        match start {
+            Ok(f) if one_page => {
+                // Every byte of the object has the high byte of its start; the low byte is that of start + off + index
+                // modulo 256, whatever the sign of `off` or of the index.
+                let lo = f.wrapping_add(p.off) & 0xFF;
+                if lo != 0 {
+                    self.ins(format!("addlw 0x{lo:02X}"));
+                }
+                self.ins(format!("movwf {l}"));
+                if (f >> 8) & 0xFF == 0 {
+                    self.ins(format!("clrf {h}"));
+                } else {
+                    self.ins(format!("movlw 0x{:02X}", (f >> 8) & 0xFF));
+                    self.ins(format!("movwf {h}"));
+                }
+            }
+            Ok(f) => {
+                if f & 0xFF != 0 {
+                    self.ins(format!("addlw 0x{:02X}", f & 0xFF));
+                }
+                self.ins(format!("movwf {l}"));
+                self.ins(format!("movlw 0x{:02X}", (f >> 8) & 0xFF));
+                if f & 0xFF != 0 {
+                    self.ins("btfsc STATUS, 0");
+                    self.ins(format!("movlw 0x{:02X}", ((f >> 8) + 1) & 0xFF));
+                }
+                self.ins(format!("movwf {h}"));
+            }
+            Err(s) => {
+                self.ins(format!("addlw low ({s})"));
+                self.ins(format!("movwf {l}"));
+                self.ins(format!("movlw (high ({s})) | 0x80"));
+                self.ins("btfsc STATUS, 0");
+                self.ins(format!("movlw ((high ({s})) + 1) | 0x80"));
+                self.ins(format!("movwf {h}"));
+            }
+        }
+        true
     }
 
     /// FSR`n` += `k`.
@@ -402,8 +534,9 @@ impl<'p> G<'p> {
                 // A test that ends in one bit skip or one flag branch sets the value with a skip: `movlw 0` / skip /
                 // `movlw 1` (3 words) instead of the branch, `movlw 0`, `bra`, `movlw 1` (5). `movlw` leaves the flags alone.
                 let refs = self.items[start..].iter().filter(|i| matches!(i, Item::Br(_, l) | Item::SkipBr(_, l) if *l == t)).count();
+                // A skip that tests WREG (`btfsc WREG, 7`) would test the `movlw 0` put before it: not this way.
                 let skip = match self.items.last() {
-                    Some(Item::SkipBr(op, l)) if *l == t && refs == 1 => Some(op.clone()),
+                    Some(Item::SkipBr(op, l)) if *l == t && refs == 1 && !op.to_ascii_uppercase().contains("WREG") => Some(op.clone()),
                     Some(Item::Br(cc, l)) if *l == t && refs == 1 => match cc {
                         Cc::Z => Some("btfsc STATUS, 2".to_string()),
                         Cc::Nz => Some("btfss STATUS, 2".to_string()),
@@ -1355,6 +1488,9 @@ impl<'p> G<'p> {
         let w = a.w.max(b.w);
         let signed = a.signed && b.signed;
         let (a, b) = (fit(a, w), fit(b, w));
+        if signed && self.tgt.opt && !matches!(kind, CmpKind::Eq | CmpKind::Ne) && self.signed_const_jump(kind, &a, &b, target) {
+            return;
+        }
         // Unsigned against 0 or 1 where the answer is "is it zero": `x > 0`, `x >= 1`, `0 < x`, `1 <= x` are `x <> 0`,
         // and the negations `x = 0`; `movf x, f` and a branch per byte, not the value copied to __A and subtracted.
         if !signed {
@@ -1428,6 +1564,125 @@ impl<'p> G<'p> {
                 self.br(if kind == CmpKind::Gt { Cc::Nc } else { Cc::C }, target);
             }
         }
+    }
+
+    /// A signed ordered compare with a constant on one side, branching to `target` when it holds; false (nothing
+    /// emitted) when neither side is a constant. With the constant `K` on the right and `x > K` / `x <= K` taken as
+    /// `x >= K + 1` / `x < K + 1`: against 0 the answer is x's sign bit; one byte is compared unsigned after `xorlw 0x80`
+    /// (W ^ 80h >= K ^ 80h is the carry of adding its negation); a wider x is below a K >= 0 when negative and not below
+    /// a negative K when not, and with equal signs the unsigned subtract from K's first non-zero byte decides.
+    fn signed_const_jump(&mut self, kind: CmpKind, a: &Ex, b: &Ex, target: &str) -> bool {
+        let (kind, x, k) = match (a.as_const(), b.as_const()) {
+            (None, Some(k)) => (kind, a, k & mask(a.w)),
+            (Some(k), None) => {
+                let flipped = match kind {
+                    CmpKind::Lt => CmpKind::Gt,
+                    CmpKind::Gt => CmpKind::Lt,
+                    CmpKind::Le => CmpKind::Ge,
+                    _ => CmpKind::Le,
+                };
+                (flipped, b, k & mask(b.w))
+            }
+            _ => return false,
+        };
+        if x.w > 32 {
+            return false;
+        }
+        let (top, bottom) = (mask(x.w) >> 1, (mask(x.w) >> 1) + 1);
+        // An answer known without x is only taken when leaving x unread changes nothing: a plain variable.
+        let pure = matches!(&x.k, ExK::Load(p) if p.idx.is_none() && matches!(p.base, Base::Var(v) if !self.p.vars[v].volatile));
+        let fixed = matches!(kind, CmpKind::Gt | CmpKind::Le) && k == top || matches!(kind, CmpKind::Lt | CmpKind::Ge) && k == bottom;
+        if fixed && !pure {
+            return false;
+        }
+        let (lt, k) = match kind {
+            CmpKind::Gt if k == top => return true,
+            CmpKind::Le if k == top => {
+                self.br(Cc::Always, target);
+                return true;
+            }
+            CmpKind::Gt => (false, k.wrapping_add(1) & mask(x.w)),
+            CmpKind::Le => (true, k.wrapping_add(1) & mask(x.w)),
+            CmpKind::Lt => (true, k),
+            _ => (false, k),
+        };
+        // Nothing is below the smallest value; everything is at least it.
+        if k == bottom {
+            if !lt {
+                self.br(Cc::Always, target);
+            }
+            return true;
+        }
+        // A value sign-extended from fewer bytes, against a constant in its own range: compared at its own width.
+        if let ExK::Conv(y) = &x.k
+            && y.signed
+            && y.w < x.w
+            && y.w >= 8
+        {
+            let kv = super::stmt::sign_ext(k, x.w);
+            let (lo, hi) = (-(1i64 << (y.w - 1)), (1i64 << (y.w - 1)) - 1);
+            if (lo..=hi).contains(&kv) {
+                let kind = if lt { CmpKind::Lt } else { CmpKind::Ge };
+                return self.signed_const_jump(kind, y, &Ex::konst(kv as u32, y.w, true), target);
+            }
+        }
+        let n = (x.w / 8) as u32;
+        // x as memory: a plain variable where it is, anything else in WREG (one byte) or A.
+        let xm = match &x.k {
+            ExK::Load(p) if self.simple(x) => Some(self.place_mem(p).expect("simple place")),
+            _ => None,
+        };
+        if k == 0 {
+            let topm = match &xm {
+                Some(m) => m.at(n - 1),
+                None => {
+                    self.ev(x);
+                    if n == 1 { self.reg_mem("WREG", 0x09, 0) } else { self.a(n - 1) }
+                }
+            };
+            self.sel(&topm);
+            let op = if lt { "btfsc" } else { "btfss" };
+            self.items.push(Item::SkipBr(format!("{op} {}, 7", topm.text()), target.to_string()));
+            return true;
+        }
+        if n == 1 {
+            match &xm {
+                Some(m) => self.fop("movf", m, "w"),
+                None => self.ev(x),
+            }
+            self.ins("xorlw 0x80");
+            self.ins(format!("addlw 0x{:02X}", (0x100 - (k ^ 0x80)) & 0xFF));
+            self.br(if lt { Cc::Nc } else { Cc::C }, target);
+            return true;
+        }
+        // Read twice below (the sign, then the subtract): a volatile variable or a register is read once, into A.
+        let stable = matches!(&x.k, ExK::Load(p) if matches!(p.base, Base::Var(v) if !self.p.vars[v].volatile));
+        let xm = match xm.filter(|_| stable) {
+            Some(m) => m,
+            None => {
+                self.ev(x);
+                self.a(0)
+            }
+        };
+        let kneg = (k >> (8 * n - 1)) & 1 == 1;
+        let topm = xm.at(n - 1);
+        // The instruction after the skip runs when the signs differ, which settles the answer: x < K when x < 0 <= K.
+        let settled_true = lt != kneg;
+        let skip = self.fresh();
+        self.sel(&topm);
+        let op = if kneg { "btfss" } else { "btfsc" };
+        let dest = if settled_true { target.to_string() } else { skip.clone() };
+        self.items.push(Item::SkipBr(format!("{op} {}, 7", topm.text()), dest));
+        let first = (0..n).find(|i| (k >> (8 * i)) & 0xFF != 0).unwrap_or(n - 1);
+        for i in first..n {
+            self.ins(format!("movlw 0x{:02X}", (k >> (8 * i)) & 0xFF));
+            self.fop(if i == first { "subwf" } else { "subwfb" }, &xm.at(i), "w");
+        }
+        self.br(if lt { Cc::Nc } else { Cc::C }, target);
+        if !settled_true {
+            self.label(&skip);
+        }
+        true
     }
 
     /// An unsigned byte compare in WREG: `sublw`/`subwf` leave C set when the operand in memory (or the literal) is at

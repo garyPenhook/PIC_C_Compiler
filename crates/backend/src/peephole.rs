@@ -1351,6 +1351,59 @@ fn pass_xorlw_zero(items: &mut Vec<Item>) -> bool {
     changed
 }
 
+/// Enhanced mid-range: `movf X, f` right after `movwf X` tests a byte for zero that the instruction before the `movwf` has
+/// already tested: one that sets Z from the value it leaves in WREG (`moviw` in every form, `andlw`, `movf m, w` ...).
+/// `movwf` and `movlb` change no flag (DS40001799F 34.2), so Z is still that of the value and the `movf` goes. Only for
+/// a plain byte (not a register or a volatile, whose read could matter), with nothing between but `movlb`, statement ends
+/// and comments,
+/// and none of the instructions passed over by a skip (Z could then come from elsewhere).
+fn pass_movwf_retest16(items: &mut Vec<Item>, env: &Env) -> bool {
+    let keep = protected(items);
+    let sets_z_from_w = |t: &Ins| match parse(t) {
+        Some((m, _)) if m == "moviw" => true,
+        _ => matches!(effect(t), Some(e) if e.writes == [Loc::W] && e.flags_w & Z == Z),
+    };
+    let between = |it: &Item| matches!(it, Item::Comment(_) | Item::Fence) || matches!(it, Item::Ins(t) if matches!(parse(t), Some((m, _)) if m == "movlb"));
+    let mut dead = vec![false; items.len()];
+    for i in 0..items.len() {
+        let Item::Ins(t) = &items[i] else { continue };
+        let Some((m, o)) = parse(t) else { continue };
+        if m != "movf" || o.len() != 2 || o[1].trim() != "f" || keep[i] {
+            continue;
+        }
+        let x = o[0].trim();
+        if !env.is_plain(x) {
+            continue;
+        }
+        let mut j = i;
+        while j > 0 && between(&items[j - 1]) && !keep[j - 1] {
+            j -= 1;
+        }
+        let Some(j) = j.checked_sub(1) else { continue };
+        let Item::Ins(w) = &items[j] else { continue };
+        if keep[j] || !matches!(parse(w), Some((m, o)) if m == "movwf" && o.len() == 1 && o[0].trim() == x) {
+            continue;
+        }
+        let mut k = j;
+        while k > 0 && between(&items[k - 1]) && !keep[k - 1] {
+            k -= 1;
+        }
+        let Some(k) = k.checked_sub(1) else { continue };
+        if !keep[k] && matches!(&items[k], Item::Ins(p) if sets_z_from_w(p)) {
+            dead[i] = true;
+        }
+    }
+    let changed = dead.iter().any(|&d| d);
+    if changed {
+        let mut n = 0;
+        items.retain(|_| {
+            n += 1;
+            !dead[n - 1]
+        });
+    }
+    changed
+}
+
 /// Whether `WREG` and every flag are dead from item `from` on: each path overwrites them, or ends
 /// the statement, before anything could read them. Anything it cannot follow counts as a read.
 fn w_and_flags_dead(items: &[Item], from: usize, depth: u8) -> bool {
@@ -1888,7 +1941,11 @@ fn pass_jump_thread(items: &mut Vec<Item>) -> bool {
     }
     let mut updates = Vec::new();
     for (i, it) in items.iter().enumerate() {
-        let Item::Br(cc, t) = it else { continue };
+        // A skip-and-branch (enhanced mid-range) is threaded like a conditional branch.
+        let t = match it {
+            Item::Br(_, t) | Item::SkipBr(_, t) => t,
+            _ => continue,
+        };
         if in_keep[i] {
             continue;
         }
@@ -1901,12 +1958,15 @@ fn pass_jump_thread(items: &mut Vec<Item>) -> bool {
             && m != t
             && !in_keep[k]
         {
-            updates.push((i, *cc, m.clone()));
+            updates.push((i, m.clone()));
         }
     }
     let changed = !updates.is_empty();
-    for (i, cc, m) in updates {
-        items[i] = Item::Br(cc, m);
+    for (i, m) in updates {
+        match &mut items[i] {
+            Item::Br(_, t) | Item::SkipBr(_, t) => *t = m,
+            _ => unreachable!("collected above"),
+        }
     }
     changed
 }
@@ -7131,10 +7191,12 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_tail_call(&mut items));
         run_pass!(changed, ver, settled, slot, pass_unreachable(&mut items));
         run_pass!(changed, ver, settled, slot, pass_halt_loop(&mut items));
+        run_pass!(changed, ver, settled, slot, pass_jump_thread(&mut items));
         run_pass!(changed, ver, settled, slot, pass_branch_to_next(&mut items));
         run_pass!(changed, ver, settled, slot, pass_skipbr_over_branch(&mut items));
         run_pass!(changed, ver, settled, slot, pass_branch_over_branch(&mut items));
         run_pass!(changed, ver, settled, slot, pass_xorlw_zero(&mut items));
+        run_pass!(changed, ver, settled, slot, pass_movwf_retest16(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_repeat_test(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_small(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_loads(&mut items, env));

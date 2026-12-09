@@ -10,6 +10,14 @@ impl<'p> G<'p> {
         while i < b.len() {
             let mark = self.temp_cur;
             let paired = self.tgt.opt && i + 1 < b.len() && self.prepare_div_pair(&b[i], &b[i + 1]);
+            // `d[n++] = v % 10; v /= 10;`: a step of a variable the second statement does not mention may stand between
+            // the two (it changes neither operand, and the first statement's store is checked not to).
+            let gap = !paired
+                && self.tgt.opt
+                && i + 2 < b.len()
+                && matches!(&b[i + 1].st, St::Add(p, _) if p.idx.is_none() && p.bit.is_none()
+                    && matches!(p.base, Base::Var(v) if !crate::ir::mentions(std::slice::from_ref(&b[i + 2]), v)))
+                && self.prepare_div_pair(&b[i], &b[i + 2]);
             self.line_marker(b[i].span);
             self.stmt(&b[i]);
             if paired {
@@ -17,6 +25,13 @@ impl<'p> G<'p> {
                 self.stmt(&b[i + 1]);
                 self.div_pair.clear();
                 i += 1;
+            } else if gap {
+                for s in &b[i + 1..=i + 2] {
+                    self.line_marker(s.span);
+                    self.stmt(s);
+                }
+                self.div_pair.clear();
+                i += 2;
             }
             self.temp_cur = mark;
             i += 1;
@@ -30,6 +45,7 @@ impl<'p> G<'p> {
                 ExK::Bin(BinKind::Div | BinKind::Mod, _, _) => Some(e),
                 ExK::Conv(x) => division(x),
                 ExK::Bin(BinKind::Add | BinKind::Sub, a, b) if b.as_const().is_some() => division(a),
+                ExK::Bin(BinKind::Add, a, b) if a.as_const().is_some() => division(b),
                 _ => None,
             }
         }
@@ -1560,9 +1576,9 @@ impl<'p> G<'p> {
                 covered.insert(a + b);
             }
         }
+        let mut spans: Vec<(u32, u32)> = Vec::new();
         for (s, n) in merged {
             let mut run: Option<u32> = None;
-            let mut spans: Vec<(u32, u32)> = Vec::new();
             for a in s..=s + n {
                 let need = a < s + n && !covered.contains(&a);
                 match (need, run) {
@@ -1574,9 +1590,27 @@ impl<'p> G<'p> {
                     _ => {}
                 }
             }
-            for (a, len) in spans {
-                self.zero_range(a, len);
+        }
+        // Two runs of linear data memory a few bytes apart are cleared as one, the bytes between included: one loop
+        // instead of two (or of a loop and `clrf`s). Clearing those bytes at reset changes nothing a program can see
+        // (a routine's own variables and the compiler's temporaries are not yet written, a global given a value is
+        // given it after this), except for a `__persistent` object and one placed with `__at`, which are never
+        // cleared. Common RAM is left alone: it holds the loop's counter and the stack pointer set above.
+        if self.tgt.opt {
+            let mut keep: BTreeSet<u32> = BTreeSet::new();
+            for (i, v) in self.p.vars.iter().enumerate() {
+                if v.persistent && let Some(a) = layout.addr[i] {
+                    let f = fsr_addr(a);
+                    keep.extend(f..f + v.bytes);
+                }
             }
+            for &(s, e) in &self.p.reserved {
+                keep.extend((s..e).filter_map(super::layout::lin).map(|l| 0x2000 + l));
+            }
+            spans = join_clear_spans(spans, &keep);
+        }
+        for (a, len) in spans {
+            self.zero_range(a, len);
         }
         for (i, v) in inits {
             let n = self.p.vars[i].bytes;
@@ -1759,3 +1793,38 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
     }
 }
 
+
+/// Start-up clearing: runs `(FSR address, length)` in increasing order, each joined to the one before when both are in
+/// linear data memory (2000h up), at most 16 bytes lie between, and none of those is in `keep`.
+pub(crate) fn join_clear_spans(spans: Vec<(u32, u32)>, keep: &BTreeSet<u32>) -> Vec<(u32, u32)> {
+    let mut joined: Vec<(u32, u32)> = Vec::new();
+    for (a, n) in spans {
+        match joined.last_mut() {
+            Some(l) if l.0 >= 0x2000 && a >= l.0 + l.1 && a - (l.0 + l.1) <= 16 && !(l.0 + l.1..a).any(|b| keep.contains(&b)) => {
+                l.1 = a + n - l.0;
+            }
+            _ => joined.push((a, n)),
+        }
+    }
+    joined
+}
+
+#[cfg(test)]
+mod tests {
+    use super::join_clear_spans;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn start_up_clears_join_across_small_gaps_of_linear_memory_only() {
+        let none = BTreeSet::new();
+        // A two-byte gap (a temporary) between two arrays: one run.
+        assert_eq!(join_clear_spans(vec![(0x2000, 32), (0x2022, 34)], &none), vec![(0x2000, 68)]);
+        // Three runs, gaps of 16 and 17 bytes: the first two join.
+        assert_eq!(join_clear_spans(vec![(0x2000, 4), (0x2014, 4), (0x2029, 2)], &none), vec![(0x2000, 24), (0x2029, 2)]);
+        // Common RAM (the loop counter and the stack pointer live there) is never joined, to anything.
+        assert_eq!(join_clear_spans(vec![(0x0070, 2), (0x0073, 1), (0x2000, 4)], &none), vec![(0x0070, 2), (0x0073, 1), (0x2000, 4)]);
+        // A byte to keep (`__persistent`, `__at`) in the gap keeps the runs apart; next to it, they still join.
+        let keep: BTreeSet<u32> = [0x2005].into_iter().collect();
+        assert_eq!(join_clear_spans(vec![(0x2000, 4), (0x2006, 2), (0x2009, 1)], &keep), vec![(0x2000, 4), (0x2006, 4)]);
+    }
+}

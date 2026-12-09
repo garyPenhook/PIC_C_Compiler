@@ -31,15 +31,15 @@ the PIC16; RAM is bytes. `x XC8` is the row's flash divided by XC8's `-Os` on th
 
 `baseline.tsv` holds the cpic and XC8 rows of the last recorded run.
 
-## Where it stands (2026-12-06)
+## Where it stands (2026-12-09)
 
 | Program | Part | cpic | XC8 -Os | SDCC 4.6.5 |
 |---|---|---|---|---|
-| kernels | 18F45K22 | 336 B (1.13×) | 298 B | 1042 B (3.50×) |
-| fixmath | 18F45K22 | 910 B (0.90×) | 1006 B | 3334 B (3.31×) |
-| textproto | 18F45K22 | 964 B (1.37×) | 706 B | 2324 B (3.29×) |
-| kernels | 16F18345 | 244 words (1.39×) | 175 words | 440 words (2.51×) |
-| fixmath | 16F18345 | 503 words (0.90×) | 562 words | 1571 words (2.80×) |
-| textproto | 16F18345 | 765 words (1.74×) | 440 words | 1187 words (2.70×) |
+| kernels | 18F45K22 | 282 B (0.95×) | 298 B | 1042 B (3.50×) |
+| fixmath | 18F45K22 | 904 B (0.90×) | 1006 B | 3334 B (3.31×) |
+| textproto | 18F45K22 | 642 B (0.91×) | 706 B | 2324 B (3.29×) |
+| kernels | 16F18345 | 163 words (0.93×) | 175 words | 440 words (2.51×) |
+| fixmath | 16F18345 | 504 words (0.90×) | 562 words | 1571 words (2.80×) |
+| textproto | 16F18345 | 416 words (0.95×) | 440 words | 1187 words (2.70×) |
 
-RAM: cpic 42–92 bytes, XC8 42–77, SDCC 109–333.
+RAM: cpic 42–84 bytes, XC8 42–76, SDCC 109–333.

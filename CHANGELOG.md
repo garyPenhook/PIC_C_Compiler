@@ -1,6 +1,28 @@
 # Changelog
 
 ## Unreleased
+* Smaller enhanced mid-range PIC16 code, now below XC8 `-Os` on every program of `benchmarks/size` (PIC16F18345: kernels
+  206 to 163 words, XC8 175; textproto 506 to 416, XC8 440):
+  * An element of an array, or of a constant table, of at most 256 bytes chosen at run time is reached with the low byte
+    of its offset alone: a 16-bit, signed or computed index (`items[i].value`, `names[idx]` with an `int8_t`, `i * 3`)
+    is no longer worked out in 16 bits. FSRnH is the object's own high byte when the object lies inside one 256-byte
+    block of the FSR's addresses; otherwise the carry goes to it. An index outside the object is undefined in C and
+    then reaches another byte (docs/DIALECT.md).
+  * A signed compare with a constant is the sign bit against 0 (`x < 0` is one `btfsc`), one byte after `xorlw 0x80`,
+    and a wider value by its sign and then an unsigned subtract from the constant's first non-zero byte; a byte
+    promoted to `int` is compared as a byte when the constant fits. `x <= 127` of a `signed char` variable needs no code.
+  * A branch to a branch goes straight to the second one's target, as on the PIC18.
+  * `movwf X` / `movf X, f` after an instruction that set Z from the value (`moviw`, `andlw`, `movf m, w` ...) drops the
+    second test.
+  * `d[n++] = '0' + v % 10; v /= 10;` shares one division between the remainder and the quotient, as two adjacent
+    statements already did.
+  * Start-up clears two runs of banked RAM at most 16 bytes apart with one loop, the bytes between included, unless one
+    of them belongs to a `__persistent` or `__at` object. The result no longer depends on where the layout happens to
+    leave a temporary between two arrays.
+* Fixed, wrong code in optimised PIC16 builds: a condition that ends in a bit test of `WREG`, used as a value, loaded the
+  0 before the test (no such test was generated before the signed compares above).
+* `tests/c/signed_const_cmp.c` is checked against host-compiled values: XC-DSC answers `(int8_t)(x / 2 + 1)` against 0
+  inconsistently (for x = -128, `< 0` and `>= 0` both hold), and XC8 gets an `int8_t` against 300 wrong on the PIC16.
 * Smaller PIC18 code: a value built in a scratch register or in an inlined routine's result and then copied with `movff`
   into a byte outside the Access Bank is built in that byte (`movwf D, b`), where BSR already selects its bank all along.
   The same goes for a `volatile` byte when the copy follows its only store (a result that is written once and not read,

@@ -46,7 +46,11 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
      `122_vla_reuse` never ends with a 16-bit `int` (`n < 100000`; with a
      `long` counter its `goto` loop over an array runs as it should, on the PIC18F27Q10). `bug-2732` was the `%s` hang, fixed.
 10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
-   changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).
+   changes. cpic is below XC8 -Os on all three (measured 2026-12-09): fixmath 0.90x on both parts, kernels 0.95x (PIC18)
+   and 0.93x (PIC16), textproto 0.91x and 0.95x. Left on the PIC16: `crc16` copies `crc` and `p` to temporaries and
+   back (the IR keeps `T = crc; ... crc = T ^ x` and a branch-local result copied after the `if`; the PIC18 has the
+   same copies), a 16-bit element read through FSR goes through `__A0` before its destination, and RAM is 5-10 bytes
+   above XC8's.
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
    on very large ones.
 
