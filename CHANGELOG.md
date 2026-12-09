@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+* Smaller code on every target: a read through a `const T *` tests whether the address is in data or program memory, and
+  keeps both reads. Where every value that can reach the pointer variable is a data address, or every one is a program
+  address (a RAM buffer passed to a routine, a string literal passed to another), the test and the unused read are now
+  dropped. A program of UART, SPI, ADC and timer code on the DSPIC33CK64MC105 went from 534 to 460 words. A program that
+  declares `__int24` is left as it was, and so is a pointer that raw `asm` names, that is a global, or that a routine
+  entered from outside the call graph (a handler, an address taken) can set.
 * Smaller PIC18 code: `p[i]` with a pointer variable and a 16-bit index variable adds the two straight into FSR0, six
   words instead of eight and no use of `__A0:__A1`.
 * Fixed, wrong output: a `putch` that itself calls `sprintf` (with text only: a conversion of a number makes the formatting

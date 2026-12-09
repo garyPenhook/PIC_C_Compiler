@@ -8048,7 +8048,7 @@ mod tests {
             s(St::Assign(sink, Ex::new(ExK::Load(elem(WORD)), 16, false))),
         ];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { reserved: Vec::new(), structs: Default::default(),
+        let p = Program { reserved: Vec::new(), has_int24: false, structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
@@ -8084,7 +8084,7 @@ mod tests {
         let sum = bin(BinKind::Add, bin(BinKind::Mul, ld(0), ld(1)), bin(BinKind::Mul, bin(BinKind::Mul, ld(1), ld(0)), ld(0)));
         let body = vec![s(St::Assign(one(2, WORD), sum))];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { reserved: Vec::new(), structs: Default::default(),
+        let p = Program { reserved: Vec::new(), has_int24: false, structs: Default::default(),
             vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };

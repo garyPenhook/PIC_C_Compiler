@@ -92,6 +92,8 @@ exec_tests!(
     arg_order,
     ptr_params,
     ptr_index16,
+    pointer_spaces,
+    int24_not_pointer,
     printf,
     delay,
     structinit,

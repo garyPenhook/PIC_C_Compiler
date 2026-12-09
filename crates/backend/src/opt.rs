@@ -1031,6 +1031,289 @@ fn propagate_params(p: &mut Program) -> bool {
     changed
 }
 
+/// What a 24-bit generic pointer (bit 23 set: data memory, clear: program memory) can point to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Space {
+    /// Nothing is known to be stored yet.
+    Bot,
+    Data,
+    Flash,
+    Either,
+}
+
+impl Space {
+    fn join(self, o: Space) -> Space {
+        match (self, o) {
+            (Space::Bot, x) | (x, Space::Bot) => x,
+            (a, b) if a == b => a,
+            _ => Space::Either,
+        }
+    }
+}
+
+/// The 24-bit variable a place names whole, if it does.
+fn generic_var(p: &Place, vars: &[Var]) -> Option<VarId> {
+    match whole_var(p, vars) {
+        Some(v) if vars[v].bytes == 3 && !vars[v].volatile && p.width() == 24 => Some(v),
+        _ => None,
+    }
+}
+
+/// Whether a value added to or taken from a pointer is an integer and not a pointer.
+fn offset_like(e: &Ex) -> bool {
+    match &e.k {
+        ExK::Const(_) => true,
+        ExK::Conv(x) => x.w < 24,
+        _ => e.w < 24,
+    }
+}
+
+/// The space a 24-bit expression points into, given what each variable holds so far. A null pointer converted from a
+/// 16-bit data pointer counts as data (dereferencing null is undefined), but the constant 0 is not either space.
+fn space_of(e: &Ex, vars: &[Var], funcs: &[Func], sp: &HashMap<VarId, Space>) -> Space {
+    if e.w != 24 {
+        return Space::Either;
+    }
+    match &e.k {
+        // null is neither: it may be tested but not read through
+        ExK::Const(0) => Space::Either,
+        ExK::Const(c) => {
+            if c & 0x80_0000 != 0 {
+                Space::Data
+            } else {
+                Space::Flash
+            }
+        }
+        ExK::Load(p) => match generic_var(p, vars) {
+            Some(v) => sp.get(&v).copied().unwrap_or(Space::Either),
+            None => Space::Either,
+        },
+        ExK::Conv(x) => match &x.k {
+            ExK::FlashAddr(..) => Space::Flash,
+            _ if x.w == 24 => space_of(x, vars, funcs, sp),
+            _ => Space::Either,
+        },
+        ExK::Bin(BinKind::Or, a, b) => {
+            // the generic form of a data address (`expr::generic_of_data`): bit 23 set from a constant, or from the
+            // address not being null
+            let tag = |t: &Ex| match &t.k {
+                ExK::Const(0x80_0000) => true,
+                // `(address != 0) << 23`
+                ExK::Bin(BinKind::Shl, n, k) => {
+                    k.as_const() == Some(23) && matches!(&n.k, ExK::Conv(c) if matches!(c.k, ExK::Cmp(CmpKind::Ne, _, ref z) if z.as_const() == Some(0)))
+                }
+                _ => false,
+            };
+            if tag(b) || tag(a) { Space::Data } else { Space::Either }
+        }
+        ExK::Bin(BinKind::Add, a, b) => {
+            if offset_like(b) {
+                space_of(a, vars, funcs, sp)
+            } else if offset_like(a) {
+                space_of(b, vars, funcs, sp)
+            } else {
+                Space::Either
+            }
+        }
+        ExK::Bin(BinKind::Sub, a, b) if offset_like(b) => space_of(a, vars, funcs, sp),
+        ExK::Call(f, _) => match funcs[*f].result {
+            Some(r) if !funcs[*f].reg && vars[r].bytes == 3 => sp.get(&r).copied().unwrap_or(Space::Either),
+            _ => Space::Either,
+        },
+        _ => Space::Either,
+    }
+}
+
+/// A dereference of a generic pointer tests bit 23 to choose between a data read and a table read. When the only values
+/// that ever reach the pointer variable are data addresses, or are all program-memory addresses, the test has one
+/// answer and the other arm goes.
+///
+/// The variables looked at are scalar 24-bit locals, parameters and results (a global starts as null, which is neither).
+/// A variable counts only when every write to it is a whole assignment, an increment, or the argument of a call to a
+/// routine that is entered from its call sites alone, so the join of those values is what it can hold.
+fn pointer_spaces(p: &mut Program) -> bool {
+    // a 24-bit value is a generic pointer only when the language has no 24-bit integer of its own
+    if p.has_int24 || !p.vars.iter().any(|v| v.bytes == 3 && !v.by_ref && !v.volatile) {
+        return false;
+    }
+    struct W<'a> {
+        vars: &'a [Var],
+        plain: HashMap<VarId, u32>,
+        writes: HashMap<VarId, u32>,
+        assigns: HashMap<VarId, Vec<Ex>>,
+        bad: HashSet<VarId>,
+    }
+    impl Visit for W<'_> {
+        fn ex(&mut self, e: &Ex) {
+            if let ExK::Addr(pl) = &e.k {
+                if let Some(v) = base_var(pl) {
+                    self.bad.insert(v);
+                }
+            }
+        }
+        fn place(&mut self, pl: &Place, a: Acc) {
+            if a != Acc::Read {
+                if let Some(v) = base_var(pl) {
+                    *self.writes.entry(v).or_default() += 1;
+                }
+            }
+            // a pointer parameter used as the base of a place is a different, 16-bit, use; nothing to record
+        }
+        fn stmt(&mut self, s: &S) {
+            match &s.st {
+                St::Assign(pl, e) => {
+                    if let Some(v) = generic_var(pl, self.vars) {
+                        *self.plain.entry(v).or_default() += 1;
+                        self.assigns.entry(v).or_default().push(e.clone());
+                    }
+                }
+                St::Add(pl, _) => {
+                    if let Some(v) = generic_var(pl, self.vars) {
+                        *self.plain.entry(v).or_default() += 1;
+                    }
+                }
+                St::Save { items, .. } => {
+                    for i in items {
+                        if let SaveIt::Var(v) = i {
+                            self.bad.insert(*v);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut w = W { vars: &p.vars, plain: HashMap::new(), writes: HashMap::new(), assigns: HashMap::new(), bad: HashSet::new() };
+    let mut all = Facts::default();
+    for f in p.funcs.iter().map(|f| &f.body).chain(std::iter::once(&p.main.body)) {
+        w_block(&mut w, f);
+        w_block(&mut all, f);
+    }
+    let per: Vec<Facts> = p.funcs.iter().map(|f| scan(&f.body)).collect();
+    let outside: HashSet<FuncId> = p.isrs.iter().map(|(f, _)| *f).chain(reachable_otherwise(p)).collect();
+    let saved = saved_funcs(p);
+    // the arguments of every call are assignments to the parameters; a routine entered any other way, or called
+    // without one of them, takes anything
+    for fi in 0..p.funcs.len() {
+        let f = &p.funcs[fi];
+        let sites = all.sites.get(&fi);
+        let closed = !(outside.contains(&fi) || all.faddr.contains(&fi) || per[fi].asm || saved.contains(&fi) || f.reg);
+        for &pv in &f.params {
+            if p.vars[pv].bytes != 3 {
+                continue;
+            }
+            let mut n = 0;
+            for site in sites.into_iter().flatten() {
+                for (pl, e) in site {
+                    if matches!(pl.base, Base::Var(v) if v == pv) {
+                        if generic_var(pl, &p.vars) == Some(pv) {
+                            w.assigns.entry(pv).or_default().push(e.clone());
+                            n += 1;
+                        } else {
+                            w.bad.insert(pv);
+                        }
+                    }
+                }
+            }
+            if !closed || n != sites.map_or(0, |s| s.len()) {
+                w.bad.insert(pv);
+            }
+        }
+    }
+    // raw assembly may store to any variable it names
+    let mut in_asm: HashSet<&str> = HashSet::new();
+    for f in p.funcs.iter().map(|f| &f.body).chain(std::iter::once(&p.main.body)) {
+        fn lines<'a>(b: &'a [S], out: &mut Vec<&'a str>) {
+            for s in b {
+                match &s.st {
+                    St::Asm(l) => out.extend(l.iter().map(String::as_str)),
+                    St::If(arms, other) => {
+                        for (_, b) in arms {
+                            lines(b, out);
+                        }
+                        lines(other, out);
+                    }
+                    St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => lines(b, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut text = Vec::new();
+        lines(f, &mut text);
+        for l in text {
+            in_asm.extend(l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')));
+        }
+    }
+    let candidate = |v: VarId, w: &W| {
+        let var = &p.vars[v];
+        matches!(var.kind, VarKind::Local | VarKind::Param | VarKind::Result | VarKind::Hidden)
+            && var.bytes == 3
+            && !var.by_ref
+            && !var.volatile
+            && !in_asm.contains(var.asm.as_str())
+            && !w.bad.contains(&v)
+            && !all.addr.contains(&v)
+            && var.init.is_none()
+            // every write is a whole assignment or an increment (a parameter's call arguments are counted above)
+            && w.writes.get(&v).copied().unwrap_or(0) == w.plain.get(&v).copied().unwrap_or(0)
+    };
+    let cands: Vec<VarId> = (0..p.vars.len()).filter(|&v| candidate(v, &w)).collect();
+    let mut sp: HashMap<VarId, Space> = cands.iter().map(|&v| (v, Space::Bot)).collect();
+    let mut grew = true;
+    let mut rounds = 0;
+    while grew && rounds < 64 {
+        grew = false;
+        rounds += 1;
+        for &v in &cands {
+            let mut now = Space::Bot;
+            for e in w.assigns.get(&v).into_iter().flatten() {
+                now = now.join(space_of(e, &p.vars, &p.funcs, &sp));
+            }
+            let old = sp[&v];
+            let joined = old.join(now);
+            if joined != old {
+                sp.insert(v, joined);
+                grew = true;
+            }
+        }
+    }
+    if grew {
+        return false;
+    }
+    // each choice of arm
+    fn rewrite(b: &mut Vec<S>, vars: &[Var], sp: &HashMap<VarId, Space>) -> bool {
+        let mut changed = false;
+        let old = std::mem::take(b);
+        for mut s in old {
+            if let St::If(arms, other) = &s.st
+                && arms.len() == 1
+                && let ExK::Cmp(CmpKind::Ge, l, r) = &arms[0].0.k
+                && r.as_const() == Some(0x80_0000)
+                && let ExK::Load(pl) = &l.k
+                && let Some(v) = generic_var(pl, vars)
+                && let Some(&space @ (Space::Data | Space::Flash)) = sp.get(&v)
+            {
+                let mut chosen = if space == Space::Data { arms[0].1.clone() } else { other.clone() };
+                rewrite(&mut chosen, vars, sp);
+                b.extend(chosen);
+                changed = true;
+                continue;
+            }
+            for sub in blocks_mut(&mut s.st) {
+                changed |= rewrite(sub, vars, sp);
+            }
+            b.push(s);
+        }
+        changed
+    }
+    let vars = p.vars.clone();
+    let mut changed = false;
+    for (_, body) in all_bodies(p) {
+        changed |= rewrite(body, &vars, &sp);
+    }
+    changed
+}
+
 /// Whether the statements read or write anything through the pointer in `pv`.
 fn through(body: &[S], pv: VarId) -> bool {
     struct T(VarId, bool);
@@ -4822,6 +5105,7 @@ fn optimize_core(p: &mut Program) {
         fold_all(p);
         let mut changed = range_checks(p);
         changed |= propagate_params(p);
+        changed |= pointer_spaces(p);
         changed |= specialize_literals(p);
         changed |= specialize_const_arrays(p);
         changed |= propagate_ref_params(p);
@@ -5009,7 +5293,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { reserved: Vec::new(), structs: Default::default(),
+        Program { reserved: Vec::new(), has_int24: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false }).collect(),

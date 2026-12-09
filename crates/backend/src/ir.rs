@@ -461,6 +461,8 @@ pub struct Program {
     /// General-purpose RAM `[start, end)` that the program's own objects placed at fixed addresses (`__at`) occupy: no
     /// variable or stack goes there, and start-up does not clear it.
     pub reserved: Vec<(u32, u32)>,
+    /// The source declares an object of the `__int24` type: a 24-bit value is then not always a generic pointer.
+    pub has_int24: bool,
 }
 
 impl Place {

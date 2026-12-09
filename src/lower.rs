@@ -248,6 +248,8 @@ pub struct Lower<'a> {
     pub(crate) switches: Vec<SwitchCtx>,
     pub(crate) span: Span,
     pub(crate) ntemp: u32,
+    /// `__int24` appears in the source (`ir::Program::has_int24`).
+    pub(crate) has_int24: bool,
     /// Depth of the expression being lowered.
     pub(crate) rdepth: u32,
     pub(crate) failed: bool,
@@ -355,6 +357,7 @@ impl<'a> Lower<'a> {
             switches: Vec::new(),
             span: Span::default(),
             ntemp: 0,
+            has_int24: false,
             rdepth: 0,
             failed: false,
             vla_save: Vec::new(),
@@ -550,7 +553,13 @@ impl<'a> Lower<'a> {
             BaseTy::Char(s) => CTy::Int(8, s.unwrap_or(!self.opts.unsigned_char)),
             BaseTy::Short(s) | BaseTy::Int(s) => CTy::Int(16, *s),
             BaseTy::Long(s) => CTy::Int(32, *s),
-            BaseTy::Int24(s) => CTy::Int(24, *s),
+            BaseTy::Int24(s) => {
+                // the generated device header declares its 24-bit registers with it: only the program's own use counts
+                if !self.builtin_files.contains(&sp.file) {
+                    self.has_int24 = true;
+                }
+                CTy::Int(24, *s)
+            }
             // a `__bit` object is a one-bit unsigned field of the byte `__at` names: it reads as 0 or 1, and a value stored in
             // it keeps its lowest bit (XC8 DS-50002737L 5.3.2.1), where a `_Bool` would keep whether it is zero
             BaseTy::Bit => {
@@ -4330,6 +4339,7 @@ impl<'a> Lower<'a> {
         };
         let mut program = Program {
             reserved: self.at_ranges,
+            has_int24: self.has_int24,
             structs: Default::default(),
             vars: self.vars,
             funcs,
