@@ -4340,6 +4340,7 @@ impl<'a> Lower<'a> {
         let mut program = Program {
             reserved: self.at_ranges,
             has_int24: self.has_int24,
+            flash_small: false,
             structs: Default::default(),
             vars: self.vars,
             funcs,

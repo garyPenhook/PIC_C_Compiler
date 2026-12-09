@@ -56,5 +56,26 @@ an object); stores through one do not exist (the pointee is const). Back end: `S
 * M3 may start.
 * Each row of the table gets a front-end test (accepted and rejected assignments) before code generation exists.
 
+## Amendment (2026-12-09): a flash-only pointer is two bytes on a small part
+
+The rule above keeps the *declared* size of a pointer at three bytes, and that stays: the size of an object, of a
+structure holding a `const T *` and of a parameter as seen from outside the program does not change. What changes is the
+storage of a compiler-visible scalar (a local, a parameter, a compiler temporary) that the whole-program analysis
+`opt::pointer_spaces` proves holds only program-memory addresses. On a PIC18 with at most 64 KB of program memory every
+such address fits 16 bits (bit 23 is clear and bits 16 to 22 are zero), so the variable is kept in two bytes: a load
+reads the two bytes and zero-extends, an assignment, increment or call argument keeps the low 16 bits, and `FlashSeekAt`
+of such a value clears TBLPTRU instead of loading it.
+
+The analysis is the one that already removes the data-space arm of a dereference, so nothing new is assumed: the
+variable's address is never taken, no inline assembly names it, it is not in a `Save`, every write is a whole assignment,
+an increment or the argument of a call to a routine reached only from its call sites, and every value written is a
+program-memory address (a string literal or another such variable plus an integer). The null pointer is not one (it joins
+to either space), so a pointer that can be null is not narrowed. A variable read or written other than as the whole value
+(a byte of it, a shifted part) is not narrowed. A routine's result is not narrowed. A part with more than 64 KB of
+program memory, and the dsPIC33, keep three bytes (`Program::flash_small`).
+
+This is the narrowing XC8 does by whole-program inference (guide 5.3.6.3.2), done only where cpic can prove it, and only
+in the two ways it helps: a smaller frame and no third byte to load, step or pass.
+
 ## How to reverse
 The rule is a front-end change only. The kind field is already in the IR.

@@ -1152,6 +1152,7 @@ fn pointer_spaces(p: &mut Program) -> bool {
             }
         }
         fn place(&mut self, pl: &Place, a: Acc) {
+
             if a != Acc::Read {
                 if let Some(v) = base_var(pl) {
                     *self.writes.entry(v).or_default() += 1;
@@ -1311,7 +1312,116 @@ fn pointer_spaces(p: &mut Program) -> bool {
     for (_, body) in all_bodies(p) {
         changed |= rewrite(body, &vars, &sp);
     }
+    // Program memory of at most 64 KB: a pointer that only ever holds program-memory addresses keeps two bytes.
+    if p.flash_small {
+        // read or written other than as the whole 24-bit value (a byte of it, a shifted part), once the arms that went are gone
+        struct Partial<'a>(&'a [Var], HashSet<VarId>);
+        impl Visit for Partial<'_> {
+            fn ex(&mut self, e: &Ex) {
+                if let ExK::Load(pl) = &e.k
+                    && let Some(v) = base_var(pl)
+                    && generic_var(pl, self.0) != Some(v)
+                {
+                    self.1.insert(v);
+                }
+            }
+            fn place(&mut self, pl: &Place, _: Acc) {
+                if let Some(v) = base_var(pl)
+                    && generic_var(pl, self.0) != Some(v)
+                {
+                    self.1.insert(v);
+                }
+            }
+        }
+        let mut pt = Partial(&vars, HashSet::new());
+        for f in p.funcs.iter().map(|f| &f.body).chain(std::iter::once(&p.main.body)) {
+            w_block(&mut pt, f);
+        }
+        let partial = pt.1;
+        let narrow: HashSet<VarId> = sp
+            .iter()
+            .filter(|&(&v, &s)| s == Space::Flash && !partial.contains(&v) && matches!(vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden))
+            .map(|(&v, _)| v)
+            .collect();
+        if !narrow.is_empty() {
+            narrow_pointers(p, &narrow);
+            changed = true;
+        }
+    }
     changed
+}
+
+/// A 24-bit value as the 16 bits it narrows to (and back: the loads of a narrowed variable are zero-extended). The low 16
+/// bits of a sum, a difference or a bit operation depend only on the low 16 bits of the operands, so the narrowing goes
+/// inside them (`p = p + 1` stays an increment of two bytes).
+fn to16(e: &Ex) -> Ex {
+    match &e.k {
+        ExK::Conv(x) if x.w == 16 && !x.signed => (**x).clone(),
+        ExK::Const(c) => Ex::konst(c & 0xFFFF, 16, false),
+        ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), a, b) if e.w == 24 && !e.signed => {
+            Ex::new(ExK::Bin(*op, Box::new(to16(a)), Box::new(to16(b))), 16, false)
+        }
+        _ => conv16(e.clone()),
+    }
+}
+
+/// Keeps each variable of `set` (24-bit pointers into program memory below 64 KB, loaded whole or assigned whole) in two
+/// bytes: a load reads the 16 bits and zero-extends, an assignment, an increment and a call argument keep the low 16 bits.
+fn narrow_pointers(p: &mut Program, set: &HashSet<VarId>) {
+    let whole = |pl: &Place| {
+        matches!(pl.base, Base::Var(v) if set.contains(&v)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 24
+    };
+    fn stmts(b: &mut [S], whole: &dyn Fn(&Place) -> bool) {
+        for s in b {
+            match &mut s.st {
+                St::Assign(pl, e) if whole(pl) => {
+                    pl.ty = Ty::Int(16, false);
+                    *e = to16(e);
+                }
+                St::Add(pl, k) if whole(pl) => {
+                    pl.ty = Ty::Int(16, false);
+                    *k &= 0xFFFF;
+                }
+                St::Call(_, args) => {
+                    for (pl, e) in args {
+                        if whole(pl) {
+                            pl.ty = Ty::Int(16, false);
+                            *e = to16(e);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for sub in blocks_mut(&mut s.st) {
+                stmts(sub, whole);
+            }
+        }
+    }
+    for (_, body) in all_bodies(p) {
+        m_block(body, &mut |e: &mut Ex| match &mut e.k {
+            ExK::Load(pl) if e.w == 24 && whole(pl) => {
+                let mut inner = pl.clone();
+                inner.ty = Ty::Int(16, false);
+                *e = Ex::new(ExK::Conv(Box::new(Ex::new(ExK::Load(inner), 16, false))), 24, false);
+            }
+            ExK::Call(_, args) => {
+                for (pl, a) in args {
+                    if whole(pl) {
+                        pl.ty = Ty::Int(16, false);
+                        *a = to16(a);
+                    }
+                }
+            }
+            _ => {}
+        });
+        stmts(body, &whole);
+    }
+    for &v in set {
+        p.vars[v].bytes = 2;
+        if matches!(p.vars[v].ty, Ty::Int(24, _)) {
+            p.vars[v].ty = Ty::Int(16, false);
+        }
+    }
 }
 
 /// Whether the statements read or write anything through the pointer in `pv`.
@@ -5161,11 +5271,18 @@ fn byte_read(s: &S, vars: &[Var]) -> Option<(VarId, Ex)> {
     (simple && matches!(src.base, Base::FlashNext(_)) && src.idx.is_none() && e.w == 8).then(|| (b, e.clone()))
 }
 
-/// The whole 24-bit variable `e` loads.
+/// The whole pointer variable `e` loads: 24 bits, or the 16 bits of a narrowed one, zero-extended.
 fn whole_ptr(e: &Ex, vars: &[Var]) -> Option<VarId> {
-    let ExK::Load(pl) = &e.k else { return None };
+    let (pl, bits) = match &e.k {
+        ExK::Load(pl) => (pl, e.w),
+        ExK::Conv(x) if e.w == 24 && x.w == 16 && !x.signed => match &x.k {
+            ExK::Load(pl) => (pl, 16),
+            _ => return None,
+        },
+        _ => return None,
+    };
     match pl.base {
-        Base::Var(v) if pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 24 && vars[v].bytes == 3 => Some(v),
+        Base::Var(v) if pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == bits && matches!(bits, 16 | 24) && vars[v].bytes * 8 == bits as u32 => Some(v),
         _ => None,
     }
 }
@@ -5461,7 +5578,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { reserved: Vec::new(), has_int24: false, structs: Default::default(),
+        Program { reserved: Vec::new(), has_int24: false, flash_small: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false }).collect(),

@@ -41,6 +41,7 @@ exec_tests!(
     arrays,
     postinc_acc,
     flash_reread,
+    ptr_narrow,
     init,
     recursion,
     stack_overflow,
@@ -159,4 +160,13 @@ fn vector_tables() {
 #[test]
 fn at_above_0xfff_on_the_q41() {
     common::check_on("at_ram_q41", "18F16Q41");
+}
+
+/// On a part with at most 64 KB of program memory a pointer that only holds program-memory addresses takes two bytes.
+#[test]
+fn narrow_program_memory_pointers() {
+    for device in ["18F46K22", "18F16Q41"] {
+        common::check_on("ptr_narrow", device);
+        common::check_on("flash_reread", device);
+    }
 }

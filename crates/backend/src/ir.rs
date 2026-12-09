@@ -463,6 +463,9 @@ pub struct Program {
     pub reserved: Vec<(u32, u32)>,
     /// The source declares an object of the `__int24` type: a 24-bit value is then not always a generic pointer.
     pub has_int24: bool,
+    /// The part is a PIC18 with at most 64 KB of program memory: every program-memory address fits 16 bits, so a pointer that
+    /// only ever holds such addresses is kept in two bytes (`opt::pointer_spaces`).
+    pub flash_small: bool,
 }
 
 impl Place {

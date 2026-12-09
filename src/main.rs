@@ -240,6 +240,7 @@ fn real_main() -> ExitCode {
             if compiled.errors == 1 { "" } else { "s" }
         ));
     };
+    program.flash_small = dev.device.family == "pic18" && dev.memory.program.size <= 0x1_0000;
     if optimise {
         backend::opt::optimize(&mut program, true);
         if dev.device.family != "dspic33" {
