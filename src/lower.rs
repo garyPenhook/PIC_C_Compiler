@@ -1898,6 +1898,7 @@ impl<'a> Lower<'a> {
                     asm,
                     bytes: vec![],
                     alias: None,
+                    relocs: Vec::new(),
                 });
                 Loc::Flash(self.flash.len() - 1)
             } else {
@@ -2060,6 +2061,55 @@ impl<'a> Lower<'a> {
             self.new_flash_obj(name, span, ty, q, &vals);
             return;
         }
+        // A table of string-literal addresses (`static const char *const names[] = { "a", "b" }`) on a PIC18 lives in program
+        // memory too: its entries are addresses the code generator writes once the tables are placed, where in RAM it would
+        // cost a copy of them at start-up. Anything but literals and zeros stays an ordinary array.
+        if prior.is_none()
+            && q.is_const
+            && !q.is_volatile
+            && is_static
+            && storage != Storage::Register
+            && matches!(self.dev.device.family.as_str(), "pic18" | "pic16e")
+            && ty.is_array()
+            && ty.base_elem().is_pointer()
+            && ty.base_elem().width() == 24
+            && let Some(init) = init
+            && let Some(slots) = self.quietly(|l| l.flat_init(&ty, init, span, true))
+            && slots.iter().all(|s| match s {
+                None | Some(Slot::Const(0)) => true,
+                Some(Slot::Expr(e)) => matches!(e.k, ExprK::Str(_)),
+                _ => false,
+            })
+            && slots.iter().any(|s| matches!(s, Some(Slot::Expr(_))))
+        {
+            let elem = ty.base_elem().clone();
+            let esz = elem.size().unwrap_or(3);
+            let mut relocs: Vec<(u32, usize, u32)> = Vec::new();
+            let mut ok = true;
+            for (i, s) in slots.iter().enumerate() {
+                let Some(Slot::Expr(e)) = s else { continue };
+                let (val, pre) = self.capture(|l| {
+                    let val = l.rv(e)?;
+                    l.assign_conv(val, &elem, e.span)
+                });
+                fn target(ex: &Ex) -> Option<(usize, u32)> {
+                    match &ex.k {
+                        ExK::FlashAddr(t, off) => Some((*t, *off)),
+                        ExK::Conv(x) => target(x),
+                        _ => None,
+                    }
+                }
+                match val.and_then(|v| target(&v.ex)) {
+                    Some((t, off)) if pre.is_empty() => relocs.push((i as u32 * esz, t, off)),
+                    _ => ok = false,
+                }
+            }
+            if ok {
+                self.new_flash_obj(name, span, ty, q, &vec![None; slots.len()]);
+                self.flash.last_mut().unwrap().relocs = relocs;
+                return;
+            }
+        }
         let v = match &prior {
             Some(Obj {
                 loc: Loc::Var(v), ..
@@ -2132,6 +2182,7 @@ impl<'a> Lower<'a> {
             asm,
             bytes,
             alias: None,
+            relocs: Vec::new(),
         });
         let loc = Loc::Flash(self.flash.len() - 1);
         let ob = Obj {

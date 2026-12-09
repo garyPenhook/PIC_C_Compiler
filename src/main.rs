@@ -240,7 +240,9 @@ fn real_main() -> ExitCode {
             if compiled.errors == 1 { "" } else { "s" }
         ));
     };
-    program.flash_small = dev.device.family == "pic18" && dev.memory.program.size <= 0x1_0000;
+    // an enhanced mid-range part reads program memory through a 16-bit FSR value (the word address and bit 15)
+    let pic18 = dev.device.family == "pic18";
+    program.flash_small = pic18 && dev.memory.program.size <= 0x1_0000 || dev.device.family == "pic16e";
     if optimise {
         backend::opt::optimize(&mut program, true);
         if dev.device.family != "dspic33" {
@@ -261,7 +263,7 @@ fn real_main() -> ExitCode {
     target.linked_modules = !modules.files.is_empty();
     let mut generated = generate(&program, &target);
     // Pointers of one byte cost the padding that keeps the tables in one page: kept when the image is smaller
-    if optimise && program.flash_small && generated.errors.is_empty() {
+    if optimise && pic18 && program.flash_small && generated.errors.is_empty() {
         let mut alt = program.clone();
         if backend::opt::narrow_bytes(&mut alt) {
             let g = generate(&alt, &target);

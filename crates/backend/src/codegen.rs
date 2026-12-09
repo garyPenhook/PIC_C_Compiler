@@ -7883,6 +7883,27 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     } else {
         items
     };
+    // Tables that hold addresses of other tables (`FlashObj::relocs`): the sizes are fixed, so the labels do not move
+    // when the bytes are written.
+    let items = if p.flash.iter().any(|f| !f.relocs.is_empty()) {
+        let labels = assemble(&items, 0).labels;
+        let mut items = items;
+        for f in p.flash.iter().filter(|f| f.alias.is_none() && !f.relocs.is_empty()) {
+            let Some(at) = items.iter().position(|it| matches!(it, Item::Label(n) if *n == f.asm)) else { continue };
+            let Some(Item::Data(bytes)) = items.get_mut(at + 1) else { continue };
+            for &(off, t, toff) in &f.relocs {
+                let (m, o) = p.flash[t].alias.map_or((t, 0), |(m, o)| (m, o));
+                let Some(&w) = labels.get(&p.flash[m].asm) else { continue };
+                let addr = w * 2 + o + toff;
+                for k in 0..3 {
+                    bytes[off as usize + k] = (addr >> (8 * k)) as u8;
+                }
+            }
+        }
+        items
+    } else {
+        items
+    };
     let asmd: Assembled = assemble(&items, 0);
     let mut text = String::new();
     text.push_str(&format!("; cpic output for {}\n", p.device));

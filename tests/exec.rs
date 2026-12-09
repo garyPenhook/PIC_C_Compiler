@@ -42,6 +42,8 @@ exec_tests!(
     postinc_acc,
     flash_reread,
     ptr_narrow,
+    flash_ptr_table,
+    ptr_index,
     init,
     recursion,
     stack_overflow,
@@ -175,6 +177,11 @@ narrow_tests! {
     narrow_ptr_q41: "ptr_narrow", "18F16Q41", false;
     narrow_reread_k22: "flash_reread", "18F46K22", false;
     narrow_reread_q41: "flash_reread", "18F16Q41", false;
+    table_k22: "flash_ptr_table", "18F46K22", false;
+    table_q41: "flash_ptr_table", "18F16Q41", false;
+    table_byte_k22: "flash_ptr_table", "18F46K22", true;
+    index_k22: "ptr_index", "18F46K22", false;
+    index_q41: "ptr_index", "18F16Q41", false;
     byte_ptr_k22: "ptr_narrow", "18F46K22", true;
     byte_ptr_q41: "ptr_narrow", "18F16Q41", true;
     byte_reread_k22: "flash_reread", "18F46K22", true;

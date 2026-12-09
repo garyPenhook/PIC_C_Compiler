@@ -73,6 +73,10 @@ pub struct FlashObj {
     /// so its own reads keep its size: the PIC18 short TBLPTR path for a table of at most 256 bytes still applies
     /// to them, while reads through the merged table go by the size of the whole.
     pub alias: Option<(usize, u32)>,
+    /// Addresses of other tables held in this one, as (byte offset here, table, byte offset in it): the table of a
+    /// `static const char *const names[]`. `bytes` has zeros there; the code generator writes the three bytes of the
+    /// address (a generic pointer to program memory) once the tables are placed.
+    pub relocs: Vec<(u32, usize, u32)>,
 }
 
 /// A scalar storage place: `bytes` bytes starting `off` bytes into `base`, or a single bit of
@@ -463,8 +467,9 @@ pub struct Program {
     pub reserved: Vec<(u32, u32)>,
     /// The source declares an object of the `__int24` type: a 24-bit value is then not always a generic pointer.
     pub has_int24: bool,
-    /// The part is a PIC18 with at most 64 KB of program memory: every program-memory address fits 16 bits, so a pointer that
-    /// only ever holds such addresses is kept in two bytes (`opt::pointer_spaces`).
+    /// Every program-memory address fits 16 bits (a PIC18 with at most 64 KB of program memory, or an enhanced mid-range
+    /// part, whose FSR value for a program word is its address with bit 15 set), so a pointer that only ever holds such
+    /// addresses is kept in two bytes (`opt::pointer_spaces`).
     pub flash_small: bool,
     /// The variables `opt::narrow_pointers` keeps in two bytes.
     pub narrowed: Vec<VarId>,

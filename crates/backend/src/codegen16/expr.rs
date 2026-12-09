@@ -1118,6 +1118,25 @@ impl<'p> G<'p> {
             self.shift(BinKind::Shl, &a, &sh, e);
             return;
         }
+        // A multiplication by a constant of two set bits (3, 5, 6, 9, 10, 12) is two shifts and an add when the other operand
+        // is a variable, read twice: with no multiplication left the helper and the setup of its call are not needed.
+        if self.tgt.opt && k == BinKind::Mul && n <= 2
+            && let Some(c) = b.as_const()
+            && c.count_ones() == 2 && c <= 12
+            && fn_cheap(&a, &self.p.vars)
+        {
+            let (lo, hi) = (c.trailing_zeros(), 31 - c.leading_zeros());
+            let shl = |x: &Ex, by: u32| {
+                if by == 0 {
+                    x.clone()
+                } else {
+                    Ex::new(ExK::Bin(BinKind::Shl, Box::new(x.clone()), Box::new(Ex::konst(by, 8, false))), e.w, e.signed)
+                }
+            };
+            let sum = Ex::new(ExK::Bin(BinKind::Add, Box::new(shl(&a, hi)), Box::new(shl(&a, lo))), e.w, e.signed);
+            self.ev(&sum);
+            return;
+        }
         // Both operands are already addressed by the read-only paired walk. Load B directly:
         // evaluating these loads into A cannot overwrite B or either pointer. Keep the
         // ordinary evaluation path for every other expression (especially helper calls).
@@ -1513,5 +1532,15 @@ impl<'p> G<'p> {
             }
         }
         self.label(&ne);
+    }
+}
+
+/// An operand that is a variable, possibly widened: cheap to read twice.
+fn fn_cheap(e: &Ex, vars: &[crate::ir::Var]) -> bool {
+    match &e.k {
+        // not a volatile one: it would be read twice
+        ExK::Load(pl) => matches!(pl.base, Base::Var(v) if !vars[v].volatile) && pl.idx.is_none() && pl.dbit.is_none(),
+        ExK::Conv(x) => fn_cheap(x, vars),
+        _ => false,
     }
 }

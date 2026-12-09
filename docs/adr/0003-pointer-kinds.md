@@ -89,5 +89,25 @@ value to another such pointer or parameter. A comparison, a difference or a stor
 address, so the pointer keeps two bytes. The padding costs flash, so `cpic` builds the program both ways and keeps the
 smaller image; `CPIC_FORCE_BYTE_PTR` keeps the one-byte form whatever the size, for the tests of the padding.
 
+## Amendment (2026-12-09, third): tables of string addresses, and data-only pointers
+
+A `static const` array of string literals (`static const char *const names[] = { "a", "b" }`, null entries allowed) on a
+PIC18 or an enhanced mid-range PIC16 is a table in program memory. Its entries are the addresses of the strings, three bytes
+each (a generic pointer to program memory), written by the code generator once the tables are placed (`FlashObj::relocs`);
+in RAM the table would cost a start-up copy of every entry and its bytes. A load from it is known to be an address of
+program memory, so a pointer that holds nothing else takes two bytes on these parts (the amendment above; on the enhanced
+mid-range core the two bytes are the FSR value of the program word, with bit 15 set). An array with non-constant pointers, or
+one that is not `const`, stays in RAM. A table of 3-byte pointers on a dsPIC33 is in RAM and is not covered (see below).
+
+A pointer that only ever holds addresses of data keeps the two bytes of the address, on every part: the third byte is the tag
+that told data from program memory, and it goes with the test that read it. It qualifies only where no use needs the tag, which
+`opt::keep_pointers` checks (the pointer is used only as the base of an access, in an address computed from it, or to give a
+value to another such pointer or parameter; a comparison, a difference, a store in a wide variable or any use the scan does
+not account for keeps the three bytes).
+
+Known defect, not changed here: the dsPIC33 code generator keeps a table of 3-byte pointers in RAM with the entries unaligned,
+and reads an entry at an odd address with a word move, which traps. `tests/c/flash_ptr_table.c` shows it and is left out of
+the dsPIC33 run.
+
 ## How to reverse
 The rule is a front-end change only. The kind field is already in the IR.

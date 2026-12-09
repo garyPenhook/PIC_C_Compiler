@@ -2539,6 +2539,7 @@ impl Lower<'_> {
             asm,
             bytes,
             alias: None,
+            relocs: Vec::new(),
         });
         self.flash.len() - 1
     }

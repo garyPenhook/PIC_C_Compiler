@@ -624,13 +624,35 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     } else {
         items
     };
-    let mut asmd: Assembled = assemble16(&items, 0, false);
-    let multipage = asmd.words > 2048
-        && !(tgt.opt && paging::reset_page(&items, &asmd, p, tgt, &objs, &layout));
-    if multipage {
-        asmd = if tgt.opt && paging::trackable(&items, p, tgt, &objs, &layout) {
-            crate::asm::assemble16_tracked(&items, 0)
-        } else { assemble16(&items, 0, true) };
+    let build = |items: &[Item]| -> Assembled {
+        let mut asmd: Assembled = assemble16(items, 0, false);
+        let multipage = asmd.words > 2048
+            && !(tgt.opt && paging::reset_page(items, &asmd, p, tgt, &objs, &layout));
+        if multipage {
+            asmd = if tgt.opt && paging::trackable(items, p, tgt, &objs, &layout) {
+                crate::asm::assemble16_tracked(items, 0)
+            } else { assemble16(items, 0, true) };
+        }
+        asmd
+    };
+    let mut asmd = build(&items);
+    // Tables that hold addresses of other tables (`FlashObj::relocs`): a word of the table holds one byte of the address
+    // as the FSR reads it (the word address, with bit 15 set). The sizes are fixed, so the layout is the same again.
+    if p.flash.iter().any(|f| !f.relocs.is_empty()) {
+        let mut items = items;
+        for f in p.flash.iter().filter(|f| f.alias.is_none() && !f.relocs.is_empty()) {
+            let Some(at) = items.iter().position(|it| matches!(it, Item::Label(n) if *n == f.asm)) else { continue };
+            let Some(Item::Data(bytes)) = items.get_mut(at + 1) else { continue };
+            for &(off, t, toff) in &f.relocs {
+                let (m, o) = p.flash[t].alias.map_or((t, 0), |(m, o)| (m, o));
+                let Some(&w) = asmd.labels.get(&p.flash[m].asm) else { continue };
+                let addr = w + o + toff;
+                bytes[off as usize] = addr as u8;
+                bytes[off as usize + 1] = ((addr >> 8) & 0x7F) as u8 | 0x80;
+                bytes[off as usize + 2] = 0;
+            }
+        }
+        asmd = build(&items);
     }
     let mut text = String::new();
     text.push_str(&format!("; cpic output for {}\n", p.device));
