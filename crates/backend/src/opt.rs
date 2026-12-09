@@ -5100,6 +5100,173 @@ pub fn optimize_sized<B: Send>(p: &mut Program, size: &(dyn Fn(&Program) -> Opti
     None
 }
 
+// ---- reading a flash byte twice -------------------------------------------------------------------
+
+/// Whether a statement (and what is inside it) reads a byte at TBLPTR as it stands.
+struct NextRead(bool);
+
+impl Visit for NextRead {
+    fn ex(&mut self, e: &Ex) {
+        if let ExK::Load(p) | ExK::Addr(p) = &e.k {
+            self.0 |= matches!(p.base, Base::FlashNext(_));
+        }
+    }
+    fn place(&mut self, p: &Place, _: Acc) {
+        self.0 |= matches!(p.base, Base::FlashNext(_));
+    }
+    fn stmt(&mut self, s: &S) {
+        self.0 |= matches!(s.st, St::Asm(_));
+    }
+}
+
+/// What a run of statements is known to leave in the pointer variables: a version for each variable (every write
+/// makes a new one), the variable a copy was made from, and the last byte read from a program-memory address.
+#[derive(Default)]
+struct Known {
+    ver: HashMap<VarId, u32>,
+    from: HashMap<VarId, (VarId, u32)>,
+    /// (what the address was a copy of, the Byte variable the read went to, that variable's version)
+    read: Option<((VarId, u32), VarId, u32)>,
+}
+
+impl Known {
+    fn version(&self, v: VarId) -> u32 {
+        self.ver.get(&v).copied().unwrap_or(0)
+    }
+    fn key(&self, v: VarId) -> (VarId, u32) {
+        self.from.get(&v).copied().unwrap_or((v, self.version(v)))
+    }
+    fn written(&mut self, v: VarId) {
+        *self.ver.entry(v).or_insert(0) += 1;
+        self.from.remove(&v);
+    }
+    fn forget(&mut self) {
+        self.ver.clear();
+        self.from.clear();
+        self.read = None;
+    }
+}
+
+/// A block that only leaves the enclosing loop or routine: the code after the `If` that holds it runs only when it did not.
+fn only_exits(b: &[S]) -> bool {
+    !b.is_empty() && b.iter().all(|s| matches!(s.st, St::Break | St::Continue | St::Return))
+}
+
+/// The statement `Assign(b, FlashNext)` of one byte, with `b` a whole Byte variable: `(b, the load)`.
+fn byte_read(s: &S, vars: &[Var]) -> Option<(VarId, Ex)> {
+    let St::Assign(pl, e) = &s.st else { return None };
+    let Base::Var(b) = pl.base else { return None };
+    let ExK::Load(src) = &e.k else { return None };
+    let simple = pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 8 && vars[b].bytes == 1;
+    (simple && matches!(src.base, Base::FlashNext(_)) && src.idx.is_none() && e.w == 8).then(|| (b, e.clone()))
+}
+
+/// The whole 24-bit variable `e` loads.
+fn whole_ptr(e: &Ex, vars: &[Var]) -> Option<VarId> {
+    let ExK::Load(pl) = &e.k else { return None };
+    match pl.base {
+        Base::Var(v) if pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 24 && vars[v].bytes == 3 => Some(v),
+        _ => None,
+    }
+}
+
+/// `*s` tested and then `*s++` read: the second `FlashSeekAt` / read of the same address (a pointer that is a copy of
+/// the one the first read used, with nothing written to it since) takes the byte the first read left, which program memory
+/// still holds. The copies that made the second address are then read by nothing and `drop_dead` takes them.
+///
+/// Followed in one run of statements: plain assignments (a copy of a whole variable keeps its source's version), and an
+/// `If` whose arms only leave. Any other statement forgets everything. Only locals and parameters whose address is never
+/// taken, which neither a call nor an interrupt can change.
+fn flash_rereads(p: &mut Program) -> bool {
+    let taken = address_taken_vars(p.funcs.iter().map(|f| &f.body[..]).chain(std::iter::once(&p.main.body[..])));
+    let vars = p.vars.clone();
+    let tracked = |v: VarId| {
+        let x = &vars[v];
+        !x.volatile && !x.by_ref && !taken.contains(&v) && matches!(x.kind, VarKind::Local | VarKind::Param | VarKind::Hidden)
+    };
+    let mut changed = false;
+    for (_, body) in all_bodies(p) {
+        changed |= reread_block(body, &vars, &tracked);
+    }
+    changed
+}
+
+fn reread_block(blk: &mut Vec<S>, vars: &[Var], tracked: &dyn Fn(VarId) -> bool) -> bool {
+    let mut changed = false;
+    let mut k = Known::default();
+    let mut i = 0;
+    while i < blk.len() {
+        // the blocks inside are their own runs
+        for b in blocks_mut(&mut blk[i].st) {
+            changed |= reread_block(b, vars, tracked);
+        }
+        let mut next = i + 1;
+        match &blk[i].st {
+            St::Assign(pl, e) => {
+                let has_call = e.has_call() || pl.sel().any(|x| x.has_call());
+                if let Base::Var(d) = pl.base {
+                    let whole = pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() as u32 == vars[d].bytes * 8;
+                    let copy = if whole { whole_ptr(e, vars).filter(|&s| s != d && tracked(s) && vars[s].bytes == vars[d].bytes) } else { None };
+                    let key = copy.map(|s| k.key(s));
+                    k.written(d);
+                    if let (Some(key), true) = (key, tracked(d)) {
+                        k.from.insert(d, key);
+                    }
+                }
+                if has_call {
+                    k.forget();
+                }
+            }
+            St::Add(pl, _) | St::Clear(pl) | St::SetBit(pl, _) | St::ToggleBit(pl) => {
+                if let Base::Var(d) = pl.base {
+                    k.written(d);
+                }
+            }
+            St::If(arms, other) if other.is_empty() && arms.iter().all(|(c, b)| !c.has_call() && only_exits(b)) => {}
+            St::FlashSeekAt(e) => {
+                let at = whole_ptr(e, vars).filter(|&v| tracked(v));
+                let rd = blk.get(i + 1).and_then(|s| byte_read(s, vars));
+                // a second byte read after this seek would continue from the first
+                let alone = blk.get(i + 2).is_none_or(|s| {
+                    let mut v = NextRead(false);
+                    w_block(&mut v, std::slice::from_ref(s));
+                    !v.0
+                });
+                match (at, rd) {
+                    (Some(v), Some((b, load))) if alone && tracked(b) => {
+                        let key = k.key(v);
+                        match k.read {
+                            Some((rk, rb, rv)) if rk == key && k.version(rb) == rv && rb != b => {
+                                // the byte is still in `rb`: no seek, no read
+                                let (pl, _) = match &blk[i + 1].st {
+                                    St::Assign(pl, _) => (pl.clone(), ()),
+                                    _ => unreachable!(),
+                                };
+                                let from = Place { base: Base::Var(rb), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, load.signed) };
+                                blk[i + 1].st = St::Assign(pl, Ex::new(ExK::Load(from), 8, load.signed));
+                                blk.remove(i);
+                                k.written(b);
+                                k.read = Some((key, rb, k.version(rb)));
+                                changed = true;
+                                next = i + 1;
+                            }
+                            _ => {
+                                k.written(b);
+                                k.read = Some((key, b, k.version(b)));
+                                next = i + 2;
+                            }
+                        }
+                    }
+                    _ => k.forget(),
+                }
+            }
+            _ => k.forget(),
+        }
+        i = next;
+    }
+    changed
+}
+
 fn optimize_core(p: &mut Program) {
     for _ in 0..8 {
         fold_all(p);
@@ -5113,6 +5280,7 @@ fn optimize_core(p: &mut Program) {
         changed |= const_result_calls(p);
         changed |= eval_pure_calls(p);
         changed |= propagate_locals(p);
+        changed |= flash_rereads(p);
         changed |= global_value_sets(p);
         changed |= global_values_after_init(p);
         changed |= drop_dead(p);

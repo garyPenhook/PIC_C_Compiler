@@ -40,6 +40,7 @@ exec_tests!(
     effects,
     arrays,
     postinc_acc,
+    flash_reread,
     init,
     recursion,
     stack_overflow,
