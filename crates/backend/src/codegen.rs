@@ -5397,10 +5397,28 @@ impl<'p> Gen<'p> {
                 // The address is three bytes of the value; TBLPTR is loaded from them, and a table read already made
                 // is no longer where TBLPTR points.
                 let (tl, th, tu) = (self.sfr_mem("TBLPTRL"), self.sfr_mem("TBLPTRH"), self.sfr_mem("TBLPTRU"));
-                match &e.k {
+                // the value without the zero extensions that widen it
+                let mut core = e;
+                while let ExK::Conv(x) = &core.k {
+                    if x.signed || x.w >= core.w {
+                        break;
+                    }
+                    core = x;
+                }
+                match core.w {
+                    // a pointer kept in one byte: the table page is the same for all of them (`Program::flash_pool`)
+                    8 if self.p.flash_pool => {
+                        let page = self.p.flash.iter().find(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.asm.clone()).unwrap_or_default();
+                        self.gen_to_acc(core);
+                        let a0 = self.a(0);
+                        self.movff(&tl, &a0);
+                        self.ins(format!("movlw high({page})"));
+                        self.fo("movwf", &th);
+                        self.fo("clrf", &tu);
+                    }
                     // a 16-bit address (a pointer kept in two bytes, program memory below 64 KB): the upper byte is zero
-                    ExK::Conv(x) if x.w == 16 && !x.signed => {
-                        self.gen_to_acc(x);
+                    16 if !core.signed => {
+                        self.gen_to_acc(core);
                         let (a0, a1) = (self.a(0), self.a(1));
                         self.movff(&tl, &a0);
                         self.movff(&th, &a1);
@@ -7844,6 +7862,27 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
         note_symbols(&items, &names, &mut seen);
         unreferenced = cand.iter().map(|&i| p.vars[i].asm.clone()).filter(|n| !seen.contains(n.as_str())).collect();
     }
+    // Pointers of one byte (`Program::flash_pool`): the tables are one block that must not cross a 256-byte page.
+    let items = if p.flash_pool {
+        let first = p.flash.iter().find(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.asm.clone());
+        let size: u32 = p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.bytes.len() as u32 + (f.bytes.len() as u32 & 1)).sum();
+        let at = first.as_ref().and_then(|l| items.iter().position(|it| matches!(it, Item::Label(n) if n == l)));
+        match (first, at) {
+            (Some(l), Some(i)) => {
+                let start = assemble(&items, 0).labels.get(&l).copied().unwrap_or(0) * 2;
+                if (start & 0xFF) + size > 255 {
+                    let mut items = items;
+                    items.insert(i, Item::Data(vec![0; (256 - (start & 0xFF)) as usize]));
+                    items
+                } else {
+                    items
+                }
+            }
+            _ => items,
+        }
+    } else {
+        items
+    };
     let asmd: Assembled = assemble(&items, 0);
     let mut text = String::new();
     text.push_str(&format!("; cpic output for {}\n", p.device));
@@ -8060,7 +8099,7 @@ mod tests {
             s(St::Assign(sink, Ex::new(ExK::Load(elem(WORD)), 16, false))),
         ];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, structs: Default::default(),
+        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
@@ -8096,7 +8135,7 @@ mod tests {
         let sum = bin(BinKind::Add, bin(BinKind::Mul, ld(0), ld(1)), bin(BinKind::Mul, bin(BinKind::Mul, ld(1), ld(0)), ld(0)));
         let body = vec![s(St::Assign(one(2, WORD), sum))];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, structs: Default::default(),
+        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, structs: Default::default(),
             vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };

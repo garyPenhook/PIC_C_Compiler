@@ -164,6 +164,18 @@ pub fn spec_of(src: &str) -> Spec {
     spec
 }
 
+thread_local! {
+    /// Build with one-byte pointers whatever the size (`CPIC_FORCE_BYTE_PTR`), for the test of this thread.
+    static FORCE_BYTE_PTR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `check_on` with the one-byte program-memory pointers kept even where they make the image larger.
+pub fn check_on_forced(name: &str, device: &str) {
+    FORCE_BYTE_PTR.set(true);
+    check_on(name, device);
+    FORCE_BYTE_PTR.set(false);
+}
+
 pub fn cpic_build(src_path: &Path, out_dir: &Path, extra: &[&str]) -> Result<PathBuf, String> {
     cpic_build_for("18F27Q10", src_path, out_dir, extra)
 }
@@ -175,6 +187,9 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
         .args(["--device", device, "-o"])
         .arg(&hex)
         .args(extra);
+    if FORCE_BYTE_PTR.get() {
+        cmd.env("CPIC_FORCE_BYTE_PTR", "1");
+    }
     let r = cmd.output().expect("run cpic");
     if r.status.success() {
         Ok(hex)

@@ -259,7 +259,19 @@ fn real_main() -> ExitCode {
     target.opt = optimise;
     target.soft_stack = stack_size;
     target.linked_modules = !modules.files.is_empty();
-    let generated = generate(&program, &target);
+    let mut generated = generate(&program, &target);
+    // Pointers of one byte cost the padding that keeps the tables in one page: kept when the image is smaller
+    if optimise && program.flash_small && generated.errors.is_empty() {
+        let mut alt = program.clone();
+        if backend::opt::narrow_bytes(&mut alt) {
+            let g = generate(&alt, &target);
+            // CPIC_FORCE_BYTE_PTR (the tests of the page padding): keep them whatever the size
+            if g.errors.is_empty() && (g.out.words < generated.out.words || std::env::var_os("CPIC_FORCE_BYTE_PTR").is_some()) {
+                program = alt;
+                generated = g;
+            }
+        }
+    }
     if !generated.errors.is_empty() {
         for (_, msg) in &generated.errors {
             eprintln!("cpic: error: {msg}");

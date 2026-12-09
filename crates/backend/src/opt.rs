@@ -1351,6 +1351,260 @@ fn pointer_spaces(p: &mut Program) -> bool {
     changed
 }
 
+// ---- one-byte pointers ------------------------------------------------------------------------
+
+/// The pointers `narrow_pointers` made two bytes, kept in one: the low byte of an address, when every constant table and
+/// string of the program lies in one 256-byte page (the code generator places them together, padding when they would cross
+/// a page) and TBLPTRH is loaded with that page on each seek. XC8 does the same with the pointers it can prove to be of
+/// program memory.
+///
+/// A pointer is kept in one byte when (a) every value it is given is an address of the tables, or another such pointer,
+/// moved by an integer (`opt::pointer_spaces` has shown it is program memory; an address not of a table does not count), and
+/// (b) it is used only as the address of a seek, or to give a value to another such pointer, or to a parameter of one. A
+/// comparison, a difference, a store in a wide variable, any other use needs the whole address and keeps two bytes.
+/// Returns whether any pointer changed.
+pub fn narrow_bytes(p: &mut Program) -> bool {
+    if !p.flash_small || p.narrowed.is_empty() {
+        return false;
+    }
+    let size: usize = p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.bytes.len() + (f.bytes.len() & 1)).sum();
+    // one byte of slack: a pointer one past the end of the last table stays in the page
+    if size == 0 || size > 254 {
+        return false;
+    }
+    let nar: HashSet<VarId> = p.narrowed.iter().copied().filter(|&v| p.vars[v].bytes == 2 && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden)).collect();
+    let vars = p.vars.clone();
+    let mut keep = nar.clone();
+    loop {
+        let mut sc = ByteScan { nar: &nar, c: &keep, vars: &vars, remove: HashSet::new() };
+        for f in p.funcs.iter().map(|f| &f.body).chain(std::iter::once(&p.main.body)) {
+            sc.block(f);
+        }
+        // only a pointer still kept counts: a use of one already given up marks it again
+        let remove: Vec<VarId> = sc.remove.into_iter().filter(|v| keep.contains(v)).collect();
+        if remove.is_empty() {
+            break;
+        }
+        for v in remove {
+            keep.remove(&v);
+        }
+    }
+    if keep.is_empty() {
+        return false;
+    }
+    let whole = |pl: &Place| {
+        matches!(pl.base, Base::Var(v) if keep.contains(&v)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 16
+    };
+    fn to8(e: &Ex) -> Ex {
+        match &e.k {
+            ExK::Conv(x) if x.w == 8 && !x.signed => (**x).clone(),
+            ExK::Const(c) => Ex::konst(c & 0xFF, 8, false),
+            ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), a, b) if e.w == 16 && !e.signed => {
+                Ex::new(ExK::Bin(*op, Box::new(to8(a)), Box::new(to8(b))), 8, false)
+            }
+            _ => Ex::new(ExK::Conv(Box::new(e.clone())), 8, false),
+        }
+    }
+    fn stmts(b: &mut [S], whole: &dyn Fn(&Place) -> bool) {
+        for s in b {
+            match &mut s.st {
+                St::Assign(pl, e) if whole(pl) => {
+                    pl.ty = Ty::Int(8, false);
+                    *e = to8(e);
+                }
+                St::Add(pl, k) if whole(pl) => {
+                    pl.ty = Ty::Int(8, false);
+                    *k &= 0xFF;
+                }
+                St::Call(_, args) => {
+                    for (pl, e) in args {
+                        if whole(pl) {
+                            pl.ty = Ty::Int(8, false);
+                            *e = to8(e);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            for sub in blocks_mut(&mut s.st) {
+                stmts(sub, whole);
+            }
+        }
+    }
+    for (_, body) in all_bodies(p) {
+        m_block(body, &mut |e: &mut Ex| match &mut e.k {
+            ExK::Load(pl) if e.w == 16 && whole(pl) => {
+                let mut inner = pl.clone();
+                inner.ty = Ty::Int(8, false);
+                *e = Ex::new(ExK::Conv(Box::new(Ex::new(ExK::Load(inner), 8, false))), 16, false);
+            }
+            ExK::Call(_, args) => {
+                for (pl, a) in args {
+                    if whole(pl) {
+                        pl.ty = Ty::Int(8, false);
+                        *a = to8(a);
+                    }
+                }
+            }
+            _ => {}
+        });
+        stmts(body, &whole);
+    }
+    for &v in &keep {
+        p.vars[v].bytes = 1;
+        p.vars[v].ty = Ty::Int(8, false);
+    }
+    p.narrowed.retain(|v| !keep.contains(v));
+    p.flash_pool = true;
+    fold_all(p);
+    true
+}
+
+struct ByteScan<'a> {
+    nar: &'a HashSet<VarId>,
+    c: &'a HashSet<VarId>,
+    vars: &'a [Var],
+    remove: HashSet<VarId>,
+}
+
+impl ByteScan<'_> {
+    /// The two-byte pointer a place names whole.
+    fn pl(&self, pl: &Place) -> Option<VarId> {
+        match pl.base {
+            Base::Var(v) if self.nar.contains(&v) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 16 && self.vars[v].bytes == 2 => Some(v),
+            _ => None,
+        }
+    }
+    fn pointerish(&self, e: &Ex) -> bool {
+        match &e.k {
+            ExK::Load(pl) => self.pl(pl).is_some(),
+            ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) | ExK::Call(..) | ExK::StrEq(..) | ExK::Addr(_) => false,
+            ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => self.pointerish(x),
+            ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => self.pointerish(a) || self.pointerish(b),
+        }
+    }
+    /// Where the value of `e` is an address of the tables.
+    fn origin(&self, e: &Ex) -> bool {
+        match &e.k {
+            ExK::FlashAddr(..) => true,
+            ExK::Load(pl) => self.pl(pl).is_some_and(|u| self.c.contains(&u)),
+            ExK::Conv(x) => self.origin(x),
+            ExK::Bin(op @ (BinKind::Add | BinKind::Sub), a, b) => {
+                (self.origin(a) && !self.pointerish(b)) || (*op == BinKind::Add && self.origin(b) && !self.pointerish(a))
+            }
+            _ => false,
+        }
+    }
+    /// A use that needs the whole address.
+    fn wide(&mut self, e: &Ex) {
+        match &e.k {
+            ExK::Load(pl) => {
+                if let Some(v) = self.pl(pl) {
+                    self.remove.insert(v);
+                }
+                if let Some(i) = &pl.idx {
+                    self.wide(i);
+                }
+            }
+            ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) | ExK::StrEq(..) => {}
+            ExK::Addr(pl) => {
+                if let Some(v) = self.pl(pl) {
+                    self.remove.insert(v);
+                }
+            }
+            ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => self.wide(x),
+            ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => {
+                self.wide(a);
+                self.wide(b);
+            }
+            ExK::Call(_, args) => self.args(args),
+        }
+    }
+    /// `e` gives a value to `dest` (a pointer of the kept set) or is the address of a seek (`None`).
+    fn ptr(&mut self, e: &Ex, dest: Option<VarId>) {
+        match &e.k {
+            ExK::Load(pl) => match self.pl(pl) {
+                Some(v) => {
+                    if dest.is_some_and(|d| !self.c.contains(&d)) {
+                        self.remove.insert(v);
+                    }
+                }
+                None => self.wide(e),
+            },
+            ExK::Conv(x) if self.pointerish(x) => self.ptr(x, dest),
+            ExK::Bin(op @ (BinKind::Add | BinKind::Sub), a, b) => match (self.pointerish(a), self.pointerish(b)) {
+                (true, false) => {
+                    self.ptr(a, dest);
+                    self.wide(b);
+                }
+                (false, true) if *op == BinKind::Add => {
+                    self.wide(a);
+                    self.ptr(b, dest);
+                }
+                _ => self.wide(e),
+            },
+            _ => self.wide(e),
+        }
+    }
+    fn args(&mut self, args: &[(Place, Ex)]) {
+        for (pl, a) in args {
+            if let Some(i) = &pl.idx {
+                self.wide(i);
+            }
+            match self.pl(pl) {
+                Some(d) => {
+                    self.ptr(a, Some(d));
+                    if !self.origin(a) {
+                        self.remove.insert(d);
+                    }
+                }
+                None => self.wide(a),
+            }
+        }
+    }
+    fn block(&mut self, b: &[S]) {
+        for s in b {
+            match &s.st {
+                St::Assign(pl, e) => match self.pl(pl) {
+                    Some(d) => {
+                        self.ptr(e, Some(d));
+                        if !self.origin(e) {
+                            self.remove.insert(d);
+                        }
+                    }
+                    None => {
+                        self.wide(e);
+                        if let Some(i) = &pl.idx {
+                            self.wide(i);
+                        }
+                    }
+                },
+                St::FlashSeekAt(e) => self.ptr(e, None),
+                St::Call(_, args) => self.args(args),
+                St::FlashSeek(_, _, Some(e)) | St::DelayUs(e) | St::DelayMs(e) => self.wide(e),
+                St::If(arms, other) => {
+                    for (c, b) in arms {
+                        self.wide(c);
+                        self.block(b);
+                    }
+                    self.block(other);
+                }
+                St::While(c, b) | St::Repeat(b, c) => {
+                    self.wide(c);
+                    self.block(b);
+                }
+                St::For { from, limit, body, .. } => {
+                    self.wide(from);
+                    self.wide(limit);
+                    self.block(body);
+                }
+                St::Count { body, .. } | St::Save { body, .. } => self.block(body),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// A 24-bit value as the 16 bits it narrows to (and back: the loads of a narrowed variable are zero-extended). The low 16
 /// bits of a sum, a difference or a bit operation depend only on the low 16 bits of the operands, so the narrowing goes
 /// inside them (`p = p + 1` stays an increment of two bytes).
@@ -1416,6 +1670,9 @@ fn narrow_pointers(p: &mut Program, set: &HashSet<VarId>) {
         });
         stmts(body, &whole);
     }
+    p.narrowed.extend(set.iter().copied());
+    p.narrowed.sort_unstable();
+    p.narrowed.dedup();
     for &v in set {
         p.vars[v].bytes = 2;
         if matches!(p.vars[v].ty, Ty::Int(24, _)) {
@@ -5578,7 +5835,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { reserved: Vec::new(), has_int24: false, flash_small: false, structs: Default::default(),
+        Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false }).collect(),

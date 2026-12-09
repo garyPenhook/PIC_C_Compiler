@@ -466,6 +466,11 @@ pub struct Program {
     /// The part is a PIC18 with at most 64 KB of program memory: every program-memory address fits 16 bits, so a pointer that
     /// only ever holds such addresses is kept in two bytes (`opt::pointer_spaces`).
     pub flash_small: bool,
+    /// The variables `opt::narrow_pointers` keeps in two bytes.
+    pub narrowed: Vec<VarId>,
+    /// Some pointers are one byte (`opt::narrow_bytes`): the low byte of an address, with the high byte of every constant table
+    /// the same. The tables (`flash`) are laid out together and must not cross a 256-byte page.
+    pub flash_pool: bool,
 }
 
 impl Place {

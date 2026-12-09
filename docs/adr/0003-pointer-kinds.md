@@ -77,5 +77,17 @@ program memory, and the dsPIC33, keep three bytes (`Program::flash_small`).
 This is the narrowing XC8 does by whole-program inference (guide 5.3.6.3.2), done only where cpic can prove it, and only
 in the two ways it helps: a smaller frame and no third byte to load, step or pass.
 
+## Amendment (2026-12-09, second): one byte when the tables share a page
+
+A two-byte pointer of the amendment above is kept in one byte (`opt::narrow_bytes`) when the constant tables and strings of
+the program, all of them, are at most 254 bytes. The code generator then places them together, after the code, and pads
+before them only when they would cross a 256-byte page; every seek of such a pointer loads TBLPTRL from it, TBLPTRH with
+`high(first table)` and clears TBLPTRU (XC8 loads TBLPTRH once at start-up; cpic does not, because other code sets the
+table pointer). A pointer qualifies when every value it is given is the address of a table or another such pointer moved
+by an integer (not a constant address, not the result of a call), and it is used only as the address of a seek or to give a
+value to another such pointer or parameter. A comparison, a difference or a store in a wide variable needs the whole
+address, so the pointer keeps two bytes. The padding costs flash, so `cpic` builds the program both ways and keeps the
+smaller image; `CPIC_FORCE_BYTE_PTR` keeps the one-byte form whatever the size, for the tests of the padding.
+
 ## How to reverse
 The rule is a front-end change only. The kind field is already in the IR.

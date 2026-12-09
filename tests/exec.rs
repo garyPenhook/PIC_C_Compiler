@@ -162,11 +162,21 @@ fn at_above_0xfff_on_the_q41() {
     common::check_on("at_ram_q41", "18F16Q41");
 }
 
-/// On a part with at most 64 KB of program memory a pointer that only holds program-memory addresses takes two bytes.
-#[test]
-fn narrow_program_memory_pointers() {
-    for device in ["18F46K22", "18F16Q41"] {
-        common::check_on("ptr_narrow", device);
-        common::check_on("flash_reread", device);
-    }
+/// On a part with at most 64 KB of program memory a pointer that only holds program-memory addresses takes two bytes
+/// (or one, with the tables in one page: the second of each pair keeps them whatever the size).
+macro_rules! narrow_tests {
+    ($($name:ident: $prog:literal, $dev:literal, $forced:literal;)*) => {
+        $( #[test] fn $name() { if $forced { common::check_on_forced($prog, $dev) } else { common::check_on($prog, $dev) } } )*
+    };
+}
+
+narrow_tests! {
+    narrow_ptr_k22: "ptr_narrow", "18F46K22", false;
+    narrow_ptr_q41: "ptr_narrow", "18F16Q41", false;
+    narrow_reread_k22: "flash_reread", "18F46K22", false;
+    narrow_reread_q41: "flash_reread", "18F16Q41", false;
+    byte_ptr_k22: "ptr_narrow", "18F46K22", true;
+    byte_ptr_q41: "ptr_narrow", "18F16Q41", true;
+    byte_reread_k22: "flash_reread", "18F46K22", true;
+    byte_reread_q41: "flash_reread", "18F16Q41", true;
 }
