@@ -15,11 +15,6 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    Basil 5484, RAM equal. What remains: arguments are copied with `movff`/`movlw` pairs where Basil keeps them in place;
    cpic outlines 38 `__PL` helper routines to Basil's 24; a loop whose limit is a variable (`i < n`) is not yet turned into
    a counting loop (only a constant limit is), nor is a loop whose counter is read after it.
-6. The enhanced mid-range PIC16 cannot share a routine's `Result` with its callee's: with `share_results` on, `float2` on the
-   16F15386 and 16F18076 gives a wrong value (the generator seems to assume bytes of the shared result are already in place;
-   cause not found). `main.rs` turns the pass off for that family.
-7. The enhanced mid-range PIC16 does not report a routine reachable from both an interrupt routine and the main line (the
-   PIC18 does, `shared_with_isr`); the copying of shared functions should make it unreachable, but that is unchecked.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those
@@ -41,10 +36,6 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    changes. cpic is 0.90x XC8 -Os on fixmath, 1.13-1.39x on kernels and 1.37-1.74x on textproto (benchmarks/size).
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
    on very large ones.
-12. `printf` and `sprintf` keep their destination in one static (`__pf_sink`), so a `putch` that itself calls either would
-    redirect the rest of the outer output (seen from the code, not tested).
-13. A recursive function that returns the address of its own local is accepted. It is undefined in C, but a diagnostic
-    would help: the caller's level has its own object at that address.
 
 ## Rules
 * Nothing in this repository depends on a source tree outside it.

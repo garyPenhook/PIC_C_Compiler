@@ -1,6 +1,15 @@
 # Changelog
 
 ## Unreleased
+* Fixed, wrong output: a `putch` that itself calls `sprintf` (with text only: a conversion of a number makes the formatting
+  routines recursive, which is refused) left the outer `printf` writing into that buffer and counting from zero. The
+  destination and the count are now put back after each call of `putch`.
+* Fixed, wrong code in optimised enhanced mid-range PIC16 builds: the stores to a routine's `Result` were deleted when its
+  bytes lay where the parameter of the next call is (`(long)half(6.0f)` gave the previous value), because the copy between
+  them is of a byte to itself and nothing then read the `Result` under its own name. This was why a routine's result could
+  not share its callee's on that family (`float2` on the 16F15386 and 16F18076); it does now.
+* The PIC16 code generator now refuses, as the PIC18 and dsPIC33 ones do, a routine that an interrupt routine and the
+  main line both reach if copying it did not separate them. (None is known to get that far.)
 * Fixed, wrong output: `printf` and `sprintf` could evaluate an argument after part of the text had been written. A
   function in an argument that used `sprintf` (a recursive call included) sent the rest of the text to its own buffer, and
   `printf` could print what `putch` had changed. An argument of `sprintf` that read the buffer saw the new text. The

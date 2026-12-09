@@ -1277,9 +1277,15 @@ fn pass_write_only(items: &mut Vec<Item>, env: &Env) -> bool {
             _ => {}
         }
     }
+    // Variables of routines that never run at once may share bytes, so the `Result` of one can sit where a parameter of
+    // another is (`g(f())`, and a shared result, `share_results`): the copy between them is then of a byte to itself and
+    // goes, and the stores to the `Result` have no reader under their own name though the callee reads them. A store to a
+    // `Result` is dead only if no byte it writes is in a variable that is used, whatever the name.
+    let used_ranges: Vec<(u32, u32)> = used.iter().filter_map(|n| env.plain.get(*n)).map(|&(a, b)| (a, a + b)).collect();
+    let read_by_alias = |sym: &str| sym.ends_with("__RESULT") && env.plain.get(sym).is_some_and(|&(a, b)| used_ranges.iter().any(|&(lo, hi)| lo < a + b && a < hi));
     let mut dead = vec![false; items.len()];
     for (sym, at) in &stores {
-        if !used.contains(sym) {
+        if !used.contains(sym) && !read_by_alias(sym) {
             for &i in at {
                 dead[i] = true;
             }

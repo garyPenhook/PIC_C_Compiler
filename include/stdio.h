@@ -20,8 +20,13 @@ static void __pf_out(char c)
 {
     if (__pf_sink)
         *__pf_sink++ = c;
-    else
+    else {
+        /* a `putch` that formats with `sprintf` leaves the sink on its own buffer and restarts the count: put both back */
+        unsigned int n = __pf_count;
         putch(c);
+        __pf_sink = 0;
+        __pf_count = n;
+    }
     __pf_count++;
 }
 

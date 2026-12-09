@@ -501,6 +501,27 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     let pass1_errors = g1.errors.clone();
     drop(g1);
     let mut errors: Vec<(Span, String)> = Vec::new();
+    if p.isr_callees {
+        // ... and it may not also run in the main line or under another handler: one frame cannot serve two at once. The
+        // copying of shared routines (`duplicate_for_interrupts`) should have made this unreachable; if it did not, this
+        // says so (as the PIC18 and dsPIC generators do) rather than letting the two overwrite each other.
+        let main = nf;
+        let mut owners: Vec<Vec<usize>> = vec![Vec::new(); nf + 1];
+        for (k, &(h, _)) in p.isrs.iter().enumerate() {
+            for c in crate::codegen::reach_unsaved(p, &all_calls, h) {
+                owners[c].push(k);
+            }
+        }
+        let from_main = crate::codegen::reach_from(&all_calls, main);
+        for (c, o) in owners.iter().enumerate().take(nf) {
+            if !o.is_empty() && (from_main.contains(&c) || o.len() > 1) {
+                let msg = crate::codegen::shared_with_isr(&p.funcs[c].name, o.len() > 1);
+                if !errors.iter().any(|(_, m)| *m == msg) {
+                    errors.push((p.funcs[c].span, msg));
+                }
+            }
+        }
+    }
     let mut result = None;
     for _round in 0..6 {
         let mut objs: Vec<Obj> = Vec::new();
