@@ -13,8 +13,11 @@ arrays, in one or several source files (ADR 0011). The tests run programs for th
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)
 5. Flash and RAM against Basil on the same program (`benchmarks/bench.c` and `bench.bas`, PIC18F27Q10): cpic 5748 bytes,
    Basil 5484, RAM equal. What remains: arguments are copied with `movff`/`movlw` pairs where Basil keeps them in place;
-   cpic outlines 38 `__PL` helper routines to Basil's 24; a loop whose limit is a variable (`i < n`) is not yet turned into
-   a counting loop (only a constant limit is), nor is a loop whose counter is read after it.
+   cpic outlines 38 `__PL` helper routines to Basil's 24. A loop whose limit is a variable (`i < n`) is not turned into a
+   counting loop (only a constant limit is), but measured on 2026-12-09 that is worth 2 words and the counter's byte
+   only where nothing reads the counter, and none of the loops of `bench.c` is of that kind (each indexes with `i`, most
+   with a 16-bit `n`), so it would not close the gap. `p[i]` with a 16-bit `i` now goes to FSR0 directly (no gain on
+   `bench.c` either: it is used once there).
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those

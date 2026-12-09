@@ -2001,6 +2001,26 @@ impl<'p> Gen<'p> {
             self.fo("movwf", &fh);
             return;
         }
+        // A 16-bit index held in memory (`p[i]`, `i` a 16-bit variable) into what a pointer variable points at: the sum goes
+        // from the two adds straight to FSRn, `movf` / `addwf` / `movwf` for each byte, without `__A0:__A1` and its
+        // `movff` pairs.
+        if let Base::Ptr(v) = &p.base
+            && p.off == 0
+            && self.tgt.opt
+            && let Some(ix) = &p.idx
+            && ix.w == 16
+            && let Some(Src::Mem(sm, 2)) = self.simple(ix)
+        {
+            let m = self.mem_obj(*v, self.p.vars[*v].asm.clone());
+            let (fl, fh) = (self.sfr_mem(&format!("FSR{n}L")), self.sfr_mem(&format!("FSR{n}H")));
+            self.fop("movf", &m, "w");
+            self.fop("addwf", &sm, "w");
+            self.fo("movwf", &fl);
+            self.fop("movf", &m.at(1), "w");
+            self.fop("addwfc", &sm.at(1), "w");
+            self.fo("movwf", &fh);
+            return;
+        }
         // The pointee of a `ByRef` parameter itself (no index, no offset): the pointer goes straight to FSRn, not
         // through `__A`, so `pass_redundant_lfsr` can see a second access to it and drop the reload.
         if let Base::Ptr(v) = &p.base

@@ -91,6 +91,7 @@ exec_tests!(
     review_misc,
     arg_order,
     ptr_params,
+    ptr_index16,
     printf,
     delay,
     structinit,

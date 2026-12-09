@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+* Smaller PIC18 code: `p[i]` with a pointer variable and a 16-bit index variable adds the two straight into FSR0, six
+  words instead of eight and no use of `__A0:__A1`.
 * Fixed, wrong output: a `putch` that itself calls `sprintf` (with text only: a conversion of a number makes the formatting
   routines recursive, which is refused) left the outer `printf` writing into that buffer and counting from zero. The
   destination and the count are now put back after each call of `putch`.
