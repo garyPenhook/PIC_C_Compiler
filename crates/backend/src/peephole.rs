@@ -3840,6 +3840,92 @@ fn pass_fold_postinc(items: &mut Vec<Item>) -> bool {
     changed
 }
 
+/// A wide value read through FSR0 and accumulated straight away. The code generator reads every byte of the element into
+/// the scratch registers first, then loads each into `WREG` for the operation:
+///
+/// ```text
+/// movff POSTINC0, __A0 / movff POSTINC0, __A1      movf __A0, w / addwf S, f      movf __A1, w / addwfc S+1, f
+/// ```
+///
+/// Each `movf __Ak, w` reads `POSTINC0` itself and the copies go (4 words, 4 cycles per element). Only in one straight
+/// run with the shape above and nothing else between: the reads come in the order the copies were made, every operation
+/// writes one compiler-placed byte that is not FSR0's and not a scratch register, and the scratch registers are dead
+/// afterwards. The bytes are then read one operation later than before, which only matters if an operation writes
+/// a later byte of the element: a destination and a source that overlap at an offset, and no typed access makes that.
+fn pass_postinc_operand(items: &mut Vec<Item>, env: &Env) -> bool {
+    let keep = protected(items);
+    let fsr0 = |t: &str| {
+        let u = t.to_ascii_uppercase();
+        ["FSR0", "INDF0", "POSTINC0", "POSTDEC0", "PREINC0", "PLUSW0"].iter().any(|n| u.contains(n))
+    };
+    let mut i = 0;
+    while i < items.len() {
+        // the copies
+        let mut temps: Vec<u8> = Vec::new();
+        let mut at = Vec::new();
+        let mut k = i;
+        while let Some(Item::Ins(t)) = items.get(k) {
+            let Some((m, o)) = parse(t) else { break };
+            if keep[k] || m != "movff" || o.len() != 2 || !o[0].eq_ignore_ascii_case("POSTINC0") {
+                break;
+            }
+            let Some(r) = scratch(o[1]) else { break };
+            if temps.contains(&r) {
+                break;
+            }
+            temps.push(r);
+            at.push(k);
+            k += 1;
+        }
+        if temps.len() < 2 {
+            i += 1;
+            continue;
+        }
+        // one `movf Tk, w` and one operation for each byte, in order
+        let mut edits: Vec<usize> = Vec::new();
+        let mut ok = true;
+        for &r in &temps {
+            let (Some(Item::Ins(a)), Some(Item::Ins(b))) = (items.get(k), items.get(k + 1)) else {
+                ok = false;
+                break;
+            };
+            let (Some((ma, oa)), Some((mb, ob))) = (parse(a), parse(b)) else {
+                ok = false;
+                break;
+            };
+            let load = ma == "movf" && oa.len() >= 2 && scratch(oa[0]) == Some(r) && matches!(oa[1], "w" | "0");
+            let op = matches!(mb.as_str(), "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf")
+                && ob.len() >= 2
+                && matches!(ob[1], "f" | "1")
+                && env.is_plain(ob[0])
+                && scratch(ob[0]).is_none()
+                && !looks_scratch(ob[0])
+                && !ob.iter().any(|x| fsr0(x));
+            if !load || !op || keep[k] || keep[k + 1] {
+                ok = false;
+                break;
+            }
+            edits.push(k);
+            k += 2;
+        }
+        if !ok || temps.iter().any(|&r| !matches!(loc_live(items, k - 1, Loc::S(r), env), Live::Dead)) {
+            i += 1;
+            continue;
+        }
+        for &e in &edits {
+            let Item::Ins(t) = &items[e] else { unreachable!() };
+            let (_, o) = parse(t).unwrap_or_default();
+            let tail: Vec<&str> = o[1..].to_vec();
+            items[e] = Item::Ins(Ins::new(format!("movf POSTINC0, {}", tail.join(", "))));
+        }
+        for &c in at.iter().rev() {
+            items.remove(c);
+        }
+        return true;
+    }
+    false
+}
+
 /// Two more rewrites of short runs in `WREG`:
 /// * `andlw m1` / k × `rrncf WREG, w` (or `rlncf`) / `andlw m2`: the first mask goes and the last becomes the first
 ///   one rotated the same way, anded with the second (`(a And 63) >> 2` masks once, with 0x0F).
@@ -6876,6 +6962,7 @@ pub fn optimise(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_zero_load(&mut items));
         run_pass!(changed, ver, settled, slot, pass_retarget(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_fold_postinc(&mut items));
+        run_pass!(changed, ver, settled, slot, pass_postinc_operand(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_mask_fold(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_retarget_build(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_copy_prop(&mut items, env));

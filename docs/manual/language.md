@@ -1672,11 +1672,14 @@ scratch bytes, which an interrupt routine saves and restores.
 
 ### 5.9.5 Context saving
 
-On entry the routine copies `WREG`, `STATUS` and `BSR` to RAM of its own (`__ISV0` for the high priority), with `movff`, and
-then each other register and scratch byte the routine and the functions it calls use: `PRODL`/`PRODH`, `FSR0`/`FSR1`, `TBLPTR`,
-`TABLAT`, and the bytes of `__A` to `__D`. On exit it restores them in the opposite order and returns with `retfie`. The
-hardware shadow registers are not used, so the high-priority routine's context is not lost when it interrupts the low-priority
-one.
+`WREG`, `STATUS` and `BSR` are saved by the hardware in its shadow registers and restored by `retfie f`, so the routine
+spends no code on them. The routine copies each other register and scratch byte it and the functions it calls use to RAM of
+its own (`__ISV0` for the high priority), with `movff`: `PRODL`/`PRODH`, `FSR0`/`FSR1`, `TBLPTR`, `TABLAT`, and the bytes of
+`__A` to `__D`. On exit it restores them in the opposite order. The shadow registers hold one set, so when a program has
+both a high-priority and a low-priority routine, the low-priority one saves `WREG`, `STATUS` and `BSR` with `movff` (to
+`__ISV1` for the low priority) and returns with a plain `retfie`: a high-priority interrupt that arrives meanwhile
+overwrites the shadow set. Assembly in the program must not use `call ..., f` or `return f` (they use the same shadow
+registers).
 
 <!-- check: nomain -->
 ```c
@@ -1697,19 +1700,13 @@ int main(void) { for (;;) ; }
     ORG 0x0008
 __ISR_H:
 C_isr:
-    movff WREG, __ISV0
-    movff STATUS, __ISV0+1
-    movff BSR, __ISV0+2
     movlb 14
     btfss PIR0, 5, b
     bra __isr_end0
     bcf PIR0, 5, b
     incf C_ticks, f, c
 __isr_end0:
-    movff __ISV0+2, BSR
-    movff __ISV0+1, STATUS
-    movff __ISV0, WREG
-    retfie
+    retfie f
 ```
 
 ### 5.9.6 Enabling interrupts

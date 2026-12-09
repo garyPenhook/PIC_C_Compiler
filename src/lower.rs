@@ -4353,7 +4353,7 @@ impl<'a> Lower<'a> {
             isrs,
             ivt,
             n_saves: 0,
-            isr_shadow: false,
+            isr_shadow: true,
             isr_callees: true,
             fetch_nop: true,
             speed: false,

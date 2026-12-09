@@ -39,6 +39,7 @@ exec_tests!(
     funcs,
     effects,
     arrays,
+    postinc_acc,
     init,
     recursion,
     stack_overflow,
