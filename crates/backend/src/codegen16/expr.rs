@@ -606,6 +606,17 @@ impl<'p> G<'p> {
 
     fn conv(&mut self, x: &Ex, e: &Ex) {
         let (sn, dn) = ((x.w / 8) as u32, (e.w / 8) as u32);
+        // The low bytes of a plain variable are read alone: a byte that is dropped is not loaded (a read through an
+        // FSR cannot be removed afterwards, it might be a register).
+        if dn < sn
+            && let ExK::Load(pl) = &x.k
+            && pl.bit.is_none()
+            && pl.dbit.is_none()
+            && matches!(pl.base, Base::Flash(_) | Base::Var(_)) && !matches!(pl.base, Base::Var(v) if self.p.vars[v].volatile)
+        {
+            self.ev(&Ex { k: x.k.clone(), w: e.w, signed: x.signed });
+            return;
+        }
         self.ev(x);
         if dn == sn {
             return;

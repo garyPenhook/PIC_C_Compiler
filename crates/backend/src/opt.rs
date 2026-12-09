@@ -2739,6 +2739,7 @@ fn forward_temps(p: &mut Program) -> bool {
         c
     }
     let vars = p.vars.clone();
+    let seek_sum = p.seek_sum;
     let mut cnt = Cnt { reads: HashMap::new(), writes: HashMap::new() };
     let mut addr = HashSet::new();
     for (_, body) in all_bodies(p) {
@@ -2749,7 +2750,7 @@ fn forward_temps(p: &mut Program) -> bool {
     fn whole(pl: &Place, v: VarId, vars: &[Var]) -> bool {
         pl.base == Base::Var(v) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && u32::from(pl.width()) == vars[v].bytes * 8
     }
-    fn block(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, temp: &dyn Fn(VarId) -> bool) -> bool {
+    fn block(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, seek_sum: bool, temp: &dyn Fn(VarId) -> bool) -> bool {
         let mut changed = false;
         let mut i = 0;
         while i + 1 < b.len() {
@@ -2770,7 +2771,8 @@ fn forward_temps(p: &mut Program) -> bool {
             // the statement that reads it
             let ok_next = match &next.st {
                 St::Assign(d, r) => matches!(d.base, Base::Var(_)) && d.idx.is_none() && d.dbit.is_none() && !has_call(r),
-                // not a table seek: the one-byte pointers (`narrow_bytes`) need the sum in a variable of its own
+                // a table seek only where no pointer is kept in one byte: those (`narrow_bytes`) need the sum in a variable of its own
+                St::FlashSeekAt(r) => seek_sum && !has_call(r),
                 _ => false,
             };
             if !ok_next {
@@ -2780,7 +2782,7 @@ fn forward_temps(p: &mut Program) -> bool {
             let value = e.clone();
             let mut done = false;
             let rhs: &mut Ex = match &mut next.st {
-                St::Assign(_, r) => r,
+                St::Assign(_, r) | St::FlashSeekAt(r) => r,
                 _ => unreachable!(),
             };
             m_ex(rhs, &mut |x: &mut Ex| {
@@ -2822,7 +2824,7 @@ fn forward_temps(p: &mut Program) -> bool {
         }
         for s in b.iter_mut() {
             for sub in blocks_mut(&mut s.st) {
-                changed |= block(sub, vars, addr, temp);
+                changed |= block(sub, vars, addr, seek_sum, temp);
             }
         }
         changed
@@ -2832,7 +2834,7 @@ fn forward_temps(p: &mut Program) -> bool {
         if body.iter().any(|s| matches!(s.st, St::Asm(_))) {
             continue;
         }
-        changed |= block(body, &vars, &addr, &temp);
+        changed |= block(body, &vars, &addr, seek_sum, &temp);
     }
     changed
 }
@@ -6190,7 +6192,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, structs: Default::default(),
+        Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false }).collect(),

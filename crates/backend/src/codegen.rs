@@ -2869,6 +2869,19 @@ impl<'p> Gen<'p> {
     // ---- multiply, divide, shift ----------------------------------------------------------
 
     /// Puts `l` in `__A` and `r` in `__B` (n bytes each).
+    /// True when working out `x` is known to leave `__B` as it is: a constant, a variable, an element of an array of
+    /// variables indexed by such an expression, a widening, a sum with a constant, or a shift left by one.
+    fn keeps_b(x: &Ex) -> bool {
+        match &x.k {
+            ExK::Const(_) => true,
+            ExK::Conv(i) => Self::keeps_b(i),
+            ExK::Load(p) => !p.is_bit() && matches!(p.base, Base::Var(_)) && p.dbit.is_none() && p.idx.as_deref().is_none_or(Self::keeps_b),
+            ExK::Bin(BinKind::Shl, a, c) => c.as_const() == Some(1) && Self::keeps_b(a),
+            ExK::Bin(BinKind::Add, a, c) => c.as_const().is_some() && Self::keeps_b(a),
+            _ => false,
+        }
+    }
+
     fn prep_ab(&mut self, l: &Ex, r: &Ex, n: u32) {
         let ls = self.left_src(l, r);
         let rs = self.simple(r);
@@ -2891,6 +2904,12 @@ impl<'p> Gen<'p> {
             self.gen_to_acc(r);
             self.a_to_b(n);
             self.src_to_acc(&ls, n);
+        } else if self.tgt.opt && !l.has_call() && !r.has_call() && Self::nb(l) == n && Self::nb(r) == n && Self::keeps_b(l) {
+            // `l` is worked out in `__A` and the W register and leaves `__B` alone: `r` goes to `__B` through `__A`
+            // (four copies, not the eight of waiting in a temporary).
+            self.gen_to_acc(r);
+            self.a_to_b(n);
+            self.gen_to_acc(l);
         } else if !l.has_call() && !r.has_call() && Self::nb(l) == n && Self::nb(r) == n {
             // Nothing in either operand has a side effect, so `r` can wait in the temporary and move into `__B`
             // while `l` is evaluated straight into `__A`.
@@ -8120,7 +8139,7 @@ mod tests {
             s(St::Assign(sink, Ex::new(ExK::Load(elem(WORD)), 16, false))),
         ];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, structs: Default::default(),
+        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
@@ -8156,7 +8175,7 @@ mod tests {
         let sum = bin(BinKind::Add, bin(BinKind::Mul, ld(0), ld(1)), bin(BinKind::Mul, bin(BinKind::Mul, ld(1), ld(0)), ld(0)));
         let body = vec![s(St::Assign(one(2, WORD), sum))];
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, structs: Default::default(),
+        let p = Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
             funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };

@@ -5423,12 +5423,17 @@ fn pass_forward16(items: &mut [Item], env: &Env) -> bool {
     let keep = protected(items);
     let mut pairs: Vec<(String, String)> = Vec::new(); // (d, s): d holds the byte s
     let mut wsrc: Option<String> = None;
+    // Bytes known to hold a literal (`movlw K` / `movwf d`) and the literal WREG holds now.
+    let mut consts: Vec<(String, String)> = Vec::new();
+    let mut wk: Option<String> = None;
     let mut edits: Vec<(usize, String)> = Vec::new();
     let tracked = |n: &str| scratch(n).is_some() || env.is_plain(n);
     for (i, it) in items.iter().enumerate() {
         if keep[i] {
             pairs.clear();
             wsrc = None;
+            consts.clear();
+            wk = None;
             continue;
         }
         match it {
@@ -5438,16 +5443,26 @@ fn pass_forward16(items: &mut [Item], env: &Env) -> bool {
                 if wsrc.as_deref().is_some_and(|w| scratch(w).is_some()) {
                     wsrc = None;
                 }
+                consts.retain(|(a, _)| scratch(a).is_none());
             }
             Item::Ins(t) => {
                 let Some(e) = effect(t) else {
                     pairs.clear();
                     wsrc = None;
+                    consts.clear();
+                    wk = None;
                     continue;
                 };
                 let (mn, ops) = parse(t).unwrap_or_default();
                 let to_w = mn == "movf" && ops.len() == 2 && matches!(ops[1].trim(), "w" | "0");
                 let mut read = to_w.then(|| ops[0].trim().to_string());
+                // A byte that holds a literal is loaded as the literal when the flags `movf` sets are not read.
+                if to_w
+                    && let Some((_, k)) = consts.iter().find(|(a, _)| same_byte(env, a, ops[0].trim()))
+                    && !flags_live(items, i, zflags())
+                {
+                    edits.push((i, format!("movlw {k}")));
+                }
                 if let Some(d) = &read
                     && let Some((_, src)) = pairs.iter().find(|(a, b)| same_byte(env, a, d) && reach16(env, b, d))
                 {
@@ -5465,11 +5480,13 @@ fn pass_forward16(items: &mut [Item], env: &Env) -> bool {
                 if e.wmem.contains(&Mem::Unknown) {
                     pairs.clear();
                     wsrc = None;
+                    consts.clear();
                 }
                 let hit_by = |n: &str| {
                     e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, n))) || scratch(n).is_some_and(|k| e.writes.contains(&Loc::S(k)))
                 };
                 pairs.retain(|(a, b)| !hit_by(a) && !hit_by(b));
+                consts.retain(|(a, _)| !hit_by(a));
                 if wsrc.as_deref().is_some_and(hit_by) {
                     wsrc = None;
                 }
@@ -5482,13 +5499,23 @@ fn pass_forward16(items: &mut [Item], env: &Env) -> bool {
                         pairs.push((d, s.clone()));
                     }
                 }
+                if mn == "movwf"
+                    && ops.len() == 1
+                    && let Some(k) = &wk
+                    && tracked(ops[0].trim())
+                {
+                    consts.push((ops[0].trim().to_string(), k.clone()));
+                }
                 if e.writes.contains(&Loc::W) {
                     wsrc = read.filter(|r| tracked(r));
+                    wk = (mn == "movlw" && ops.len() == 1 && !ops[0].contains('$')).then(|| ops[0].trim().to_string());
                 }
             }
             _ => {
                 pairs.clear();
                 wsrc = None;
+                consts.clear();
+                wk = None;
             }
         }
     }

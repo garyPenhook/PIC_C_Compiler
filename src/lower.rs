@@ -4391,7 +4391,7 @@ impl<'a> Lower<'a> {
         let mut program = Program {
             reserved: self.at_ranges,
             has_int24: self.has_int24,
-            flash_small: false, narrowed: Vec::new(), flash_pool: false,
+            flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false,
             structs: Default::default(),
             vars: self.vars,
             funcs,

@@ -242,6 +242,7 @@ fn real_main() -> ExitCode {
     };
     // an enhanced mid-range part reads program memory through a 16-bit FSR value (the word address and bit 15)
     let pic18 = dev.device.family == "pic18";
+    program.seek_sum = dev.device.family == "pic16e";
     program.flash_small = pic18 && dev.memory.program.size <= 0x1_0000 || dev.device.family == "pic16e";
     if optimise {
         backend::opt::optimize(&mut program, true);

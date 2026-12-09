@@ -471,6 +471,9 @@ pub struct Program {
     /// part, whose FSR value for a program word is its address with bit 15 set), so a pointer that only ever holds such
     /// addresses is kept in two bytes (`opt::pointer_spaces`).
     pub flash_small: bool,
+    /// A seek of the table pointer may be given the sum itself (`T = P + k; seek T` is `seek P + k`): the enhanced mid-range
+    /// part, where no pointer is kept in one byte (`opt::narrow_bytes` is for the PIC18).
+    pub seek_sum: bool,
     /// The variables `opt::narrow_pointers` keeps in two bytes.
     pub narrowed: Vec<VarId>,
     /// Some pointers are one byte (`opt::narrow_bytes`): the low byte of an address, with the high byte of every constant table

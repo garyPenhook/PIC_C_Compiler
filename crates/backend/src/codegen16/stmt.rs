@@ -148,12 +148,29 @@ impl<'p> G<'p> {
             St::FlashSeekAt(e) => {
                 // A generic pointer (24 bits): FSR1 takes its low 16 bits. A program memory address has bit 15 set,
                 // which makes `moviw` read the flash word's low byte; a data address reads data memory.
-                self.ev(e);
-                let (a0, a1) = (self.a(0), self.a(1));
-                self.fop("movf", &a0, "w");
-                self.ins("movwf FSR1L");
-                self.fop("movf", &a1, "w");
-                self.ins("movwf FSR1H");
+                // `P + k` of a two-byte pointer: the FSR is set as for `P[k]`, with no sum built in A first.
+                if self.tgt.opt
+                    && e.w == 24
+                    && let ExK::Conv(x) = &e.k
+                    && x.w == 16
+                    && let ExK::Bin(BinKind::Add, a, k) = &x.k
+                    && let ExK::Load(q) = &a.k
+                    && a.w == 16
+                    && k.w == 16
+                    && q.idx.is_none() && q.dbit.is_none() && q.bit.is_none() && q.off == 0 && q.width() == 16
+                    && let Base::Var(pv) = q.base
+                    && self.p.vars[pv].bytes == 2 && !self.p.vars[pv].volatile && !self.p.vars[pv].by_ref
+                {
+                    let pl = Place { base: Base::Ptr(pv), off: 0, bit: None, idx: Some(k.clone()), dbit: None, ty: crate::types::BYTE };
+                    self.set_fsr(1, &pl);
+                } else {
+                    self.ev(e);
+                    let (a0, a1) = (self.a(0), self.a(1));
+                    self.fop("movf", &a0, "w");
+                    self.ins("movwf FSR1L");
+                    self.fop("movf", &a1, "w");
+                    self.ins("movwf FSR1H");
+                }
             }
             St::FlashSeek(i, n, idx) => {
                 // FSR1 is the table pointer; `Base::FlashNext` loads read through it and advance it.
