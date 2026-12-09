@@ -54,6 +54,9 @@ pub struct Env {
     /// The program is the whole image: the labels entered from outside the item list (reset, interrupt entries).
     /// `None` when other code (a C link) may call any routine. Lets `pass_entry_bank` follow the bank into routines.
     pub closed_entries: Option<Vec<String>>,
+    /// `volatile` compiler-placed RAM objects: name to `(address, bytes)`. Not in `plain`: a pass may not add, drop or
+    /// reorder an access to them, but may store a finished value straight into one (`pass_retarget_build`).
+    pub volatile: HashMap<String, (u32, u32)>,
 }
 
 impl Env {
@@ -64,8 +67,24 @@ impl Env {
             let base = format!("__{}0", ['A', 'B', 'C', 'D'][reg as usize]);
             return self.plain.get(&base).map(|b| b.0 + byte as u32);
         }
-        let (name, off) = split_off(sym)?;
+        // `C_res+4+1`: a base and any number of offsets.
+        let mut parts = sym.split('+').map(str::trim);
+        let name = parts.next()?;
+        let mut off = 0u32;
+        for o in parts {
+            off += o.parse::<u32>().ok()?;
+        }
         let &(a, n) = self.plain.get(name)?;
+        (off < n).then_some(a + off)
+    }
+    /// The address of a byte of a `volatile` object (`C_res+4+1`).
+    fn volatile_addr(&self, sym: &str) -> Option<u32> {
+        let mut parts = sym.split('+').map(str::trim);
+        let &(a, n) = self.volatile.get(parts.next()?)?;
+        let mut off = 0u32;
+        for o in parts {
+            off += o.parse::<u32>().ok()?;
+        }
         (off < n).then_some(a + off)
     }
     /// A compiler-placed RAM byte: reading it has no side effect.
@@ -3185,6 +3204,7 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
     let keep = protected(items);
     let taken = addr_taken(items, env);
     let mut dead = vec![false; items.len()];
+    let mut banks: Option<Option<Vec<Bank>>> = None;
     for j in 1..items.len() {
         if keep[j] || dead[j] {
             continue;
@@ -3205,17 +3225,23 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         let d = ops[1].to_string();
-        if scratch(&d).is_some() || is_indirect(&d) || !env.is_access(&d) || split_off(&d).is_none_or(|(n, _)| env.shared.contains(n)) {
+        // A byte outside the Access Bank is taken too when BSR is known to select its bank all along the stretch
+        // (PIC18), so `movwf D, b` replaces `movwf __Rk` and the two-word `movff` goes.
+        let vol = env.addr(&d).is_none() && env.volatile_addr(&d).is_some();
+        let d_addr = env.addr(&d).or_else(|| env.volatile_addr(&d));
+        let banked = d_addr.is_some_and(|a| !crate::codegen::in_access(env.access, env.access_sfr, a));
+        if scratch(&d).is_some() || is_indirect(&d) || d_addr.is_none() || (banked && core16()) || env.shared.contains(d.split('+').next().unwrap_or("").trim()) {
             continue;
         }
         if sk.is_none() && may_alias(env, &source, &d) {
             continue;
         }
-        if sk.is_none() && !result_overwritten(items, j + 1, &source, env, &taken) {
-            continue;
-        }
+        // A result byte not shown to be overwritten before anything reads it is still dead when this stretch holds
+        // every mention of its object: nothing else names it, so nothing reads it (checked once the stretch is known).
+        let sole_use = sk.is_none() && !result_overwritten(items, j + 1, &source, env, &taken);
+        let base = source.split('+').next().unwrap_or("").trim().to_string();
         // An FSR can reach `D` only when the program takes the address of its variable.
-        let by_ptr = split_off(&d).is_none_or(|(n, _)| taken.contains(n));
+        let by_ptr = taken.contains(d.split('+').next().unwrap_or("").trim());
         let mut window: Vec<usize> = Vec::new();
         let mut def = None;
         let mut m = j;
@@ -3288,15 +3314,43 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
             }
         }
         let (true, Some(def)) = (ok, def) else { continue };
+        // A volatile byte gets its one store and nothing else: no read of the value, no second write.
+        if vol && !window.is_empty() {
+            continue;
+        }
         window.push(def);
         if sk.is_some_and(|k| !matches!(loc_live(items, j, Loc::S(k), env), Live::Dead)) {
             continue;
+        }
+        if sole_use {
+            let names = |t: &str| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|x| x == base);
+            let outside = items.iter().enumerate().any(|(x, it)| {
+                !(def..=j).contains(&x) && match it {
+                    Item::Ins(t) | Item::Raw(t) => names(t),
+                    Item::Call(t) | Item::Br(_, t) => names(t),
+                    Item::SkipBr(t, _) => names(t),
+                    _ => false,
+                }
+            });
+            if outside {
+                continue;
+            }
+        }
+        if banked {
+            let bank = (d_addr.unwrap_or(0) >> 8) as u8;
+            let flow = banks.get_or_insert_with(|| bank_flow(items, None));
+            if !flow.as_ref().is_some_and(|f| (def..=j).all(|x| f[x] == Bank::Is(bank))) {
+                continue;
+            }
         }
         // Renamed at once, so the next copy sees the stretch as it now is.
         for &w in &window {
             let Item::Ins(u) = &items[w] else { continue };
             let (wm, wo) = parse(u).unwrap();
-            let new: Vec<String> = wo.iter().map(|o| if is_source(o) { d.clone() } else { o.to_string() }).collect();
+            let mut new: Vec<String> = wo.iter().map(|o| if is_source(o) { d.clone() } else { o.to_string() }).collect();
+            if banked && wm != "movff" && let Some(last) = new.last_mut() {
+                *last = "b".into();
+            }
             items[w] = Item::Ins(Ins::new(format!("{wm} {}", new.join(", "))));
         }
         dead[j] = true;
@@ -4360,8 +4414,35 @@ fn pass_entry_bank(items: &mut Vec<Item>, env: &Env) -> bool {
 }
 
 fn movlb_flow(items: &mut Vec<Item>, outside: Option<&Vec<String>>) -> bool {
+    let Some(inb) = bank_flow(items, outside) else { return false };
     let n = items.len();
     let keep = protected(items);
+    let mut dead = vec![false; n];
+    for i in 0..n {
+        if let Item::Ins(t) = &items[i]
+            && !keep[i]
+            && let Some(("movlb", ops)) = parse(t).as_ref().map(|(m, o)| (m.as_str(), o))
+            && let Some(k) = ops.first().and_then(|o| parse_lit(o))
+            && inb[i] == Bank::Is(k)
+        {
+            dead[i] = true;
+        }
+    }
+    let changed = dead.iter().any(|&d| d);
+    if changed {
+        let mut k = 0;
+        items.retain(|_| {
+            k += 1;
+            !dead[k - 1]
+        });
+    }
+    changed
+}
+
+/// The bank BSR is known to hold before each item (and one more entry for the end), by the flow analysis described
+/// at [`pass_redundant_movlb_flow`]; `None` when it gives up.
+fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>> {
+    let n = items.len();
     let mut label_at: HashMap<&str, usize> = HashMap::default();
     for (i, it) in items.iter().enumerate() {
         if let Item::Label(l) = it {
@@ -4564,7 +4645,7 @@ fn movlb_flow(items: &mut Vec<Item>, outside: Option<&Vec<String>>) -> bool {
     let slot = |r: usize| if r == usize::MAX { n } else { r };
     for sweep in 0.. {
         if sweep > 200 {
-            return false;
+            return None;
         }
         let mut changed = false;
         let push = |inb: &mut Vec<Bank>, to: usize, b: Bank, changed: &mut bool| {
@@ -4632,7 +4713,7 @@ fn movlb_flow(items: &mut Vec<Item>, outside: Option<&Vec<String>>) -> bool {
                     falls = false;
                 }
                 M::Cond(k) | M::Skip(k) => edge = Some(*k),
-                M::Bail => return false,
+                M::Bail => return None,
             }
             if *bsr {
                 out = Bank::Unknown;
@@ -4665,26 +4746,7 @@ fn movlb_flow(items: &mut Vec<Item>, outside: Option<&Vec<String>>) -> bool {
             break;
         }
     }
-    let mut dead = vec![false; n];
-    for i in 0..n {
-        if let Item::Ins(t) = &items[i]
-            && !keep[i]
-            && let Some(("movlb", ops)) = parse(t).as_ref().map(|(m, o)| (m.as_str(), o))
-            && let Some(k) = ops.first().and_then(|o| parse_lit(o))
-            && inb[i] == Bank::Is(k)
-        {
-            dead[i] = true;
-        }
-    }
-    let changed = dead.iter().any(|&d| d);
-    if changed {
-        let mut k = 0;
-        items.retain(|_| {
-            k += 1;
-            !dead[k - 1]
-        });
-    }
-    changed
+    Some(inb)
 }
 
 fn count_movlb(items: &[Item]) -> usize {
@@ -7140,7 +7202,7 @@ mod tests {
         plain.insert("X".to_string(), (0x10, 2));
         plain.insert("Y".to_string(), (0x12, 2));
         plain.insert("Z".to_string(), (0x14, 2));
-        Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec!["REG".into()], byte_results: vec![], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None }
+        Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec!["REG".into()], byte_results: vec![], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default() }
     }
 
     fn ins(t: &str) -> Item {
@@ -7256,6 +7318,35 @@ mod tests {
         // `movlw` sets no flags, so the test stays.
         let r = run(&[ins("movlw 0x80"), ins("xorlw 0x00"), Item::Br(Cc::Z, "L".into())]);
         assert_eq!(r.len(), 3);
+    }
+
+    #[test]
+    fn retarget_build_into_a_banked_byte_needs_the_bank_selected() {
+        let mut e = env();
+        e.plain.insert("W".into(), (0x120, 2));
+        // BSR selects bank 1 all along: `movwf W, b` replaces the store and the two-word copy.
+        let mut v = vec![ins("movlb 1"), ins("movwf __A0, c"), ins("movff __A0, W"), Item::Fence];
+        assert!(pass_retarget_build(&mut v, &e));
+        assert!(matches!(&v[1], Item::Ins(t) if t == "movwf W, b"), "{v:?}");
+        assert_eq!(v.len(), 3);
+        // The bank is not known at the start of the code: nothing changes.
+        let mut v = vec![ins("movwf __A0, c"), ins("movff __A0, W"), Item::Fence];
+        assert!(!pass_retarget_build(&mut v, &e));
+        // Another bank selected in between: nothing changes.
+        let mut v = vec![ins("movlb 1"), ins("movwf __A0, c"), ins("movlb 2"), ins("movff __A0, W"), Item::Fence];
+        assert!(!pass_retarget_build(&mut v, &e));
+    }
+
+    #[test]
+    fn retarget_build_stores_once_into_a_volatile_byte() {
+        let mut e = env();
+        e.volatile.insert("V".into(), (0x130, 2));
+        let mut v = vec![ins("movlb 1"), ins("movwf __A0, c"), ins("movff __A0, V"), Item::Fence];
+        assert!(pass_retarget_build(&mut v, &e));
+        assert!(matches!(&v[1], Item::Ins(t) if t == "movwf V, b"), "{v:?}");
+        // The value is also read before the copy: the volatile byte would be read, so it stays a copy.
+        let mut v = vec![ins("movlb 1"), ins("movwf __A0, c"), ins("addwf __A0, f, c"), ins("movff __A0, V"), Item::Fence];
+        assert!(!pass_retarget_build(&mut v, &e));
     }
 
     #[test]

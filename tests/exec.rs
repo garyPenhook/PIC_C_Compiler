@@ -9,6 +9,7 @@ macro_rules! exec_tests {
 
 exec_tests!(
     smoke,
+    bench,
     result_param,
     operand_b,
     operand_b2,

@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+* Smaller PIC18 code: a value built in a scratch register or in an inlined routine's result and then copied with `movff`
+  into a byte outside the Access Bank is built in that byte (`movwf D, b`), where BSR already selects its bank all along.
+  The same goes for a `volatile` byte when the copy follows its only store (a result that is written once and not read,
+  such as `res[1] = crc32(...)`). `benchmarks/bench.c` went from 5702 to 5686 bytes; it now also runs in the simulator
+  (`tests/c/bench.c`) and must leave the host build's results.
 * Smaller PIC18 code: a binary operation whose left operand is an array element (or a variable, a widening, a sum with a
   constant) and whose right operand is any expression with no call works the right one out first and moves it to `__B`
   through `__A`: four copies, not eight through a temporary. `benchmarks/bench.c` went from 5748 to 5712 bytes. A left operand

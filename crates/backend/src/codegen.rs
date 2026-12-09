@@ -7845,6 +7845,12 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
                 plain.insert(name, (a, o.bytes));
             }
         }
+        let mut volatile: HashMap<String, (u32, u32)> = HashMap::default();
+        for (i, o) in objs.iter().enumerate() {
+            if let Some(a) = layout.addr[i] && i < nvars && p.vars[i].volatile {
+                volatile.insert(o.name.clone(), (a, o.bytes));
+            }
+        }
         for n in ["PRODL", "PRODH"] {
             if let Some(&a) = tgt.sfr.get(n) {
                 plain.insert(n.to_string(), (a, 1));
@@ -7864,7 +7870,7 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
             }
             v
         });
-        crate::peephole::optimise(items, &crate::peephole::Env { plain, access: tgt.access, access_sfr: tgt.access_sfr, keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: p.isrs.is_empty(), speed: p.speed, closed_entries })
+        crate::peephole::optimise(items, &crate::peephole::Env { plain, access: tgt.access, access_sfr: tgt.access_sfr, keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: p.isrs.is_empty(), speed: p.speed, closed_entries, volatile })
     } else {
         items
     };
