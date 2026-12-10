@@ -110,7 +110,8 @@ negative value is an arithmetic shift, which copies the sign bit, as in XC8: `-1
 
 **The accuracy of the floating-point operations and of the library functions in `<math.h>` and `<complex.h>` that return
 floating-point results (5.2.4.2.2).** Addition, subtraction, multiplication and division are correctly rounded: the result is the
-exact result rounded to the format. There is no `<math.h>` or `<complex.h>`.
+exact result rounded to the format. The errors of the functions of `<math.h>` are given in section 9.9. There is no
+`<complex.h>`.
 
 **The accuracy of the conversions between floating-point internal representations and string representations performed by the
 library functions in `<stdio.h>`, `<stdlib.h>` and `<wchar.h>` (5.2.4.2.2).** `printf`'s `%f` writes the value rounded to the
@@ -243,7 +244,7 @@ asks about, except these:
 **The sign of the result of `strcmp`, `strncmp` and `memcmp` when they compare bytes (7.21.4).** The bytes are compared as
 `unsigned char`, and the result is -1, 0 or 1 (section 9.4.2).
 
-**Whether the functions in `<stdlib.h>` that convert numbers set `errno` on a range error (7.20.1).** There is no `errno`; the
+**Whether the functions in `<stdlib.h>` that convert numbers set `errno` on a range error (7.20.1).** They do not; the
 result is the largest or smallest value of the type (section 9.5.2).
 
 **The termination status returned to the host environment by `abort`, `exit` and `_Exit` (7.20.4).** There is no host: the

@@ -50,7 +50,7 @@ compiled as something else.
 | A call through a pointer to a variadic function | |
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |
-| `<math.h>`, `<time.h>`, `<setjmp.h>`, `<signal.h>`, `malloc` | chapter 9 |
+| `<time.h>`, `<setjmp.h>`, `<signal.h>`, `<complex.h>`, `malloc` | chapter 9 |
 | XC8's `__eeprom`, `__rom`, `__ram`, `__reentrant`, `__nonreentrant`, `__attribute__` | section 5.3.14 |
 
 <!-- check: error E-UNSUPPORTED -->
@@ -363,7 +363,8 @@ exponent and 23 of fraction, as in XC8. `<float.h>` describes it (`FLT_DIG` 6, `
 | Subnormal numbers | read as zero; a result too small to be normal becomes a zero of the same sign |
 | Conversion to an integer | towards zero; a NaN gives 0, a value out of range the nearest limit of the type (C leaves both undefined) |
 | Constants | decimal (`1.5`, `2e3`, `0.5f`), folded at compile time; hexadecimal floating constants are refused |
-| Not provided | `<math.h>`, and `printf`'s `%a` |
+| Functions | `<math.h>` (section 9.9) |
+| Not provided | `<fenv.h>`, `<complex.h>`, and `printf`'s `%a` |
 
 A program that uses `float` or `double` gets a library of routines written in C, added before its own source; a program that
 does not use them does not see it, and a routine that is not called takes no space. The library is checked bit for bit

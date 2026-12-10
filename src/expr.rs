@@ -553,6 +553,10 @@ impl Lower<'_> {
                 if !r.is_nan() {
                     return Some(self.cv(CTy::Float, i128::from(flush(r).to_bits())));
                 }
+                // `0.0f / 0.0f` and the like from numbers: the NaN the library's routines give, so that it is a constant
+                if !x.is_nan() && !y.is_nan() {
+                    return Some(self.cv(CTy::Float, i128::from(0x7FC0_0000_u32)));
+                }
             }
         }
         let (x, y) = (a.ex, b.ex);

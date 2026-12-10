@@ -34,6 +34,8 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<string.h>` | strings and blocks of memory | 9.4 |
 | `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, `exit` | 9.5 |
 | `<stdio.h>` | `printf`, `sprintf`, `putchar`, `puts`, through `putch` | 9.6 |
+| `<math.h>` | mathematics on `float` | 9.9 |
+| `<errno.h>` | the error number | 9.9 |
 | `<stdarg.h>` | variable arguments | 9.8.1 |
 | `<stddef.h>` | `size_t`, `ptrdiff_t`, `wchar_t`, `NULL`, `offsetof`, `max_align_t` | 9.8.2 |
 | `<stdint.h>` | integer types of given widths, and their limits | 9.8.3 |
@@ -45,10 +47,9 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<uchar.h>` | `char16_t`, `char32_t` | 9.8.6 |
 
 These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
-parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>` and `<stdio.h>` that make sense on a PIC18 with no operating system. There is
-no `<assert.h>`, `<errno.h>`, `<math.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<locale.h>`, `<inttypes.h>`, `<wchar.h>`,
-`<wctype.h>`, `<fenv.h>`, `<tgmath.h>` or `<complex.h>`; including one is `E-PP-INCLUDE`. Section 3.4.15 shows how to do
-without `<math.h>`.
+parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>`, `<stdio.h>`, `<math.h>` and `<errno.h>` that make sense on a PIC18 with no
+operating system. There is no `<assert.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<locale.h>`, `<inttypes.h>`,
+`<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<tgmath.h>` or `<complex.h>`; including one is `E-PP-INCLUDE`.
 
 ## 9.3 `<ctype.h>`
 
@@ -169,7 +170,7 @@ Stores `(unsigned char)c` in each of the `n` bytes at `d`, and returns `d`.
 
 ### 9.4.5 Not provided
 
-`strcoll`, `strxfrm` (locales), `strerror` (no `errno`), `strspn`, `strcspn`, `strpbrk` and `strtok`.
+`strcoll`, `strxfrm` (locales), `strerror`, `strspn`, `strcspn`, `strpbrk` and `strtok`.
 
 ## 9.5 `<stdlib.h>`
 
@@ -219,7 +220,7 @@ long atol(const char *s);
 3. the digits of `base` (2 to 36; letters `a` to `z`, in either case, are 10 to 35) are read for as long as there are some.
 
 The result is the value read, negated if there was a `-`. When it does not fit, `strtol` returns `LONG_MAX` or `LONG_MIN` and
-`strtoul` returns `ULONG_MAX`; there is no `errno` to set. When there are no digits, the result is 0.
+`strtoul` returns `ULONG_MAX`; `errno` is not set. When there are no digits, the result is 0.
 
 When `end` is not null, `*end` is set to the character after the last digit, or to `s` when there were none. **A `char *`
 cannot point into program memory**, so for a string there `*end` is set to a null pointer. Pass a `const char **` for `end`
@@ -547,7 +548,70 @@ too.
 * `<uchar.h>`: `char16_t` (`unsigned int`) and `char32_t` (`unsigned long`), the types of `u'x'` and `U'x'` (C11). The conversion
   functions `mbrtoc16` and the others are not provided.
 
-## 9.9 Index
+## 9.9 `<math.h>` and `<errno.h>`
+
+`<math.h>` has the functions and macros of C99 7.12. `float`, `double` and `long double` are the same type here, so `sin`,
+`sinf` and `sinl` are one function, and so with every other name. `float_t` and `double_t` are `float`.
+
+| Group | Functions |
+|---|---|
+| trigonometry | `sin` `cos` `tan` `asin` `acos` `atan` `atan2` |
+| hyperbolic | `sinh` `cosh` `tanh` `asinh` `acosh` `atanh` |
+| exponentials and logarithms | `exp` `exp2` `expm1` `log` `log2` `log10` `log1p` `logb` `ilogb` `frexp` `ldexp` `scalbn` `scalbln` `modf` |
+| powers and roots | `pow` `sqrt` `cbrt` `hypot` |
+| error and gamma | `erf` `erfc` `tgamma` `lgamma` |
+| rounding | `ceil` `floor` `trunc` `round` `rint` `nearbyint` `lround` `lrint` `llround` `llrint` |
+| remainders | `fmod` `remainder` `remquo` |
+| the rest | `fabs` `copysign` `nan` `nextafter` `nexttoward` `fdim` `fmax` `fmin` `fma` |
+| macros | `fpclassify` `isfinite` `isinf` `isnan` `isnormal` `signbit` `isgreater` `isgreaterequal` `isless` `islessequal` `islessgreater` `isunordered`; `INFINITY` `NAN` `HUGE_VAL` `HUGE_VALF` `HUGE_VALL` |
+
+**Errors.** `math_errhandling` is `MATH_ERRNO`: there are no floating-point exception flags. `<errno.h>` declares `errno`, one
+`int` for the whole program, interrupt routines included, and `EDOM`, `ERANGE` and `EILSEQ`. A function sets `errno` to
+`EDOM` and returns a NaN for an argument outside its domain (`sqrt(-1.0f)`, `log(-1.0f)`, `fmod(x, 0.0f)`); it sets `ERANGE`
+and returns an infinity at a pole or on overflow, and `ERANGE` and zero on underflow. No function sets `errno` to 0.
+
+**No subnormal numbers.** As in all the arithmetic (section 5.3.2), a subnormal argument is read as zero and a result too small
+to be normal is zero, so `nextafter(0.0f, 1.0f)` is `FLT_MIN`, and `fpclassify` never answers `FP_SUBNORMAL`.
+
+**Accuracy**, as the largest error in units of the last place of the result:
+
+| Functions | Error |
+|---|---|
+| the rounding functions, `fmod`, `remainder`, `remquo`, `nextafter`, `fma`, `fmax`, `fmin`, `copysign`, `frexp`, `modf`, `scalbn` | exact (`fma` rounded once) |
+| `sqrt`, `cbrt`, `hypot`, `fdim` | 0.5: correctly rounded in the cases tested |
+| `exp`, `exp2`, `log`, `log2`, `log10`, `log1p`, `pow` | at most 1 |
+| `erfc` | at most 6 |
+| `lgamma` | at most 10; left of -2, where it crosses zero repeatedly, 10 units of 2<sup>-24</sup> where the result is below 1 |
+| the others | at most 3.5 |
+
+The figures are measured by `tests/mathlib.rs`, which compiles the header on the host and compares it with double precision,
+and checks that the program built for the part computes the same bits.
+
+**Cost.** A function the program does not call takes no space. A function does take `float` arithmetic, so the sizes are
+large: on the PIC18F27Q10, a program that calls only `sqrt` is about 400 words, one that calls only `log` about 2,500, `exp`
+3,100, `sin` 3,900 and `pow` 5,300, the arithmetic routines included and shared between the functions. A program that calls many of
+them may not fit a smaller part. The time is thousands of instruction cycles a call, up to over 100,000 for `pow`. This is several
+times what XC8 takes on the same part, and reducing it, with the cost of `float` addition and multiplication, is planned.
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <math.h>
+#include <errno.h>
+volatile unsigned char ok, done;
+volatile float x = 2.0f, minus = -1.0f;
+
+int main(void)
+{
+    float root = sqrtf(x);
+    int near = fabsf(root * root - 2.0f) < 1e-6f;
+    float none = sqrtf(minus);
+    ok = near && isnan(none) && errno == EDOM && lroundf(10.0f * root) == 14;
+    done = 1;
+    return 0;
+}
+```
+
+## 9.10 Index
 
 | Name | Header | Section |
 |---|---|---|
@@ -563,6 +627,7 @@ too.
 | `isalnum` ... `isxdigit` | `<ctype.h>` | 9.3 |
 | `itoa`, `ltoa`, `utoa`, `ultoa` | `<stdlib.h>` | 9.5.3 |
 | `labs` | `<stdlib.h>` | 9.5.1 |
+| `acos` ... `trunc`, `errno` | `<math.h>`, `<errno.h>` | 9.9 |
 | `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
 | `NOP` | `<cpic.h>` | 9.7 |
 | `offsetof` | `<stddef.h>` | 9.8.2 |

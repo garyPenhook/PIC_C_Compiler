@@ -1500,7 +1500,7 @@ fn what_the_conformance_table_refuses_is_refused() {
     rejects("int f(a) int a; { return a; } int main(void) { return 0; }", "E-SYNTAX");
     rejects("float x = 0x1.8p1f; int main(void) { return 0; }", "E-SYNTAX");
     rejects("int caf\\u00e9; int main(void) { return 0; }", "E-SYNTAX");
-    for header in ["math.h", "assert.h", "inttypes.h", "setjmp.h"] {
+    for header in ["complex.h", "assert.h", "inttypes.h", "setjmp.h"] {
         rejects(&format!("#include <{header}>\nint main(void) {{ return 0; }}"), "E-PP-INCLUDE");
     }
 }

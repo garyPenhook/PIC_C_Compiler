@@ -199,6 +199,10 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
 }
 
 fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>> {
+    run_sim_for(image, dump, extra, halts, 3_000_000)
+}
+
+fn run_sim_for(image: &Path, dump: &str, extra: &[&str], halts: bool, max_cycles: u64) -> Vec<Vec<u8>> {
     // The simulator knows the PIC18 parts; the PIC16 ones it reads from this repository's descriptions. Handing it the
     // descriptions of a PIC18 part too changes how it runs some (the vectored interrupts of the Q41).
     let pic16 = extra.windows(2).any(|w| w[0] == "--device" && (is_pic16(w[1]) || is_dspic(w[1])));
@@ -208,7 +212,7 @@ fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>
         cmd.arg("--devices").arg(root().join("devices"));
     }
     let r = cmd
-        .args(["--max-cycles", "3000000", "--dump", dump])
+        .args(["--max-cycles", &max_cycles.to_string(), "--dump", dump])
         .output()
         .expect("run basil-sim");
     let text =
@@ -271,8 +275,15 @@ pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Re
     }
     let dump = pieces.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(",");
     // `// no-halt`: the program ends in a trap, not by returning from `main`
-    let halts = !std::fs::read_to_string(src_path).is_ok_and(|s| s.contains("// no-halt"));
-    let got = run_sim(&hex, &dump, &["--device", device], halts);
+    let source = std::fs::read_to_string(src_path).unwrap_or_default();
+    let halts = !source.contains("// no-halt");
+    // `// cycles: N`: a program that runs longer than the usual limit
+    let cycles = source
+        .lines()
+        .find_map(|l| l.strip_prefix("// cycles:"))
+        .and_then(|n| n.trim().parse().ok())
+        .unwrap_or(3_000_000);
+    let got = run_sim_for(&hex, &dump, &["--device", device], halts, cycles);
     assert_eq!(got.len(), pieces.len(), "the simulator did not print every result of {name}");
     let mut out = vec![Vec::new(); spec.results.len()];
     for ((i, _), bytes) in pieces.iter().zip(got) {

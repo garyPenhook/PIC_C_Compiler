@@ -688,9 +688,10 @@ unsigned char eeprom_read(unsigned char addr)
 Writing needs the unlock sequence of DS40002043F 12.1.2 and 12.3.2, with interrupts off. The K22 parts have other registers
 (`EEADR`, `EECON1`, `EECON2`; DS40001412H chapter 7).
 
-### 3.4.15 How do I do mathematics without `<math.h>`?
+### 3.4.15 How do I do mathematics without `float`?
 
-There is no `<math.h>` (section 9.2). Most of what a PIC18 program computes needs none of it:
+`<math.h>` is there (section 9.9), but its functions take thousands of words and cycles. Most of what a PIC18 program computes
+needs none of it:
 
 * **Scaling** a reading to units is a multiplication and a division in integers wide enough for the product. With a 10-bit ADC
   and a 3.3 V reference, `(unsigned long)adc * 3300 / 1023` is millivolts, with no `float` and no rounding surprise.

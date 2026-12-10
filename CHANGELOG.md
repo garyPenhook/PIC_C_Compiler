@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+* `<math.h>` (every function and macro of C99 7.12, `float` precision) and `<errno.h>`, on the PIC18, the PIC16 and the
+  dsPIC33. A function the program does not call takes no space; the errors are listed in section 9.9 of the manual, and
+  `tests/mathlib.rs` measures them and compares the simulated results with the host's bit for bit.
+* A division of constants that gives a NaN, such as `0.0f / 0.0f`, is a constant expression (it was `E-CONST`).
 * Smaller enhanced mid-range PIC16 code, now below XC8 `-Os` on every program of `benchmarks/size` (PIC16F18345: kernels
   206 to 163 words, XC8 175; textproto 506 to 416, XC8 440):
   * An element of an array, or of a constant table, of at most 256 bytes chosen at run time is reached with the low byte

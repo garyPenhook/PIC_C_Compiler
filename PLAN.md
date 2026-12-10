@@ -5,9 +5,48 @@ PIC18 and the enhanced mid-range PIC16 (all 67 parts with a description). C99/C1
 interrupts, `#pragma config`, compile-time `printf`, `_Generic`, compound literals and one-dimensional variable length
 arrays, in one or several source files (ADR 0011). The tests run programs for the PIC18F27Q10 in a simulator.
 
+## Next, first: floating-point speed and size
+Measured 2026-12-10 on the PIC18F27Q10, in the simulator, against XC8 v4.00 and Basil: 32 inputs a operation (`x` from 0.05
+to 50, `y` from -3 to 3), each program less the same program copying `x`. cpic is the most accurate and, except for `div`,
+the slowest.
+
+| Cycles a call | cpic | XC8 -O2 | Basil |   | Flash bytes added | cpic | XC8 -Os | Basil |
+|---|---|---|---|---|---|---|---|---|
+| add | 695 | 239 | 174 |   | add | 1460 | 654 | 494 |
+| sub | 703 | 280 | 177 |   | sub | 1482 | 712 | 496 |
+| mul | 1331 | 337 | 176 |   | mul | 1420 | 606 | 458 |
+| div | 1152 | 1227 | 822 |   | div | 1014 | 504 | 424 |
+| sqrt | 3943 | 2187 | 3106 |   | sqrt | 706 | 698 | 1120 |
+| exp | 25746 | 6755 | 4185 |   | exp | 6158 | 3662 | 1896 |
+| log | 23661 | 8461 | 3838 |   | log | 5054 | 3242 | 1908 |
+| log10 | 34767 | 10988 | 4034 |   | log10 | 5612 | 3596 | 1972 |
+| pow | 177627 | 33763 | 8534 |   | pow | 10524 | 10096 | 2990 |
+| sin | 30670 | 5146 | 3821 |   | sin | 7892 | 3982 | 1792 |
+| cos | 30622 | 5103 | 4003 |   | cos | 7746 | 4000 | 1852 |
+| tan | 48319 | 6661 | 8704 |   | tan | 8640 | 4118 | 2274 |
+
+A program using all twelve: cpic 19630 bytes, XC8 -Os 19560, Basil 4922.
+
+Targets: no operation slower or larger than XC8's, and the errors of section 9.9 of the manual kept. In this order:
+1. `__fadd` and `__fmul` of `include/__float.h`, which every function pays for: assembly routines on the PIC18 and PIC16,
+   `__fmul` with the hardware multiplier. `tests/floatfuzz.rs` must stay bit exact.
+2. `include/math.h`: measure again, then reduce the work done to twice the precision (`pow` first, then the argument
+   reduction of `sin`, `cos` and `tan`), within the limits `tests/mathlib.rs` holds.
+
+Measure a change with `tools/float-bench/float_bench.py`, which prints these tables (cargo build --release first).
+
+## Open failures (2026-12-10)
+* `cargo test -p backend --lib`: `result_build_moves_to_saved_copy_before_overlaid_frame_write` and
+  `result_build_proves_all_paths_across_indirect_reads` fail since commit 253b464 (they pass at e6318e3). The `sole_use`
+  rule of `pass_retarget_build` looks for the result's name only, and the tests read the byte through the name of an
+  overlaid object. From reading the code no valid program does that; confirm it and change the tests, or the rule.
+* `tests/dspic.rs`, `printf_putch`: cpic gives the expected values and the XC-DSC build zeros. The same output comes from
+  the compiler at commit 2b85b97.
+
 ## Next
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
-2. `<math.h>` and the other features chapter 12 of the manual lists as refused.
+2. The features chapter 12 of the manual lists as refused. `<math.h>` and `<errno.h>` are done (their speed is above); the
+   other hosted headers and the language refusals are not.
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. More dsPIC33 families (the CK64MC105 family of six parts is done), and the alternate interrupt vector table. (The enhanced mid-range
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)
