@@ -2,8 +2,8 @@
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-`cpic` is the only program you run. It reads the C source files, compiles them into one assembly file, runs `pic-as` to
-assemble and link that file, and prints a summary of the memory the program uses. This chapter describes how to run it,
+`cpic` is the only program you run. It reads the C source files, compiles them into one assembly file, runs `pic-as` (for a
+PIC18 or PIC16) or `xc-dsc-gcc` (for a dsPIC33) to assemble and link that file, and prints a summary of the memory the program uses. This chapter describes how to run it,
 what it does at each step, the files it writes, its messages, every option, and where it looks for the tools and files it
 needs.
 
@@ -59,9 +59,12 @@ main.c  uart.c  ...              the source files of the program
   |   checker                    types, constants, conversions; the files joined into one program
   |   back end                   optimisation, RAM allocation, code generation
 app.S                            one assembly file for the whole program
-  |   pic-as                     assembler and linker (MPLAB XC8)
+  |   pic-as                     assembler and linker: MPLAB XC8 (PIC18, PIC16)
+  |   or xc-dsc-gcc              or MPLAB XC-DSC, then xc-dsc-bin2hex (dsPIC33)
 app.hex                          the program image, with app.map, app.elf and the rest of section 4.4.2
 ```
+
+*Figure 4-1. The compilation sequence.*
 
 Each source file is preprocessed and parsed as its own translation unit, with its own macros and its own `static` names;
 the checker then joins the files into one program, matching each `extern` name to its one definition (section 5.15). From
@@ -143,6 +146,9 @@ The files are written beside the hex file, with its base name. With no `-o` that
 (The XC8 user's guide, DS-50002737L, describes Hexmate and its `.hxl` log in section 8.2; the `.cmf` file is the input of
 XC8's Cromwell utility, which converts debug formats. `cpic` itself reads none of the three.)
 
+On the dsPIC33 the files are `NAME.S`, `NAME.hex`, `NAME.map` and `NAME.elf` only: XC-DSC's linker writes the ELF file and the
+map, and `xc-dsc-bin2hex` converts the ELF file to the hex file (section 7.8).
+
 The folder of the hex file is made when it does not exist. `pic-as` works in a temporary folder of its own; its other
 intermediate files are not kept. No file is written when there is an error in the source, and an existing hex file is not
 replaced by a failed build.
@@ -195,13 +201,37 @@ Problems that are not in the source are given on one line that starts with `cpic
 
 ### 4.5.3 Messages of the assembler
 
-What `pic-as` reports is passed on with `pic-as:` in front. A correct program should get none. If `pic-as` fails, the
+What `pic-as` reports is passed on with `pic-as:` in front; on the dsPIC33, what `xc-dsc-gcc` and `xc-dsc-bin2hex` report is
+passed on with `xc-dsc:` in front. A correct program should get none. If `pic-as` fails, the
 compiler says `cpic: the assembler or linker failed; see NAME.S` and keeps the assembly file to look at. Please report such a
 failure, with the source: it is a fault in `cpic`.
 
 ## 4.6 Option descriptions
 
-The options are listed here in the order of the help text (`cpic --help`). Each has an example.
+The options are listed here in the order of the help text (`cpic --help`). Each has an example. Table 4-1 summarises them by
+purpose.
+
+*Table 4-1. Option summary.*
+
+| Purpose | Option | Effect | Default | Section |
+|---|---|---|---|---|
+| Target | `--device NAME` | the part to compile for | none: required | 4.6.1 |
+| Language | `-std=c99`, `-std=c11` | the C standard | `-std=c11` | 4.6.2 |
+| | `-fsigned-char`, `-funsigned-char` | whether plain `char` is signed | unsigned | 4.6.5 |
+| Preprocessor | `-I DIR` | add a folder to the `#include` search | none | 4.6.3 |
+| | `-D NAME[=VALUE]` | define a macro | none | 4.6.4 |
+| Output | `-o FILE` | the hex file, and the base name of the other files | first source file, with `.hex` | 4.6.6 |
+| | `-S` | stop after the assembly file | build the hex file | 4.6.7 |
+| Information | `--report` | words, cycles and RAM of every function and object | off | 4.6.8 |
+| | `--ir` | the intermediate representation | off | 4.6.9 |
+| | `-h`, `--help` | the usage | | 4.6.16 |
+| Optimisation | `-O0` | no optimisation | optimised | 4.6.10 |
+| | `-O1`, `-O2`, `-Os` | accepted; the same as no option | | 4.6.10 |
+| Memory | `--stack-size N` | bytes of the software stack | the RAM left free | 4.6.11 |
+| | `--vla-size N` | bytes of the pool of variable length arrays | 256 | 4.6.12 |
+| Tools | `--devices DIR` | device descriptions to use instead of the built-in ones | built in | 4.6.13 |
+| | `--pic-as PATH` | the `pic-as` assembler (PIC18, PIC16) | searched for | 4.6.14 |
+| | `--dfp DIR` | the device pack | searched for | 4.6.15 |
 
 ### 4.6.1 `--device NAME`: the part
 
@@ -211,7 +241,8 @@ cpic main.c --device PIC18F16Q41
 ```
 
 Names the part to compile for. The name may be written with or without the `PIC` in front, in any case: `18F27Q10`,
-`PIC18F27Q10` and `pic18f27q10` are the same. The parts are those of section 2.1.1; any other name is refused with the list of
+`PIC18F27Q10` and `pic18f27q10` are the same, and so are `16F18345` and `PIC16F18345`. A dsPIC33 part is named in full, in
+any case: `dsPIC33CK64MC105` or `DSPIC33CK64MC105`. The parts are those of section 2.1.1; any other name is refused with the list of
 the parts. The choice sets the memory sizes, the registers `<cpic.h>` declares, the configuration settings `#pragma config`
 accepts, the size of the return stack, the macros of section 4.6.18, and the processor `pic-as` is told of.
 
@@ -365,7 +396,8 @@ cpic main.c --device 18F27Q10 --pic-as /opt/microchip/xc8/v4.00/pic-as/bin/pic-a
 ```
 
 Names the `pic-as` program to run. Without it the compiler looks for one as section 4.7.1 describes. A path that is not a
-file is an error; the compiler does not then look elsewhere.
+file is an error; the compiler does not then look elsewhere. A dsPIC33 build does not use `pic-as`, and ignores the option:
+its assembler is found as section 4.7.1 describes.
 
 ### 4.6.15 `--dfp DIR`: the device pack
 
@@ -374,7 +406,8 @@ cpic main.c --device 18F27Q10 --dfp ~/.mchp_packs/Microchip/PIC18F-Q_DFP/1.31.49
 ```
 
 Names the `xc8` folder of the device pack to use, for `pic-as` and for Microchip's headers. Without it the compiler looks for
-the pack as section 4.7.2 describes.
+the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` folder instead, which holds the linker script
+(`cpic main.c --device dsPIC33CK64MC105 --dfp ~/.mchp_packs/Microchip/dsPIC33CK-MC_DFP/VERSION/xc16`).
 
 ### 4.6.16 `-h`, `--help`
 
@@ -401,12 +434,25 @@ These macros are defined in every source file:
 | `__DATE__`, `__TIME__` | the date `"Mmm dd yyyy"` and time `"hh:mm:ss"` the build started, in UTC (section 5.14.3) |
 | `__LINE__`, `__FILE__`, `__COUNTER__` | the line, the file name, and a counter that goes up by one at each use |
 | `__CPIC__` | `1`: the compiler is `cpic` |
-| `__PIC18__` | `1`: the part is a PIC18 |
-| `_18F27Q10`, `__18F27Q10` | `1`: the part, without `PIC` (one pair, for the part given) |
+| `__PIC18__`, `__PIC16__`, `__dsPIC33__` | `1`: the family of the part; exactly one of the three is defined (`__PIC16__` for the enhanced mid-range PIC16) |
+| `_PIC18` | `1` on a PIC18, as MPLAB XC8 defines it |
+| `_PIC14E`, `_PIC14EX` | `1` on a PIC16, as MPLAB XC8 defines them: `_PIC14EX` on the parts with 64 banks of data memory (whose SFRs reach 1000h and above: the PIC16F131xx, 132xx, 152xx, 153xx, 171xx and 180x6 parts), `_PIC14E` on the others (the PIC16F183xx) |
+| `_18F27Q10`, `__18F27Q10` | `1`: the part, without `PIC` (one pair, for the part given: `_16F18345` and `__16F18345` for the PIC16F18345, `_DSPIC33CK64MC105` and `__DSPIC33CK64MC105` for the dsPIC33CK64MC105) |
 | `__SIZEOF_SHORT__`, `__SIZEOF_INT__`, `__SIZEOF_LONG__` | `2`, `2`, `4` |
 | `__CHAR_UNSIGNED__` | `1` unless `-fsigned-char` |
 
-`<xc.h>` adds `__XC8`, `__PICC18__` and `_XC8_VERSION` (`4000`) for source that tests them (section 5.2.1).
+`<xc.h>` adds `__XC8` and `_XC8_VERSION` (`4000`), and `__PICC18__` on a PIC18 or `__PICC__` and `__PICCPRO__` on a PIC16,
+for source that tests them (section 9.7.9). On the dsPIC33 it adds nothing to `<cpic.h>`.
+
+<!-- check: device 16F18345 -->
+```c
+#include <xc.h>
+#if defined(__PIC16__) && defined(_PIC14E) && defined(__PICC__) && !defined(__PIC18__) && !defined(__PICC18__)
+static const unsigned char family = 16;
+#else
+#error "not a 32-bank enhanced mid-range PIC16"
+#endif
+```
 
 <!-- check: device 18F46K22 -->
 ```c
@@ -433,6 +479,17 @@ The first of these that is given is used:
 When one of the first three names a file that does not exist, that is an error: a path you give is never passed over for
 another. When none is found the message lists every place looked in.
 
+**For a dsPIC33 part** the compiler runs `xc-dsc-gcc` of MPLAB XC-DSC instead, and the `xc-dsc-bin2hex` beside it. The first
+of these that is given is used:
+
+1. the environment variable `CPIC_XCDSC`;
+2. `xc-dsc = PATH` in the settings file;
+3. `xc-dsc-gcc` in a folder of `PATH`;
+4. the newest MPLAB XC-DSC installed in the usual place: `/opt/microchip/xc-dsc` on Linux, `/Applications/microchip/xc-dsc`
+   on macOS, `C:\Program Files\Microchip\xc-dsc` on Windows.
+
+There is no command-line option for it. The same rule holds: a path given that is not a file is an error.
+
 ### 4.7.2 Finding the device pack
 
 Each part's description names the device pack it was made from and its version (for the PIC18F27Q10, `PIC18F-Q_DFP` version
@@ -444,6 +501,11 @@ Each part's description names the device pack it was made from and its version (
    (where MPLAB X keeps the packs it downloads), and the `packs/Microchip` folder of each MPLAB X installed, newest first;
 3. when no folder has that version, the newest version of the same pack found in those folders is used, with the warning of
    section 4.5.2.
+
+**For a dsPIC33 part** the pack is `dsPIC33CK-MC_DFP`, and the folder needed is its `xc16` folder, which holds the linker
+script of the part (`support/dsPIC33C/gld/p33CK64MC105.gld`). `--dfp`, `CPIC_DFP` and `dfp =` name that folder; otherwise the
+same folders are searched for `PACK/VERSION/xc16`, and the newest version is used, with a warning, when the exact one is not
+there.
 
 The compiler itself needs no pack: `<cpic.h>` is written from its own descriptions. A missing pack is an error only when
 `pic-as` is run, or when the program includes one of the pack's headers by name.
@@ -483,6 +545,7 @@ packs = /home/me/packs
 | Key | Meaning | Repeats |
 |---|---|---|
 | `pic-as` | the assembler (section 4.7.1, step 3) | the last one is used |
+| `xc-dsc` | `xc-dsc-gcc`, for the dsPIC33 (section 4.7.1) | the last one is used |
 | `dfp` | one pack's `xc8` folder (section 4.7.2, step 1) | the last one is used |
 | `packs` | a folder of packs (section 4.7.2, step 2) | each one is searched, in order |
 
@@ -493,6 +556,7 @@ An option or an environment variable comes before the settings file.
 | Variable | Meaning |
 |---|---|
 | `CPIC_PICAS` | the `pic-as` program (section 4.7.1) |
+| `CPIC_XCDSC` | the `xc-dsc-gcc` program, for the dsPIC33 (section 4.7.1) |
 | `CPIC_DFP` | one pack's `xc8` folder (section 4.7.2) |
 | `CPIC_PACKS` | folders of packs, separated as in `PATH` (section 4.7.2) |
 | `CPIC_DEVICES` | a folder of device descriptions, as `--devices` |
@@ -545,4 +609,4 @@ source:
 ```
 
 The editor's C support can be given the built-in headers by adding `include/` of the compiler's source folder to its include
-path, and the macros `__CPIC__`, `__PIC18__` and `_18F27Q10` to its defines.
+path, and the macros `__CPIC__`, the family's macro (`__PIC18__`, `__PIC16__` or `__dsPIC33__`) and the part's macro (`_18F27Q10`) to its defines.

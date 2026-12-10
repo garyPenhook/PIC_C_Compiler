@@ -1,21 +1,26 @@
 # cpic C Compiler User's Guide
 
-`cpic` compiles C99 and C11 programs for PIC18 and enhanced mid-range PIC16 microcontrollers. This guide describes it completely: how to install and run it,
+`cpic` compiles C99 and C11 programs for PIC18, enhanced mid-range PIC16 and dsPIC33 microcontrollers. This guide describes it completely: how to install and run it,
 every option, every language feature and extension, the code and files it produces, its library, every message, and every
 choice the C standard leaves to it.
 
 The guide is organised after the *MPLAB XC8 C Compiler User's Guide for PIC MCU* (DS-50002737L), chapter for chapter, so that
 someone who knows that compiler finds each topic where they expect it. Where `cpic` behaves differently from XC8 the text says
 so, and chapter 12 collects the differences. Chapter 1 explains the conventions, and chapter 3 answers the common questions
-with an example each.
+with an example each. Appendix C defines the terms, and chapter 13 lists the revisions of the guide.
+
+*Document CPIC-UG, revision F, December 2026; for `cpic` 0.1.0 with unreleased changes. See the [Notice to Readers](manual/notice.md)
+for the licence, warranty and trademarks.*
 
 Every C example in the guide is compiled, and most are run in a simulator, by the test suite, so the guide describes the
 compiler as it is (section 1.1.3).
 
 ## Contents
 
+* **[Notice to Readers](manual/notice.md)**
+  [Document identification](manual/notice.md#document-identification) · [Licence](manual/notice.md#licence) · [Disclaimer of warranty](manual/notice.md#disclaimer-of-warranty) · [Trademarks](manual/notice.md#trademarks)
 * **[1. Preface](manual/preface.md)**
-  [1.1 Conventions used in this guide](manual/preface.md#11-conventions-used-in-this-guide) · [1.2 Recommended reading](manual/preface.md#12-recommended-reading) · [1.3 How this guide relates to the XC8 user's guide](manual/preface.md#13-how-this-guide-relates-to-the-xc8-users-guide) · [1.4 Keeping this guide true](manual/preface.md#14-keeping-this-guide-true)
+  [1.1 Conventions used in this guide](manual/preface.md#11-conventions-used-in-this-guide) · [1.2 Recommended reading](manual/preface.md#12-recommended-reading) · [1.3 How this guide relates to the XC8 user's guide](manual/preface.md#13-how-this-guide-relates-to-the-xc8-users-guide) · [1.4 Keeping this guide true](manual/preface.md#14-keeping-this-guide-true) · [1.5 Reporting problems](manual/preface.md#15-reporting-problems)
 * **[2. Compiler Overview](manual/overview.md)**
   [2.1 Device description](manual/overview.md#21-device-description) · [2.2 C standards](manual/overview.md#22-c-standards) · [2.3 Host machines](manual/overview.md#23-host-machines) · [2.4 Terms](manual/overview.md#24-terms) · [2.5 Compatible development tools](manual/overview.md#25-compatible-development-tools)
 * **[3. How Tos](manual/howto.md)**
@@ -25,9 +30,9 @@ compiler as it is (section 1.1.3).
 * **[5. C Language Features](manual/language.md)**
   [5.1 C Standard Compliance](manual/language.md#51-c-standard-compliance) · [5.2 Device-Related Features](manual/language.md#52-device-related-features) · [5.3 Supported Data Types and Variables](manual/language.md#53-supported-data-types-and-variables) · [5.4 Memory Allocation and Access](manual/language.md#54-memory-allocation-and-access) · [5.5 Operators and Statements](manual/language.md#55-operators-and-statements) · [5.6 Register Usage](manual/language.md#56-register-usage) · [5.7 Stacks](manual/language.md#57-stacks) · [5.8 Functions](manual/language.md#58-functions) · [5.9 Interrupts](manual/language.md#59-interrupts) · [5.10 Main, Runtime Startup and Reset](manual/language.md#510-main-runtime-startup-and-reset) · [5.11 Libraries](manual/language.md#511-libraries) · [5.12 Mixing C and Assembly Code](manual/language.md#512-mixing-c-and-assembly-code) · [5.13 Optimizations](manual/language.md#513-optimizations) · [5.14 Preprocessing](manual/language.md#514-preprocessing) · [5.15 Linking Programs](manual/language.md#515-linking-programs)
 * **[6. The Generated Assembly](manual/assembly.md)**
-  [6.1 Where it is](manual/assembly.md#61-where-it-is) · [6.2 The layout of the file](manual/assembly.md#62-the-layout-of-the-file) · [6.3 Names](manual/assembly.md#63-names) · [6.4 Reading the code](manual/assembly.md#64-reading-the-code) · [6.5 Assembly-level optimisations](manual/assembly.md#65-assembly-level-optimisations) · [6.6 Listing files](manual/assembly.md#66-listing-files)
+  [6.1 Where it is](manual/assembly.md#61-where-it-is) · [6.2 The layout of the file](manual/assembly.md#62-the-layout-of-the-file) · [6.3 Names](manual/assembly.md#63-names) · [6.4 Reading the code](manual/assembly.md#64-reading-the-code) · [6.5 Assembly-level optimisations](manual/assembly.md#65-assembly-level-optimisations) · [6.6 Listing files](manual/assembly.md#66-listing-files) · [6.7 The PIC16 file](manual/assembly.md#67-the-pic16-file) · [6.8 The dsPIC33 file](manual/assembly.md#68-the-dspic33-file)
 * **[7. Assembling and Linking](manual/linking.md)**
-  [7.1 How `pic-as` is run](manual/linking.md#71-how-pic-as-is-run) · [7.2 Sections and placement](manual/linking.md#72-sections-and-placement) · [7.3 The hex file](manual/linking.md#73-the-hex-file) · [7.4 The map file](manual/linking.md#74-the-map-file) · [7.5 Debugging files](manual/linking.md#75-debugging-files) · [7.6 Libraries and object files](manual/linking.md#76-libraries-and-object-files)
+  [7.1 How `pic-as` is run](manual/linking.md#71-how-pic-as-is-run) · [7.2 Sections and placement](manual/linking.md#72-sections-and-placement) · [7.3 The hex file](manual/linking.md#73-the-hex-file) · [7.4 The map file](manual/linking.md#74-the-map-file) · [7.5 Debugging files](manual/linking.md#75-debugging-files) · [7.6 Libraries and object files](manual/linking.md#76-libraries-and-object-files) · [7.7 The PIC16](manual/linking.md#77-the-pic16) · [7.8 The dsPIC33](manual/linking.md#78-the-dspic33)
 * **[8. Reading the Build Output](manual/report.md)**
   [8.1 The summary](manual/report.md#81-the-summary) · [8.2 The report (`--report`)](manual/report.md#82-the-report---report) · [8.3 The files](manual/report.md#83-the-files)
 * **[9. Library Functions](manual/library.md)**
@@ -38,9 +43,11 @@ compiler as it is (section 1.1.3).
   [11.1 Translation (J.3.1)](manual/implementation.md#111-translation-j31) · [11.2 Environment (J.3.2)](manual/implementation.md#112-environment-j32) · [11.3 Identifiers (J.3.3)](manual/implementation.md#113-identifiers-j33) · [11.4 Characters (J.3.4)](manual/implementation.md#114-characters-j34) · [11.5 Integers (J.3.5)](manual/implementation.md#115-integers-j35) · [11.6 Floating Point (J.3.6)](manual/implementation.md#116-floating-point-j36) · [11.7 Arrays and Pointers (J.3.7)](manual/implementation.md#117-arrays-and-pointers-j37) · [11.8 Hints (J.3.8)](manual/implementation.md#118-hints-j38) · [11.9 Structures, Unions, Enumerations, and Bit-Fields (J.3.9)](manual/implementation.md#119-structures-unions-enumerations-and-bit-fields-j39) · [11.10 Qualifiers (J.3.10)](manual/implementation.md#1110-qualifiers-j310) · [11.11 Preprocessing Directives (J.3.11)](manual/implementation.md#1111-preprocessing-directives-j311) · [11.12 Library Functions (J.3.12)](manual/implementation.md#1112-library-functions-j312) · [11.13 Architecture (J.3.13)](manual/implementation.md#1113-architecture-j313)
 * **[12. Differences from MPLAB XC8](manual/differences.md)**
   [12.1 The Same in Both](manual/differences.md#121-the-same-in-both) · [12.2 Language](manual/differences.md#122-language) · [12.3 Functions, Stacks and Interrupts](manual/differences.md#123-functions-stacks-and-interrupts) · [12.4 The Library](manual/differences.md#124-the-library) · [12.5 The Tools](manual/differences.md#125-the-tools) · [12.6 Limits](manual/differences.md#126-limits) · [12.7 Moving Code from XC8](manual/differences.md#127-moving-code-from-xc8)
+* **[13. Document Revision History](manual/history.md)**
 * **[Appendix A. Tutorial](manual/tutorial.md)**
   [A.1 Lesson 1: blink an LED](manual/tutorial.md#a1-lesson-1-blink-an-led) · [A.2 Lesson 2: a button controls the LED](manual/tutorial.md#a2-lesson-2-a-button-controls-the-led) · [A.3 Lesson 3: a timer interrupt](manual/tutorial.md#a3-lesson-3-a-timer-interrupt) · [A.4 Lesson 4: `printf`](manual/tutorial.md#a4-lesson-4-printf) · [A.5 Lesson 5: structures, tables, function pointers and recursion](manual/tutorial.md#a5-lesson-5-structures-tables-function-pointers-and-recursion) · [A.6 Where to go from here](manual/tutorial.md#a6-where-to-go-from-here)
 * **[Appendix B. Architecture Decision Records](manual/adr-index.md)**
+* **[Appendix C. Glossary](manual/glossary.md)**
 
 ## Other documents
 

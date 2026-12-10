@@ -119,6 +119,46 @@ fn include_paths_defines_and_the_standard_are_options() {
     assert!(!ok && err.contains("cannot find the include file"), "{err}");
 }
 
+/// Each part gets the family macro of its own family and no other, and the macros MPLAB XC8 v4.00 defines for it
+/// (`xc8-cc -E` on each part: `_PIC14E` on the 32-bank PIC16 parts, `_PIC14EX` on the 64-bank ones, `__PICC__` and
+/// `__PICCPRO__` on the PIC16, `_PIC18` and `__PICC18__` on the PIC18; none of them on the dsPIC33).
+#[test]
+fn each_family_defines_its_own_macros() {
+    let dir = scratch("family");
+    let src = dir.join("f.c");
+    std::fs::write(
+        &src,
+        "#include <xc.h>\n\
+         #if defined(__PIC18__) + defined(__PIC16__) + defined(__dsPIC33__) != 1\n#error one family macro\n#endif\n\
+         #if defined(__PIC16__) != (defined(__PICC__) && defined(__PICCPRO__))\n#error __PICC__\n#endif\n\
+         #if defined(__PIC18__) != (defined(_PIC18) && defined(__PICC18__))\n#error _PIC18\n#endif\n\
+         #if defined(_PIC14E) && defined(_PIC14EX) || defined(__PIC16__) != (defined(_PIC14E) || defined(_PIC14EX))\n#error _PIC14E\n#endif\n\
+         #if defined(__dsPIC33__) && defined(__XC8)\n#error __XC8\n#endif\n\
+         #ifdef _PIC14EX\n#error extended\n#endif\n\
+         int main(void) { return 0; }\n",
+    )
+    .unwrap();
+    let out = dir.join("f.hex");
+    for (part, extended) in [
+        ("18F27Q10", false),
+        ("18F16Q41", false),
+        ("18F46K22", false),
+        ("16F18345", false),
+        ("16LF18313", false),
+        ("16F15356", true),
+        ("16F13145", true),
+        ("16F18056", true),
+        ("dsPIC33CK64MC105", false),
+    ] {
+        let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", part, "-S", "-o", out.to_str().unwrap()]);
+        if extended {
+            assert!(!ok && err.contains("#error extended") && !err.contains("E-PP-ERROR]: #error _") && err.contains("1 error"), "{part}: {err}");
+        } else {
+            assert!(ok, "{part}: {err}");
+        }
+    }
+}
+
 #[test]
 fn a_syntax_error_is_reported_at_its_place() {
     let dir = scratch("syntax");

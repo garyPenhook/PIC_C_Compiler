@@ -28,8 +28,8 @@ Two rules of the compiler apply to the library functions as to any function:
 
 | Header | Contents | Section |
 |---|---|---|
-| `<cpic.h>` | the part's registers, `ei`, `di`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us` | 9.7 |
-| `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7 |
+| `<cpic.h>` | the part's registers, `ei`, `di`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us` | 9.7.1 to 9.7.8 |
+| `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7.9 |
 | `<ctype.h>` | character classes and case | 9.3 |
 | `<string.h>` | strings and blocks of memory | 9.4 |
 | `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, `exit` | 9.5 |
@@ -452,20 +452,371 @@ provided: size the buffer of `sprintf` for the longest text the format can give.
 `<cpic.h>` declares the special function registers of the part named with `--device`, written from the compiler's description
 of the part (section 5.2.3): each register as a `volatile unsigned char` at its address (`PORTB`, `T0CON0`), with its bits as a
 structure (`PORTBbits.RB0`, `T0CON0bits.T0EN`), and the registers of two or three bytes as `unsigned int` or `__uint24`
-(`TMR1`, `TBLPTR`). It also defines:
+(`TMR1`, `TBLPTR`). On the dsPIC33 each register is 16 bits. It also defines the macros of sections 9.7.1 to 9.7.8, which
+are described here in the form of the XC8 guide's chapter 9: the synopsis, what the macro does on each family, an example,
+and where to read more.
 
-| Macro | Effect |
+*Table 9-1. The macros of `<cpic.h>`.*
+
+| Macro | Effect | Section |
+|---|---|---|
+| `CLRWDT()` | clears the watchdog timer | 9.7.1 |
+| `__delay_ms(n)` | waits `n` milliseconds | 9.7.2 |
+| `__delay_us(n)` | waits `n` microseconds | 9.7.3 |
+| `di()` | disables interrupts | 9.7.4 |
+| `ei()` | enables interrupts | 9.7.5 |
+| `NOP()` | one instruction that does nothing | 9.7.6 |
+| `RESET()` | resets the device | 9.7.7 |
+| `SLEEP()` | enters Sleep mode | 9.7.8 |
+
+`<xc.h>` includes `<cpic.h>` and, on the PIC18 and PIC16, defines the macros by which source written for XC8 knows its
+compiler (section 9.7.9).
+
+### 9.7.1 `CLRWDT`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void CLRWDT(void);
+```
+
+**Description**
+
+Executes one `clrwdt` instruction, which clears the watchdog timer. A program that runs with the watchdog
+enabled (`WDTE` in the configuration words of the PIC18 and PIC16, `FWDTEN` on the dsPIC33; section 5.2.4) must call it more
+often than the watchdog period, or the device resets. The macro is an inline assembly statement (section 5.12.1): it takes
+one instruction and no call.
+
+**Example**
+
+```c
+#include <cpic.h>
+#pragma config WDTE = ON
+
+static void poll_inputs(void) { /* ... */ }
+
+int main(void)
+{
+    for (;;) {
+        poll_inputs();
+        CLRWDT();                     /* well inside the watchdog period */
+    }
+}
+```
+
+**See also**
+
+Section 5.2.4 (configuration bits), section 3.3.2.3 (finding the cause of a reset), `SLEEP` (9.7.8).
+
+### 9.7.2 `__delay_ms`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#define _XTAL_FREQ 64000000     /* the clock in Hz, defined before the first call */
+#include <cpic.h>
+void __delay_ms(n);
+```
+
+**Description**
+
+Waits `n` milliseconds by executing instructions that do nothing useful (a busy wait). The compiler computes the number of
+instruction cycles from `_XTAL_FREQ`, which the program defines as the oscillator frequency in hertz, a whole number from
+1 MHz to 100 MHz. An instruction cycle is four clock periods on the PIC18 and PIC16, and two on the dsPIC33, where the
+instruction clock is half the oscillator frequency (DS70005399D 9.2).
+
+* With a constant `n`, of any size, the delay is exact to the cycle.
+* With a variable `n`, which must be of 8 or 16 bits, the delay is a loop of one millisecond a pass.
+* An interrupt taken during the delay lengthens it by the time the routine takes.
+* `_XTAL_FREQ` is what the program says; the compiler does not check it against the oscillator configuration.
+
+A missing or out-of-range `_XTAL_FREQ` is `E-DELAY` (chapter 10).
+
+**Example**
+
+```c
+#define _XTAL_FREQ 64000000
+#include <cpic.h>
+
+int main(void)
+{
+    TRISBbits.TRISB0 = 0;
+    for (;;) {
+        LATBbits.LATB0 ^= 1;
+        __delay_ms(500);              /* 1 Hz blink at 64 MHz */
+    }
+}
+```
+
+**See also**
+
+`__delay_us` (9.7.3), section 5.2.9 (delays), section 3.4.11 (implementing a delay).
+
+### 9.7.3 `__delay_us`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#define _XTAL_FREQ 64000000
+#include <cpic.h>
+void __delay_us(n);
+```
+
+**Description**
+
+Waits `n` microseconds, as `__delay_ms` (section 9.7.2) waits milliseconds. A variable `n` needs a clock at which one
+microsecond is a whole number of instruction cycles (section 5.2.9; at 64 MHz on the PIC18, 16 cycles a microsecond). A
+delay shorter than the instructions that set it up is not possible with a variable `n`; use a constant for short, exact
+delays.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#define _XTAL_FREQ 64000000
+#include <cpic.h>
+
+void strobe(void)
+{
+    LATCbits.LATC2 = 1;
+    __delay_us(10);                   /* a 10 us pulse: 160 cycles at 64 MHz */
+    LATCbits.LATC2 = 0;
+}
+
+int main(void) { TRISCbits.TRISC2 = 0; strobe(); for (;;) ; }
+```
+
+**See also**
+
+`__delay_ms` (9.7.2), section 5.2.9.
+
+### 9.7.4 `di`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void di(void);
+```
+
+**Description**
+
+Disables interrupts by clearing the global interrupt enable bit:
+
+| Family | Bit cleared |
 |---|---|
-| `NOP()` | one `nop` instruction |
-| `CLRWDT()` | `clrwdt`: clears the watchdog timer |
-| `SLEEP()` | `sleep` |
-| `RESET()` | `reset`: a software reset of the part |
-| `ei()` | sets the global interrupt enable (`GIE`, or `GIEH` with priorities; section 5.9.6) |
-| `di()` | clears it; on the PIC18F27Q10 and the K22 parts, until it reads back clear (section 5.9.6) |
-| `__delay_ms(n)`, `__delay_us(n)` | waits `n` milliseconds or microseconds, counted in instruction cycles at the clock `_XTAL_FREQ`, which the program defines in hertz before the call (section 5.2.9) |
+| PIC18F27Q10, PIC18(L)F2x/4xK22 | `INTCONbits.GIE` (with priorities, `GIEH`, which holds off both priorities), until it reads back clear |
+| PIC18-Q41 | `INTCON0bits.GIE` |
+| PIC16 | `INTCONbits.GIE` |
+| dsPIC33 | `INTCON2bits.GIE`; traps still occur (DS70005399D Register 7-4) |
 
-`<xc.h>` includes `<cpic.h>` and defines `__XC8` (1), `__PICC18__` (1) and `_XC8_VERSION` (4000), so that source written for
-XC8, which tests these, compiles. A program that is not such source should include `<cpic.h>` and test `__CPIC__` (section
+On the PIC18F27Q10 and the K22 parts, an interrupt that arrives while the bit is being cleared can still be taken, and its
+`retfie` sets the bit again; `di()` therefore clears it until it stays clear (section 5.9.6). Use `di()` rather than writing the
+bit, so that the code is right on every part. A program may define its own `di` before including `<cpic.h>`; the header then
+leaves it alone.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+volatile unsigned int ticks;          /* counted by an interrupt routine */
+
+void __interrupt() isr(void)
+{
+    PIR0bits.TMR0IF = 0;
+    ticks++;
+}
+
+unsigned int read_ticks(void)
+{
+    unsigned int t;
+    di();                             /* the two bytes must come from the same count */
+    t = ticks;
+    ei();
+    return t;
+}
+
+int main(void) { for (;;) (void)read_ticks(); }
+```
+
+**See also**
+
+`ei` (9.7.5), section 5.9.6 (enabling interrupts), section 3.4.6 (sharing data with an interrupt routine).
+
+### 9.7.5 `ei`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void ei(void);
+```
+
+**Description**
+
+Enables interrupts by setting the global interrupt enable bit that `di()` clears (section 9.7.4): `GIE`, or `GIEH` when the
+program uses two priorities, on the PIC18; `GIE` on the PIC16; `GIE` of `INTCON2` on the dsPIC33. Each source must also be
+enabled by its own bit (`PIEx` on the PIC18 and PIC16, `IECx` on the dsPIC33), and, on the PIC18F27Q10 and the K22 parts in
+compatibility mode, the peripheral enable `PEIE`; the program sets those. On the dsPIC33 `GIE` is already set after reset
+(section 5.9.9).
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+volatile unsigned char ticks;
+
+void __interrupt() isr(void)
+{
+    PIR0bits.TMR0IF = 0;
+    ticks++;
+}
+
+int main(void)
+{
+    T0CON1 = 0x40;                    /* T0CS = 010: Fosc/4 (DS40002043F table 19-1) */
+    T0CON0bits.T0EN = 1;
+    PIE0bits.TMR0IE = 1;              /* the source */
+    ei();                             /* and the global enable */
+    for (;;) ;
+}
+```
+
+**See also**
+
+`di` (9.7.4), section 5.9 (interrupts), Appendix A.3 (a timer interrupt).
+
+### 9.7.6 `NOP`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void NOP(void);
+```
+
+**Description**
+
+Executes one `nop` instruction: one instruction cycle in which nothing changes. Use it for a delay of a cycle or two, for a
+place to put a debugger breakpoint, or to give a peripheral time between two writes that its data sheet says must not be
+back to back. The optimiser does not remove it.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+void settle(void)
+{
+    ADCON0bits.ADON = 1;
+    NOP();                            /* one cycle before the next access */
+    NOP();
+}
+int main(void) { settle(); for (;;) ; }
+```
+
+**See also**
+
+`__delay_us` (9.7.3), section 5.12.1 (inline assembly).
+
+### 9.7.7 `RESET`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void RESET(void);
+```
+
+**Description**
+
+Executes the `reset` instruction, which resets the device as a reset from the `MCLR` pin does, except that the data sheet's
+reset-cause bits record it as a `RESET` instruction (`RI` of `PCON0` is cleared on the PIC18F27Q10, DS40002043F 9.14.2). Nothing after it runs. The start-up
+code runs again, so objects are cleared and given their initial values, except those that are `__persistent` (section
+5.10.2).
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+static void fatal(void)
+{
+    RESET();                          /* start again from a known state */
+}
+int main(void)
+{
+    if (PORTAbits.RA0)
+        fatal();
+    for (;;) ;
+}
+```
+
+**See also**
+
+Section 3.3.2.3 (finding the cause of a reset), section 3.4.13 (objects that are not cleared at start-up).
+
+### 9.7.8 `SLEEP`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void SLEEP(void);
+```
+
+**Description**
+
+Executes the `sleep` instruction, which stops the instruction clock until an enabled interrupt source, the watchdog or a reset
+wakes the device. On waking by an interrupt with interrupts enabled, the device first runs the instruction after `sleep`,
+then the interrupt routine; with interrupts disabled it simply goes on after `sleep` (DS40002519D 12.7). What keeps running
+during Sleep, and what can wake the part, is in the power-saving chapter of its data sheet.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+int main(void)
+{
+    PIE0bits.INT0IE = 1;              /* an enabled interrupt source wakes the part */
+    for (;;) {
+        SLEEP();
+        NOP();                        /* the instruction after sleep always runs first */
+    }
+}
+```
+
+**See also**
+
+`CLRWDT` (9.7.1), `ei` (9.7.5).
+
+### 9.7.9 `<xc.h>`
+
+`<xc.h>` is for source written for MPLAB XC8, which includes it to reach the registers. It includes `<cpic.h>` and, on the
+PIC18 and PIC16, defines:
+
+| Macro | Value | Why |
+|---|---|---|
+| `__XC8` | 1 | source tests it to know it is built for a PIC by XC8 |
+| `__PICC18__` | 1, on a PIC18 | source tests it to know the part is a PIC18 |
+| `__PICC__`, `__PICCPRO__` | 1, on a PIC16 | source tests them to know the part is a PIC10, PIC12, PIC14 or PIC16 |
+| `_XC8_VERSION` | 4000 | the XC8 version, 4.00, that `cpic` follows |
+
+These are the macros XC8 v4.00 defines for the same parts (DS-50002737L table 5-16). The architecture macros `_PIC18`,
+`_PIC14E` and `_PIC14EX`, which XC8 also defines, `cpic` defines without `<xc.h>` (section 4.6.18). On the dsPIC33 `<xc.h>`
+defines none of them. A program written for `cpic` should include `<cpic.h>` and test `__CPIC__` (section
 4.6.18).
 
 ## 9.8 Types and Limits
@@ -619,24 +970,24 @@ int main(void)
 | `abs` | `<stdlib.h>` | 9.5.1 |
 | `atoi`, `atol` | `<stdlib.h>` | 9.5.2 |
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
-| `CLRWDT` | `<cpic.h>` | 9.7 |
-| `di`, `ei` | `<cpic.h>` | 9.7, 5.9.6 |
+| `CLRWDT` | `<cpic.h>` | 9.7.1 |
+| `di`, `ei` | `<cpic.h>` | 9.7.4, 9.7.5, 5.9.6 |
 | `div`, `ldiv` | `<stdlib.h>` | 9.5.1 |
-| `__delay_ms`, `__delay_us` | `<cpic.h>` | 9.7, 5.2.9 |
+| `__delay_ms`, `__delay_us` | `<cpic.h>` | 9.7.2, 9.7.3, 5.2.9 |
 | `exit` | `<stdlib.h>` | 9.5.6 |
 | `isalnum` ... `isxdigit` | `<ctype.h>` | 9.3 |
 | `itoa`, `ltoa`, `utoa`, `ultoa` | `<stdlib.h>` | 9.5.3 |
 | `labs` | `<stdlib.h>` | 9.5.1 |
 | `acos` ... `trunc`, `errno` | `<math.h>`, `<errno.h>` | 9.9 |
 | `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
-| `NOP` | `<cpic.h>` | 9.7 |
+| `NOP` | `<cpic.h>` | 9.7.6 |
 | `offsetof` | `<stddef.h>` | 9.8.2 |
 | `printf` | `<stdio.h>` | 9.6.3 |
 | `putch` | written by the program | 9.6.1 |
 | `putchar`, `puts` | `<stdio.h>` | 9.6.2 |
 | `qsort` | `<stdlib.h>` | 9.5.5 |
 | `rand`, `srand` | `<stdlib.h>` | 9.5.4 |
-| `RESET`, `SLEEP` | `<cpic.h>` | 9.7 |
+| `RESET`, `SLEEP` | `<cpic.h>` | 9.7.7, 9.7.8 |
 | `sprintf` | `<stdio.h>` | 9.6.3 |
 | `strcat`, `strncat`, `strcpy`, `strncpy` | `<string.h>` | 9.4.1 |
 | `strchr`, `strrchr`, `strstr`, `strlen` | `<string.h>` | 9.4.3 |

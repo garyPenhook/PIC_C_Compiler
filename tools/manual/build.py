@@ -14,9 +14,10 @@ import weasyprint
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
-# key, file, how far its headings move up: the front page, the twelve chapters, then the appendices
+# key, file, how far its headings move up: the front page, the notice, the thirteen chapters, then the appendices
 PARTS = [
     ("about", DOCS / "MANUAL.md", 0),
+    ("notice", DOCS / "manual/notice.md", 0),
     ("preface", DOCS / "manual/preface.md", 0),
     ("overview", DOCS / "manual/overview.md", 0),
     ("howto", DOCS / "manual/howto.md", 0),
@@ -29,8 +30,10 @@ PARTS = [
     ("diag", DOCS / "manual/diagnostics.md", 0),
     ("impl", DOCS / "manual/implementation.md", 0),
     ("diff", DOCS / "manual/differences.md", 0),
+    ("history", DOCS / "manual/history.md", 0),
     ("tutorial", DOCS / "manual/tutorial.md", 0),
     ("adr", DOCS / "manual/adr-index.md", 0),
+    ("glossary", DOCS / "manual/glossary.md", 0),
 ]
 
 
@@ -65,6 +68,8 @@ def convert(key, path, up):
     body = re.sub(r'<a href="#cb[0-9-]+"[^>]*></a>', "", body)
     body = re.sub(r' id="cb[0-9-]+"', "", body)
     body = re.sub(r'(<h[1-6][^>]*\bid=")', rf"\g<1>{key}-", body)
+    # "*Table 4-1. ...*" and "*Figure 4-1. ...*" paragraphs are captions
+    body = re.sub(r"<p><em>((?:Table|Figure) [0-9A-C]+-[0-9]+\..*?)</em></p>", r'<p class="caption">\1</p>', body)
     body = re.sub(r"<colgroup>.*?</colgroup>", "", body, flags=re.S)
     body = re.sub(r'<col [^>]*>|<tr class="[^"]*">', lambda m: "<tr>" if m[0].startswith("<tr") else "", body)
 
@@ -98,8 +103,11 @@ CSS = """
 @page { size: A4; margin: 22mm 18mm 20mm 18mm;
         @top-left { content: "cpic C Compiler User's Guide"; font: 8pt 'DejaVu Sans'; color: #666; }
         @top-right { content: string(chapter); font: 8pt 'DejaVu Sans'; color: #666; }
-        @bottom-center { content: counter(page); font: 9pt 'DejaVu Sans'; color: #333; } }
-@page cover { margin: 0; @top-left { content: none } @top-right { content: none } @bottom-center { content: none } }
+        @bottom-left { content: "CPIC-UG Rev. F"; font: 7.5pt 'DejaVu Sans'; color: #888; }
+        @bottom-center { content: counter(page); font: 9pt 'DejaVu Sans'; color: #333; }
+        @bottom-right { content: "GPL-3.0"; font: 7.5pt 'DejaVu Sans'; color: #888; } }
+@page cover { margin: 0; @top-left { content: none } @top-right { content: none } @bottom-center { content: none }
+              @bottom-left { content: none } @bottom-right { content: none } }
 @page toc { @top-right { content: "Contents" } }
 html { font: 9.6pt/1.42 'DejaVu Serif', serif; color: #111; }
 .cover { page: cover; height: 297mm; position: relative; background: #12324a; color: white; font-family: 'DejaVu Sans'; }
@@ -107,6 +115,7 @@ html { font: 9.6pt/1.42 'DejaVu Serif', serif; color: #111; }
 .cover .name { top: 70mm; font-size: 46pt; font-weight: bold; }
 .cover .title { top: 96mm; font-size: 22pt; }
 .cover .sub { top: 112mm; font-size: 12pt; color: #b9d3e6; }
+.cover .docid { top: 124mm; font-size: 10pt; color: #b9d3e6; letter-spacing: 1pt; }
 .cover .edition { bottom: 26mm; font-size: 10pt; color: #b9d3e6; border-top: 1px solid #5c86a5; padding-top: 4mm; }
 nav { page: toc; break-before: page; font-family: 'DejaVu Sans'; }
 .toctitle { font-size: 19pt; font-weight: bold; color: #12324a; margin-bottom: 5mm; }
@@ -140,6 +149,15 @@ th code { color: white; }
 tr { break-inside: avoid; }
 tbody tr:nth-child(even) { background: #f4f6f8; }
 hr { border: 0; border-top: 0.5pt solid #c3cdd5; margin: 4mm 0; }
+div.note, div.important, div.warning, div.tip, div.caution { margin: 0 0 3mm; padding: 2mm 3mm 1mm;
+      border: 0.5pt solid #c3cdd5; border-left: 3pt solid #17598a; background: #f1f6fb; break-inside: avoid; }
+div.important { border-left-color: #b5651d; background: #fbf5ee; }
+div.warning, div.caution { border-left-color: #a12a2a; background: #fbf0f0; }
+div.note > .title p, div.important > .title p, div.warning > .title p, div.tip > .title p, div.caution > .title p {
+      font: bold 8.4pt 'DejaVu Sans'; text-transform: uppercase; letter-spacing: 0.4pt; margin: 0 0 1mm; color: #17598a; }
+div.important > .title p { color: #b5651d; }
+div.warning > .title p, div.caution > .title p { color: #a12a2a; }
+p.caption { font: italic 8pt 'DejaVu Sans'; color: #12324a; margin: 1mm 0 1.5mm; break-after: avoid; }
 .co { color: #5a6b75; font-style: italic; } .kw, .cf { color: #1d4f91; font-weight: bold; } .dt { color: #6b2f8a; }
 .st, .ch { color: #2e6b2e; } .pp { color: #8a4b08; } .dv, .bn, .fl { color: #8a1c1c; }
 """
@@ -151,8 +169,10 @@ def main():
     version = re.search(r'^version\s*=\s*"([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
     day = datetime.date.today()
     cover = (f'<div class="cover"><div class="name">cpic</div><div class="title">C Compiler User\'s Guide</div>'
-             f'<div class="sub">C99 and C11 for PIC18 microcontrollers</div>'
-             f'<div class="edition">Version {version} with unreleased changes &middot; {day.day} {day:%B %Y}</div></div>')
+             f'<div class="sub">C99 and C11 for PIC18, PIC16 and dsPIC33 microcontrollers</div>'
+             f'<div class="docid">CPIC-UG &middot; Revision F</div>'
+             f'<div class="edition">Version {version} with unreleased changes &middot; {day.day} {day:%B %Y}'
+             f' &middot; Licensed under the GNU GPL, version 3</div></div>')
     page = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>cpic C Compiler User\'s Guide</title>'
             f"<style>{CSS}</style></head><body>{cover}{contents(body)}{body}</body></html>")
     ids = set(re.findall(r'\bid="([^"]+)"', page))

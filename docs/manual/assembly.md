@@ -3,8 +3,8 @@
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
 XC8 has its own macro assembler, which chapter 6 of its guide describes. `cpic` has none: it writes one assembly file for the
-whole program, in the language of MPLAB XC8's `pic-as` (described in the *MPLAB XC8 PIC Assembler User's Guide*), and runs
-`pic-as` on it, together with any assembly modules of the program (chapter 7, section 5.12.4). This chapter describes that file, so that it can be read: to see what code a statement became, where
+whole program, in the language of MPLAB XC8's `pic-as` (described in the *MPLAB XC8 PIC Assembler User's Guide*) for a PIC18
+or PIC16, or of MPLAB XC-DSC's assembler for a dsPIC33, and runs that assembler on it, together with any assembly modules of the program (chapter 7, section 5.12.4). This chapter describes that file, so that it can be read: to see what code a statement became, where
 an object is, or why a function is the size it is.
 
 ## 6.1 Where it is
@@ -102,6 +102,9 @@ C_tab:
 | `__mul2`, `__div2`, `__divk2`, `__sdiv2`, `__shl`, ... | arithmetic routines, each after a comment `; helper name` |
 | `__PL0`, `__PL1`, ... | runs of instructions that occurred more than once, moved into a block that is called (section 5.13) |
 | `_L1`, `_L2`, `_Lm0`, ... | labels inside a function |
+| `__SSP` | the software stack pointer on the PIC16, in common RAM (section 5.6.2) |
+| `__T1Interrupt`, `__U1RXInterrupt`, ... | on the dsPIC33, the entry of an interrupt routine, named after its source (section 5.9.9) |
+| `L1`, `L2`, ... | on the dsPIC33, labels inside a function |
 
 A C name never clashes with these: every C name has the prefix `C_`, and the compiler's own names start with `_` (the pool
 of variable length arrays is named like a C object, from the reserved C name `__vla_pool`).
@@ -127,3 +130,136 @@ and the bytes of each instruction:
 ```
 /opt/microchip/xc8/v4.00/bin/pic-objdump -D main.elf
 ```
+
+## 6.7 The PIC16 file
+
+For an enhanced mid-range PIC16 the file is in the same language, for `pic-as`, and has the same parts in the same order
+(section 6.2). The program of section 6.2, built for the PIC16F18345:
+
+<!-- check: nomain; device 16F18345; args -S -->
+```c
+#pragma config WDTE = OFF
+const unsigned char tab[4] = { 1, 2, 3, 4 };
+volatile unsigned char i, v;
+
+static unsigned char get(unsigned char k)
+{
+    return tab[k & 3];
+}
+
+int main(void)
+{
+    v = get(i) + get(i + 1);
+    return 0;
+}
+```
+
+<!-- check: listing -->
+```asm
+#include <xc.inc>
+CONFIG CONFIG1 = 0x3FFF
+CONFIG CONFIG2 = 0x3FF3
+C_i equ 0x072
+PSECT code,class=CODE,abs,delta=2
+    ORG 0x0000
+__reset:
+    call C_get
+__halt:
+    bra __halt
+C_get:
+    movlw (high (C_tab)) | 0x80
+    movwf FSR0H
+    moviw 0[FSR0]
+    return
+C_tab:
+    retlw 0x01
+    retlw 0x02
+    retlw 0x03
+    retlw 0x04
+    END __reset
+```
+
+What differs from the PIC18 file:
+
+* **`delta=2`.** The code section counts its addresses in words, as the PIC16's program memory is addressed, and `ORG` and
+  the `;SYM` comments give word addresses.
+* **Configuration words** are written `CONFIG CONFIGn = value`, one 14-bit word each, from the setting names of the device
+  pack (section 5.2.4).
+* **The data section** gives each object an address in the banked RAM of the part; an address of 70h to 7Fh is in common RAM,
+  where the compiler keeps its scratch bytes and the objects used most (section 5.6.2). There are no `GLOBAL` lines, so the
+  map file does not list the program's symbols: the `;SYM` comments give the address of each function and table, and `--report` every
+  object in RAM (chapter 8).
+* **The vectors.** Without an interrupt routine the start-up code begins at 0000h. With one, 0000h holds `bra __reset` and
+  the routine itself starts at the interrupt vector, 0004h (section 5.9.8).
+* **Constant tables** are `retlw` instructions, one byte in each, which the code reads through an FSR: an FSR address with
+  bit 15 set reads program memory, so `(high (C_tab)) | 0x80` puts the table's address into `FSR0H` with that bit set
+  (DS40001795K 4.1.1.2). The same tables serve generic pointers (section 5.3.8.2).
+* **Banks.** A direct access to banked RAM or an SFR is preceded, where the bank changes, by `movlb`; the operand carries the
+  low seven bits of the address only. Calls in a program of more than one 2K-word page are preceded by `movlp`, which sets
+  `PCLATH`.
+
+## 6.8 The dsPIC33 file
+
+For a dsPIC33 the file is in the language of the XC-DSC assembler (the *MPLAB XC-DSC Assembler, Linker and Utilities User's
+Guide*, DS50003590), which is that of the GNU assembler: directives start with a dot, and a comment with `;`. The program of
+section 6.2, without its `#pragma config`, built for the dsPIC33CK64MC105:
+
+<!-- check: nomain; device dsPIC33CK64MC105; args -S -->
+```c
+const unsigned char tab[4] = { 1, 2, 3, 4 };
+volatile unsigned char i, v;
+
+static unsigned char get(unsigned char k)
+{
+    return tab[k & 3];
+}
+
+int main(void)
+{
+    v = get(i) + get(i + 1);
+    return 0;
+}
+```
+
+<!-- check: listing -->
+```asm
+.equ C_i, 0x1000
+.equ C_v, 0x1001
+.text
+.global __reset
+__reset:
+mov #0x1006,W15
+mov #0x2FFE,W0
+mov W0,0x20
+rcall C_main
+.global __halt
+__halt:
+bra __halt
+C_get:
+mov #tbloffset(C_tab),W3
+tblrdl.b [W3],W0
+return
+C_main:
+rcall C_get
+return
+C_tab:
+.word 0x0201
+.word 0x0403
+```
+
+1. **`.equ` lines** give each object in RAM its address, from 1000h, the start of RAM, with words and larger objects on even
+   addresses (section 2.1.8). The comment gives the C name and the size.
+2. **`.text`** holds all the code: the start-up code at `__reset`, then each function at `C_name`, each interrupt routine at the
+   symbol of its vector (`__T1Interrupt`; section 5.9.9), the compiler's routines, and the constant tables.
+3. **The start-up code** sets the stack pointer `W15` to the first even address above the objects, sets `SPLIM` (at 0020h)
+   to the last word of RAM, clears the objects with a `repeat` of `clr [W0++]`, gives objects their initial values, and calls
+   `main` (section 5.10.2). After `main`, `__halt` loops.
+4. **Constant tables** are `.word` lines, two bytes of data in the low 16 bits of each 24-bit program word, read with
+   `tblrdl` at the table's `tbloffset` (`TBLPAG` stays 0, section 5.6.3).
+5. **Configuration words**, when the program has `#pragma config`, are each in a section of their own named after the
+   register, `.section __FOSC.sec,code`, with the value as a `.pword`; the linker script of the device pack places each
+   section at its register's address (section 7.8).
+
+There are no `;SYM` comments and no `END` line: the XC-DSC linker places `.text` where the linker script says. The map file
+gives the address of the section and of the global symbols (`__reset`, `__halt` and the interrupt entries), but not of the
+functions, whose labels are local; `--report` gives the size of each (chapter 8, section 7.8).

@@ -67,8 +67,9 @@ What the standard leaves to the implementation is listed, item by item, in chapt
 ### 5.2.1 Device support
 
 The parts are those of section 2.1.1, chosen with `--device`. `#include <cpic.h>` declares the registers of that part
-(section 5.2.3). For source written for XC8, `#include <xc.h>` is `<cpic.h>` and also defines `__XC8`, `__PICC18__` and
-`_XC8_VERSION` (`4000`), so that such source compiles unchanged where it uses only what `cpic` supports.
+(section 5.2.3). For source written for XC8, `#include <xc.h>` is `<cpic.h>` and also defines `__XC8`, `_XC8_VERSION` (`4000`) and
+`__PICC18__` (PIC18) or `__PICC__` (PIC16), so that such source compiles unchanged where it uses only what `cpic` supports
+(section 9.7.9).
 
 ### 5.2.2 Instruction set support
 
@@ -1262,7 +1263,14 @@ into its scope (C99 6.8.6.1).
 
 ## 5.6 Register Usage
 
-The compiler's code uses these registers and RAM bytes as it needs them, without saving them for the C code around it:
+The compiler's code uses the registers of the tables below as it needs them, without saving them for the C code around it.
+Every other register belongs to the program: the compiler changes an SFR only where the C source writes to it, or where a
+section of this guide says so: the start-up code (sections 5.9.3 and 5.10.2), the return addresses and the overflow check of
+recursive functions (section 5.7.3), and `ei()` and `di()` (section 9.7).
+
+### 5.6.1 PIC18
+
+*Table 5-1. Registers used by the compiler on the PIC18.*
 
 | Register | Use |
 |---|---|
@@ -1279,12 +1287,51 @@ An interrupt routine saves and restores those of them it uses (section 5.9.5). I
 `BSR`, `PROD`, `TBLPTR`, `TABLAT` and `FSR0`/`FSR1` freely between C statements, but should not change the scratch bytes or,
 in a program with recursion, `FSR2` (section 5.12.3).
 
+### 5.6.2 PIC16
+
+*Table 5-2. Registers used by the compiler on the enhanced mid-range PIC16.*
+
+| Register | Use |
+|---|---|
+| `WREG` | arithmetic, and every value of 8 bits |
+| `STATUS` | the results of comparisons and the carry of wider arithmetic |
+| `BSR` | bank selection (`movlb`) before each direct access to banked RAM or an SFR |
+| `FSR0` | pointers, array indexing, and objects larger than a bank, through linear data memory |
+| `FSR1` | the source of block copies and string routines, and the pointer that walks a table in program memory |
+| `PCLATH` | the upper bits of the address of a `call` or `goto` (`movlp`) in a program larger than one 2K-word page |
+| `__A0` to `__A3` | the accumulator: a value of 16 to 32 bits |
+| `__B0` ..., `__C0` ..., `__D0` ... | the second operand, the product or remainder, and the counter of the multiply, divide and shift routines |
+| `__SSP` | the software stack pointer, in a program with recursion (section 5.7.3) |
+
+The scratch bytes and `__SSP` are in common RAM (70h to 7Fh), which every bank shows, so the code reaches them without a
+bank selection whatever `BSR` holds. The program's own objects are not put there when the scratch bytes need it all; a
+program that needs few scratch bytes leaves the rest of common RAM to its most used objects. The core has no multiply
+instruction: multiplication and division are routines (section 5.5.3).
+
+### 5.6.3 dsPIC33
+
+*Table 5-3. Registers used by the compiler on the dsPIC33.*
+
+| Register | Use |
+|---|---|
+| `W0` | a value of 8 or 16 bits (a byte in the low byte); with `W1`, a value of 24 or 32 bits |
+| `W2`, `W3` | the second operand; `W3` also the address of an indirect access |
+| `W4` to `W7` | scratch for multiplication, division and the compiler's routines; `W4` also the address of an object above the first 8 KB of data space |
+| `W8`, `W9` | the cursor and the room left of the string routines of `sprintf` |
+| `W15` | the stack pointer: return addresses, saved registers and partial results go on the stack in RAM |
+| `SPLIM` | set once by the start-up code to the last word of RAM (the stack pointer limit, DS70005399D table 3-1) |
+| `SR`, `RCOUNT` | the flags, and the counter of `repeat` |
+| `TBLPAG` | left at 0: the constant data are read with `tblrdl` in the first 64 KB of program memory |
+
+`W10` to `W14` are not used by the compiler's code. An assembly module may change `W0` to `W7` and must keep the other
+registers (section 2.1.8).
+
 ## 5.7 Stacks
 
 ### 5.7.1 Function return address stack
 
-Each call takes a level of the processor's return stack (31 levels on the PIC18F27Q10 and the K22 parts, 127 on the PIC18-Q41;
-section 2.1.4), and an interrupt takes one more. The compiler knows every call a program makes, including those through
+Each call takes a level of the processor's return stack (31 levels on the PIC18F27Q10 and the K22 parts, 127 on the PIC18-Q41,
+16 on the PIC16; sections 2.1.4 and 2.1.7), and an interrupt takes one more. The compiler knows every call a program makes, including those through
 function pointers, so it computes the deepest nesting: the deepest chain of calls from `main`, plus, for each interrupt
 priority in use, the deepest chain from its routine. A program that could need more levels than the part has is refused:
 
@@ -1293,6 +1340,10 @@ cpic: the hardware return stack can need 33 levels but the device has 31
 ```
 
 A recursive function uses one level of the return stack however deep it goes (section 5.7.3). Calls that are inlined take none.
+
+On the dsPIC33 there is no return stack apart from data memory: a call pushes its return address on the stack in RAM that
+`W15` points to, which starts above the program's objects and takes the rest of RAM (section 2.1.8). The depth of calls is
+then limited by RAM, not by a count of levels, and the compiler does not check it.
 
 ### 5.7.2 Data stacks: frames
 
@@ -1728,6 +1779,140 @@ priorities are used, which holds off both priorities.
   until two reads agree.
 * A bit-field, or a bit of a register, is changed by reading its byte, changing it and writing it back. If both sides change
   bits of the same byte, the main line must do so with interrupts disabled.
+
+### 5.9.8 Interrupts on the PIC16
+
+The enhanced mid-range PIC16 has one interrupt vector, at 0004h, and no priorities. A program has at most one interrupt
+routine, written `__interrupt()` with nothing in the parentheses. The routine is placed at the vector itself, and the reset
+vector holds a branch past it to the start-up code:
+
+<!-- check: nomain; device 16F18345 -->
+```c
+#include <cpic.h>
+#pragma config FEXTOSC = OFF, RSTOSC = HFINT32, WDTE = OFF
+volatile unsigned char ticks;
+
+void __interrupt() isr(void)
+{
+    if (PIR0bits.TMR0IF) {
+        PIR0bits.TMR0IF = 0;
+        ticks++;
+    }
+}
+
+int main(void) { for (;;) ; }
+```
+
+<!-- check: listing -->
+```asm
+    ORG 0x0000
+    bra __reset
+    ORG 0x0004
+__ISR_H:
+C_isr:
+    movlb 0
+    btfss PIR0, 5
+    bra __isr_end0
+    bcf PIR0, 5
+    incf C_ticks, f
+__isr_end0:
+    retfie
+```
+
+**Context saving.** On an interrupt the core itself copies `WREG`, `STATUS` (except its `TO` and `PD` bits), `BSR`, the
+`FSR` registers and `PCLATH` into shadow registers, and `retfie` restores them (DS40002519D 12.9; DS40001795K 3.1). The routine
+therefore saves only what the core does not: the scratch bytes of section 5.6.2 that it, or a function it calls, uses. It
+copies them to a save area of its own, `__ISV0`, on entry, and back before `retfie`. The routine above uses none, and has no
+prologue at all.
+
+**What is refused.** Since there is one vector:
+
+| Source | Result |
+|---|---|
+| `__interrupt(high_priority)`, `__interrupt(low_priority)` | an error: the core has no interrupt priorities |
+| `__interrupt(irq(...))`, `__interrupt(base(...))` | `E-UNSUPPORTED`: the PIC16 has no vectored interrupt controller |
+| a second `__interrupt` function | `E-ISR`: a second interrupt routine for the same vector |
+
+<!-- check: nomain; device 16F18345; error E-ISR -->
+```c
+void __interrupt() first(void) { }
+void __interrupt() second(void) { }
+int main(void) { for (;;) ; }
+```
+
+**Enabling.** `ei()` and `di()` set and clear `INTCONbits.GIE` (section 9.7). Peripheral interrupts are enabled as the
+interrupt chapter of the part's data sheet describes. Everything else in sections 5.9.4 and 5.9.7 (functions called from both
+the routine and the main line, `volatile`, multi-byte objects) applies to the PIC16 unchanged; the return stack is 16 levels
+deep, and the interrupt takes one of them (section 5.7.1).
+
+### 5.9.9 Interrupts on the dsPIC33
+
+The dsPIC33 has an interrupt vector table with an entry for each interrupt source and each trap. A routine takes the entry of
+its source by its name, which is the name of the source's flag in the `IFSx` registers without the `IF` (`T1`, `U1RX`,
+`INT0`) or the name of the trap (`AddressError`, `StackError`, `MathError`); `DefaultInterrupt` takes every entry that has no
+routine of its own. XC-DSC's names, such as `_T1Interrupt`, are accepted too. To give the routine a name of your own, name the
+source with `irq()` instead:
+
+<!-- check: nomain; device dsPIC33CK64MC105; args -S -->
+```c
+#include <cpic.h>
+volatile unsigned char ticks, frames;
+
+void __interrupt() T1(void)                 /* Timer1 */
+{
+    IFS0bits.T1IF = 0;
+    ticks++;
+}
+
+void __interrupt(irq(U1RX)) on_receive(void)
+{
+    IFS0bits.U1RXIF = 0;
+    frames++;
+}
+
+int main(void)
+{
+    ei();
+    for (;;) ;
+}
+```
+
+<!-- check: listing -->
+```asm
+.global __T1Interrupt
+__T1Interrupt:
+push.d W0
+push.d W2
+push.d W4
+push.d W6
+push SR
+push RCOUNT
+pop RCOUNT
+pop SR
+pop.d W6
+pop.d W4
+pop.d W2
+pop.d W0
+retfie
+```
+
+Each routine is given the global symbol of its entry (`__T1Interrupt`, `__U1RXInterrupt`), and the linker script of the
+device pack puts its address in the table (section 7.8). A name that is neither a source nor a trap of the part is an error,
+which lists the forms allowed.
+
+**Context saving.** The routine pushes `W0` to `W7`, `SR` and `RCOUNT` on the stack on entry and pops them before `retfie`;
+`W8` and `W9` as well when it uses the string routines of `sprintf`. These are all the registers the compiler's code changes
+(section 5.6.3).
+
+**Priorities.** Each source has a priority level from 1 to 7 in its `IPCx` register, which the program sets; the compiler does
+not change it. `high_priority` and `low_priority` are accepted, for source written for the PIC18, and change nothing. `irq()`
+names exactly one source or trap, and `base()` is refused (`E-ISR`); the alternate interrupt vector table is not supported.
+
+**Enabling.** `ei()` and `di()` set and clear `GIE`, bit 15 of `INTCON2` (section 9.7); each source is enabled by its bit in
+the `IECx` registers. Unlike the PIC18 and PIC16, the dsPIC33 comes out of reset with `GIE` set (DS70005399D Register 7-4), so
+a routine runs as soon as its `IECx` bit is set, as XC-DSC programs expect; the start-up code of a program that has an
+interrupt routine sets `GIE` again, which changes nothing on the part. Call `di()` first if the sources must stay off until
+the program has finished setting up.
 
 ## 5.10 Main, Runtime Startup and Reset
 

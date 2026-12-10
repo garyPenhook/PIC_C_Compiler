@@ -1,6 +1,13 @@
 # Changelog
 
 ## Unreleased
+* The PIC16 parts no longer define `__PIC18__`: each part defines the macro of its own family, `__PIC18__`, `__PIC16__`
+  or `__dsPIC33__`, and the architecture macro MPLAB XC8 v4.00 defines for it, `_PIC18`, `_PIC14E` (the 32-bank
+  PIC16F183xx) or `_PIC14EX` (the 64-bank PIC16 parts). On the PIC16, `<xc.h>` defines `__PICC__` and `__PICCPRO__`
+  in place of `__PICC18__`, as XC8 does. Checked part by part against `xc8-cc -E`; `tests/cli.rs` holds the test.
+* The user's guide is revision F: a notice, a revision history (chapter 13), a glossary (Appendix C), an option summary,
+  the PIC16 and dsPIC33 in the chapters on register usage, interrupts, the generated assembly, linking and the build
+  summary, and a reference entry for each macro of `<cpic.h>`.
 * `<math.h>` (every function and macro of C99 7.12, `float` precision) and `<errno.h>`, on the PIC18, the PIC16 and the
   dsPIC33. A function the program does not call takes no space; the errors are listed in section 9.9 of the manual, and
   `tests/mathlib.rs` measures them and compares the simulated results with the host's bit for bit.

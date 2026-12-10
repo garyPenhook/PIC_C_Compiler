@@ -69,14 +69,22 @@ pub fn compile_files(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptions
     on_big_stack(|| compile_files_inner(paths, dev, fo))
 }
 
+/// The macros that name the part's family: `cpic`'s own (`__PIC18__`, `__PIC16__`, `__dsPIC33__`) and, for the PIC18 and
+/// PIC16, the architecture macro MPLAB XC8 v4.00 defines (`_PIC18`; `_PIC14E`, or `_PIC14EX` on an enhanced mid-range part
+/// with 64 banks, whose SFRs reach 1000h and above: the split XC8 makes, checked part by part with `xc8-cc -E`).
+pub fn family_macros(dev: &devdesc::Device) -> &'static [&'static str] {
+    match dev.device.family.as_str() {
+        "dspic33" => &["__dsPIC33__"],
+        "pic16e" if dev.sfr.iter().any(|r| r.addr >= 0x1000) => &["__PIC16__", "_PIC14EX"],
+        "pic16e" => &["__PIC16__", "_PIC14E"],
+        _ => &["__PIC18__", "_PIC18"],
+    }
+}
+
 fn compile_files_inner(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptions) -> Output {
     let mut defines = fo.defines.clone();
     let name = dev.device.name.trim_start_matches("PIC").to_string();
-    for m in [
-        format!("_{name}"),
-        format!("__{name}"),
-        if dev.device.family == "dspic33" { "__dsPIC33__" } else { "__PIC18__" }.to_string(),
-    ] {
+    for m in [format!("_{name}"), format!("__{name}")].into_iter().chain(family_macros(dev).iter().map(|m| m.to_string())) {
         defines.push((m, "1".into()));
     }
     if fo.unsigned_char {

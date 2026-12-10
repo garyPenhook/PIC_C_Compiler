@@ -4,7 +4,9 @@ Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
 XC8 has its own linker, which chapter 7 of its guide describes: it places relocatable sections (*psects*) in memory classes
 and joins object files and libraries. In `cpic` the compiler has placed everything before the assembler runs, so the linker of
-`pic-as` has little to do. This chapter describes how `pic-as` is run, what it is given, and the files it writes.
+`pic-as` has little to do. This chapter describes how `pic-as` is run, what it is given, and the files it writes. Sections 7.1
+to 7.6 describe the PIC18; section 7.7 gives what differs on the PIC16, and section 7.8 describes the dsPIC33, which is
+assembled and linked by MPLAB XC-DSC instead.
 
 ## 7.1 How `pic-as` is run
 
@@ -102,3 +104,58 @@ pic-objdump -D main.elf          # the code, disassembled, with the bytes of eac
 
 There are none. The functions of the built-in headers are C source compiled with the program (chapter 9), and a program is
 always all its source files (section 5.15). `pic-as` assembles one file.
+
+## 7.7 The PIC16
+
+A PIC16 program is assembled and linked by `pic-as` as in section 7.1, with one more option:
+
+| Option | Why |
+|---|---|
+| `-Wno-2092` | in a program of more than one 2K-word page, a `call` or `goto` keeps only the 11 low bits of its target, on purpose: the `movlp` before it has set the rest in `PCLATH`. `pic-as` would report each as a fixup overflow |
+
+The code section is absolute as on the PIC18 (section 6.7). The hex file, which counts in bytes, holds each 14-bit word in
+two bytes, low byte first, so a word address is doubled: the code at word 0 is at byte 0, and the configuration words, at
+word 8007h on, are at byte 1000Eh on. For the PIC16F18345 program of section 5.9.8, the hex file ends:
+
+```
+:020000040001F9
+:08000E008C3FF33FFF3FFF3F71
+:00000001FF
+```
+
+The first record sets the upper address to 0001h; the second gives `CONFIG1` to `CONFIG4`, 3F8Ch, 3FF3h, 3FFFh and 3FFFh, as
+the `CONFIG` lines of the assembly file say (section 6.7).
+
+The map file has no symbols of the program, since the PIC16 file declares none `GLOBAL` (section 6.7), and the classes of
+banked RAM it lists (`BANK0` ...) are empty, because the compiler places every object itself. The other files are those of
+section 7.5.
+
+## 7.8 The dsPIC33
+
+A dsPIC33 program is assembled and linked by the `xc-dsc-gcc` driver of MPLAB XC-DSC (found as section 4.7.1 says), and its
+ELF file converted to a hex file by `xc-dsc-bin2hex`:
+
+```
+xc-dsc-gcc -mcpu=33CK64MC105 -mdfp=PACK/xc16 -nostartfiles -nodefaultlibs
+           -Wl,-T,PACK/xc16/support/dsPIC33C/gld/p33CK64MC105.gld,-Map=NAME.map,--no-check-sections
+           -o NAME.elf NAME.S -lc99-pic30-elf -lgcc
+xc-dsc-bin2hex -a -mdfp=PACK/xc16 NAME.elf
+```
+
+| Option | Why |
+|---|---|
+| `-mcpu=`, `-mdfp=` | the part, and the `xc16` folder of its device pack (section 4.7.2) |
+| `-nostartfiles`, `-nodefaultlibs` | XC-DSC's own start-up code and libraries are not linked: the start-up code is the compiler's (section 6.8) |
+| `-Wl,-T,...gld` | the linker script of the part, from the device pack: the memory of the part, the interrupt vector table, and the addresses of the configuration registers |
+| `-Wl,-Map=` | the map file, beside the hex file |
+| `-Wl,--no-check-sections` | the program's RAM is given by address (`.equ`) rather than in sections, which the linker would otherwise report as overlapping its own |
+| `-lc99-pic30-elf -lgcc` | the soft-float routines of XC-DSC, for a program that uses `float`; only the routines it calls are linked |
+| `xc-dsc-bin2hex -a` | writes `NAME.hex` from `NAME.elf`, every section included |
+
+With assembly modules (section 5.12.4), the modules follow `NAME.S` and the `-I` and `-D` options given to `cpic` are passed
+on. The linker places `.text` and each configuration section where the script says, and puts the address of each interrupt
+routine, found by its symbol (`__T1Interrupt`), in the vector table; an entry with no routine of its own gets `__DefaultInterrupt`: the program's, when it has a routine of
+that name (section 5.9.9), otherwise the one the linker supplies.
+
+The files written are `NAME.elf`, `NAME.map` and `NAME.hex` (section 4.4.2). What the tools print is passed on with `xc-dsc:` in
+front when it is an error or a warning (section 4.5.3).

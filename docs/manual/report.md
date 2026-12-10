@@ -33,6 +33,21 @@ PIC18F27Q10:
 
 With `-S` the build stops after the assembly, and the last line is `cpic: wrote NAME.S (N words)`; there is no summary.
 
+**On the PIC16 and the dsPIC33** the `Flash` line counts in words, since program memory is addressed in words there: an
+instruction is one 14-bit word on the PIC16, and one 24-bit word (two for a few, such as `call` and `goto`) on the dsPIC33.
+For the PIC16F18345 program of section 5.9.8:
+
+```
+cpic: c16.c -> c16.hex (12 words)
+PIC16F18345:
+  Flash █░░░░░░░░░░░░░░░░░░░░░░░      12 / 8192 words  (0.1%)
+  RAM   █░░░░░░░░░░░░░░░░░░░░░░░       1 / 1024 bytes  (0.1%)
+```
+
+The first line of `--report` (section 8.2.1) gives a size in bytes beside the words on every family; it is twice the words,
+which is the PIC18's count, and on the PIC16 and dsPIC33 the figure in words is the one to read. The dsPIC33 report gives the
+words of each routine and every object in RAM, but no cycle counts.
+
 A program with recursion shows almost all the RAM used when `--stack-size` is not given, because the software stack is given
 all the RAM that is left (section 5.7.3). With `--stack-size 64` the stack is 64 bytes, as in this report.
 
