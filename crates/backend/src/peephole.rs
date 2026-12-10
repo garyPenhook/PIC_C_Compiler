@@ -3297,7 +3297,8 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         // A result byte not shown to be overwritten before anything reads it is still dead when this stretch holds
-        // every mention of its object: nothing else names it, so nothing reads it (checked once the stretch is known).
+        // every mention of its object and of its byte under another name (an overlaid frame): nothing else names it,
+        // so nothing reads it (checked once the stretch is known).
         let sole_use = sk.is_none() && !result_overwritten(items, j + 1, &source, env, &taken);
         let base = source.split('+').next().unwrap_or("").trim().to_string();
         // An FSR can reach `D` only when the program takes the address of its variable.
@@ -3384,9 +3385,10 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
         }
         if sole_use {
             let names = |t: &str| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|x| x == base);
+            let aliases = |t: &str| parse(t).is_some_and(|(_, ops)| ops.iter().any(|o| may_alias(env, o, &source)));
             let outside = items.iter().enumerate().any(|(x, it)| {
                 !(def..=j).contains(&x) && match it {
-                    Item::Ins(t) | Item::Raw(t) => names(t),
+                    Item::Ins(t) | Item::Raw(t) => names(t) || aliases(t),
                     Item::Call(t) | Item::Br(_, t) => names(t),
                     Item::SkipBr(t, _) => names(t),
                     _ => false,
