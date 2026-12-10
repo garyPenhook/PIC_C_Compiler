@@ -809,10 +809,11 @@ PIC18 and PIC16, defines:
 
 | Macro | Value | Why |
 |---|---|---|
+| `__XC` | 1 | source tests it to know it is built by an MPLAB XC compiler |
 | `__XC8` | 1 | source tests it to know it is built for a PIC by XC8 |
 | `__PICC18__` | 1, on a PIC18 | source tests it to know the part is a PIC18 |
 | `__PICC__`, `__PICCPRO__` | 1, on a PIC16 | source tests them to know the part is a PIC10, PIC12, PIC14 or PIC16 |
-| `_XC8_VERSION` | 4000 | the XC8 version, 4.00, that `cpic` follows |
+| `__XC8_VERSION` | 40000 | the XC8 version that `cpic` follows, 4.00, times 10000, as XC8 writes it (v4.01.02 would be 40102) |
 
 These are the macros XC8 v4.00 defines for the same parts (DS-50002737L table 5-16). The architecture macros `_PIC18`,
 `_PIC14E` and `_PIC14EX`, which XC8 also defines, `cpic` defines without `<xc.h>` (section 4.6.18). On the dsPIC33 `<xc.h>`

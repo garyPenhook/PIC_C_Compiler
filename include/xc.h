@@ -3,8 +3,10 @@
 #define _XC_H_
 
 #ifndef __dsPIC33__
+/* as MPLAB XC8 v4.00 defines them (DS-50002737L table 5-16; checked with xc8-cc -E): the version times 10000 */
+#define __XC 1
 #define __XC8 1
-#define _XC8_VERSION 4000
+#define __XC8_VERSION 40000
 #ifdef __PIC16__
 /* XC8 v4.00 defines these for the PIC10/12/14/16 parts (DS-50002737L table 5-16; checked with xc8-cc -E) */
 #define __PICC__ 1

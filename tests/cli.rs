@@ -134,6 +134,7 @@ fn each_family_defines_its_own_macros() {
          #if defined(__PIC18__) != (defined(_PIC18) && defined(__PICC18__))\n#error _PIC18\n#endif\n\
          #if defined(_PIC14E) && defined(_PIC14EX) || defined(__PIC16__) != (defined(_PIC14E) || defined(_PIC14EX))\n#error _PIC14E\n#endif\n\
          #if defined(__dsPIC33__) && defined(__XC8)\n#error __XC8\n#endif\n\
+         #if !defined(__dsPIC33__) && (__XC8_VERSION != 40000 || __XC != 1 || defined(_XC8_VERSION))\n#error __XC8_VERSION\n#endif\n\
          #ifdef _PIC14EX\n#error extended\n#endif\n\
          int main(void) { return 0; }\n",
     )

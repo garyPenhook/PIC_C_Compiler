@@ -441,7 +441,7 @@ These macros are defined in every source file:
 | `__SIZEOF_SHORT__`, `__SIZEOF_INT__`, `__SIZEOF_LONG__` | `2`, `2`, `4` |
 | `__CHAR_UNSIGNED__` | `1` unless `-fsigned-char` |
 
-`<xc.h>` adds `__XC8` and `_XC8_VERSION` (`4000`), and `__PICC18__` on a PIC18 or `__PICC__` and `__PICCPRO__` on a PIC16,
+`<xc.h>` adds `__XC`, `__XC8` and `__XC8_VERSION` (`40000`), and `__PICC18__` on a PIC18 or `__PICC__` and `__PICCPRO__` on a PIC16,
 for source that tests them (section 9.7.9). On the dsPIC33 it adds nothing to `<cpic.h>`.
 
 <!-- check: device 16F18345 -->

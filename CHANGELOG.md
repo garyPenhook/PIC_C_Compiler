@@ -5,6 +5,9 @@
   or `__dsPIC33__`, and the architecture macro MPLAB XC8 v4.00 defines for it, `_PIC18`, `_PIC14E` (the 32-bank
   PIC16F183xx) or `_PIC14EX` (the 64-bank PIC16 parts). On the PIC16, `<xc.h>` defines `__PICC__` and `__PICCPRO__`
   in place of `__PICC18__`, as XC8 does. Checked part by part against `xc8-cc -E`; `tests/cli.rs` holds the test.
+* `<xc.h>` defines the version macro XC8 v4.00 defines, `__XC8_VERSION` (40000: the version times 10000), and `__XC`
+  (1), in place of `_XC8_VERSION` (4000), which XC8 does not define. Source that tested `_XC8_VERSION` should test
+  `__XC8_VERSION`.
 * The user's guide is revision F: a notice, a revision history (chapter 13), a glossary (Appendix C), an option summary,
   the PIC16 and dsPIC33 in the chapters on register usage, interrupts, the generated assembly, linking and the build
   summary, and a reference entry for each macro of `<cpic.h>`.

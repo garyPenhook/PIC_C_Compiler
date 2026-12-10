@@ -67,8 +67,8 @@ What the standard leaves to the implementation is listed, item by item, in chapt
 ### 5.2.1 Device support
 
 The parts are those of section 2.1.1, chosen with `--device`. `#include <cpic.h>` declares the registers of that part
-(section 5.2.3). For source written for XC8, `#include <xc.h>` is `<cpic.h>` and also defines `__XC8`, `_XC8_VERSION` (`4000`) and
-`__PICC18__` (PIC18) or `__PICC__` (PIC16), so that such source compiles unchanged where it uses only what `cpic` supports
+(section 5.2.3). For source written for XC8, `#include <xc.h>` is `<cpic.h>` and also defines `__XC`, `__XC8`, `__XC8_VERSION` (`40000`)
+and `__PICC18__` (PIC18) or `__PICC__` (PIC16), so that such source compiles unchanged where it uses only what `cpic` supports
 (section 9.7.9).
 
 ### 5.2.2 Instruction set support
