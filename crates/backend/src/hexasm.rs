@@ -772,6 +772,48 @@ const FAST: &[(&str, u16)] = &[("f", 1)];
 #[derive(Default)]
 struct Image(BTreeMap<u32, u8>);
 
+/// A label the code generator numbers for its own branches.
+fn temporary(name: &str) -> bool {
+    name.starts_with("_L")
+}
+
+/// A label of the program, or a name it gives an address (`equ`).
+pub struct Symbol {
+    pub name: String,
+    /// In the core's units: bytes on the PIC18, words on the PIC16 (an `equ`'s own value).
+    pub value: u32,
+    /// A label, as against an `equ`.
+    pub code: bool,
+}
+
+/// An assembled program.
+pub struct Assembled {
+    image: Image,
+    /// Sorted by value then name. The code generator's temporary labels (`_L1`) are left out.
+    pub symbols: Vec<Symbol>,
+    /// `(line, address, size)` of each instruction and `db` line, in the order of the file.
+    pub lines: Vec<(u32, u32, u32)>,
+}
+
+impl Assembled {
+    /// The Intel hex file.
+    pub fn hex(&self) -> String {
+        self.image.hex()
+    }
+
+    /// The runs of consecutive bytes: `(byte address in the hex file, bytes)`.
+    pub fn runs(&self) -> Vec<(u32, Vec<u8>)> {
+        let mut runs: Vec<(u32, Vec<u8>)> = Vec::new();
+        for (&at, &b) in &self.image.0 {
+            match runs.last_mut() {
+                Some((start, bytes)) if *start + bytes.len() as u32 == at => bytes.push(b),
+                _ => runs.push((at, vec![b])),
+            }
+        }
+        runs
+    }
+}
+
 impl Image {
     fn put(&mut self, at: u32, b: u8) -> Result<(), String> {
         match self.0.insert(at, b) {
@@ -819,6 +861,11 @@ impl Image {
 
 /// Assembles `text`, the code generator's output for the PIC18 or PIC16 `dev`, into Intel hex. Each error names its line.
 pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
+    assemble_program(text, dev).map(|p| p.hex())
+}
+
+/// As [`assemble`], with what the debugger files need.
+pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<String>> {
     let mut asm = Asm { part: Part::of(dev), equs: HashMap::new(), labels: HashMap::new(), device: device_symbols(dev) };
     let mut errors = Vec::new();
     let mut lines = Vec::new();
@@ -907,6 +954,7 @@ pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
     // a PIC16 word is two bytes of the hex file, low byte first
     let unit = if pic16 { 2 } else { 1 };
     let mut image = Image::default();
+    let mut placed = Vec::new();
     for l in &lines {
         let words = |w: Vec<u16>| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
         let data = || l.operands.iter().map(|t| asm.byte(t, l.addr)).collect::<Result<Vec<u8>, _>>();
@@ -923,7 +971,10 @@ pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
             (true, m) => asm.encode16(l, mid(m).expect("known mnemonic")).map(|w| words(vec![w])),
             (false, m) => asm.encode(l, kind(m).expect("known mnemonic")).map(words),
         };
-        let stored = bytes.and_then(|bytes| bytes.iter().enumerate().try_for_each(|(k, &b)| image.put(l.addr * unit + k as u32, b)));
+        let stored = bytes.and_then(|bytes| {
+            placed.push((l.no as u32, l.addr, bytes.len() as u32 / unit));
+            bytes.iter().enumerate().try_for_each(|(k, &b)| image.put(l.addr * unit + k as u32, b))
+        });
         if let Err(e) = stored {
             errors.push(format!("line {}: {e}", l.no));
         }
@@ -964,7 +1015,17 @@ pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
         }
     }
 
-    if errors.is_empty() { Ok(image.hex()) } else { Err(errors) }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let mut symbols: Vec<Symbol> = asm.labels.iter().filter(|(n, _)| !temporary(n)).map(|(&n, &value)| Symbol { name: n.into(), value, code: true }).collect();
+    // the program's objects (`C_name equ address`), and their source names under `-g`
+    // (a `$` in one is the place it is used, so such a name has no one value)
+    symbols.extend(asm.equs.iter().filter(|(_, e)| !e.contains('$')).filter_map(|(&n, e)| {
+        Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })
+    }));
+    symbols.sort_by(|a, b| (a.value, &a.name).cmp(&(b.value, &b.name)));
+    Ok(Assembled { image, symbols, lines: placed })
 }
 
 #[cfg(test)]

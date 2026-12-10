@@ -170,8 +170,8 @@ def main():
     day = datetime.date.today()
     cover = (f'<div class="cover"><div class="name">cpic</div><div class="title">C Compiler User\'s Guide</div>'
              f'<div class="sub">C99 and C11 for PIC18, PIC16 and dsPIC33 microcontrollers</div>'
-             f'<div class="docid">CPIC-UG &middot; Revision G</div>'
-             f'<div class="edition">Version {version} with unreleased changes &middot; {day.day} {day:%B %Y}'
+             f'<div class="docid">CPIC-UG &middot; Revision H</div>'
+             f'<div class="edition">Version {version} &middot; {day.day} {day:%B %Y}'
              f' &middot; Licensed under the GNU GPL, version 3</div></div>')
     page = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>cpic C Compiler User\'s Guide</title>'
             f"<style>{CSS}</style></head><body>{cover}{contents(body)}{body}</body></html>")

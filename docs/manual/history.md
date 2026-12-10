@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| H | December 2026 | For `cpic` 0.2.0: added `--version` (section 4.6.16); the built-in assembler writes the ELF, symbol and map files (sections 4.4.2, 4.6.14 and 7.5). |
 | G | December 2026 | Added the built-in assembler for the PIC18 and the enhanced mid-range PIC16, `--builtin-assembler` (section 4.6.14): `pic-as` is no longer required to make their hex files (chapters 2, 3 and 7). |
 | F | December 2026 | Professional edition. Added the Notice to Readers, this revision history (chapter 13) and the Glossary (Appendix C). The preface (section 1.5) says how to report a problem. Chapter 4 gained an option summary (Table 4-1), the macros each device family defines (section 4.6.18: `__PIC16__`, `_PIC18`, `_PIC14E` and `_PIC14EX` are new, and `__PIC18__` is no longer defined on the PIC16; `<xc.h>` defines XC8's `__XC` and `__XC8_VERSION`, 40000, in place of `_XC8_VERSION`) and the search for MPLAB XC-DSC (section 4.7.1). Register usage (section 5.6), interrupts (sections 5.9.8 and 5.9.9), the generated assembly (sections 6.7 and 6.8), assembling and linking (sections 7.7 and 7.8) and the build summary (section 8.1) now describe the enhanced mid-range PIC16 and the dsPIC33 as well as the PIC18. The functions and macros of `<cpic.h>` (section 9.7) are described one by one, each with its synopsis, description, example and related sections. Notes are set apart as callouts. |
 | E | December 2026 | Added `<math.h>` and `<errno.h>` (section 9.9). |

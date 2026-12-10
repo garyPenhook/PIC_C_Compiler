@@ -104,7 +104,7 @@ nothing is lost (section 5.15).
 
 ### 3.2.7 What is different about a debug build?
 
-There is no separate debug build: the code is the same however it is to be used. `pic-as` always writes the ELF file a
+There is no separate debug build: the code is the same however it is to be used. Every build writes the ELF file a
 debugger reads (section 7.5). To follow the code statement by statement in a debugger, build with `-O0`, which keeps each
 statement's code where it is (section 4.6.10).
 

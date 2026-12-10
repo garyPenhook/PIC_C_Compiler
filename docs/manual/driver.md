@@ -136,15 +136,16 @@ The files are written beside the hex file, with its base name. With no `-o` that
 | File | Written by | Content |
 |---|---|---|
 | `NAME.S` | `cpic` | the assembly of the whole program, for `pic-as` (chapter 6). Written also with `-S` |
-| `NAME.hex` | `pic-as` | the program image in Intel HEX: code, constant data, configuration words, ID locations and EEPROM data. This is the file a programmer writes into the part |
-| `NAME.map` | `pic-as` | the linker's map: where each section was placed, and the symbols (section 7.4) |
-| `NAME.elf` | `pic-as` | ELF with DWARF debugging information about the assembly, for a debugger or simulator (section 7.5) |
-| `NAME.sym` | `pic-as` | the linker's symbol file |
+| `NAME.hex` | `pic-as` or `cpic` | the program image in Intel HEX: code, constant data, configuration words, ID locations and EEPROM data. This is the file a programmer writes into the part |
+| `NAME.map` | `pic-as` or `cpic` | the linker's map: where each section was placed, and the symbols (section 7.4) |
+| `NAME.elf` | `pic-as` or `cpic` | ELF with DWARF debugging information about the assembly, for a debugger or simulator (section 7.5) |
+| `NAME.sym` | `pic-as` or `cpic` | the linker's symbol file |
 | `NAME.cmf` | `pic-as` | the Cromwell map file, from which XC8's tools make other debug formats |
 | `NAME.hxl` | `pic-as` | the log of Hexmate, the tool of XC8 that writes the hex file |
 
 (The XC8 user's guide, DS-50002737L, describes Hexmate and its `.hxl` log in section 8.2; the `.cmf` file is the input of
-XC8's Cromwell utility, which converts debug formats. `cpic` itself reads none of the three.)
+XC8's Cromwell utility, which converts debug formats. `cpic` itself reads none of the three. The built-in assembler (section
+4.6.14) writes neither `.cmf` nor `.hxl`.)
 
 On the dsPIC33 the files are `NAME.S`, `NAME.hex`, `NAME.map` and `NAME.elf` only: XC-DSC's linker writes the ELF file and the
 map, and `xc-dsc-bin2hex` converts the ELF file to the hex file (section 7.8).
@@ -225,13 +226,14 @@ purpose.
 | Information | `--report` | words, cycles and RAM of every function and object | off | 4.6.8 |
 | | `--ir` | the intermediate representation | off | 4.6.9 |
 | | `-h`, `--help` | the usage | | 4.6.16 |
+| | `-V`, `--version` | the version | | 4.6.16 |
 | Optimisation | `-O0` | no optimisation | optimised | 4.6.10 |
 | | `-O1`, `-O2`, `-Os` | accepted; the same as no option | | 4.6.10 |
 | Memory | `--stack-size N` | bytes of the software stack | the RAM left free | 4.6.11 |
 | | `--vla-size N` | bytes of the pool of variable length arrays | 256 | 4.6.12 |
 | Tools | `--devices DIR` | device descriptions to use instead of the built-in ones | built in | 4.6.13 |
 | | `--pic-as PATH` | the `pic-as` assembler (PIC18, PIC16) | searched for | 4.6.14 |
-| | `--builtin-assembler` | write the hex file without `pic-as` (PIC18, PIC16) | off, unless no `pic-as` is found | 4.6.14 |
+| | `--builtin-assembler` | write the hex and debugger files without `pic-as` (PIC18, PIC16) | off, unless no `pic-as` is found | 4.6.14 |
 | | `--dfp DIR` | the device pack | searched for | 4.6.15 |
 
 ### 4.6.1 `--device NAME`: the part
@@ -404,19 +406,22 @@ its assembler is found as section 4.7.1 describes.
 cpic main.c --device 18F27Q10 --builtin-assembler
 ```
 
-Writes the hex file of a PIC18 or PIC16 program with the assembler built into `cpic`: neither `pic-as` nor a device pack
-is needed. The hex file is, byte for byte, the one `pic-as` makes from the same `.S` file; the test suite compares the two
+Writes the hex file and the debugger files of a PIC18 or PIC16 program with the assembler built into `cpic`: neither
+`pic-as` nor a device pack is needed. The hex file is, byte for byte, the one `pic-as` makes from the same `.S` file; the test suite compares the two
 for every part. It is also used without being asked for when no `pic-as` is found, and the compiler then says so:
 
 ```text
-cpic: note: using the built-in assembler (no .elf or .map): pic-as not found. Looked in:
+cpic: note: using the built-in assembler: pic-as not found. Looked in:
 ```
+
+Beside the hex file it writes `NAME.elf`, `NAME.sym` and `NAME.map` (section 7.5). The ELF file loads the same bytes,
+names the same symbols at the same addresses and gives each instruction the same line of `NAME.S` as the one `pic-as`
+makes; the test suite compares these for every part. Its DWARF information is version 2 and describes `NAME.S` alone,
+and the map is `cpic`'s own: the address ranges the program takes and its symbols.
 
 It differs from `pic-as` in what it does not do:
 
-- It writes the hex file only: no `.elf`, `.map`, `.sym`, `.cmf` or `.hxl`. A debugger that loads the ELF file needs
-  `pic-as`. Such files left by an earlier build are not touched, and the compiler warns that an `.elf` or `.map` beside the
-  hex file does not match it.
+- It writes no `.cmf` or `.hxl`, which are XC8's own working files. Such files left by an earlier build are not touched.
 - It does not link assembly modules (section 5.12.2), and it is not used by itself for a program that has them.
 - Inline assembly (section 5.12.1) may use instructions, labels, `$`, `equ`, `db`, constant expressions (evaluated as
   `pic-as` evaluates them, which is not as C does: write parentheses), `BANKMASK` and
@@ -438,9 +443,10 @@ Names the `xc8` folder of the device pack to use, for `pic-as` and for Microchip
 the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` folder instead, which holds the linker script
 (`cpic main.c --device dsPIC33CK64MC105 --dfp ~/.mchp_packs/Microchip/dsPIC33CK-MC_DFP/VERSION/xc16`).
 
-### 4.6.16 `-h`, `--help`
+### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-Prints the usage and the list of options on the standard output, and stops with status 0.
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.2.0`. Both stop
+with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
 

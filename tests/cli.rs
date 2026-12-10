@@ -598,3 +598,10 @@ fn a_volatile_data_pointer_made_generic_is_read_once() {
         assert_eq!(reads, 1, "{body}\n{asm}");
     }
 }
+
+#[test]
+fn version_is_printed() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_cpic")).arg("--version").output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(String::from_utf8_lossy(&out.stdout), format!("cpic {}\n", env!("CARGO_PKG_VERSION")));
+}

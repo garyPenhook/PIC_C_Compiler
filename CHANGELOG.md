@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+* `cpic --version` prints the version.
 * A built-in assembler for the PIC18 and the enhanced mid-range PIC16: `cpic` can write the hex file without `pic-as` or
   a device pack, with `--builtin-assembler`, and does so by itself when no `pic-as` is found. The hex file is byte for
-  byte the one `pic-as` makes (`tests/hexasm.rs` compares them for every part). It writes no `.elf` or `.map`, and does
+  byte the one `pic-as` makes (`tests/hexasm.rs` compares them for every part). It also writes the `.elf`, `.sym` and
+  `.map` files a debugger uses. It does
   not link assembly modules; inline assembly it cannot read is an error that names the line.
 * The PIC16 parts no longer define `__PIC18__`: each part defines the macro of its own family, `__PIC18__`, `__PIC16__`
   or `__dsPIC33__`, and the architecture macro MPLAB XC8 v4.00 defines for it, `_PIC18`, `_PIC14E` (the 32-bank

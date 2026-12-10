@@ -3,7 +3,7 @@ members = [".", "crates/devdesc", "crates/backend", "tools/devgen"]
 
 [package]
 name = "cpic"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "C compiler for PIC microcontrollers"
 

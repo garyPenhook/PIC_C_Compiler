@@ -227,9 +227,9 @@ the fixed RAM of each function, shared between functions that cannot be active t
 
 | Tool | Use with `cpic` |
 |---|---|
-| MPLAB XC8 (`pic-as`) | optional: when installed, `cpic` runs it to assemble and link (chapter 7); needed for assembly modules and for the ELF and map files. Version 4.00 is the one tested |
+| MPLAB XC8 (`pic-as`) | optional: when installed, `cpic` runs it to assemble and link (chapter 7); needed for assembly modules. Version 4.00 is the one tested |
 | Microchip device packs | the assembler's data for each part, found where MPLAB X or XC8 installed them (section 4.7); and Microchip's C headers, for a program that includes one by name |
 | MPLAB X IPE, MPLAB X IDE, or another programmer | to program the hex file into the device |
-| MPLAB X IDE debugger or simulator | can load the ELF file `pic-as` writes beside the hex file (section 7.5) |
+| MPLAB X IDE debugger or simulator | can load the ELF file written beside the hex file (section 7.5) |
 | VS Code, Make, or any editor and build tool | the compiler is an ordinary command-line program; section 4.8 shows a task and a makefile |
 | `basil-sim` | the PIC18 simulator the test suite runs programs in (section 3.1) |

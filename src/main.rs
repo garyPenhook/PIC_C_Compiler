@@ -29,12 +29,13 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
   --builtin-assembler
-                  write the hex file without pic-as or a device pack (PIC18 and PIC16; no .elf or .map; used
+                  write the hex, .elf, .sym and .map files without pic-as or a device pack (PIC18 and PIC16; used
                   by itself when no pic-as is found)
   --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
   --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
                   for in $CPIC_PACKS)
-  -h, --help      print this text";
+  -h, --help      print this text
+  -V, --version   print the version";
 
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("cpic: {msg}");
@@ -98,6 +99,10 @@ fn real_main() -> ExitCode {
         let r: Result<(), String> = match a.as_str() {
             "-h" | "--help" => {
                 println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            "-V" | "--version" => {
+                println!("cpic {}", env!("CARGO_PKG_VERSION"));
                 return ExitCode::SUCCESS;
             }
             "-o" => value("a file").map(|v| out = Some(v.into())),
@@ -398,7 +403,7 @@ fn real_main() -> ExitCode {
         Err(_) if builtin => None,
         // not when one was named and is wrong
         Err(e) if pic_as.is_none() && !toolchain::pic_as_configured() && modules.files.is_empty() => {
-            eprintln!("cpic: note: using the built-in assembler (no .elf or .map): {}", e.lines().next().unwrap_or_default());
+            eprintln!("cpic: note: using the built-in assembler: {}", e.lines().next().unwrap_or_default());
             None
         }
         Err(e) => return fail(e),
@@ -406,10 +411,21 @@ fn real_main() -> ExitCode {
     let Some(pic_as) = pic_as else {
         // as `pic-as`, which writes `NAME.hex` for an output name with another extension or none
         let hex = if hex.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) { hex } else { hex.with_extension("hex") };
-        match backend::hexasm::assemble(&generated.out.text, &dev) {
-            Ok(text) => {
-                if let Err(e) = std::fs::write(&hex, text) {
-                    return fail(format!("cannot write {}: {e}", hex.display()));
+        match backend::hexasm::assemble_program(&generated.out.text, &dev) {
+            Ok(program) => {
+                // the debugger files name the assembly file by its full path, as `pic-as`'s do
+                let source = std::path::absolute(&asm_path).unwrap_or_else(|_| asm_path.clone()).display().to_string();
+                let stem = asm_path.file_stem().unwrap_or_default().to_string_lossy();
+                let outputs = [
+                    (hex.clone(), program.hex().into_bytes()),
+                    (hex.with_extension("elf"), backend::hexdebug::elf(&program, &dev, &source)),
+                    (hex.with_extension("sym"), backend::hexdebug::sym(&program, &source, &format!("{stem}.o")).into_bytes()),
+                    (map_path.clone(), backend::hexdebug::map(&program, &dev).into_bytes()),
+                ];
+                for (path, bytes) in outputs {
+                    if let Err(e) = std::fs::write(&path, bytes) {
+                        return fail(format!("cannot write {}: {e}", path.display()));
+                    }
                 }
             }
             Err(errors) => {
@@ -417,12 +433,6 @@ fn real_main() -> ExitCode {
                     eprintln!("cpic: error: {}: {e}", asm_path.display());
                 }
                 return fail("the built-in assembler failed");
-            }
-        }
-        // left by an earlier pic-as build, these would describe another program to a debugger
-        for stale in [hex.with_extension("elf"), map_path.clone()] {
-            if stale.is_file() {
-                eprintln!("cpic: warning: {} is from an earlier build and does not match {}", stale.display(), hex.display());
             }
         }
         eprintln!(

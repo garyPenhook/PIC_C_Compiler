@@ -1,27 +1,94 @@
 # cpic: a C compiler for PIC microcontrollers
 
-`cpic` compiles C99 and C11 programs for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK64MC105 microcontrollers. It is self-contained: front end, back end and device
-descriptions are all in this repository. The PIC18 and PIC16 hex files are written by `pic-as` of MPLAB XC8 when it is installed, and by `cpic` itself when it is not (`--builtin-assembler`); the dsPIC33 needs XC-DSC.
+Version 0.2.0 (`cpic --version`).
+
+`cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
+microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
+PIC18 and PIC16 are all in this repository. It compiles every source file of a program together, so it gives each
+function its variables at fixed addresses, shares RAM between functions that are never active together, and leaves out
+what nothing uses.
 
 ```
 cargo build --release
 target/release/cpic examples/blink.c --device 18F27Q10 -o blink.hex
 ```
 
-A program of several source files names them all on the command line: `cpic main.c uart.c --device 18F27Q10`.
+To install it for your user: `cargo install --path . --locked` (into `~/.cargo/bin`).
 
-Programs include `<cpic.h>` for the registers of the part. The compiler writes those declarations from `devices/*.toml`,
-which `tools/devgen` generates from the device packs (`cargo run -p devgen -- gen <pack>/edc/<PART>.PIC devices/<part>.toml`).
+## Parts
+
+96 parts, chosen with `--device`. The [user's guide](docs/MANUAL.md) section 2.1 lists their memory sizes and data sheets.
+
+| Family | Parts | Needs, for the hex file |
+|---|---|---|
+| PIC18 (23) | 27Q10; 04Q41, 05Q41, 06Q41, 14Q41, 15Q41, 16Q41; (L)F23K22 to (L)F46K22 | nothing; `pic-as` of MPLAB XC8 is used when installed |
+| Enhanced mid-range PIC16 (67) | 16F13xxx, 15xxx, 17xxx, 180xx and 183xx, F and LF | the same |
+| dsPIC33CK (6) | CK32MC102/103/105, CK64MC102/103/105 | `xc-dsc-gcc` of MPLAB XC-DSC |
+
+## The language
+
+* All of C99 and C11 for a freestanding implementation, with the exceptions below: integers to 64 bits, 32-bit `float`
+  and `double`, structures and unions by value, bit-fields, pointers to data, program memory and functions, recursion,
+  variadic functions, variable length arrays, compound literals, designated initialisers, flexible array members,
+  `_Generic`, `_Static_assert`, `_Alignof`, `_Noreturn`, anonymous structures and unions, wide and Unicode literals.
+* The whole preprocessor, with `#pragma once`, `push_macro`, `pop_macro` and `#warning`.
+* Several source files in one command: `cpic main.c uart.c --device 18F27Q10`.
+* Not supported, and refused with a message: `_Complex`, `_Atomic`, `_Thread_local`, hexadecimal floating constants,
+  K&R parameter lists, `case` labels inside nested statements, `malloc`, `<setjmp.h>`, `<signal.h>`, `<time.h>`.
+
+## Using the hardware
+
+* `<cpic.h>` declares the part's registers, their bits and fields (`LATBbits.LATB0`, `T0CON1bits.T0CKPS`), and
+  `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `ei`, `di`, `__delay_ms` and `__delay_us`.
+* `<xc.h>` is `<cpic.h>` with XC8's compiler macros, for source written for XC8.
+* `#pragma config` for the configuration words and ID locations.
+* Interrupt routines with `__interrupt()`: priorities, and the PIC18-Q41's vector table with `irq()`.
+* `__at` for fixed addresses, `__bit`, `__persistent`, `__uint24`.
+* Inline assembly with `asm()`, and assembly modules (`.s`, `.S`) linked with the program.
+
+## Library
+
+`<ctype.h>`, `<string.h>`, `<stdlib.h>` (conversions, `rand`, `qsort`, `bsearch`), `<stdio.h>` (`printf`, `sprintf`,
+`putchar`, `puts` through your `putch`), `<math.h>` and `<errno.h>`, and the freestanding headers `<float.h>`,
+`<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`, `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`,
+`<stdnoreturn.h>` and `<uchar.h>`.
+
+## Output and tools
+
+* Intel HEX, the assembly file, and for debugging `.elf`, `.sym` and `.map`. The debugger files describe the assembly,
+  not the C source lines.
+* `--report`: words, cycles and RAM of every function and object. Each build prints its flash and RAM use.
+* `-S` stops at the assembly, `-O0` turns the optimiser off, `--ir` prints the intermediate representation.
+* `cpic --help` lists every option.
+
+## The built-in assembler
+
+For the PIC18 and PIC16, `cpic` writes the hex and debugger files itself when no `pic-as` is found, or when asked with
+`--builtin-assembler`. The hex file is byte for byte the one `pic-as` makes from the same assembly.
+
+It does not yet do everything `pic-as` does. These still need XC8:
+
+* assembly modules (`.s`, `.S`);
+* `banksel`, `pagesel`, `fcall`, other sections, macros and conditional assembly in `asm()`.
+
+The dsPIC33 always needs XC-DSC.
+
+## Documentation
 
 * [User's guide](docs/MANUAL.md)
 * [Implementation-defined behaviour](docs/DIALECT.md) and [conformance table](docs/CONFORMANCE.md)
-* [Plan](PLAN.md)
+* [Changelog](CHANGELOG.md) and [plan](PLAN.md)
 
-`cargo test --workspace` runs the tests. The execution tests need a simulator, by default
-`../picsim/target/release/basil-sim` (`CPIC_SIM` names another path); when XC8 is installed they also compare results
-with it.
+## Building and testing
+
+`cargo test --release --workspace` runs the tests. The execution tests need a simulator, by default
+`../picsim/target/release/basil-sim` (`CPIC_SIM` names another path); when XC8 and XC-DSC are installed they also
+compare results with them, and the built-in assembler with `pic-as`.
 
 [The size benchmark](benchmarks/size/README.md), flash and RAM next to XC8 and SDCC 4.6.5, runs apart from
 `cargo test`: `tools/size-bench/size_bench.py`.
+
+The device descriptions in `devices/*.toml` are generated from Microchip's device packs by `tools/devgen`
+(`cargo run -p devgen -- gen <pack>/edc/<PART>.PIC devices/<part>.toml`).
 
 Licence: GPL-3.0 (see `LICENSE`).

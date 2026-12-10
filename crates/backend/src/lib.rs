@@ -14,6 +14,7 @@ pub mod dwarf;
 pub mod expand;
 pub mod fxhash;
 pub mod hexasm;
+pub mod hexdebug;
 pub mod ir;
 pub mod listing;
 pub mod opt;

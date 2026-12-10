@@ -1,6 +1,6 @@
 # Plan
 
-## Where it stands (0.1.0, 2026-12-03)
+## Where it stood at 0.1.0 (2026-12-03)
 PIC18 and the enhanced mid-range PIC16 (all 67 parts with a description). C99/C11 front end with integers up to 64 bits, `float`, pointers, aggregates, function pointers, recursion,
 interrupts, `#pragma config`, compile-time `printf`, `_Generic`, compound literals and one-dimensional variable length
 arrays, in one or several source files (ADR 0011). The tests run programs for the PIC18F27Q10 in a simulator.

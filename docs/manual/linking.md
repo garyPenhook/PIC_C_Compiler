@@ -90,6 +90,11 @@ For the RAM, `--report` is clearer: it lists each object with its C name and siz
 | `NAME.cmf` | the Cromwell map file, XC8's input for converting debugging formats |
 | `NAME.hxl` | the log of Hexmate, which writes the hex file |
 
+The built-in assembler (section 4.6.14) writes `NAME.elf`, `NAME.sym` and `NAME.map` too, and no `.cmf` or `.hxl`. Its ELF
+file loads the same bytes at the same addresses as `pic-as`'s and gives each instruction the same line of `NAME.S`. It
+names every symbol `pic-as`'s does; on the PIC16 it also names the program's functions and objects. Its map lists the
+address ranges the program takes and its symbols, and has none of the linker's sections and classes of section 7.4.
+
 The ELF file can be loaded into the MPLAB X debugger or simulator as a prebuilt image. The debugger then shows the program's
 functions and objects by their assembly names (`C_main`, `C_counter`) and steps through the assembly file. It does not show C
 source lines: `cpic` does not write source-level debugging information.
