@@ -9,6 +9,7 @@ The compiler has to build, test and run on its own, with no knowledge of any oth
 The back end (`crates/backend`) and the device description loader (`crates/devdesc`) are crates of this repository, and
 `devices/*.toml` is built into the program. Nothing refers to a source tree outside this folder. The only outside programs
 are the assembler (`pic-as`) and the device pack, and, for the tests, a simulator.
+Since the built-in assembler (`crates/backend/src/hexasm.rs`), a PIC18 or PIC16 hex file needs neither of the first two.
 
 ## Consequences
 * A back-end fix made elsewhere does not arrive by itself.

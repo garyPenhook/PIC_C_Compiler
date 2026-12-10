@@ -13,6 +13,7 @@ pub mod driver;
 pub mod dwarf;
 pub mod expand;
 pub mod fxhash;
+pub mod hexasm;
 pub mod ir;
 pub mod listing;
 pub mod opt;

@@ -10,7 +10,8 @@ assembled and linked by MPLAB XC-DSC instead.
 
 ## 7.1 How `pic-as` is run
 
-After writing the assembly file, the compiler runs `pic-as` (found as section 4.7.1 says) with:
+After writing the assembly file, the compiler runs `pic-as` (found as section 4.7.1 says; with `--builtin-assembler`, or
+when there is none, it writes the hex file itself, section 4.6.14) with:
 
 ```
 pic-as -mcpu=18F27Q10 -mdfp=PACK/xc8 -Wno-1388 -Wl,-Map=NAME.map -o NAME.hex NAME.S

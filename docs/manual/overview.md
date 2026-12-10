@@ -214,8 +214,8 @@ is refused. The choices the standard leaves to an implementation are in chapter 
 x86-64. Nothing in it is specific to Linux: it looks for its settings file and for the Microchip tools in the usual places of
 Windows and macOS as well (section 4.7), but the test suite has run only on Linux.
 
-It needs `pic-as` from MPLAB XC8 to make a hex file; the tests use MPLAB XC8 v4.00. Without `pic-as` the compiler can still
-check a program and write its assembly (`-S`).
+It makes the hex file of a PIC18 or PIC16 program with `pic-as` from MPLAB XC8 (the tests use MPLAB XC8 v4.00), or, when
+there is none, with its own assembler (section 4.6.14). A dsPIC33 program needs `xc-dsc-gcc` of MPLAB XC-DSC.
 
 ## 2.4 Terms
 
@@ -227,7 +227,7 @@ the fixed RAM of each function, shared between functions that cannot be active t
 
 | Tool | Use with `cpic` |
 |---|---|
-| MPLAB XC8 (`pic-as`) | required for a hex file: `cpic` runs it to assemble and link (chapter 7). Version 4.00 is the one tested |
+| MPLAB XC8 (`pic-as`) | optional: when installed, `cpic` runs it to assemble and link (chapter 7); needed for assembly modules and for the ELF and map files. Version 4.00 is the one tested |
 | Microchip device packs | the assembler's data for each part, found where MPLAB X or XC8 installed them (section 4.7); and Microchip's C headers, for a program that includes one by name |
 | MPLAB X IPE, MPLAB X IDE, or another programmer | to program the hex file into the device |
 | MPLAB X IDE debugger or simulator | can load the ELF file `pic-as` writes beside the hex file (section 7.5) |

@@ -249,6 +249,11 @@ pub fn resolve_pic_as(cli: Option<&Path>) -> Result<PathBuf, String> {
     })
 }
 
+/// Whether `CPIC_PICAS` or the settings file names a pic-as (there or not).
+pub fn pic_as_configured() -> bool {
+    env_var("CPIC_PICAS").is_some_and(|v| !v.is_empty()) || config_value("pic-as").is_some()
+}
+
 /// Where MPLAB XC-DSC installs (one folder per version below each).
 pub fn xc_dsc_roots() -> Vec<PathBuf> {
     if cfg!(windows) {

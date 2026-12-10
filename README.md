@@ -1,7 +1,7 @@
 # cpic: a C compiler for PIC microcontrollers
 
 `cpic` compiles C99 and C11 programs for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK64MC105 microcontrollers. It is self-contained: front end, back end and device
-descriptions are all in this repository. Assembling uses `pic-as` and a Microchip device pack, which you install separately.
+descriptions are all in this repository. The PIC18 and PIC16 hex files are written by `pic-as` of MPLAB XC8 when it is installed, and by `cpic` itself when it is not (`--builtin-assembler`); the dsPIC33 needs XC-DSC.
 
 ```
 cargo build --release

@@ -231,6 +231,7 @@ purpose.
 | | `--vla-size N` | bytes of the pool of variable length arrays | 256 | 4.6.12 |
 | Tools | `--devices DIR` | device descriptions to use instead of the built-in ones | built in | 4.6.13 |
 | | `--pic-as PATH` | the `pic-as` assembler (PIC18, PIC16) | searched for | 4.6.14 |
+| | `--builtin-assembler` | write the hex file without `pic-as` (PIC18, PIC16) | off, unless no `pic-as` is found | 4.6.14 |
 | | `--dfp DIR` | the device pack | searched for | 4.6.15 |
 
 ### 4.6.1 `--device NAME`: the part
@@ -389,7 +390,7 @@ Takes the description of the part from `DIR/18F27Q10.toml` instead of the one bu
 description made by `tools/devgen` ([`DEVICE-FORMAT.md`](../DEVICE-FORMAT.md)); it is not needed to use the compiler. The
 environment variable `CPIC_DEVICES` does the same.
 
-### 4.6.14 `--pic-as PATH`: the assembler
+### 4.6.14 `--pic-as PATH` and `--builtin-assembler`: the assembler
 
 ```
 cpic main.c --device 18F27Q10 --pic-as /opt/microchip/xc8/v4.00/pic-as/bin/pic-as
@@ -398,6 +399,34 @@ cpic main.c --device 18F27Q10 --pic-as /opt/microchip/xc8/v4.00/pic-as/bin/pic-a
 Names the `pic-as` program to run. Without it the compiler looks for one as section 4.7.1 describes. A path that is not a
 file is an error; the compiler does not then look elsewhere. A dsPIC33 build does not use `pic-as`, and ignores the option:
 its assembler is found as section 4.7.1 describes.
+
+```
+cpic main.c --device 18F27Q10 --builtin-assembler
+```
+
+Writes the hex file of a PIC18 or PIC16 program with the assembler built into `cpic`: neither `pic-as` nor a device pack
+is needed. The hex file is, byte for byte, the one `pic-as` makes from the same `.S` file; the test suite compares the two
+for every part. It is also used without being asked for when no `pic-as` is found, and the compiler then says so:
+
+```text
+cpic: note: using the built-in assembler (no .elf or .map): pic-as not found. Looked in:
+```
+
+It differs from `pic-as` in what it does not do:
+
+- It writes the hex file only: no `.elf`, `.map`, `.sym`, `.cmf` or `.hxl`. A debugger that loads the ELF file needs
+  `pic-as`. Such files left by an earlier build are not touched, and the compiler warns that an `.elf` or `.map` beside the
+  hex file does not match it.
+- It does not link assembly modules (section 5.12.2), and it is not used by itself for a program that has them.
+- Inline assembly (section 5.12.1) may use instructions, labels, `$`, `equ`, `db`, constant expressions (evaluated as
+  `pic-as` evaluates them, which is not as C does: write parentheses), `BANKMASK` and
+  `PAGEMASK`, and the names of registers and their `_POSN`, `_POSITION`, `_SIZE`, `_LENGTH` and `_MASK` values. The other
+  directives and macros of `pic-as` (`banksel`, `pagesel`, `fcall`, other sections, conditional assembly) and the
+  one-bit names of `<xc.inc>` are errors that name the line, as are temporary labels (`1:`, `1b`) and a `set` that
+  gives a name a second value.
+
+It is not used by itself when `CPIC_PICAS` or the settings file names a `pic-as` that is not there: that is an error, as
+in section 4.7.1.
 
 ### 4.6.15 `--dfp DIR`: the device pack
 
@@ -477,7 +506,8 @@ The first of these that is given is used:
    `/Applications/microchip/xc8/...` on macOS, `C:\Program Files\Microchip\xc8\...` on Windows.
 
 When one of the first three names a file that does not exist, that is an error: a path you give is never passed over for
-another. When none is found the message lists every place looked in.
+another. When none is found, a program with no assembly modules is assembled by the assembler built into `cpic`
+(section 4.6.14); otherwise the message lists every place looked in.
 
 **For a dsPIC33 part** the compiler runs `xc-dsc-gcc` of MPLAB XC-DSC instead, and the `xc-dsc-bin2hex` beside it. The first
 of these that is given is used:

@@ -80,7 +80,7 @@ the headers both have:
 |---|---|---|---|
 | driver | `xc8-cc`, with GCC-style options (chapter 4 of DS-50002737L) | `cpic`, with the options of section 4.6; the XC8 options it does not have are listed in section 4.6.17 | 4 |
 | compilation | each file to an intermediate file, then the whole program by the code generator; libraries linked | the whole program at once, every time; no object files and no libraries | 4.2 |
-| assembler and linker | its own assembler for each module, then a linker that places psects (DS-50002737L chapters 6 and 7) | one assembly file with every address fixed, assembled by XC8's `pic-as` | 6, 7 |
+| assembler and linker | its own assembler for each module, then a linker that places psects (DS-50002737L chapters 6 and 7) | one assembly file with every address fixed, assembled by XC8's `pic-as` or, without it, by `cpic` itself (PIC18 and PIC16) | 6, 7 |
 | listing files | `.lst` with the call graph and pointer reference graph | the `.S` file and `--report` | 6.6, 8 |
 | debugging | ELF with C source lines | ELF with assembly lines and symbols; no C source lines | 7.5 |
 | optimisation levels | `-O0` to `-O3`, `-Os` | the optimiser on, or off with `-O0` | 4.6.10, 5.13 |

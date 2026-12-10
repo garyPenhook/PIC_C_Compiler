@@ -1,6 +1,6 @@
 //! `cpic`: C compiler for PIC microcontrollers.
 //!
-//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
+//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
 
 use cpic::{front, pp};
 
@@ -11,7 +11,7 @@ use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--pic-as PATH] [--dfp DIR]
+const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
   -std=c99, -std=c11
                   the language standard (default c11)
@@ -28,6 +28,9 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   --stack-size N  bytes of the software stack of recursive routines (default: the RAM the program leaves free)
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
+  --builtin-assembler
+                  write the hex file without pic-as or a device pack (PIC18 and PIC16; no .elf or .map; used
+                  by itself when no pic-as is found)
   --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
   --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
                   for in $CPIC_PACKS)
@@ -85,6 +88,7 @@ fn real_main() -> ExitCode {
         None::<PathBuf>,
         None::<PathBuf>,
     );
+    let mut builtin = false;
     let (mut asm_only, mut want_report, mut optimise, mut dump_ir) = (false, false, true, false);
     let mut stack_size: Option<u32> = None;
     let mut modules = Modules::default();
@@ -100,6 +104,10 @@ fn real_main() -> ExitCode {
             "--device" => value("a device name").map(|v| device = Some(v)),
             "--devices" => value("a folder").map(|v| devices = Some(v.into())),
             "--pic-as" => value("a path").map(|v| pic_as = Some(v.into())),
+            "--builtin-assembler" => {
+                builtin = true;
+                Ok(())
+            }
             "--dfp" => value("a folder").map(|v| dfp = Some(v.into())),
             "-S" => {
                 asm_only = true;
@@ -326,6 +334,9 @@ fn real_main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if dev.device.family == "dspic33" {
+        if builtin {
+            return fail("--builtin-assembler is for the PIC18 and PIC16: the dsPIC33 needs XC-DSC");
+        }
         for d in &fo.include_dirs[..user_includes] {
             modules.options.push(format!("-I{}", d.display()));
         }
@@ -372,9 +383,57 @@ fn real_main() -> ExitCode {
         eprint!("{}", usage_summary(&dev, &generated, color));
         return ExitCode::SUCCESS;
     }
-    let pic_as = match toolchain::resolve_pic_as(pic_as.as_deref()) {
-        Ok(p) => p,
+    if builtin {
+        if !modules.files.is_empty() {
+            return fail("--builtin-assembler cannot link assembly modules: they need pic-as");
+        }
+        if pic_as.is_some() {
+            return fail("--builtin-assembler and --pic-as name two assemblers: give one");
+        }
+    }
+    let found = if builtin { Err(String::new()) } else { toolchain::resolve_pic_as(pic_as.as_deref()) };
+    let pic_as = match found {
+        Ok(p) => Some(p),
+        // with no pic-as installed, a program the built-in assembler can take is still built
+        Err(_) if builtin => None,
+        // not when one was named and is wrong
+        Err(e) if pic_as.is_none() && !toolchain::pic_as_configured() && modules.files.is_empty() => {
+            eprintln!("cpic: note: using the built-in assembler (no .elf or .map): {}", e.lines().next().unwrap_or_default());
+            None
+        }
         Err(e) => return fail(e),
+    };
+    let Some(pic_as) = pic_as else {
+        // as `pic-as`, which writes `NAME.hex` for an output name with another extension or none
+        let hex = if hex.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) { hex } else { hex.with_extension("hex") };
+        match backend::hexasm::assemble(&generated.out.text, &dev) {
+            Ok(text) => {
+                if let Err(e) = std::fs::write(&hex, text) {
+                    return fail(format!("cannot write {}: {e}", hex.display()));
+                }
+            }
+            Err(errors) => {
+                for e in &errors {
+                    eprintln!("cpic: error: {}: {e}", asm_path.display());
+                }
+                return fail("the built-in assembler failed");
+            }
+        }
+        // left by an earlier pic-as build, these would describe another program to a debugger
+        for stale in [hex.with_extension("elf"), map_path.clone()] {
+            if stale.is_file() {
+                eprintln!("cpic: warning: {} is from an earlier build and does not match {}", stale.display(), hex.display());
+            }
+        }
+        eprintln!(
+            "cpic: {} -> {} ({} words)",
+            files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "),
+            hex.display(),
+            generated.out.words
+        );
+        let color = std::io::IsTerminal::is_terminal(&std::io::stderr()) && std::env::var_os("NO_COLOR").is_none();
+        eprint!("{}", usage_summary(&dev, &generated, color));
+        return ExitCode::SUCCESS;
     };
     let pack = match toolchain::resolve_dfp(
         dfp.as_deref(),

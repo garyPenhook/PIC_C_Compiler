@@ -14,7 +14,7 @@ the whole story.
 | Item | Used for | How `cpic` finds it |
 |---|---|---|
 | The `cpic` program | the compiler | built from its source (section 3.1.2); put `target/release` on `PATH`, or copy `cpic` to a folder on it |
-| MPLAB XC8 (for `pic-as`) | assembling and linking | section 4.7.1. Version 4.00 is the one tested |
+| MPLAB XC8 (for `pic-as`), optional for the PIC18 and PIC16 | assembling and linking; without it, `cpic` writes the hex file itself (section 4.6.14) | section 4.7.1. Version 4.00 is the one tested |
 | The device pack of the part | `pic-as`'s data for the part, and Microchip's own C headers | section 4.7.2. MPLAB X installs packs in `~/.mchp_packs/Microchip` |
 
 The compiler needs neither XC8 nor a pack to check a program and write its assembly (`-S`). The descriptions of the parts are

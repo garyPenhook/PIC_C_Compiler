@@ -141,7 +141,7 @@ Programmer's Reference Manual* (DS-70000157), to which the XC-DSC assembler guid
 | 3 How Tos | 3 How Tos |
 | 4 Command-line Driver | 4 Command-line Driver |
 | 5 C Language Features | 5 C Language Features (the same sections, 5.1 to 5.15) |
-| 6 Macro Assembler | 6 The Generated Assembly: `cpic` writes assembly for `pic-as`; it has no assembler of its own |
+| 6 Macro Assembler | 6 The Generated Assembly: `cpic` writes assembly in the language of `pic-as`, and assembles it with `pic-as` or with its own assembler (section 4.6.14), which has no macro language |
 | 7 Linker | 7 Assembling and Linking: how `pic-as` is run, the map file, the hex file |
 | 8 Utilities | 8 Build Output and Reports |
 | 9 Library Functions | 9 Library Functions |
