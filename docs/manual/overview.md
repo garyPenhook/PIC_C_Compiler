@@ -233,3 +233,4 @@ the fixed RAM of each function, shared between functions that cannot be active t
 | MPLAB X IDE debugger or simulator | can load the ELF file written beside the hex file (section 7.5) |
 | VS Code, Make, or any editor and build tool | the compiler is an ordinary command-line program; section 4.8 shows a task and a makefile |
 | `basil-sim` | the PIC18 simulator the test suite runs programs in (section 3.1) |
+| An AI coding assistant | through the separate `cpic-agentic` tools (Appendix D) |

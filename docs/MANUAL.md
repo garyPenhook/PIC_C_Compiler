@@ -9,7 +9,7 @@ someone who knows that compiler finds each topic where they expect it. Where `cp
 so, and chapter 12 collects the differences. Chapter 1 explains the conventions, and chapter 3 answers the common questions
 with an example each. Appendix C defines the terms, and chapter 13 lists the revisions of the guide.
 
-*Document CPIC-UG, revision J, December 2026; for `cpic` 0.3.0. See the [Notice to Readers](manual/notice.md)
+*Document CPIC-UG, revision K, December 2026; for `cpic` 0.3.0. See the [Notice to Readers](manual/notice.md)
 for the licence, warranty and trademarks.*
 
 Every C example in the guide is compiled, and most are run in a simulator, by the test suite, so the guide describes the
@@ -48,6 +48,8 @@ compiler as it is (section 1.1.3).
   [A.1 Lesson 1: blink an LED](manual/tutorial.md#a1-lesson-1-blink-an-led) · [A.2 Lesson 2: a button controls the LED](manual/tutorial.md#a2-lesson-2-a-button-controls-the-led) · [A.3 Lesson 3: a timer interrupt](manual/tutorial.md#a3-lesson-3-a-timer-interrupt) · [A.4 Lesson 4: `printf`](manual/tutorial.md#a4-lesson-4-printf) · [A.5 Lesson 5: structures, tables, function pointers and recursion](manual/tutorial.md#a5-lesson-5-structures-tables-function-pointers-and-recursion) · [A.6 Where to go from here](manual/tutorial.md#a6-where-to-go-from-here)
 * **[Appendix B. Architecture Decision Records](manual/adr-index.md)**
 * **[Appendix C. Glossary](manual/glossary.md)**
+* **[Appendix D. Tools for AI Coding Assistants](manual/agent-tools.md)**
+  [D.1 What it contains](manual/agent-tools.md#d1-what-it-contains) · [D.2 What you need](manual/agent-tools.md#d2-what-you-need) · [D.3 Installing it into a project](manual/agent-tools.md#d3-installing-it-into-a-project) · [D.4 Using it](manual/agent-tools.md#d4-using-it) · [D.5 The tools](manual/agent-tools.md#d5-the-tools) · [D.6 Simulating](manual/agent-tools.md#d6-simulating) · [D.7 Programming a board with a PICkit 4](manual/agent-tools.md#d7-programming-a-board-with-a-pickit-4) · [D.8 The skills](manual/agent-tools.md#d8-the-skills) · [D.9 The examples](manual/agent-tools.md#d9-the-examples) · [D.10 When something does not work](manual/agent-tools.md#d10-when-something-does-not-work)
 
 ## Other documents
 

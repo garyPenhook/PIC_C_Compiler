@@ -34,6 +34,7 @@ PARTS = [
     ("tutorial", DOCS / "manual/tutorial.md", 0),
     ("adr", DOCS / "manual/adr-index.md", 0),
     ("glossary", DOCS / "manual/glossary.md", 0),
+    ("agent", DOCS / "manual/agent-tools.md", 0),
 ]
 
 
@@ -103,7 +104,7 @@ CSS = """
 @page { size: A4; margin: 22mm 18mm 20mm 18mm;
         @top-left { content: "cpic C Compiler User's Guide"; font: 8pt 'DejaVu Sans'; color: #666; }
         @top-right { content: string(chapter); font: 8pt 'DejaVu Sans'; color: #666; }
-        @bottom-left { content: "CPIC-UG Rev. F"; font: 7.5pt 'DejaVu Sans'; color: #888; }
+        @bottom-left { content: "CPIC-UG Rev. K"; font: 7.5pt 'DejaVu Sans'; color: #888; }
         @bottom-center { content: counter(page); font: 9pt 'DejaVu Sans'; color: #333; }
         @bottom-right { content: "GPL-3.0"; font: 7.5pt 'DejaVu Sans'; color: #888; } }
 @page cover { margin: 0; @top-left { content: none } @top-right { content: none } @bottom-center { content: none }
@@ -170,7 +171,7 @@ def main():
     day = datetime.date.today()
     cover = (f'<div class="cover"><div class="name">cpic</div><div class="title">C Compiler User\'s Guide</div>'
              f'<div class="sub">C99 and C11 for PIC18, PIC16 and dsPIC33 microcontrollers</div>'
-             f'<div class="docid">CPIC-UG &middot; Revision J</div>'
+             f'<div class="docid">CPIC-UG &middot; Revision K</div>'
              f'<div class="edition">Version {version} &middot; {day.day} {day:%B %Y}'
              f' &middot; Licensed under the GNU GPL, version 3</div></div>')
     page = (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>cpic C Compiler User\'s Guide</title>'

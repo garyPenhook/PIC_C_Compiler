@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| K | December 2026 | Added Appendix D, the tools for AI coding assistants (`cpic-agentic`): installation, the tools, simulating, programming with a PICkit 4, the skills and the examples. |
 | J | December 2026 | Added the small routines for plain `printf` conversions, with their sizes compared with XC8 and examples (section 9.6.4; "Not provided" is now 9.6.5). |
 | I | December 2026 | For `cpic` 0.3.0: the ELF file holds C source lines and typed variables (sections 4.4.2 and 7.5). |
 | H | December 2026 | For `cpic` 0.2.0: added `--version` (section 4.6.16); the built-in assembler writes the ELF, symbol and map files (sections 4.4.2, 4.6.14 and 7.5). |
