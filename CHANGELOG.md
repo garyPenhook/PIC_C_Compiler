@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+* `&array + index` on the PIC18 adds the array's address to the index as two immediates (`movlw low(a)` / `addwf`, `movlw high(a)` /
+  `addwfc`) in place of staging the address in a temporary first: 4 words less at each use, 52 bytes in a 1.5 KB program.
 * A loop counter wider than a byte (`int i`, `unsigned`, `size_t`) is kept in a byte when its loop has a constant start and
   limit that a byte holds: `for (i = 0; i < 10; i++)` with an `int` counter takes the code of one with an
   `unsigned char`, 28 bytes less on the PIC18F27Q10. The counter must be the routine's own variable, used only by such

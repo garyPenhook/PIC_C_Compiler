@@ -2829,7 +2829,40 @@ impl<'p> Gen<'p> {
         }
     }
 
+    /// The assembler symbol (with offset) of `&x` when `e` is the address of a variable or device register that is
+    /// known at link time, so its two bytes can be added as immediates.
+    fn static_addr(&mut self, e: &Ex) -> Option<String> {
+        let ExK::Addr(q) = &e.k else { return None };
+        if e.w != 16 || q.indirect() {
+            return None;
+        }
+        let sym = match &q.base {
+            Base::Var(v) => {
+                self.uses[*v] += weight(self.depth);
+                self.p.vars[*v].asm.clone()
+            }
+            Base::Abs { name, .. } => name.clone(),
+            _ => return None,
+        };
+        Some(if q.off == 0 { sym } else { format!("{sym}+{}", q.off) })
+    }
+
     fn bin_multi(&mut self, op: BinKind, l: &Ex, r: &Ex, n: u32) {
+        // `&x + e` (either way round): `e` is worked out in `__A`, then the address is added as two immediates,
+        // instead of being staged in a temporary first.
+        if n == 2 && op == BinKind::Add && self.tgt.opt {
+            for (a, o) in [(l, r), (r, l)] {
+                if self.simple(o).is_none() && matches!(&a.k, ExK::Addr(_)) && let Some(at) = self.static_addr(a) {
+                    self.gen_to_acc(o);
+                    let (a0, a1) = (self.a(0), self.a(1));
+                    self.ins(format!("movlw low({at})"));
+                    self.fop("addwf", &a0, "f");
+                    self.ins(format!("movlw high({at})"));
+                    self.fop("addwfc", &a1, "f");
+                    return;
+                }
+            }
+        }
         let comm = op != BinKind::Sub;
         let a_of = |g: &mut Self, i: u32| g.a(i);
         let ls = self.left_src(l, r);

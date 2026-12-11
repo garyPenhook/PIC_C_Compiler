@@ -20,6 +20,7 @@ exec_tests!(
     div_byte,
     loop_narrow,
     mem_fns,
+    addr_idx,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
     conf_limits,
@@ -267,4 +268,19 @@ fn mem_fns_k22() {
 #[test]
 fn mem_fns_pic16() {
     common::check_on("mem_fns", "16F18345");
+}
+
+#[test]
+fn addr_idx_k22() {
+    common::check_on("addr_idx", "18F46K22");
+}
+
+#[test]
+fn addr_idx_q41() {
+    common::check_on("addr_idx", "18F16Q41");
+}
+
+#[test]
+fn addr_idx_pic16() {
+    common::check_on("addr_idx", "16F18345");
 }
