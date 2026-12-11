@@ -83,6 +83,9 @@ struct G<'p> {
     errors: Vec<(Span, String)>,
     addr: Vec<u32>,
     span: Span,
+    /// The file and line of the last `.loc`, and how many `block`s the code being generated is inside.
+    loc: (usize, u32),
+    block_depth: u32,
     helpers: BTreeSet<&'static str>,
     fcy: f64,
     calls: Vec<BTreeSet<FuncId>>,
@@ -1084,8 +1087,42 @@ impl<'p> G<'p> {
     }
 
     fn block(&mut self, body: &[S]) {
+        let outer = self.span;
+        self.block_depth += 1;
         for s in body {
+            // the program body's call of `main` is no statement of the source
+            match s.st {
+                St::Call(..) if self.cur == self.p.funcs.len() => self.runtime_line(),
+                _ => self.line(s.span),
+            }
             self.stmt(s);
+        }
+        self.block_depth -= 1;
+        // what follows a nested block (a loop's step and test) belongs to the statement that holds it
+        if self.block_depth > 0 {
+            self.span = outer;
+            self.line(outer);
+        }
+    }
+
+    /// `.loc` for the code about to be emitted (debug builds only).
+    fn line(&mut self, span: Span) {
+        if (span.file as usize) < self.tgt.debug_files.len() && span.line != 0 {
+            self.at(span.file as usize + 1, span.line);
+        }
+    }
+
+    /// What follows is the compiler's own code, from no line of the source.
+    fn runtime_line(&mut self) {
+        if !self.tgt.debug_files.is_empty() {
+            self.at(self.tgt.debug_files.len() + 1, 1);
+        }
+    }
+
+    fn at(&mut self, file: usize, line: u32) {
+        if self.loc != (file, line) {
+            self.loc = (file, line);
+            self.out.push(format!("        .loc {file} {line}"));
         }
     }
 
@@ -1945,6 +1982,8 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         errors: isr_errors,
         addr: addr.clone(),
         span: Span::default(),
+        loc: (0, 0),
+        block_depth: 0,
         helpers: BTreeSet::new(),
         fcy: p.clock_mhz * 1e6 / 2.0,
         calls: vec![BTreeSet::new(); nf + 1],
@@ -1965,6 +2004,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     g.out.push("        .text".into());
     g.out.push("        .global __reset".into());
     g.out.push("__reset:".into());
+    g.runtime_line();
     g.i(format!("mov #0x{stack_base:X},W15"));
     g.i(format!("mov #0x{:X},W0", mem.ram.1 - 2));
     match tgt.sfr.get("SPLIM") {
@@ -2043,6 +2083,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         g.cur = fi;
         g.span = f.span;
         g.out.push(format!("{}:", f.asm));
+        g.line(f.span);
         g.block(&f.body);
         g.i("return");
         let now = count(&g.out);
@@ -2070,6 +2111,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         g.isr_end = Some(end.clone());
         g.out.push(format!("        .global {sym}"));
         g.out.push(format!("{sym}:"));
+        g.line(func.span);
         // The body first, to learn whether the string cursor registers need saving.
         let outer = std::mem::take(&mut g.out);
         g.block(&func.body);
@@ -2095,6 +2137,8 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         func_words.push((func.asm.clone(), now - before));
         before = now;
     }
+    g.runtime_line();
+    let own = g.out.len();
     g.helper_code();
 
     // Constant tables and string literals follow the code: two bytes to a program word (its low 16 bits).
@@ -2118,6 +2162,38 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         words_of(&format!("__SL{i}"), l, true, &mut data);
     }
     g.out.extend(data);
+    // The end of what this file puts in `.text`, for the debugger.
+    g.out.push("__cpic_end:".into());
+    // What a debugger is told. The linker places the code, so a routine's range comes from the linked file
+    // (`dwarf::place`): from its label to the next routine's, or to the runtime and constant data that follow.
+    let mut debug = crate::dwarf::DebugInfo::default();
+    {
+        let mut scope_of = vec![None; nf];
+        let routine = |f: &crate::ir::Func, i: usize| if isr_set.contains(&i) { vector_symbol(&mem.vectors, &f.name) } else { Some(f.asm.clone()) };
+        for (i, f) in p.funcs.iter().enumerate() {
+            if let Some(label) = routine(f, i) {
+                scope_of[i] = Some(debug.funcs.len());
+                debug.funcs.push(crate::dwarf::DFunc { name: f.name.clone(), low: 0, high: 0 });
+                debug.labels.push(label);
+            }
+        }
+        debug.funcs.push(crate::dwarf::DFunc { name: "__halt".into(), low: 0, high: 0 });
+        debug.labels.push("__halt".into());
+        debug.bounds = g.out[own..].iter().filter_map(|l| l.strip_suffix(':').map(str::to_string)).collect();
+        for (i, v) in p.vars.iter().enumerate() {
+            if v.bytes == 0 || !v.in_debugger() {
+                continue;
+            }
+            let scope = match v.owner.or(v.static_in) {
+                None => None,
+                Some(o) => match scope_of[o] {
+                    Some(s) => Some(s),
+                    None => continue,
+                },
+            };
+            debug.vars.push(crate::dwarf::DVar { name: v.name.clone(), ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr: addr[i], scope, param: matches!(v.kind, VarKind::Param) });
+        }
+    }
     if let Some(t) = g.tblp {
         g.out.insert(1, format!("        .equ __tblp, 0x{t:X}"));
     }
@@ -2141,6 +2217,12 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     let first = g.out.remove(0);
     text.push_str(&first);
     text.push('\n');
+    // the files of the `.loc` marks, numbered from 1; the last one stands for the compiler's own code
+    if !tgt.debug_files.is_empty() {
+        for (i, name) in tgt.debug_files.iter().map(String::as_str).chain(["cpic-runtime.s"]).enumerate() {
+            text.push_str(&format!("        .file {} \"{}\"\n", i + 1, name.replace('\\', "/")));
+        }
+    }
     text.push_str(&head.join("\n"));
     text.push('\n');
     text.push_str(&g.out.join("\n"));
@@ -2174,7 +2256,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
             objs,
             layout: Layout { addr: addr.into_iter().map(Some).collect(), size },
             errors,
-            debug: Default::default(),
+            debug,
         },
         need,
     )

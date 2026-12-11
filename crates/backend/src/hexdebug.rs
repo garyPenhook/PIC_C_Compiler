@@ -37,11 +37,28 @@ pub fn sym(program: &Assembled, source: &str, object: &str) -> String {
     for s in &program.symbols {
         let _ = writeln!(out, "{} {:X} 0 {} 0", s.name, s.value, if s.code { "CODE" } else { "ABS" });
     }
-    let _ = writeln!(out, "%segments\n%locals\n{object}\n{source}");
-    for &(line, addr, _) in &program.lines {
+    let _ = writeln!(out, "%segments\n%locals\n{object}");
+    // as `pic-as`, a file is named ahead of the first of its entries, the assembly file only when it has some
+    if program.lines.is_empty() {
+        let _ = writeln!(out, "{source}");
+    }
+    let mut at = u32::MAX;
+    for &(file, line, addr, _) in &program.lines {
+        if file != at {
+            at = file;
+            let _ = writeln!(out, "{}", file_name(program, source, file));
+        }
         let _ = writeln!(out, "{line} {addr:X} 0 CODE 0");
     }
     out
+}
+
+/// The name of source file number `file` of the program's line table; number 0 is the assembly file, `source`.
+fn file_name<'a>(program: &'a Assembled, source: &'a str, file: u32) -> &'a str {
+    match file {
+        0 => source,
+        n => &program.files[n as usize],
+    }
 }
 
 /// `NAME.map`: the memory the program takes and where each symbol is.
@@ -94,36 +111,45 @@ fn sleb(out: &mut Vec<u8>, mut v: i64) {
     }
 }
 
-/// A DWARF 2 line program for the one file: each run of consecutive instructions is a sequence.
+/// A DWARF 2 line program: each run of consecutive instructions is a sequence.
 fn debug_line(program: &Assembled, source: &str) -> Vec<u8> {
     const ADVANCE_PC: u8 = 2;
     const ADVANCE_LINE: u8 = 3;
     const COPY: u8 = 1;
+    const SET_FILE: u8 = 4;
     // after the header's length: lengths of the standard opcodes 1 to 9, no directories, the one file
     let mut header = vec![1, 1, 0, 1, 10, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0];
-    header.extend(source.as_bytes());
-    header.extend([0, 0, 0, 0, 0]);
+    for file in 0..program.files.len() as u32 {
+        header.extend(file_name(program, source, file).as_bytes());
+        // the name's end, then no directory, time or size
+        header.extend([0, 0, 0, 0]);
+    }
+    header.push(0);
     let mut code = Vec::new();
-    // the address and line the sequence is at, `None` between sequences
-    let mut state: Option<(u32, i64)> = None;
+    // the address, line and file the sequence is at, `None` between sequences
+    let mut state: Option<(u32, i64, u32)> = None;
     let end = |code: &mut Vec<u8>, from: u32, to: u32| {
         code.push(ADVANCE_PC);
         uleb(code, to - from);
         code.extend([0, 1, 1]);
     };
     let mut after = 0;
-    for &(line, addr, size) in &program.lines {
-        if let Some((at, _)) = state
+    for &(file, line, addr, size) in &program.lines {
+        if let Some((at, ..)) = state
             && addr != after
         {
             end(&mut code, at, after);
             state = None;
         }
-        let (at, was) = state.unwrap_or_else(|| {
+        let (at, was, in_file) = state.unwrap_or_else(|| {
             code.extend([0, 5, 2]);
             u32le(&mut code, addr);
-            (addr, 1)
+            (addr, 1, 0)
         });
+        if file != in_file {
+            code.push(SET_FILE);
+            uleb(&mut code, file + 1);
+        }
         code.push(ADVANCE_LINE);
         sleb(&mut code, i64::from(line) - was);
         if addr != at {
@@ -131,10 +157,10 @@ fn debug_line(program: &Assembled, source: &str) -> Vec<u8> {
             uleb(&mut code, addr - at);
         }
         code.push(COPY);
-        state = Some((addr, i64::from(line)));
+        state = Some((addr, i64::from(line), file));
         after = addr + size;
     }
-    if let Some((at, _)) = state {
+    if let Some((at, ..)) = state {
         end(&mut code, at, after);
     }
     let mut out = Vec::new();
@@ -216,7 +242,7 @@ pub fn elf(program: &Assembled, dev: &Device, source: &str) -> Vec<u8> {
 
     // the address ranges of the unit, from which a debugger finds it
     let mut ranges: Vec<(u32, u32)> = Vec::new();
-    for &(_, addr, size) in &program.lines {
+    for &(_, _, addr, size) in &program.lines {
         match ranges.last_mut() {
             Some((start, length)) if *start + *length == addr => *length += size,
             _ => ranges.push((addr, size)),

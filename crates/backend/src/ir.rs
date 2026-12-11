@@ -47,6 +47,17 @@ pub struct Var {
     pub persistent: bool,
     /// `_Alignas(2)` on a target that aligns words (the dsPIC33): the object is on an even address whatever its size.
     pub even: bool,
+    /// The routine a `static` local is declared in, for the debugger: it is a global to the code generators.
+    pub static_in: Option<FuncId>,
+    /// The C type, for the debugger; the code generators do not read it.
+    pub ctype: Option<std::sync::Arc<crate::dwarf::DType>>,
+}
+
+impl Var {
+    /// A variable of the program's, which a debugger lists: not the compiler's own storage.
+    pub fn in_debugger(&self) -> bool {
+        !matches!(self.kind, VarKind::Hidden | VarKind::Result) && !self.name.starts_with('(')
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

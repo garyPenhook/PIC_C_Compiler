@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+* The `.elf` file maps the code to the lines of the C source, with `pic-as`, the built-in assembler and XC-DSC alike, and
+  describes the globals, parameters and locals with their C types, so that PicSim shows the source and the variables.
+  The hex file does not change. Before, the lines were those of the generated assembly and there were no variables.
+
 ## 0.2.0
 * `cpic --version` prints the version.
 * A built-in assembler for the PIC18 and the enhanced mid-range PIC16: `cpic` can write the hex file without `pic-as` or

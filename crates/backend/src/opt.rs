@@ -6111,7 +6111,7 @@ fn pool_literals(p: &mut Program) {
         let total = data.len() as u32;
         let ty = Ty::Array(Box::new(Ty::Int(8, false)), total);
         let pool = p.vars.len();
-        p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false, persistent: false, even: false });
+        p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None });
         let f = p.flash.len();
         p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None, relocs: Vec::new() });
         let first = used[0].0;
@@ -6195,7 +6195,7 @@ mod local_storage_tests {
         Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
-                by_ref: false, volatile: false, persistent: false, even: false }).collect(),
+                by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None }).collect(),
             funcs: vec![func.clone()], flash: vec![], main: Func { body: vec![], ..func }, label_names: vec![],
             device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![], isrs: vec![], ivt: vec![], n_saves: 0,
             isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false }

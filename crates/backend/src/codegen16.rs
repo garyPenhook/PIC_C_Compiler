@@ -93,6 +93,8 @@ pub(crate) struct G<'p> {
     pub lbl: u32,
     pub uses: Vec<u64>,
     pub depth: u32,
+    /// How many `block`s the code being generated is inside.
+    pub block_depth: u32,
     pub cur: usize,
     pub cur_asm: String,
     pub div_pair: Vec<(Ex, Mem)>,
@@ -173,6 +175,7 @@ impl<'p> G<'p> {
             lbl: 0,
             uses: vec![0; p.vars.len() + 4 + nf + 1],
             depth: 0,
+            block_depth: 0,
             cur: nf,
             cur_asm: p.main.asm.clone(),
             div_pair: Vec::new(),
@@ -246,6 +249,7 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
     g.depth = 0;
     g.bsr = None;
     g.label("__reset");
+    g.runtime_marker();
     g.startup();
     g.block(&p.main.body);
     g.label("__halt");
@@ -271,6 +275,7 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
             g.span = func.span;
             g.err(e);
         }
+        g.line_marker(func.span);
         let check = if swret { Some(g.swret_entry()) } else { None };
         g.block(&func.body);
         if let Some(at) = check {
@@ -284,10 +289,12 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
         let Some(h) = next else { break };
         emitted.insert(h.clone());
         g.items.push(Item::Comment(format!("helper {h}")));
+        g.runtime_marker();
         let start = g.items.len();
         g.emit_helper(&h);
         g.hranges.push((format!("__{h}"), start, g.items.len()));
     }
+    g.runtime_marker();
     // String literals, each Null-terminated, one `retlw` per byte like the constant tables.
     let lits = g.lits.clone();
     for (n, lit) in lits.iter().enumerate() {
@@ -721,7 +728,7 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
         errors.push((Span::default(), format!("the program needs {} words of program memory but the device has {}", asmd.words, mem.prog_words)));
     }
     let mut debug = crate::dwarf::DebugInfo::default();
-    if !tgt.debug_files.is_empty() {
+    {
         // Word addresses throughout: the units of the program counter on this core.
         debug.end = asmd.words;
         let mut bounds: Vec<u32> = starts.iter().map(|s| s.1).collect();
@@ -738,26 +745,38 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
                 debug.funcs.push(crate::dwarf::DFunc { name: func.name.clone(), low, high });
             }
         }
+        // an inlined `main`, as on the PIC18
+        if let (Some(m), Some(&low), Some(&halt)) = (p.funcs.iter().position(|f| f.name == "main"), asmd.labels.get("__reset"), asmd.labels.get("__halt"))
+            && scope_of[m].is_none()
+        {
+            scope_of[m] = Some(debug.funcs.len());
+            debug.funcs.push(crate::dwarf::DFunc { name: "main".into(), low, high: halt + 1 });
+        }
         if let Some(&h) = asmd.labels.get("__halt") {
             debug.funcs.push(crate::dwarf::DFunc { name: "__halt".into(), low: h, high: h });
         }
         for (i, v) in p.vars.iter().enumerate() {
             let Some(addr) = layout.addr[i] else { continue };
-            if v.bytes == 0 || matches!(v.kind, VarKind::Hidden) || objs[i].bytes == 0 {
+            if v.bytes == 0 || !v.in_debugger() || objs[i].bytes == 0 {
                 continue;
             }
             // An object that runs across banks is not one run of data addresses: leave it out.
             if layout::phys_off(addr, v.bytes - 1) != addr + v.bytes - 1 {
                 continue;
             }
-            let scope = match (v.kind, v.owner) {
-                (VarKind::Global, _) | (_, None) => None,
-                (_, Some(o)) => match scope_of[o] {
+            let mut name = v.name.clone();
+            let scope = match v.owner.or(v.static_in) {
+                None => None,
+                Some(o) => match scope_of[o] {
                     Some(s) => Some(s),
-                    None => continue,
+                    // inlined, as on the PIC18: listed with the globals as `Routine.name`
+                    None => {
+                        name = format!("{}.{}", p.funcs[o].name, v.name);
+                        None
+                    }
                 },
             };
-            debug.vars.push(crate::dwarf::DVar { name: v.name.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
+            debug.vars.push(crate::dwarf::DVar { name, ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
         }
     }
     (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, pow2_div_used)

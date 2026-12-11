@@ -136,7 +136,7 @@ fn symbol_file(hex: &Path) -> (Vec<(String, String)>, Vec<String>) {
 }
 
 /// The symbol table of an ELF file the built-in assembler wrote, and its line program as `.sym` spells lines. The
-/// program uses only the opcodes `cpic` writes: set the address, advance the line or the address, copy, end.
+/// program uses only the opcodes `cpic` writes: set the address or the file, advance the line or the address, copy, end.
 fn elf_tables(hex: &Path) -> (std::collections::BTreeSet<(String, String)>, Vec<String>) {
     let b = std::fs::read(hex.with_extension("elf")).unwrap();
     let word = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) as usize;
@@ -154,6 +154,14 @@ fn elf_tables(hex: &Path) -> (std::collections::BTreeSet<(String, String)>, Vec<
 
     let (start, size) = section(".debug_line");
     let mut at = start + 10 + word(start + 6);
+    // the header's file names: after the standard opcode lengths and the (empty) list of folders
+    let mut files = Vec::new();
+    let mut name = start + 10 + 15;
+    while b[name] != 0 {
+        files.push(text(name));
+        name += files.last().unwrap().len() + 4;
+    }
+    let (mut file, mut shown) = (1, 0);
     let (mut address, mut line, mut lines) = (0, 1i64, Vec::new());
     let leb = |at: &mut usize, signed: bool| {
         let (mut v, mut shift) = (0i64, 0);
@@ -176,15 +184,26 @@ fn elf_tables(hex: &Path) -> (std::collections::BTreeSet<(String, String)>, Vec<
                 if b[at + 1] == 2 {
                     address = word(at + 2);
                 } else {
-                    line = 1;
+                    (file, line) = (1, 1);
                 }
                 at += 1 + length;
             }
-            1 => lines.push(format!("{line} {address:X} 0 CODE 0")),
+            1 => {
+                if file != shown {
+                    shown = file;
+                    lines.push(files[file - 1].clone());
+                }
+                lines.push(format!("{line} {address:X} 0 CODE 0"));
+            }
             2 => address += leb(&mut at, false) as usize,
             3 => line += leb(&mut at, true),
+            4 => file = leb(&mut at, false) as usize,
             other => panic!("line program opcode {other}"),
         }
+    }
+    // `symbol_file` skips the name ahead of the first entry
+    if !lines.is_empty() {
+        lines.remove(0);
     }
     (symbols, lines)
 }

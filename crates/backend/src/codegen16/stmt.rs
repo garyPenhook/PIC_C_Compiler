@@ -6,6 +6,8 @@ use crate::asm::{Cc, Ins};
 
 impl<'p> G<'p> {
     pub fn block(&mut self, b: &[S]) {
+        let outer = self.span;
+        self.block_depth += 1;
         let mut i = 0;
         while i < b.len() {
             let mark = self.temp_cur;
@@ -18,7 +20,11 @@ impl<'p> G<'p> {
                 && matches!(&b[i + 1].st, St::Add(p, _) if p.idx.is_none() && p.bit.is_none()
                     && matches!(p.base, Base::Var(v) if !crate::ir::mentions(std::slice::from_ref(&b[i + 2]), v)))
                 && self.prepare_div_pair(&b[i], &b[i + 2]);
-            self.line_marker(b[i].span);
+            // as on the PIC18: the program body's call of `main` is no statement of the source
+            match b[i].st {
+                St::Call(..) if self.cur == self.p.funcs.len() => self.runtime_marker(),
+                _ => self.line_marker(b[i].span),
+            }
             self.stmt(&b[i]);
             if paired {
                 self.line_marker(b[i + 1].span);
@@ -35,6 +41,19 @@ impl<'p> G<'p> {
             }
             self.temp_cur = mark;
             i += 1;
+        }
+        self.block_depth -= 1;
+        // what follows a nested block (a loop's step and test) belongs to the statement that holds it
+        if self.block_depth > 0 {
+            self.span = outer;
+            self.line_marker(outer);
+        }
+    }
+
+    /// What follows is the compiler's own code, from no line of the source.
+    pub(crate) fn runtime_marker(&mut self) {
+        if !self.tgt.debug_files.is_empty() {
+            self.items.push(Item::Comment(crate::codegen::RUNTIME_LINE.into()));
         }
     }
 
@@ -136,7 +155,7 @@ impl<'p> G<'p> {
     }
 
     /// `#line` for the statement about to be emitted (debug builds only; pic-as turns it into the line table).
-    fn line_marker(&mut self, span: Span) {
+    pub(crate) fn line_marker(&mut self, span: Span) {
         let Some(name) = self.tgt.debug_files.get(span.file as usize) else { return };
         if span.line == 0 {
             return;
@@ -1674,8 +1693,10 @@ impl<'p> G<'p> {
         self.bsr = None;
         let start = self.items.len();
         self.items.push(Item::Comment(format!("Interrupt {}", func.name)));
+        self.runtime_marker();
         self.label("__ISR_H");
         self.label(&func.asm);
+        self.line_marker(func.span);
         let body_at = self.items.len();
         let end = format!("__isr_end{j}");
         self.isr_end = Some(end.clone());

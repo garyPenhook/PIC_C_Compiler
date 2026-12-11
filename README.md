@@ -55,8 +55,8 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 
 ## Output and tools
 
-* Intel HEX, the assembly file, and for debugging `.elf`, `.sym` and `.map`. The debugger files describe the assembly,
-  not the C source lines.
+* Intel HEX, the assembly file, and for debugging `.elf`, `.sym` and `.map`. The `.elf` file maps the code to the lines
+  of the C source and describes the variables with their types, so that PicSim shows the source and the variables.
 * `--report`: words, cycles and RAM of every function and object. Each build prints its flash and RAM use.
 * `-S` stops at the assembly, `-O0` turns the optimiser off, `--ir` prints the intermediate representation.
 * `cpic --help` lists every option.

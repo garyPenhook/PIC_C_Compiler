@@ -54,7 +54,8 @@ pub struct Target {
     pub opt: bool,
     /// Keep stores to variables nothing reads (`--keep-vars`).
     pub keep_vars: bool,
-    /// Source file name per `Span::file` id; when set (`-g`) every statement is preceded by a `#line`
+    /// Source file name per `Span::file` id; when set every statement is preceded by a `#line` (or `.loc`) mark. The
+    /// marks can keep a peephole pass from matching, so the code that is built comes from a run without them (`lines`)
     /// directive so pic-as writes DWARF line information for the source.
     pub debug_files: Vec<String>,
     /// Set for the enhanced mid-range core (PIC16F1xxxx): banked 80-byte RAM blocks, 14-bit program words.
@@ -938,6 +939,8 @@ struct Gen<'p> {
     lbl: u32,
     uses: Vec<u64>,
     depth: u32,
+    /// How many `block`s the code being generated is inside.
+    block_depth: u32,
     cur: usize,
     cur_asm: String,
     temp_cur: u32,
@@ -1282,6 +1285,7 @@ impl<'p> Gen<'p> {
             lbl: 0,
             uses: vec![0; nobj],
             depth: 0,
+            block_depth: 0,
             cur: p.funcs.len(),
             cur_asm: p.main.asm.clone(),
             temp_cur: 0,
@@ -5380,11 +5384,30 @@ impl<'p> Gen<'p> {
     }
 
     fn block(&mut self, ss: &[S]) {
+        let outer = self.span;
+        self.block_depth += 1;
         for s in ss {
-            self.line_marker(s.span);
+            // the program body's call of `main` is the start-up code's, not a statement of the source
+            match s.st {
+                St::Call(..) if self.cur == self.p.funcs.len() => self.runtime_marker(),
+                _ => self.line_marker(s.span),
+            }
             self.stmt(s);
             // Nothing is carried in WREG or the scratch registers from one statement to the next.
             self.items.push(Item::Fence);
+        }
+        self.block_depth -= 1;
+        // what follows a nested block (a loop's step and test) belongs to the statement that holds it
+        if self.block_depth > 0 {
+            self.span = outer;
+            self.line_marker(outer);
+        }
+    }
+
+    /// What follows is the compiler's own code, from no line of the source.
+    pub(crate) fn runtime_marker(&mut self) {
+        if !self.tgt.debug_files.is_empty() {
+            self.items.push(Item::Comment(RUNTIME_LINE.into()));
         }
     }
 
@@ -5953,10 +5976,12 @@ impl<'p> Gen<'p> {
         self.bsr = None;
         let start = self.items.len();
         self.items.push(Item::Comment(format!("Interrupt {}", func.name)));
+        self.runtime_marker();
         if p.ivt.is_empty() {
             self.label(if level == Level::Low { "__ISR_L" } else { "__ISR_H" });
         }
         self.label(&func.asm);
+        self.line_marker(func.span);
         // the controller leaves the vector number in `WREG` `[DS40002214G 11.7 p.121]`: it goes to the routine's parameter
         // before anything else uses the register
         if let [v] = func.params[..] {
@@ -7133,7 +7158,7 @@ pub struct Generated {
     pub objs: Vec<Obj>,
     pub layout: Layout,
     pub errors: Vec<(Span, String)>,
-    /// Variables and routine ranges for the debugger (`-g` only).
+    /// Variables and routine ranges for the debugger.
     pub debug: crate::dwarf::DebugInfo,
 }
 
@@ -7216,6 +7241,7 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
     g.temp_cur = 0;
     g.depth = 0;
     g.items.push(Item::Label("__reset".into()));
+    g.runtime_marker();
     g.startup();
     g.block(&p.main.body);
     let halt = "__halt".to_string();
@@ -7238,6 +7264,7 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
         g.items.push(Item::Comment(format!("Sub/Function {}", func.name)));
         let start = g.items.len();
         g.label(&func.asm);
+        g.line_marker(func.span);
         if g.warg.contains(&f) {
             let m = g.mem_obj(func.params[0], p.vars[func.params[0]].asm.clone());
             // The marker names the parameter, so a pass can tell its store from any other `movwf` that ends up next to it.
@@ -7265,11 +7292,13 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
         let Some(h) = next else { break };
         emitted.insert(h.clone());
         g.items.push(Item::Comment(format!("helper {h}")));
+        g.runtime_marker();
         let start = g.items.len();
         g.emit_helper(&h);
         g.hranges.push((format!("__{h}"), start, g.items.len()));
     }
     // String literals follow the code, each Null-terminated and padded to a whole word.
+    g.runtime_marker();
     let lits = g.lits.clone();
     for (n, lit) in lits.iter().enumerate() {
         let mut bytes = lit.clone();
@@ -7632,6 +7661,10 @@ pub(crate) fn inline_single_calls(mut items: Vec<Item>, mut ranges: Vec<(String,
     }
 }
 
+/// The line mark for code from no line of the source (start-up, runtime helpers, shared blocks, constant data). It names
+/// an assembly file, which a debugger does not show as source.
+pub(crate) const RUNTIME_LINE: &str = "#line 1 \"cpic-runtime.s\"";
+
 /// Generates code for `p`. A global that only ever receives stores is dropped by the peephole pass after the
 /// data layout is fixed, so it would keep its RAM byte (and its start-up zeroing); when that happens the stores
 /// are removed from the IR and the program is generated again without it.
@@ -7964,16 +7997,6 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     }
     text.push_str(&p.edata_asm(1));
     text.push_str("\n; ---- data (addresses chosen by the compiler)\n");
-    // Source-name aliases are unqualified, so only expose names that identify one stored global.
-    // Library modules can each have private globals such as `ready` or `lastStatus`.
-    let mut debug_names = HashMap::<String, usize>::default();
-    if !tgt.debug_files.is_empty() {
-        for (i, v) in p.vars.iter().enumerate() {
-            if v.kind == VarKind::Global && objs[i].bytes > 0 && layout.addr[i].is_some() {
-                *debug_names.entry(v.name.to_ascii_lowercase()).or_default() += 1;
-            }
-        }
-    }
     for (i, o) in objs.iter().enumerate() {
         if let Some(a) = layout.addr[i] {
             if i >= nvars && i < nvars + 4 {
@@ -7984,28 +8007,16 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
                 continue;
             }
             let note = if i < nvars { format!("  ; {} ({} byte{})", p.vars[i].name, o.bytes, if o.bytes == 1 { "" } else { "s" }) } else { String::new() };
-            if i < nvars && o.bytes > 0 && !tgt.debug_files.is_empty() {
-                // Still an `equ`, so `pic-as` sees an absolute address and sizes `movff` as in a build without
-                // `-g`; `GLOBAL` puts the name in the ELF symbol table, so the debugger can show the variable
-                // by name. A global also answers to its source name, which the DWARF entry describes.
-                let src_name = &p.vars[i].name;
-                let alias = if matches!(p.vars[i].kind, VarKind::Global) && debug_names.get(&src_name.to_ascii_lowercase()) == Some(&1) && *src_name != o.name && !matches!(src_name.to_ascii_lowercase().as_str(), "a" | "b" | "c" | "f" | "w" | "z" | "n" | "ov" | "dc" | "wreg" | "fast" | "access" | "banked") && src_name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !src_name.starts_with(|c: char| c.is_ascii_digit()) { format!("GLOBAL {src_name}\n{src_name} equ 0x{a:03X}\n") } else { String::new() };
-                text.push_str(&format!("GLOBAL {n}\n{n} equ 0x{a:03X}{note}\n{alias}", n = o.name, alias = alias));
-                continue;
-            }
             text.push_str(&format!("{} equ 0x{:03X}{}\n", o.name, a, note));
         }
     }
     // The program's labels, and its objects in RAM, as global symbols: `pic-as` then puts them in the ELF symbol table and
-    // the map, so a debugger and `pic-objdump` show the names. A debug build has already made the program's variables
-    // global above; the compiler's own objects (frames' temporaries, save areas, the software stack) are made so here in
-    // either build. The scratch bytes are not.
-    let debug = !tgt.debug_files.is_empty();
+    // the map, so a debugger and `pic-objdump` show the names. The scratch bytes are not.
     let mut globals: Vec<&str> = asmd.labels.keys().filter(|k| !k.starts_with("_L")).map(String::as_str).collect();
     globals.extend(
         objs.iter()
             .enumerate()
-            .filter(|(i, o)| layout.addr[*i].is_some() && o.bytes > 0 && !(*i >= nvars && *i < nvars + 4) && !(debug && *i < nvars))
+            .filter(|(i, o)| layout.addr[*i].is_some() && o.bytes > 0 && !(*i >= nvars && *i < nvars + 4))
             .map(|(_, o)| o.name.as_str()),
     );
     globals.sort_unstable();
@@ -8057,8 +8068,8 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
         let end = starts.get(i + 1).map(|s| s.1).unwrap_or(asmd.words);
         func_words.push((n.clone(), end - a));
     }
-    let mut debug = crate::dwarf::DebugInfo { structs: p.structs.clone(), ..Default::default() };
-    if !tgt.debug_files.is_empty() {
+    let mut debug = crate::dwarf::DebugInfo::default();
+    {
         debug.end = asmd.words * 2;
         // A routine runs up to the next routine, helper or interrupt handler (or the start-up code).
         let mut bounds: Vec<u32> = starts.iter().map(|s| s.1).collect();
@@ -8082,19 +8093,27 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
                 debug.funcs.push(crate::dwarf::DFunc { name: format!("__{h}"), low: low * 2, high: high * 2 });
             }
         }
+        // `main` is called once, so it is usually inlined into the start-up code: it is then what runs from `__reset` to
+        // `__halt`, and its locals are its own there.
+        if let (Some(m), Some(&low), Some(&halt)) = (p.funcs.iter().position(|f| f.name == "main"), asmd.labels.get("__reset"), asmd.labels.get("__halt"))
+            && scope_of[m].is_none()
+        {
+            scope_of[m] = Some(debug.funcs.len());
+            debug.funcs.push(crate::dwarf::DFunc { name: "main".into(), low: low * 2, high: (halt + 1) * 2 });
+        }
         // Where the program ends: an empty range, so a debugger can stop there (`__halt`).
         if let Some(&h) = asmd.labels.get("__halt") {
             debug.funcs.push(crate::dwarf::DFunc { name: "__halt".into(), low: h * 2, high: h * 2 });
         }
         for (i, v) in p.vars.iter().enumerate() {
             let Some(addr) = layout.addr[i] else { continue };
-            if v.bytes == 0 || matches!(v.kind, VarKind::Hidden) || objs[i].bytes == 0 {
+            if v.bytes == 0 || !v.in_debugger() || objs[i].bytes == 0 {
                 continue;
             }
             let mut name = v.name.clone();
-            let scope = match (v.kind, v.owner) {
-                (VarKind::Global, _) | (_, None) => None,
-                (_, Some(o)) => match scope_of[o] {
+            let scope = match v.owner.or(v.static_in) {
+                None => None,
+                Some(o) => match scope_of[o] {
                     Some(s) => Some(s),
                     // A routine that was inlined has no range of its own: its locals are listed with the globals as
                     // `Routine.name` (their RAM may be shared with other routines').
@@ -8104,7 +8123,7 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
                     }
                 },
             };
-            debug.vars.push(crate::dwarf::DVar { name, ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
+            debug.vars.push(crate::dwarf::DVar { name, ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
         }
     }
     (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, unreferenced)
@@ -8158,7 +8177,7 @@ mod tests {
     fn indexed_add_and_clear_use_the_index() {
         use crate::types::{Ty, BYTE, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false,
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false, static_in: None, ctype: None,
         };
         let idx = Ex::new(ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: BYTE }), 16, false);
         let elem = |ty: Ty| Place { base: Base::Var(0), off: 0, bit: None, idx: Some(Box::new(idx.clone())), dbit: None, ty };
@@ -8197,7 +8216,7 @@ mod tests {
     fn every_ram_object_is_global_with_or_without_debug_files() {
         use crate::types::{Ty, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false,
+            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false, static_in: None, ctype: None,
         };
         let s = |st: St| S { st, span: Default::default() };
         let one = |v: usize, ty: Ty| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty };

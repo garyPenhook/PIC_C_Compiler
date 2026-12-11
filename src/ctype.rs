@@ -1,6 +1,9 @@
 //! C types and the pure integer rules: promotions, the usual arithmetic conversions, constant wrapping,
 //! and the helpers that keep byte-sized arithmetic byte-sized in the IR (C99 6.3.1).
 
+use backend::dwarf::{self, DField, DType};
+use std::collections::HashMap;
+use std::sync::Arc;
 use crate::ast::Quals;
 use backend::ir::{BinKind, CmpKind, Ex, ExK, Place, mask};
 use backend::types::Ty;
@@ -67,6 +70,57 @@ impl FnTy {
     /// A structure or union is passed or returned by value: such a function is not called through a pointer.
     pub fn ret_or_param_is_agg(&self) -> bool {
         matches!(self.ret, CTy::Agg(_)) || self.params.iter().any(|p| matches!(p, CTy::Agg(_)))
+    }
+}
+
+/// `ty` as a debugger shows it; `None` for a type no object has (`void`, a function, an incomplete structure). `seen`
+/// keeps the structures already described, by their number, so that each is described once.
+pub fn debug_type(ty: &CTy, seen: &mut HashMap<usize, Arc<DType>>) -> Option<Arc<DType>> {
+    Some(Arc::new(match ty {
+        CTy::Void | CTy::Func(_) => return None,
+        CTy::Bool => DType::base("_Bool", 1, dwarf::ENC_BOOL),
+        CTy::Float => DType::base("float", 4, dwarf::ENC_FLOAT),
+        CTy::Int(w, signed) => DType::int(u32::from(*w) / 8, *signed),
+        CTy::Array(e, n) => DType::Array(debug_type(e, seen)?, (*n)?),
+        // the value is the address (or a function's number); the name says what it points at
+        CTy::Ptr(..) => {
+            let bytes = ty.size()?;
+            DType::Named(ty.name(), Arc::new(DType::int(bytes, false)))
+        }
+        CTy::Agg(a) => match a.ll {
+            Some(signed) => DType::int(8, signed),
+            None => {
+                if let Some(t) = seen.get(&a.id) {
+                    return Some(t.clone());
+                }
+                let def = a.def.borrow();
+                let def = def.as_ref()?;
+                let mut fields = Vec::new();
+                debug_fields(def, 0, &mut fields, seen);
+                let t = Arc::new(DType::Struct { tag: a.tag.clone().unwrap_or_default(), union: a.is_union, bytes: def.size, fields });
+                seen.insert(a.id, t.clone());
+                return Some(t);
+            }
+        },
+    }))
+}
+
+/// The members of a structure or union, those of an anonymous one inside it among them.
+fn debug_fields(def: &AggDef, base: u32, out: &mut Vec<DField>, seen: &mut HashMap<usize, Arc<DType>>) {
+    for m in &def.members {
+        match (&m.name, &m.ty) {
+            (Some(name), t) => {
+                if let Some(ty) = debug_type(t, seen) {
+                    out.push(DField { name: name.clone(), offset: base + m.off, ty, bits: m.bits });
+                }
+            }
+            (None, CTy::Agg(a)) => {
+                if let Some(inner) = a.def.borrow().as_ref() {
+                    debug_fields(inner, base + m.off, out, seen);
+                }
+            }
+            (None, _) => {} // an unnamed bit-field
+        }
     }
 }
 

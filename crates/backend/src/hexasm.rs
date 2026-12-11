@@ -791,8 +791,10 @@ pub struct Assembled {
     image: Image,
     /// Sorted by value then name. The code generator's temporary labels (`_L1`) are left out.
     pub symbols: Vec<Symbol>,
-    /// `(line, address, size)` of each instruction and `db` line, in the order of the file.
-    pub lines: Vec<(u32, u32, u32)>,
+    /// `(file, line, address, size)` of each run of instructions and `db` lines from one source line, in the order of the file. `file` indexes `files`.
+    pub lines: Vec<(u32, u32, u32, u32)>,
+    /// The files `#line` names; number 0 is the assembly file itself, with an empty name here.
+    pub files: Vec<String>,
 }
 
 impl Assembled {
@@ -869,6 +871,25 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
     let mut asm = Asm { part: Part::of(dev), equs: HashMap::new(), labels: HashMap::new(), device: device_symbols(dev) };
     let mut errors = Vec::new();
     let mut lines = Vec::new();
+    // the files `#line` names (number 0 is the assembly file) and, for each physical line, the file and line it counts as
+    let mut files: Vec<String> = vec![String::new()];
+    let mut origin: Vec<(u32, u32)> = Vec::new();
+    let (mut file, mut number) = (0u32, 0u32);
+    for raw in text.lines() {
+        number += 1;
+        origin.push((file, number));
+        // read here, not after `uncomment`: a path may hold `//` or `;`
+        if let Some((n, name)) = raw.trim().strip_prefix("#line ").and_then(|r| r.split_once(' '))
+            && let Ok(n) = n.parse::<u32>()
+        {
+            let name = name.trim().trim_matches('"');
+            file = files.iter().position(|f| f == name).unwrap_or_else(|| {
+                files.push(name.to_string());
+                files.len() - 1
+            }) as u32;
+            number = n.saturating_sub(1);
+        }
+    }
     // `CONFIG name = value`: the register's address and value, once symbols are known
     let mut config = Vec::new();
     // the location counter of each section
@@ -972,7 +993,13 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
             (false, m) => asm.encode(l, kind(m).expect("known mnemonic")).map(words),
         };
         let stored = bytes.and_then(|bytes| {
-            placed.push((l.no as u32, l.addr, bytes.len() as u32 / unit));
+            let (file, line) = origin.get(l.no - 1).copied().unwrap_or((0, l.no as u32));
+            // as `pic-as`, one entry for the instructions of one source line that follow one another
+            let size = bytes.len() as u32 / unit;
+            match placed.last_mut() {
+                Some((f, n, at, length)) if *f == file && *n == line && *at + *length == l.addr => *length += size,
+                _ => placed.push((file, line, l.addr, size)),
+            }
             bytes.iter().enumerate().try_for_each(|(k, &b)| image.put(l.addr * unit + k as u32, b))
         });
         if let Err(e) = stored {
@@ -1025,7 +1052,7 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
         Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })
     }));
     symbols.sort_by(|a, b| (a.value, &a.name).cmp(&(b.value, &b.name)));
-    Ok(Assembled { image, symbols, lines: placed })
+    Ok(Assembled { image, symbols, lines: placed, files })
 }
 
 #[cfg(test)]

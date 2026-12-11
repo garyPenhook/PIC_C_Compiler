@@ -274,6 +274,9 @@ pub fn outline(items: Vec<Item>, allow_plain: bool) -> Vec<Item> {
     if bodies.is_empty() {
         return items;
     }
+    if cur.iter().any(|i| matches!(i, Item::Comment(t) if t.starts_with("#line "))) {
+        cur.push(Item::Comment(crate::codegen::RUNTIME_LINE.into()));
+    }
     for (name, body) in bodies {
         cur.push(Item::Label(name));
         cur.extend(body);

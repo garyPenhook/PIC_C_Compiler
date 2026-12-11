@@ -243,7 +243,8 @@ pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>
 }
 
 pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Result<Vec<Vec<u8>>, String> {
-    let dir = scratch(name);
+    // the forced build of a program runs beside the plain one: each needs a folder of its own
+    let dir = scratch(&format!("{name}{}", if FORCE_BYTE_PTR.get() { "-byte" } else { "" }));
     let also: Vec<String> = spec
         .also
         .iter()

@@ -11,6 +11,7 @@ pub mod cycles;
 pub mod diag;
 pub mod driver;
 pub mod dwarf;
+pub mod lines;
 pub mod expand;
 pub mod fxhash;
 pub mod hexasm;

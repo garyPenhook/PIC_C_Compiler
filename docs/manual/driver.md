@@ -138,7 +138,7 @@ The files are written beside the hex file, with its base name. With no `-o` that
 | `NAME.S` | `cpic` | the assembly of the whole program, for `pic-as` (chapter 6). Written also with `-S` |
 | `NAME.hex` | `pic-as` or `cpic` | the program image in Intel HEX: code, constant data, configuration words, ID locations and EEPROM data. This is the file a programmer writes into the part |
 | `NAME.map` | `pic-as` or `cpic` | the linker's map: where each section was placed, and the symbols (section 7.4) |
-| `NAME.elf` | `pic-as` or `cpic` | ELF with DWARF debugging information about the assembly, for a debugger or simulator (section 7.5) |
+| `NAME.elf` | `pic-as` or `cpic` | ELF with DWARF line and variable information about the C source, for a debugger or simulator (section 7.5) |
 | `NAME.sym` | `pic-as` or `cpic` | the linker's symbol file |
 | `NAME.cmf` | `pic-as` | the Cromwell map file, from which XC8's tools make other debug formats |
 | `NAME.hxl` | `pic-as` | the log of Hexmate, the tool of XC8 that writes the hex file |

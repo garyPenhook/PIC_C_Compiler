@@ -68,6 +68,21 @@ fn add_includes(text: &mut String, module: &Path, dirs: &[PathBuf]) {
     }
 }
 
+/// Adds the variables and routines to the ELF file the assembler wrote. The program is built either way: a failure
+/// only costs the debugger its names.
+fn describe_variables(elf: &Path, mut info: backend::dwarf::DebugInfo, source: &str) {
+    let done = std::fs::read(elf).map_err(|e| e.to_string()).and_then(|mut bytes| {
+        if !info.labels.is_empty() {
+            backend::dwarf::place(&bytes, &mut info)?;
+        }
+        backend::dwarf::augment(&mut bytes, &info, source)?;
+        std::fs::write(elf, bytes).map_err(|e| e.to_string())
+    });
+    if let Err(e) = done {
+        eprintln!("cpic: warning: the debugger will show no variables: {}: {e}", elf.display());
+    }
+}
+
 fn main() -> ExitCode {
     // the front end and the back end walk expression trees recursively: a large stack keeps deep (but legal) input from overflowing it
     match std::thread::Builder::new()
@@ -275,6 +290,7 @@ fn real_main() -> ExitCode {
     target.opt = optimise;
     target.soft_stack = stack_size;
     target.linked_modules = !modules.files.is_empty();
+    let main_source = std::path::absolute(&file).unwrap_or_else(|_| file.clone()).display().to_string();
     let mut generated = generate(&program, &target);
     // Pointers of one byte cost the padding that keeps the tables in one page: kept when the image is smaller
     if optimise && pic18 && program.flash_small && generated.errors.is_empty() {
@@ -300,6 +316,20 @@ fn real_main() -> ExitCode {
             generated.stack_levels, target.hw_stack
         ));
     }
+
+    // Debug information is always written. The code is the one built above; a second run with line marks says which C
+    // line each of its instructions is from. Files are named in full, so that a debugger finds them from any folder;
+    // the compiler's own headers (`<...>`) are not files.
+    target.debug_files = compiled
+        .files
+        .iter()
+        .map(|(name, _)| if name.starts_with('<') { name.clone() } else { std::path::absolute(name).map_or_else(|_| name.clone(), |p| p.display().to_string()) })
+        .collect();
+    let marked = generate(&program, &target).out.text;
+    if marked.is_empty() {
+        eprintln!("cpic: warning: the debugger will show no source lines");
+    }
+    generated.out.text = backend::lines::transfer(&generated.out.text, &marked);
 
     let hex = out.unwrap_or_else(|| file.with_extension("hex"));
     if let Some(parent) = hex.parent().filter(|p| !p.as_os_str().is_empty())
@@ -378,6 +408,7 @@ fn real_main() -> ExitCode {
             }
             Err(e) => return fail(e),
         }
+        describe_variables(&hex.with_extension("elf"), generated.debug.clone(), &main_source);
         eprintln!(
             "cpic: {} -> {} ({} words)",
             files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "),
@@ -416,9 +447,13 @@ fn real_main() -> ExitCode {
                 // the debugger files name the assembly file by its full path, as `pic-as`'s do
                 let source = std::path::absolute(&asm_path).unwrap_or_else(|_| asm_path.clone()).display().to_string();
                 let stem = asm_path.file_stem().unwrap_or_default().to_string_lossy();
+                let mut elf = backend::hexdebug::elf(&program, &dev, &source);
+                if let Err(e) = backend::dwarf::augment(&mut elf, &generated.debug, &main_source) {
+                    eprintln!("cpic: warning: the debugger will show no variables: {e}");
+                }
                 let outputs = [
                     (hex.clone(), program.hex().into_bytes()),
-                    (hex.with_extension("elf"), backend::hexdebug::elf(&program, &dev, &source)),
+                    (hex.with_extension("elf"), elf),
                     (hex.with_extension("sym"), backend::hexdebug::sym(&program, &source, &format!("{stem}.o")).into_bytes()),
                     (map_path.clone(), backend::hexdebug::map(&program, &dev).into_bytes()),
                 ];
@@ -495,6 +530,7 @@ fn real_main() -> ExitCode {
         }
         Err(e) => return fail(e),
     }
+    describe_variables(&hex.with_extension("elf"), generated.debug.clone(), &main_source);
     eprintln!(
         "cpic: {} -> {} ({} words)",
         files

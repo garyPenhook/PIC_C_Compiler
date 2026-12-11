@@ -85,19 +85,31 @@ For the RAM, `--report` is clearer: it lists each object with its C name and siz
 
 | File | Content |
 |---|---|
-| `NAME.elf` | the program in ELF, with the assembler's DWARF line information for `NAME.S` and the program's global symbols |
+| `NAME.elf` | the program in ELF, with DWARF line and variable information for the C source and the program's global symbols |
 | `NAME.sym` | the linker's symbol file |
 | `NAME.cmf` | the Cromwell map file, XC8's input for converting debugging formats |
 | `NAME.hxl` | the log of Hexmate, which writes the hex file |
 
 The built-in assembler (section 4.6.14) writes `NAME.elf`, `NAME.sym` and `NAME.map` too, and no `.cmf` or `.hxl`. Its ELF
-file loads the same bytes at the same addresses as `pic-as`'s and gives each instruction the same line of `NAME.S`. It
+file loads the same bytes at the same addresses as `pic-as`'s and gives each instruction the same source line. It
 names every symbol `pic-as`'s does; on the PIC16 it also names the program's functions and objects. Its map lists the
 address ranges the program takes and its symbols, and has none of the linker's sections and classes of section 7.4.
 
-The ELF file can be loaded into the MPLAB X debugger or simulator as a prebuilt image. The debugger then shows the program's
-functions and objects by their assembly names (`C_main`, `C_counter`) and steps through the assembly file. It does not show C
-source lines: `cpic` does not write source-level debugging information.
+Every build writes debugging information into the ELF file; no option is needed, and the code is the same with or
+without it. The ELF file holds:
+
+* the C file and line of each instruction. Start-up code and the compiler's run-time routines have no source line.
+* the globals, and the parameters and locals of each function, with their C types: integers, `_Bool`, `float`, arrays,
+  structures, unions and bit-fields. A pointer is shown as the number it holds, under the name of its type. Plain `char`
+  is shown as `unsigned char`, so a character array is shown as numbers. A typedef name such as `uint8_t` is shown as
+  the type it stands for.
+
+PicSim reads this and shows the C source, sets breakpoints on source lines, steps by line and shows the variables.
+
+The optimiser changes what a debugger can show. A function called once is usually inlined: its variables are then listed
+with the globals as `function.name` (those of an inlined `main` stay `main`'s own). Locals that are never in use at the
+same time share an address, so one that is not in use may show another's value, and a variable the optimiser has no need
+to keep is not listed or is not kept up to date. Build with `-O0` to see every variable where the source puts it.
 
 `pic-objdump` of XC8 lists the ELF file's sections, symbols and code:
 

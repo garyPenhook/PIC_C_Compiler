@@ -4,6 +4,7 @@
 //! statements in sequence-point order; `Ex` stays free of them. What the compiler
 //! does not support stops here with a diagnostic.
 
+use crate::ctype::debug_type;
 use crate::ast::*;
 use crate::ctype::*;
 use crate::expr::{LVal, Val, wide_ty};
@@ -156,6 +157,8 @@ pub struct Lower<'a> {
     pub(crate) diags: &'a mut Diagnostics,
     pub(crate) scopes: Vec<HashMap<String, Sym>>,
     pub(crate) vars: Vec<Var>,
+    /// The structures described to the debugger so far, by their number.
+    pub(crate) debug_types: HashMap<usize, std::sync::Arc<backend::dwarf::DType>>,
     pub(crate) funcs: Vec<Option<Func>>,
     pub(crate) fsyms: Vec<FuncInfo>,
     pub(crate) flash: Vec<FlashObj>,
@@ -305,6 +308,7 @@ impl<'a> Lower<'a> {
             diags,
             scopes: vec![HashMap::new()],
             vars: Vec::new(),
+            debug_types: HashMap::new(),
             funcs: Vec::new(),
             fsyms: Vec::new(),
             flash: Vec::new(),
@@ -475,6 +479,8 @@ impl<'a> Lower<'a> {
             by_ref: false,
             volatile,
             persistent: false, even: false,
+            static_in: None,
+            ctype: debug_type(ty, &mut self.debug_types),
         });
         self.vars.len() - 1
     }
@@ -852,6 +858,7 @@ impl<'a> Lower<'a> {
                 && let Loc::Var(v) = o.loc
             {
                 self.vars[v].ty = ty.ir();
+                self.vars[v].ctype = debug_type(&ty, &mut self.debug_types);
                 self.vars[v].bytes = ty.size().unwrap_or(0);
                 self.vars[v].volatile |= o.q.is_volatile || ty.has_union();
             }
@@ -1561,10 +1568,12 @@ impl<'a> Lower<'a> {
         for (i, pt) in fty.params.iter().enumerate() {
             let v = self.fsyms[id].params[i];
             self.vars[v].ty = pt.ir();
+            self.vars[v].ctype = debug_type(pt, &mut self.debug_types);
             self.vars[v].bytes = pt.size().unwrap_or(0);
         }
         if let Some(r) = self.fsyms[id].result {
             self.vars[r].ty = fty.ret.ir();
+            self.vars[r].ctype = debug_type(&fty.ret, &mut self.debug_types);
             self.vars[r].bytes = fty.ret.size().unwrap_or(0);
         }
         if let Some(prio) = f.spec.isr {
@@ -1880,6 +1889,7 @@ impl<'a> Lower<'a> {
                     self.err("E-REDECL", span, format!("conflicting types for '{name}'"));
                 } else if o.ty.size().is_none() && ty.size().is_some() {
                     if let Loc::Var(v) = o.loc {
+                        self.vars[v].ctype = debug_type(&ty, &mut self.debug_types);
                         self.vars[v].bytes = ty.size().unwrap_or(0);
                     }
                     o.ty = ty;
@@ -1968,6 +1978,7 @@ impl<'a> Lower<'a> {
                 match o2.loc {
                     Loc::Var(v) => {
                         self.vars[v].ty = o2.ty.ir();
+                        self.vars[v].ctype = debug_type(&o2.ty, &mut self.debug_types);
                         self.vars[v].bytes = bytes;
                         self.vars[v].volatile |= q.is_volatile || o2.ty.has_union();
                     }
@@ -2116,6 +2127,7 @@ impl<'a> Lower<'a> {
             }) => {
                 let v = *v;
                 self.vars[v].ty = ty.ir();
+                self.vars[v].ctype = debug_type(&ty, &mut self.debug_types);
                 self.vars[v].bytes = ty.size().unwrap_or(0);
                 self.vars[v].volatile |= q.is_volatile;
                 v
@@ -2132,7 +2144,11 @@ impl<'a> Lower<'a> {
                 } else {
                     format!("{}__{name}", self.fasm())
                 };
-                self.new_var(asm, name, &ty, kind, owner, q.is_volatile || ty.has_union())
+                let v = self.new_var(asm, name, &ty, kind, owner, q.is_volatile || ty.has_union());
+                if is_static && !global {
+                    self.vars[v].static_in = self.fid;
+                }
+                v
             }
         };
         if storage == Storage::Register {
