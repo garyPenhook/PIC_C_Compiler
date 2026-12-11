@@ -15,7 +15,8 @@ use crate::asm::{Assembled, Cc, Ins, Item, assemble, words_of, words_of16};
 use crate::diag::Span;
 use crate::ir::*;
 use crate::fxhash::{HashMap, HashSet};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use crate::types::Ty;
 
 /// The most words a constant shift is written out to when speed is asked for, before it becomes a loop.
 const UNROLL: u32 = 21;
@@ -7367,8 +7368,14 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
     g.depth = 0;
     g.items.push(Item::Label("__reset".into()));
     g.runtime_marker();
-    g.startup();
-    g.block(&p.main.body);
+    match g.startup() {
+        // the stores the start-up code has made as a copy from program memory are left out of the body
+        Some((skip, keep)) => {
+            g.block(&keep);
+            g.block(&p.main.body[skip..]);
+        }
+        None => g.block(&p.main.body),
+    }
     let halt = "__halt".to_string();
     g.label(&halt);
     g.br(Cc::Always, &halt);
@@ -7449,8 +7456,10 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
 }
 
 impl<'p> Gen<'p> {
-    /// Zeroing of variables and initial values, then the body.
-    fn startup(&mut self) {
+    /// Zeroing of variables and initial values, then the body. Returns, when the start-up code has taken over the first
+    /// statements of the program body (constant stores to globals, written as a copy from program memory), how many
+    /// statements to skip and the ones among them still to be generated.
+    fn startup(&mut self) -> Option<(usize, Vec<S>)> {
         // The table the controller reads is the one at `IVTBASE`, which a reset leaves at 8 `[DS40002214G 11.13.3 p.129]`:
         // the lowest table of the program is made the active one, before anything can be enabled.
         if let Some(base) = self.p.ivt.first().map(|t| t.base).filter(|&b| b != 8) {
@@ -7477,7 +7486,7 @@ impl<'p> Gen<'p> {
                 }
             }
         }
-        let Some(layout) = self.layout else { return };
+        let layout = self.layout?;
         // The software stack for recursive calls.
         if layout.size[self.obj_swstk()] > 0 {
             // FSR2 points at the last byte pushed.
@@ -7501,7 +7510,11 @@ impl<'p> Gen<'p> {
         }
         // Variables that are about to be given a value need no clearing.
         let inits: Vec<(usize, u32)> = self.p.vars.iter().enumerate().filter(|(i, v)| v.init.is_some() && layout.addr[*i].is_some() && v.kind == VarKind::Global).map(|(i, v)| (i, v.init.unwrap())).collect();
+        let (skip, keep, images) = self.data_images(layout);
         let mut covered: BTreeSet<u32> = BTreeSet::new();
+        for (lo, bytes) in &images {
+            covered.extend(*lo..*lo + bytes.len() as u32);
+        }
         for (i, _) in &inits {
             let a = layout.addr[*i].unwrap();
             for b in 0..self.p.vars[*i].bytes {
@@ -7589,6 +7602,101 @@ impl<'p> Gen<'p> {
             let m = self.mem_obj(i, self.p.vars[i].asm.clone());
             let n = self.p.vars[i].bytes;
             self.store_src(&m, n, &Src::Imm(v));
+        }
+        for (lo, bytes) in images {
+            self.copy_image(lo, &bytes);
+        }
+        if skip == 0 { None } else { Some((skip, keep)) }
+    }
+
+    /// The initial values of arrays and structures are stores of constants that open the program body, one for each
+    /// non-zero byte (2 words each). Where a run of them is long enough, the bytes are kept in program memory and copied
+    /// at start-up: about a byte of flash for each byte of RAM and a loop of 14 words. Returns the number of statements
+    /// of the body the images replace, the ones among them that stay, and the images (address, bytes). The bytes between
+    /// the first and the last stored one of an object are in its image, as zeros where nothing is stored: start-up
+    /// does not clear what an image covers.
+    fn data_images(&self, layout: &Layout) -> (usize, Vec<S>, Vec<(u32, Vec<u8>)>) {
+        let body = &self.p.main.body;
+        // the leading stores: statement index, object, address, bytes
+        let mut stores: Vec<(usize, VarId, u32, Vec<u8>)> = Vec::new();
+        for (n, st) in body.iter().enumerate() {
+            let St::Assign(pl, ex) = &st.st else { break };
+            let (Base::Var(v), None, None, None, Ty::Int(w, _), ExK::Const(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, &ex.k) else { break };
+            let var = &self.p.vars[*v];
+            let Some(a) = layout.addr[*v] else { break };
+            if var.kind != VarKind::Global || var.owner.is_some() || var.persistent || !matches!(*w, 8 | 16 | 24 | 32) || pl.off + u32::from(*w) / 8 > var.bytes {
+                break;
+            }
+            stores.push((n, *v, a + pl.off, (0..*w / 8).map(|i| (*c >> (8 * i)) as u8).collect()));
+        }
+        // per object: the bytes of its stores (a later store wins) and the statements that wrote them
+        let mut objs: BTreeMap<VarId, (BTreeMap<u32, u8>, Vec<usize>)> = BTreeMap::new();
+        for (n, v, a, bytes) in &stores {
+            let e = objs.entry(*v).or_default();
+            for (k, b) in bytes.iter().enumerate() {
+                e.0.insert(a + k as u32, *b);
+            }
+            e.1.push(*n);
+        }
+        // images of whole objects, those that touch joined
+        let mut cand: Vec<(u32, Vec<u8>, Vec<usize>)> = Vec::new();
+        let mut order: Vec<_> = objs.into_values().collect();
+        order.sort_by_key(|(m, _)| *m.keys().next().unwrap());
+        for (m, stmts) in order {
+            let (lo, hi) = (*m.keys().next().unwrap(), *m.keys().last().unwrap() + 1);
+            let mut bytes = vec![0u8; (hi - lo) as usize];
+            for (a, b) in &m {
+                bytes[(a - lo) as usize] = *b;
+            }
+            match cand.last_mut() {
+                Some(l) if l.0 + l.1.len() as u32 == lo => {
+                    l.1.extend(bytes);
+                    l.2.extend(stmts);
+                }
+                _ => cand.push((lo, bytes, stmts)),
+            }
+        }
+        // kept as an image where the copy takes fewer words than the stores: `movlw` and `movwf` for each non-zero byte
+        // (the `movlw` is left out after a byte of the same value, and `setf` is one word), against the loop, 6 words of setup and one of
+        // loop a 255 bytes, and the bytes
+        let mut images = Vec::new();
+        let mut gone: BTreeSet<usize> = BTreeSet::new();
+        for (lo, bytes, stmts) in cand {
+            let mut direct = 0u32;
+            let mut last = None;
+            for &b in bytes.iter().filter(|&&b| b != 0) {
+                // `setf` for 0xFF, else `movwf` after a `movlw` that the byte before may have made
+                direct += if b == 0xFF { 1 } else { 1 + u32::from(last != Some(b)) };
+                if b != 0xFF {
+                    last = Some(b);
+                }
+            }
+            let len = bytes.len() as u32;
+            if 8 + len.div_ceil(255) * 6 + len.div_ceil(2) + 1 < direct {
+                gone.extend(stmts);
+                images.push((lo, bytes));
+            }
+        }
+        let skip = if gone.is_empty() { 0 } else { stores.len() };
+        let keep = (0..skip).filter(|n| !gone.contains(n)).map(|n| body[n].clone()).collect();
+        (skip, keep, images)
+    }
+
+    /// Copies `bytes` from program memory to data memory at `addr`: FSR0 is the destination, TBLPTR the source.
+    fn copy_image(&mut self, addr: u32, bytes: &[u8]) {
+        self.ins(format!("lfsr 0, 0x{addr:03X}"));
+        self.point_flash(bytes);
+        let mut left = bytes.len();
+        while left > 0 {
+            let chunk = left.min(255);
+            self.ins(format!("movlw {chunk}"));
+            let l = self.fresh();
+            self.label(&l);
+            self.ins("tblrd*+");
+            self.ins("movff TABLAT, POSTINC0");
+            self.ins("decfsz WREG, f, c");
+            self.br(Cc::Always, &l);
+            left -= chunk;
         }
     }
 

@@ -4,36 +4,34 @@
 #define _CPIC_STRING_H
 #include <stddef.h>
 
+/* The copies and the fill index the arguments: a call that passes the address of an object (and a constant size) then
+   reaches the object directly, and the counter is a byte when the size is a constant below 256. */
 static void *memcpy(void *d, const void *s, size_t n)
 {
-    unsigned char *dp = (unsigned char *)d;
-    const unsigned char *sp = (const unsigned char *)s;
-    while (n--)
-        *dp++ = *sp++;
+    size_t i;
+    for (i = 0; i < n; i++)
+        ((unsigned char *)d)[i] = ((const unsigned char *)s)[i];
     return d;
 }
 
 static void *memmove(void *d, const void *s, size_t n)
 {
-    unsigned char *dp = (unsigned char *)d;
-    const unsigned char *sp = (const unsigned char *)s;
-    if (dp <= sp) {
-        while (n--)
-            *dp++ = *sp++;
+    size_t i;
+    if ((unsigned char *)d <= (const unsigned char *)s) {
+        for (i = 0; i < n; i++)
+            ((unsigned char *)d)[i] = ((const unsigned char *)s)[i];
     } else {
-        dp += n;
-        sp += n;
-        while (n--)
-            *--dp = *--sp;
+        for (i = n; i > 0; i--)
+            ((unsigned char *)d)[i - 1] = ((const unsigned char *)s)[i - 1];
     }
     return d;
 }
 
 static void *memset(void *d, int c, size_t n)
 {
-    unsigned char *dp = (unsigned char *)d;
-    while (n--)
-        *dp++ = (unsigned char)c;
+    size_t i;
+    for (i = 0; i < n; i++)
+        ((unsigned char *)d)[i] = (unsigned char)c;
     return d;
 }
 

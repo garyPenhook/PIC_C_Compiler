@@ -1931,7 +1931,10 @@ order, it:
 1. sets `IPEN` when the program has two interrupt priorities (section 5.9.2), and sets `FSR2` to the software stack when the
    program has recursion;
 2. clears the RAM of every object with static storage duration, with a loop for a long block and `clrf` for a few bytes;
-3. gives the objects with an initial value their values, with `movlw` and `movwf` (address constants too);
+3. gives the objects with an initial value their values, with `movlw` and `movwf` (address constants too). On the PIC18, the
+   values of an array or structure with enough non-zero bytes are kept in program memory instead (one byte of flash for each
+   byte of RAM, and a loop of 14 words) and copied by a loop of `tblrd*+` and `movff TABLAT, POSTINC0`: a table of 64
+   non-zero bytes takes about 130 bytes of flash where the stores took 300;
 4. calls or falls into `main`.
 
 Objects placed with `__at` are neither cleared nor initialised (section 5.4.5). Automatic objects are not cleared. Nothing else

@@ -728,6 +728,12 @@ fn fold(e: &mut Ex) {
             *e = keep;
             return;
         }
+        // `x | 0` and `x ^ 0` (the tag bits of a pointer that is known to point to data memory, once the tag is no longer kept)
+        ExK::Bin(BinKind::Or | BinKind::Xor, a, b) if a.w == w && b.w == w && (a.as_const() == Some(0) || b.as_const() == Some(0)) && !(a.as_const().is_some() && b.as_const().is_some()) => {
+            let keep = if a.as_const() == Some(0) { (**b).clone() } else { (**a).clone() };
+            *e = keep;
+            return;
+        }
         // `(x - c) - v` is `x - (v + c)` in wrap-around arithmetic at one width, and `v + 1` is one instruction where the
         // difference of two variables minus one takes a negate (`tmp(n - 1 - i)`: 2 words instead of 3).
         ExK::Bin(BinKind::Sub, a, b)
@@ -740,6 +746,22 @@ fn fold(e: &mut Ex) {
             let (x, c) = ((**x).clone(), c.as_const().unwrap_or(0));
             let plus = Ex::new(ExK::Bin(BinKind::Add, b.clone(), Box::new(Ex::konst(c, w, signed))), w, b.signed);
             *e = Ex::new(ExK::Bin(BinKind::Sub, Box::new(x), Box::new(plus)), w, signed);
+            return;
+        }
+        // A byte widened without a sign (`int` arithmetic on an `unsigned char`) divided by a constant of 1 to 255: the
+        // quotient and the remainder are bytes, so the division is made on bytes (`mullw` by the reciprocal for most
+        // divisors, `__div1` otherwise), not by the 16-bit signed helper that takes some 50 words.
+        ExK::Bin(op @ (BinKind::Div | BinKind::Mod), a, b)
+            if w > 8
+                && a.w == w
+                && b.w == w
+                && matches!(&a.k, ExK::Conv(x) if x.w == 8 && !x.signed)
+                && b.as_const().is_some_and(|c| (1..=255).contains(&c)) =>
+        {
+            let ExK::Conv(x) = &a.k else { return };
+            let c = b.as_const().unwrap_or(1);
+            let q = Ex::new(ExK::Bin(*op, x.clone(), Box::new(Ex::konst(c, 8, false))), 8, false);
+            *e = Ex::new(ExK::Conv(Box::new(q)), w, signed);
             return;
         }
         ExK::Bin(k, a, b) => match (a.as_const(), b.as_const()) {
@@ -6019,6 +6041,129 @@ fn optimize_core(p: &mut Program) {
             break;
         }
     }
+}
+
+/// A loop counter of 16 bits or more (`int i` in `for (i = 0; i < 10; i++)`, or a `size_t` once the bound is a constant)
+/// that only runs over values a byte holds becomes a byte: the loop is a `DECFSZ` or a byte compare, and an index made of
+/// it has no high byte to add. The counter must be a routine's own variable, written only by the loops (`For` with a
+/// constant start and limit and a positive step, the last value it can have, one step past the limit, below 256) and read
+/// only as a whole; a read widens the byte again (the value is not negative). For the 8-bit targets.
+pub fn narrow_loop_counters(p: &mut Program) -> bool {
+    struct Scan<'a> {
+        vars: &'a [Var],
+        /// Counters of loops that qualify, and those that do not or are used otherwise.
+        ok: HashMap<VarId, bool>,
+        /// The places that name the variable, and the ones of them that are the head of a qualifying loop.
+        named: HashMap<VarId, u32>,
+        heads: HashMap<VarId, u32>,
+    }
+    impl Scan<'_> {
+        fn bad(&mut self, v: VarId) {
+            self.ok.insert(v, false);
+        }
+    }
+    impl Visit for Scan<'_> {
+        fn stmt(&mut self, s: &S) {
+            if let St::For { var, from, limit, step, .. } = &s.st
+                && let Some(v) = whole_var(var, self.vars)
+            {
+                let k = |e: &Ex| e.as_const().map(|c| as_i64(c, e.w, e.signed));
+                let fits = matches!((k(from), k(limit)), (Some(f), Some(l)) if f >= 0 && l >= 0 && *step >= 1 && l + *step <= 255 && f <= 255);
+                if fits {
+                    *self.heads.entry(v).or_default() += 1;
+                    self.ok.entry(v).or_insert(true);
+                } else {
+                    self.bad(v);
+                }
+            }
+        }
+        fn place(&mut self, pl: &Place, _: Acc) {
+            if let Base::Var(v) = pl.base {
+                *self.named.entry(v).or_default() += 1;
+            }
+        }
+        fn ex(&mut self, e: &Ex) {
+            match &e.k {
+                ExK::Addr(pl) if matches!(pl.base, Base::Var(_)) => {
+                    if let Base::Var(v) = pl.base {
+                        self.bad(v);
+                    }
+                }
+                ExK::Load(pl) => {
+                    if let Base::Var(v) = pl.base
+                        && !(whole_var(pl, self.vars) == Some(v) && e.w as u32 == self.vars[v].bytes * 8)
+                    {
+                        self.bad(v);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut sc = Scan { vars: &p.vars, ok: HashMap::default(), named: HashMap::default(), heads: HashMap::default() };
+    let mut asm: Vec<&String> = Vec::new();
+    for f in p.funcs.iter().map(|f| &f.body).chain(std::iter::once(&p.main.body)) {
+        w_block(&mut sc, f);
+        collect_asm(f, &mut asm);
+    }
+    let set: HashSet<VarId> = sc
+        .ok
+        .iter()
+        .filter(|&(&v, &ok)| {
+            let var = &p.vars[v];
+            ok && sc.named.get(&v) == sc.heads.get(&v)
+                && matches!(var.kind, VarKind::Local)
+                && var.owner.is_some()
+                && matches!(var.ty, Ty::Int(16 | 24 | 32, _))
+                && var.bytes >= 2
+                && !var.volatile
+                && !var.by_ref
+                && !var.persistent
+                && var.init.is_none()
+                && !asm.iter().any(|a| a.contains(var.asm.as_str()))
+        })
+        .map(|(&v, _)| v)
+        .collect();
+    if set.is_empty() {
+        return false;
+    }
+    let vars = p.vars.clone();
+    fn heads(b: &mut [S], set: &HashSet<VarId>, vars: &[Var]) {
+        for s in b {
+            if let St::For { var, from, limit, .. } = &mut s.st
+                && let Some(v) = whole_var(var, vars)
+                && set.contains(&v)
+            {
+                var.ty = Ty::Int(8, false);
+                *from = Ex::konst(from.as_const().unwrap_or(0), 8, false);
+                *limit = Ex::konst(limit.as_const().unwrap_or(0), 8, false);
+            }
+            for sub in blocks_mut(&mut s.st) {
+                heads(sub, set, vars);
+            }
+        }
+    }
+    for (_, body) in all_bodies(p) {
+        m_block(body, &mut |e: &mut Ex| {
+            if let ExK::Load(pl) = &e.k
+                && let Base::Var(v) = pl.base
+                && set.contains(&v)
+            {
+                let mut inner = pl.clone();
+                inner.ty = Ty::Int(8, false);
+                *e = Ex::new(ExK::Conv(Box::new(Ex::new(ExK::Load(inner), 8, false))), e.w, e.signed);
+            }
+        });
+        heads(body, &set, &vars);
+    }
+    for &v in &set {
+        let var = &mut p.vars[v];
+        var.bytes = 1;
+        var.ty = Ty::Int(8, false);
+        var.ctype = None;
+    }
+    fold_all(p);
+    true
 }
 
 /// `(u8)(x >> k)` for a 16-bit variable and `k` of 4 to 7 is `(lo >> k) | (hi << (8 - k))`: no 16-bit shift loop. Only a

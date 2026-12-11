@@ -15,6 +15,11 @@ exec_tests!(
     operand_b2,
     literal_char_ptr,
     table_negate,
+    ring_cmd,
+    init_image,
+    div_byte,
+    loop_narrow,
+    mem_fns,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
     conf_limits,
@@ -215,4 +220,51 @@ narrow_tests! {
     byte_ptr_q41: "ptr_narrow", "18F16Q41", true;
     byte_reread_k22: "flash_reread", "18F46K22", true;
     byte_reread_q41: "flash_reread", "18F16Q41", true;
+}
+
+/// The initial values copied from program memory (PIC18), and a byte divided on bytes, on other parts.
+#[test]
+fn init_image_k22() {
+    common::check_on("init_image", "18F46K22");
+}
+
+#[test]
+fn init_image_q41() {
+    common::check_on("init_image", "18F16Q41");
+}
+
+#[test]
+fn init_image_pic16() {
+    common::check_on("init_image", "16F18345");
+}
+
+#[test]
+fn div_byte_k22() {
+    common::check_on("div_byte", "18F46K22");
+}
+
+#[test]
+fn div_byte_pic16() {
+    common::check_on("div_byte", "16F18345");
+}
+
+/// Counters kept in a byte, and the library's fill and copy routines, on other parts.
+#[test]
+fn loop_narrow_k22() {
+    common::check_on("loop_narrow", "18F46K22");
+}
+
+#[test]
+fn loop_narrow_pic16() {
+    common::check_on("loop_narrow", "16F18345");
+}
+
+#[test]
+fn mem_fns_k22() {
+    common::check_on("mem_fns", "18F46K22");
+}
+
+#[test]
+fn mem_fns_pic16() {
+    common::check_on("mem_fns", "16F18345");
 }

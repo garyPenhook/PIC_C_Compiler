@@ -1,6 +1,23 @@
 # Changelog
 
 ## Unreleased
+* A loop counter wider than a byte (`int i`, `unsigned`, `size_t`) is kept in a byte when its loop has a constant start and
+  limit that a byte holds: `for (i = 0; i < 10; i++)` with an `int` counter takes the code of one with an
+  `unsigned char`, 28 bytes less on the PIC18F27Q10. The counter must be the routine's own variable, used only by such
+  loops and read as a whole, and its loop must be a `for` whose value after the loop nothing reads. PIC18 and PIC16.
+* `memset`, `memcpy` and `memmove` index their arguments in place of walking pointers. A call with the address of an object
+  and a constant size reaches the object directly and counts in a byte: `memset(buf, 0, 10)` went from 84 to 38 bytes of
+  flash and `memcpy(a, b, 16)` from 118 to 72 (PIC18F27Q10, XC8 -Os: 88 and 104). A call with a run-time size is a few
+  bytes smaller too. `x | 0` and `x ^ 0` fold away, which is what lets a pointer to a data object that went through the
+  generic-pointer form reach the object.
+* Smaller start-up code for initialised arrays and structures on the PIC18: where it is shorter, their initial values are
+  kept in program memory and copied by a loop, in place of a `movlw` and `movwf` for each byte. A 64-byte table went from
+  302 to 128 bytes of flash on the PIC18F27Q10 (XC8 -Os: 140). A table that is mostly zeros or `0xFF`, or too short to
+  pay for the loop, is still stored byte by byte.
+* A byte divided by a constant of 1 to 255 (`a / 10`, `a % 10` on an `unsigned char`, which C widens to `int`) is
+  divided on bytes, in place of the 16-bit signed divide with its routines of some 55 words. `a % 10` went from 136 to 28
+  bytes of flash on the PIC18F27Q10; `benchmarks/size/fixmath.c` is 118 bytes smaller on the PIC18F45K22 and 47 words on
+  the PIC16F18345. PIC18, PIC16 and dsPIC33.
 * Faster shifts on the PIC18, in every build. A constant shift of a widened byte (an index such as `i * 8` or `y >> 3`)
   or of one remaining byte uses a rotate and a mask, or one `mullw`, in place of a loop. A shift by a count known only at
   run time moves whole bytes first, so at most seven bit passes remain. With `-O2`, more 16 and 32-bit constant shifts
