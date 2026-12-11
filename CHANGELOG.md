@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+* A bit test that jumps over a jump (`btfss` / `bra L1` / `bra L2` / `L1:`) becomes the opposite test with the one jump, as the
+  source-line comment and statement marker between the two jumps no longer hide the pair: a word less each time (`if (c < 0) break;`).
 * `x = c ? a : b` writes `x` from each arm instead of building the value in a temporary and copying it: two words less for a
   16-bit pointer or integer.
 * `&array + index` on the PIC18 adds the array's address to the index as two immediates (`movlw low(a)` / `addwf`, `movlw high(a)` /

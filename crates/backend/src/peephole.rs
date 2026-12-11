@@ -1994,23 +1994,25 @@ fn skip_over_branch_once(items: &mut Vec<Item>) -> bool {
         .collect();
     // The test must not be the instruction another skip passes over: then the rewrite would land elsewhere.
     let keep = protected(items);
-    for i in 0..items.len().saturating_sub(3) {
-        if in_keep[i] || in_keep[i + 3] || keep[i] {
+    // The items that matter: a source-line comment or a statement fence between the branches is no code.
+    let real: Vec<usize> = (0..items.len()).filter(|&i| !matches!(items[i], Item::Comment(_) | Item::Fence)).collect();
+    for w in real.windows(4) {
+        let (i, j, k, m) = (w[0], w[1], w[2], w[3]);
+        if in_keep[i] || in_keep[m] || keep[i] {
             continue;
         }
-        let (Item::Ins(t), Item::Br(Cc::Always, l1), Item::Br(Cc::Always, l2), Item::Label(l)) = (&items[i], &items[i + 1], &items[i + 2], &items[i + 3]) else { continue };
+        let (Item::Ins(t), Item::Br(Cc::Always, l1), Item::Br(Cc::Always, l2), Item::Label(l)) = (&items[i], &items[j], &items[k], &items[m]) else { continue };
         if l1 != l || l2 == l1 {
             continue;
         }
-        let Some((m, o)) = parse(t) else { continue };
-        let inverted = match m.as_str() {
+        let Some((mn, o)) = parse(t) else { continue };
+        let inverted = match mn.as_str() {
             "btfsc" => "btfss",
             "btfss" => "btfsc",
             _ => continue,
         };
-        let new = Item::Ins(Ins::new(format!("{inverted} {}", o.join(", "))));
-        let l2 = l2.clone();
-        items.splice(i..i + 3, [new, Item::Br(Cc::Always, l2)]);
+        items[i] = Item::Ins(Ins::new(format!("{inverted} {}", o.join(", "))));
+        items.remove(j);
         return true;
     }
     false

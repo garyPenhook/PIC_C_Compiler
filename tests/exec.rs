@@ -22,6 +22,7 @@ exec_tests!(
     mem_fns,
     addr_idx,
     branch_temp,
+    skip_branch,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
     conf_limits,
@@ -299,4 +300,19 @@ fn branch_temp_q41() {
 #[test]
 fn branch_temp_pic16() {
     common::check_on("branch_temp", "16F18345");
+}
+
+#[test]
+fn skip_branch_k22() {
+    common::check_on("skip_branch", "18F46K22");
+}
+
+#[test]
+fn skip_branch_q41() {
+    common::check_on("skip_branch", "18F16Q41");
+}
+
+#[test]
+fn skip_branch_pic16() {
+    common::check_on("skip_branch", "16F18345");
 }
