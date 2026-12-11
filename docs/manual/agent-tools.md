@@ -2,11 +2,17 @@
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-`cpic-agentic` is a separate project that lets an AI coding assistant work with this compiler: build a program and read
+[`cpic-agentic`](https://github.com/garyPenhook/cpic-agentic) is a separate project that lets an AI coding assistant work with this compiler: build a program and read
 its diagnostics, see its size, run it in the PicSim simulator, and program a board with a PICkit 4. The compiler does not
 need it, and nothing in this appendix changes what `cpic` does.
 
-The instructions below assume it is checked out at `~/apps/cpic-agentic`. The outputs shown were captured from `cpic` 0.3.0,
+Get it with
+
+```sh
+git clone https://github.com/garyPenhook/cpic-agentic.git ~/apps/cpic-agentic
+```
+
+The instructions below assume it is there. The outputs shown were captured from `cpic` 0.3.0,
 `basil-sim` 0.2.17 and MPLAB X v6.35; paths, versions and sizes differ from one installation to another.
 
 ## D.1 What it contains
