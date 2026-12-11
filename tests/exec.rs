@@ -23,6 +23,7 @@ exec_tests!(
     addr_idx,
     branch_temp,
     skip_branch,
+    scaled_idx,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
     conf_limits,
@@ -315,4 +316,19 @@ fn skip_branch_q41() {
 #[test]
 fn skip_branch_pic16() {
     common::check_on("skip_branch", "16F18345");
+}
+
+#[test]
+fn scaled_idx_k22() {
+    common::check_on("scaled_idx", "18F46K22");
+}
+
+#[test]
+fn scaled_idx_q41() {
+    common::check_on("scaled_idx", "18F16Q41");
+}
+
+#[test]
+fn scaled_idx_pic16() {
+    common::check_on("scaled_idx", "16F18345");
 }

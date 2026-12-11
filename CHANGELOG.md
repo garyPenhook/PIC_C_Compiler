@@ -1,6 +1,9 @@
 # Changelog
 
 ## Unreleased
+* An index scaled by the element size inside a `for` loop over a byte with constant bounds (`a[i]` over `int` elements, `i` up to
+  127) is worked out in a byte, and a temporary holding such an index is read where it is used, up to two statements on, so
+  the store takes the indexed form: `a[i] = v[i]` over `int`s is 8 words smaller on the PIC18.
 * A bit test that jumps over a jump (`btfss` / `bra L1` / `bra L2` / `L1:`) becomes the opposite test with the one jump, as the
   source-line comment and statement marker between the two jumps no longer hide the pair: a word less each time (`if (c < 0) break;`).
 * `x = c ? a : b` writes `x` from each arm instead of building the value in a temporary and copying it: two words less for a

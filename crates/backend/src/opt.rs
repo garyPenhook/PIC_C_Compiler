@@ -2776,8 +2776,7 @@ fn forward_temps(p: &mut Program) -> bool {
         let mut changed = false;
         let mut i = 0;
         while i + 1 < b.len() {
-            let (head, tail) = b.split_at_mut(i + 1);
-            let (cur, next) = (&head[i], &mut tail[0]);
+            let (cur, rest) = (&b[i], &b[i + 1..]);
             let St::Assign(dst, e) = &cur.st else {
                 i += 1;
                 continue;
@@ -2790,9 +2789,35 @@ fn forward_temps(p: &mut Program) -> bool {
                 i += 1;
                 continue;
             }
+            // The variables the value reads: a statement between the write and the read must not change them.
+            let e_val = e.clone();
+            let mut inputs: HashSet<VarId> = HashSet::new();
+            m_ex(&mut e_val.clone(), &mut |x: &mut Ex| {
+                if let ExK::Load(pl) = &x.k && let Base::Var(v) = pl.base {
+                    inputs.insert(v);
+                }
+            });
+            // The reader is the first statement that mentions the temporary; up to two plain assignments may lie between,
+            // none calling a routine, reading the temporary or writing an input of the value.
+            let mut at = None;
+            for (g, st) in rest.iter().enumerate().take(3) {
+                if mentions(std::slice::from_ref(st), t) {
+                    at = Some(i + 1 + g);
+                    break;
+                }
+                let gap_ok = matches!(&st.st, St::Assign(d, r) if matches!(d.base, Base::Var(x) if !inputs.contains(&x)) && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)));
+                if !gap_ok {
+                    break;
+                }
+            }
+            let Some(j) = at else {
+                i += 1;
+                continue;
+            };
+            let next = &mut b[j];
             // the statement that reads it
             let ok_next = match &next.st {
-                St::Assign(d, r) => matches!(d.base, Base::Var(_)) && d.idx.is_none() && d.dbit.is_none() && !has_call(r),
+                St::Assign(d, r) => matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)),
                 // a table seek only where no pointer is kept in one byte: those (`narrow_bytes`) need the sum in a variable of its own
                 St::FlashSeekAt(r) => seek_sum && !has_call(r),
                 _ => false,
@@ -2801,13 +2826,14 @@ fn forward_temps(p: &mut Program) -> bool {
                 i += 1;
                 continue;
             }
-            let value = e.clone();
+            let value = e_val;
             let mut done = false;
-            let rhs: &mut Ex = match &mut next.st {
-                St::Assign(_, r) | St::FlashSeekAt(r) => r,
+            let (dplace, rhs): (Option<&mut Place>, &mut Ex) = match &mut next.st {
+                St::Assign(d, r) => (Some(d), r),
+                St::FlashSeekAt(r) => (None, r),
                 _ => unreachable!(),
             };
-            m_ex(rhs, &mut |x: &mut Ex| {
+            let mut visit = |x: &mut Ex| {
                 if done {
                     return;
                 }
@@ -2836,7 +2862,11 @@ fn forward_temps(p: &mut Program) -> bool {
                     }
                     _ => {}
                 }
-            });
+            };
+            m_ex(rhs, &mut visit);
+            if let Some(d) = dplace {
+                m_idx(d, &mut visit);
+            }
             if done {
                 b.remove(i);
                 changed = true;
@@ -6243,6 +6273,69 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
 /// `(u8)(x >> k)` for a 16-bit variable and `k` of 4 to 7 is `(lo >> k) | (hi << (8 - k))`: no 16-bit shift loop. Only a
 /// plain variable that is not `volatile` (the two bytes are read in no promised order). For the 8-bit targets: the
 /// dsPIC33 shifts a word in one instruction.
+/// An index scaled by the element size (`i << 1`, `i * 3`) is worked out in 16 bits from the zero-extended byte `i`.
+/// Inside a `For` loop over a byte variable with constant bounds the product often still fits a byte (`for (i = 0; i < 5;
+/// i++) a[i] = v[i]` over `int` elements): it is then a byte shift or multiply, widened after. Only the loop's own body
+/// is rewritten, and only when the body neither writes the variable nor takes its address, and no raw assembly is
+/// there. For the 8-bit targets.
+pub fn narrow_scaled_indexes(p: &mut Program) {
+    fn walk(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>) {
+        for s in b.iter_mut() {
+            for sub in blocks_mut(&mut s.st) {
+                walk(sub, vars, addr);
+            }
+            let St::For { var, from, limit, step, body, .. } = &mut s.st else { continue };
+            let Some(v) = whole_var(var, vars) else { continue };
+            let k = |e: &Ex| e.as_const().map(|c| as_i64(c, e.w, e.signed));
+            let (Some(f), Some(hi)) = (k(from), k(limit)) else { continue };
+            if vars[v].bytes != 1 || vars[v].volatile || addr.contains(&v) || *step < 1 || f < 0 || f > hi || hi > 255 || writes_var(body, v) {
+                continue;
+            }
+            let byte_of = |x: &Ex| match &x.k {
+                ExK::Conv(i) if i.w == 8 && !i.signed && matches!(&i.k, ExK::Load(pl) if whole_var(pl, vars) == Some(v)) => Some((**i).clone()),
+                _ => None,
+            };
+            m_block(body, &mut |e: &mut Ex| {
+                let ExK::Bin(op, a, c) = &e.k else { return };
+                if e.w <= 8 {
+                    return;
+                }
+                let (x, m) = match op {
+                    BinKind::Shl => match (byte_of(a), c.as_const()) {
+                        (Some(x), Some(n)) if n < 8 => (x, 1i64 << n),
+                        _ => return,
+                    },
+                    BinKind::Mul => match (byte_of(a), c.as_const(), byte_of(c), a.as_const()) {
+                        (Some(x), Some(m), _, _) | (_, _, Some(x), Some(m)) => (x, i64::from(m)),
+                        _ => return,
+                    },
+                    _ => return,
+                };
+                if m < 1 || hi * m > 255 {
+                    return;
+                }
+                let inner = match op {
+                    BinKind::Shl => Ex::new(ExK::Bin(BinKind::Shl, Box::new(x), Box::new(Ex::konst(m.trailing_zeros(), 8, false))), 8, false),
+                    _ => Ex::new(ExK::Bin(BinKind::Mul, Box::new(x), Box::new(Ex::konst(m as u32, 8, false))), 8, false),
+                };
+                *e = Ex::new(ExK::Conv(Box::new(inner)), e.w, e.signed);
+            });
+        }
+    }
+    let vars = p.vars.clone();
+    let mut addr = HashSet::new();
+    for (_, body) in all_bodies(p) {
+        addr.extend(scan(body).addr);
+    }
+    for (_, body) in all_bodies(p) {
+        if body.iter().any(|s| matches!(s.st, St::Asm(_))) {
+            continue;
+        }
+        walk(body, &vars, &addr);
+    }
+    fold_all(p);
+}
+
 pub fn split_narrow_shifts(p: &mut Program) {
     let vars = p.vars.clone();
     let mut rewrite = |e: &mut Ex| {
