@@ -1,9 +1,14 @@
 # Changelog
 
 ## Unreleased
+* Faster shifts on the PIC18, in every build. A constant shift of a widened byte (an index such as `i * 8` or `y >> 3`)
+  or of one remaining byte uses a rotate and a mask, or one `mullw`, in place of a loop. A shift by a count known only at
+  run time moves whole bytes first, so at most seven bit passes remain. With `-O2`, more 16 and 32-bit constant shifts
+  are written out. On the PIC18F27Q10 `benchmarks/large/large.c` takes 15% fewer cycles and 86 bytes less flash;
+  `benchmarks/bench.c` takes 3% fewer cycles and 54 bytes more, for the byte steps in the shift routines it uses.
 * `-O2` now builds for speed (PIC18 and PIC16): repeated instruction runs stay inline instead of becoming shared routines,
-  and more code is written out. On the PIC18F27Q10 `benchmarks/bench.c` takes 46% fewer cycles and 13% more flash, and
-  `benchmarks/large/large.c` 19% fewer cycles and 24% more flash. Before, `-O2` was accepted and did nothing. A build
+  and more code is written out. On the PIC18F27Q10 `benchmarks/bench.c` takes 48% fewer cycles and 14% more flash, and
+  `benchmarks/large/large.c` 21% fewer cycles and 24% more flash. Before, `-O2` was accepted and did nothing. A build
   with no option, `-Os` or `-O1` is unchanged, and the last `-O` option now counts (`-O0 -Os` used to stay at `-O0`).
 * Much smaller `printf` and `sprintf` for plain conversions: `%d %i %u %x %X` with no flags and no width (or padded with
   zeros alone), and `%c %s` with no width, call routines of their own that need no division and no buffer. A program that

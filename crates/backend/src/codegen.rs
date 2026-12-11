@@ -17,6 +17,9 @@ use crate::ir::*;
 use crate::fxhash::{HashMap, HashSet};
 use std::collections::BTreeSet;
 
+/// The most words a constant shift is written out to when speed is asked for, before it becomes a loop.
+const UNROLL: u32 = 21;
+
 // ---- layout ------------------------------------------------------------------------------
 
 /// What the code generator needs to know about the device's RAM.
@@ -3110,9 +3113,10 @@ impl<'p> Gen<'p> {
             }
             self.gen_val(&Ex::konst(0, e.w, e.signed));
         } else if k.is_power_of_two() {
-            self.gen_to_acc(var);
             if k > 1 {
-                self.shift_acc(true, false, k.trailing_zeros(), n);
+                self.shift_const(var, true, false, k.trailing_zeros(), n);
+            } else {
+                self.gen_to_acc(var);
             }
         } else {
             let nx = narrow(var);
@@ -3551,8 +3555,7 @@ impl<'p> Gen<'p> {
                 self.shift_byte(left, e.signed, k, l);
                 return;
             }
-            self.gen_to_acc(l);
-            self.shift_acc(left, e.signed, k.min(e.w as u32), n);
+            self.shift_const(l, left, e.signed, k.min(e.w as u32), n);
             return;
         }
         // Variable count.
@@ -3637,6 +3640,84 @@ impl<'p> Gen<'p> {
         }
     }
 
+    /// Whether a 16-bit value is known to be 0 to 255: a widened unsigned byte, a constant or a mask of that size, or
+    /// one of those shifted right.
+    fn upper_zero(e: &Ex) -> bool {
+        match &e.k {
+            ExK::Const(v) => *v <= 0xFF,
+            ExK::Conv(i) if i.w == e.w => Self::upper_zero(i),
+            ExK::Conv(i) => i.w == 8 && !i.signed,
+            ExK::Bin(BinKind::And, a, b) => [a, b].iter().any(|v| v.as_const().is_some_and(|m| m <= 0xFF)),
+            ExK::Bin(BinKind::Shr, a, k) => k.as_const().is_some() && Self::upper_zero(a),
+            _ => false,
+        }
+    }
+
+    /// Evaluates `l` into `__A` (n bytes) and shifts it by the constant `k`, 1 or more.
+    fn shift_const(&mut self, l: &Ex, left: bool, signed: bool, k: u32, n: u32) {
+        let byte = self.tgt.opt && n == 2 && k < 8 && Self::upper_zero(l);
+        self.gen_to_acc(l);
+        if byte && !left {
+            // The high byte is zero and stays so.
+            let a0 = self.a(0);
+            self.shift_one_byte(&a0, false, k);
+        } else if byte && k >= 3 {
+            // One `mullw` gives both bytes of the product.
+            let (a0, a1) = (self.a(0), self.a(1));
+            let (lo, hi) = (self.sfr_mem("PRODL"), self.sfr_mem("PRODH"));
+            self.fop("movf", &a0, "w");
+            self.ins(format!("mullw {}", 1u32 << k));
+            self.movff(&a0, &lo);
+            self.movff(&a1, &hi);
+        } else {
+            self.shift_acc(left, signed, k, n);
+        }
+    }
+
+    /// Shifts the byte at `m`, unsigned, by `r` (1 to 7) where it is: carry rotates for one or two places, else a
+    /// rotate (`swapf` is four places) and a mask, 4 words at most.
+    fn shift_one_byte(&mut self, m: &Mem, left: bool, r: u32) {
+        if r <= 2 {
+            for _ in 0..r {
+                self.ins("bcf STATUS, 0, c");
+                self.fop(if left { "rlcf" } else { "rrcf" }, m, "f");
+            }
+            return;
+        }
+        // The rotate in right places.
+        let by = if left { 8 - r } else { r };
+        let (swap, n, right) = [(false, by, true), (false, 8 - by, false), (true, by.abs_diff(4), by >= 4)]
+            .into_iter()
+            .min_by_key(|&(sw, n, _)| n + sw as u32)
+            .expect("three choices");
+        if swap {
+            self.fop("swapf", m, "f");
+        }
+        for _ in 0..n {
+            self.fop(if right { "rrncf" } else { "rlncf" }, m, "f");
+        }
+        let mask = if left { (0xFFu32 << r) & 0xFF } else { 0xFF >> r };
+        self.ins(format!("movlw 0x{mask:02X}"));
+        self.fop("andwf", m, "f");
+    }
+
+    /// Shifts a 16-bit value in `__A` by `r` (1 to 7), unsigned, with two `mullw`: 10 words and cycles for any `r`.
+    fn shift_word_mul(&mut self, left: bool, r: u32) {
+        let (a0, a1) = (self.a(0), self.a(1));
+        let (lo, hi) = (self.sfr_mem("PRODL"), self.sfr_mem("PRODH"));
+        let k = 1u32 << if left { r } else { 8 - r };
+        // The byte whose bits cross into the other one goes second.
+        let (first, second) = if left { (&a1, &a0) } else { (&a0, &a1) };
+        self.fop("movf", first, "w");
+        self.ins(format!("mullw {k}"));
+        self.movff(first, if left { &lo } else { &hi });
+        self.fop("movf", second, "w");
+        self.ins(format!("mullw {k}"));
+        self.fop("movf", if left { &hi } else { &lo }, "w");
+        self.fop("iorwf", first, "f");
+        self.movff(second, if left { &lo } else { &hi });
+    }
+
     /// Shifts `__A` (n bytes) by the constant `k`.
     fn shift_acc(&mut self, left: bool, signed: bool, k: u32, n: u32) {
         let (q, r) = (k / 8, k % 8);
@@ -3708,17 +3789,15 @@ impl<'p> Gen<'p> {
                 }
             }
         };
-        if r <= 2 {
-            for _ in 0..r {
-                one(self);
-            }
-        } else if (4..=5).contains(&r) && n - q == 1 && !signed && self.tgt.opt {
-            // One byte left to shift by four or more: swap its nibbles and mask, then the odd bits one at a time.
+        let speed = self.p.speed && self.tgt.opt;
+        if r >= 3 && n - q == 1 && !signed && self.tgt.opt {
+            // One byte left to shift.
             let m = if left { self.a(n - 1) } else { self.a(0) };
-            self.fop("swapf", &m, "f");
-            self.ins(if left { "movlw 0xF0" } else { "movlw 0x0F" });
-            self.fop("andwf", &m, "f");
-            for _ in 4..r {
+            self.shift_one_byte(&m, left, r);
+        } else if speed && r >= 4 && n == 2 && q == 0 && !signed {
+            self.shift_word_mul(left, r);
+        } else if r <= 2 || speed && r * (n - q + 1) <= UNROLL {
+            for _ in 0..r {
                 one(self);
             }
         } else {
@@ -5150,6 +5229,12 @@ impl<'p> Gen<'p> {
                 }
             }
         }
+        // One byte left to shift, already where the result goes.
+        if r >= 3 && m == 1 && !signed && (q > 0 || in_place) && self.tgt.opt {
+            let b = if left { d(n - 1) } else { d(0) };
+            self.shift_one_byte(&b, left, r);
+            return true;
+        }
         if passes == 0 {
             return true;
         }
@@ -5171,7 +5256,7 @@ impl<'p> Gen<'p> {
             }
         };
         // Unrolled costs `passes * (m + 1)` words, the loop `m + 5`.
-        if passes * (m + 1) <= m + 5 {
+        if passes * (m + 1) <= m + 5 || self.p.speed && passes * (m + 1) <= UNROLL {
             for _ in 0..passes {
                 pass(self);
             }
@@ -6843,6 +6928,46 @@ impl<'p> Gen<'p> {
             "shl" | "shr" | "sar" => {
                 let d1 = self.d(1);
                 let (lp, done) = (self.fresh(), self.fresh());
+                // A count of 8 or more moves whole bytes first, so at most seven passes are left.
+                if n >= 2 && self.tgt.opt {
+                    let (bytes, bits) = (self.fresh(), self.fresh());
+                    self.label(&bytes);
+                    self.ins("movlw 8");
+                    self.fop("subwf", &d1, "w");
+                    self.br(Cc::Nc, &bits);
+                    self.fo("movwf", &d1);
+                    match kind {
+                        "shl" => {
+                            for i in (1..n).rev() {
+                                let (d, s) = (self.a(i), self.a(i - 1));
+                                self.movff(&d, &s);
+                            }
+                            let low = self.a(0);
+                            self.fo("clrf", &low);
+                        }
+                        _ => {
+                            for i in 0..n - 1 {
+                                let (d, s) = (self.a(i), self.a(i + 1));
+                                self.movff(&d, &s);
+                            }
+                            let top = self.a(n - 1);
+                            if kind == "shr" {
+                                self.fo("clrf", &top);
+                            } else {
+                                // All ones or all zeros, from the sign the top byte still has.
+                                self.ins("movlw 0");
+                                self.fbit("btfsc", &top, 7);
+                                self.ins("movlw 0xFF");
+                                self.fo("movwf", &top);
+                            }
+                        }
+                    }
+                    // Two bytes have one to give.
+                    if n > 2 {
+                        self.br(Cc::Always, &bytes);
+                    }
+                    self.label(&bits);
+                }
                 self.fop("movf", &d1, "f");
                 self.br(Cc::Z, &done);
                 self.label(&lp);

@@ -37,6 +37,8 @@ exec_tests!(
     generic,
     arith,
     shifts,
+    shift_counts,
+    shift_over,
     control,
     func_name,
     funcs,
@@ -135,7 +137,13 @@ mod speed {
         ($($name:ident),* $(,)?) => { $( #[test] fn $name() { super::common::check_speed(stringify!($name), "16F18345"); } )* };
     }
 
-    speed_tests!(arith, shifts, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr);
+    speed_tests!(arith, shifts, shift_over, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr);
+
+    /// On two PIC18: the program is larger than the flash of the PIC16 above.
+    #[test]
+    fn shift_counts() {
+        super::common::check_speed("shift_counts", "18F46K22");
+    }
 
     /// On two PIC18: the program recurses deeper than the RAM of the PIC16 above holds.
     #[test]

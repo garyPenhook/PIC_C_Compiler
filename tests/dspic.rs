@@ -72,7 +72,7 @@ const NOT_FOR_THIS_PART: &[&str] = &[
 const WITHOUT_ORACLE: &[&str] = &[
     "at", "bit_assign", "place_qualifiers", "div_pow2", "blink", "bitfields", "bitfields2", "conf_consts", "conf_limits", "conf_pp",
     "enums", "printf", "printf_eg", "printf_float", "printf_length", "printf_ll", "printf_order", "printf_plain", "printf_direct", "printf_putch", "sprintf_only", "conf_c11", "conf_constexpr",
-    "conf_decl", "flexible", "structs", "init", "isr_trap", "isr", "isr_irq", "alignas", "at_ram", "asm_module",
+    "conf_decl", "flexible", "structs", "init", "shift_counts", "isr_trap", "isr", "isr_irq", "alignas", "at_ram", "asm_module",
     // XC-DSC (-O1) answers `(int8_t)(x / 2 + 1) < 0`, `<= 0`, `> 0` and `>= 0` inconsistently (for x = -128 the first and
     // the last two all hold); the values a host compiler gives are checked
     "signed_const_cmp",

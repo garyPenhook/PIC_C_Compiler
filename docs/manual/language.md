@@ -1227,8 +1227,10 @@ C99 requires.
 
 `<<` and `>>` are done in the type of the promoted left operand. `>>` of a negative signed value is arithmetic (copies the sign
 bit). A shift by a count of the width of the type or more gives 0, or all ones for `>>` of a negative value; a negative count
-is treated as a large one. A constant count that is too large is warned about (`W-SHIFT`). A shift by a constant is unrolled
-or done by moving bytes; a shift by a variable is a loop.
+is treated as a large one. A constant count that is too large is warned about (`W-SHIFT`). A shift by a constant moves
+whole bytes and then bits; a single byte is rotated and masked, and an 8-bit value widened to 16 bits and shifted left is
+multiplied. The bits are written out or counted by a loop, whichever the program is built for (section 4.6.10). A shift by
+a variable moves whole bytes while eight or more places are left, then loops over the bits.
 
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c

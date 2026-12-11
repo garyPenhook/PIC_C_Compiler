@@ -215,8 +215,9 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
     }
 }
 
-fn run_sim(image: &Path, dump: &str, extra: &[&str], halts: bool) -> Vec<Vec<u8>> {
-    run_sim_for(image, dump, extra, halts, 3_000_000)
+/// `// cycles: N`: a program that runs longer than the usual limit, whichever compiler built it.
+fn cycle_limit(source: &str) -> u64 {
+    source.lines().find_map(|l| l.strip_prefix("// cycles:")).and_then(|n| n.trim().parse().ok()).unwrap_or(3_000_000)
 }
 
 fn run_sim_for(image: &Path, dump: &str, extra: &[&str], halts: bool, max_cycles: u64) -> Vec<Vec<u8>> {
@@ -297,11 +298,7 @@ pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Re
     let source = std::fs::read_to_string(src_path).unwrap_or_default();
     let halts = !source.contains("// no-halt");
     // `// cycles: N`: a program that runs longer than the usual limit
-    let cycles = source
-        .lines()
-        .find_map(|l| l.strip_prefix("// cycles:"))
-        .and_then(|n| n.trim().parse().ok())
-        .unwrap_or(3_000_000);
+    let cycles = cycle_limit(&source);
     let got = run_sim_for(&hex, &dump, &["--device", device], halts, cycles);
     assert_eq!(got.len(), pieces.len(), "the simulator did not print every result of {name}");
     let mut out = vec![Vec::new(); spec.results.len()];
@@ -392,7 +389,8 @@ pub fn try_oracle_on(
     }
     let dump = pieces.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(",");
     let _ = name;
-    let got = if is_pic16(device) { run_sim(&elf, &dump, &["--device", device], false) } else { run_sim(&elf, &dump, &[], false) };
+    let cycles = cycle_limit(&src);
+    let got = if is_pic16(device) { run_sim_for(&elf, &dump, &["--device", device], false, cycles) } else { run_sim_for(&elf, &dump, &[], false, cycles) };
     let mut out = vec![Vec::new(); spec.results.len()];
     for ((i, _), bytes) in pieces.iter().zip(got) {
         out[*i].extend(bytes);
@@ -445,7 +443,7 @@ fn try_oracle_dspic(src_path: &Path, spec: &Spec, name: &str, device: &str) -> R
         let a = addrs.get(format!("_{n}").as_str()).ok_or_else(|| format!("the oracle build has no symbol _{n}"))?;
         dump.push(format!("0x{:X}:{size}", u32::from_str_radix(a, 16).map_err(|e| e.to_string())?));
     }
-    Ok(Some(run_sim(&elf, &dump.join(","), &["--device", device], false)))
+    Ok(Some(run_sim_for(&elf, &dump.join(","), &["--device", device], false, cycle_limit(&src))))
 }
 
 pub fn value_of(bytes: &[u8]) -> u128 {

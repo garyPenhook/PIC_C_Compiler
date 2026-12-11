@@ -370,8 +370,8 @@ How much it gains depends on the program. Two measured on the PIC18F27Q10 with t
 
 | Program | Flash, bytes | Instruction cycles | Flash, bytes, `-O2` | Instruction cycles, `-O2` |
 |---|---|---|---|---|
-| `bench.c` | 5690 | 2 084 236 | 6430 | 1 120 825 |
-| `large/large.c` | 10066 | 1 859 102 | 12454 | 1 499 606 |
+| `bench.c` | 5744 | 2 011 612 | 6532 | 1 051 525 |
+| `large/large.c` | 9980 | 1 573 622 | 12332 | 1 245 107 |
 
 A program that fits the part without `-O2` can be too large with it. `-O0` turns off every optimisation of section 5.13: the
 code is larger and slower, and each statement's code is plainly there to read. Of several `-O` options the last one counts.
