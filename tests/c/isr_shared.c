@@ -96,9 +96,12 @@ int main(void)
     INTCONbits.PEIE = 1;                /* the MPLAB X simulator wants it for Timer0, though DS40002043F p.199 does not */
     ei();
     T0CON0 = 0x90;                      /* 16 bits, on */
-    for (i = 0; i < 6; i++)
+    /* at least six times, and until two interrupts have come during it, however long `work` takes */
+    i = 0;
+    do {
         if (!work(0, main_buf))
             ok = 0;
+    } while (++i < 6 || ticks < 2);
     during = ticks;
     while (ticks < 2)
         ;

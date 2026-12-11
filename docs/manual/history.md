@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| J | December 2026 | Added the small routines for plain `printf` conversions, with their sizes compared with XC8 and examples (section 9.6.4; "Not provided" is now 9.6.5). |
 | I | December 2026 | For `cpic` 0.3.0: the ELF file holds C source lines and typed variables (sections 4.4.2 and 7.5). |
 | H | December 2026 | For `cpic` 0.2.0: added `--version` (section 4.6.16); the built-in assembler writes the ELF, symbol and map files (sections 4.4.2, 4.6.14 and 7.5). |
 | G | December 2026 | Added the built-in assembler for the PIC18 and the enhanced mid-range PIC16, `--builtin-assembler` (section 4.6.14): `pic-as` is no longer required to make their hex files (chapters 2, 3 and 7). |

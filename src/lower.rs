@@ -208,6 +208,10 @@ pub struct Lower<'a> {
     pub(crate) rejected: HashSet<String>,
     /// A `printf` call writes through `putch`; with only `sprintf`, `putch` is never reached and need not be defined.
     pub(crate) printf_to_putch: bool,
+    /// A `sprintf`, or a `printf` whose count is used: the output needs its destination and its count.
+    pub(crate) printf_buffered: bool,
+    /// A plain decimal conversion of 16 bits, and of 32, is used: its table of powers of ten is needed.
+    pub(crate) printf_decimal: [bool; 2],
     /// Structure and union types (by number) with a member that was refused.
     pub(crate) broken_aggs: HashSet<usize>,
     /// Structure and union types whose members are being read.
@@ -337,6 +341,8 @@ impl<'a> Lower<'a> {
             internal: HashSet::new(),
             rejected: HashSet::new(),
             printf_to_putch: false,
+            printf_buffered: false,
+            printf_decimal: [false; 2],
             broken_aggs: HashSet::new(),
             defining: HashSet::new(),
             declaration_errors: Vec::new(),
@@ -4023,6 +4029,60 @@ impl<'a> Lower<'a> {
             && !(0..self.fsyms.len()).any(|g| g != putch && (!of_header(&self.fsyms[g].name) || self.fn_ids.contains(&g)) && reaches(g))
     }
 
+    /// When the program has no `sprintf` and uses no count of a `printf`, the text goes to `putch` and nowhere else:
+    /// `__pf_out` is made a plain call of it and `__pf_begin` does nothing, so that the destination and the count take
+    /// no code and no RAM. Each source file has its own copy of the `static` routines.
+    fn direct_printf(&mut self) {
+        // after an error `putch` may be anything
+        if !self.printf_to_putch || self.printf_buffered || self.failed || self.diags.has_errors() {
+            return;
+        }
+        let signed = !self.opts.unsigned_char;
+        for id in 0..self.fsyms.len() {
+            let name = self.fsyms[id].name.as_str();
+            if name != "__pf_out" && name != "__pf_begin" {
+                continue;
+            }
+            // the `putch` this `__pf_out` already calls: another file may have a `static` function of that name
+            let callee = self.call_edges.iter().find(|&&(a, b, _)| a == id && self.fsyms[b].name == "putch").map(|e| e.1);
+            let Some(Some(f)) = self.funcs.get_mut(id) else { continue };
+            let span = f.span;
+            let mut body = Vec::new();
+            if self.fsyms[id].name == "__pf_out" {
+                let Some(putch) = callee.filter(|&p| self.fsyms[p].defined) else { continue };
+                let place = |v: VarId| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, signed) };
+                let c = Ex::new(ExK::Load(place(self.fsyms[id].params[0])), 8, signed);
+                let to = place(self.fsyms[putch].params[0]);
+                body.push(S { st: St::Call(putch, vec![(to, c)]), span });
+            }
+            body.push(S { st: St::Return, span });
+            f.body = body;
+        }
+    }
+
+    /// A constant table is emitted whether or not anything reads it, so the tables of powers of ten in `<stdio.h>` are
+    /// emptied here when no conversion uses them, along with the routine that reads each (which nothing then calls).
+    fn drop_unused_powers(&mut self) {
+        for (used, table, routine) in [
+            (self.printf_decimal[0], "__pf_pow16", "__pf_pu"),
+            (self.printf_decimal[1], "__pf_pow32", "__pf_pul"),
+        ] {
+            if used {
+                continue;
+            }
+            for f in self.flash.iter_mut().filter(|f| f.asm.contains(table)) {
+                f.bytes.clear();
+            }
+            for id in 0..self.fsyms.len() {
+                if self.fsyms[id].name == routine
+                    && let Some(Some(f)) = self.funcs.get_mut(id)
+                {
+                    f.body = vec![S { st: St::Return, span: f.span }];
+                }
+            }
+        }
+    }
+
     /// A declaration at file scope has neither of the storage classes of automatic objects (C99 6.9p2).
     fn file_scope_storage(&mut self, storage: Storage, span: Span) {
         let word = match storage {
@@ -4349,6 +4409,8 @@ impl<'a> Lower<'a> {
             self.check_declarations();
         }
         self.check_struct_results();
+        self.direct_printf();
+        self.drop_unused_powers();
         self.build_dispatchers();
         // after the dispatchers: a routine reached through a pointer counts as well
         va_copy.extend(self.va_literals_to_copy());

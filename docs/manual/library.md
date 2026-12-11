@@ -377,7 +377,7 @@ to `buf` instead, with a terminating 0. Both return the number of characters wri
 the call and turns the call into a sequence of calls of small routines (one for each piece of text and each conversion), so
 that a program that never prints a `long` or a `float` carries no code for them, and a mistake in the format is found when the
 program is compiled ([ADR 0006](../adr/0006-printf-and-varargs.md)). So `printf` has no address, and `vprintf` and the like
-do not exist.
+do not exist. Plain conversions have routines of their own, much smaller than the others (section 9.6.4).
 
 A conversion is `%`, then any of the flags, then a width, a precision, a length, and the conversion character:
 
@@ -442,7 +442,162 @@ As in a call of a function, every argument is evaluated before anything is writt
 The floating conversions are done from the exact binary value of the `float`. A program may use `printf` or `sprintf` both in an
 interrupt routine and in the main line: the routines and their state are copied (section 5.9.4).
 
-### 9.6.4 Not provided
+### 9.6.4 Plain conversions: the small routines
+
+Most programs print numbers with no padding, or padded with zeros to a fixed number of digits. For these conversions the
+compiler calls small routines that need no division and no buffer. Nothing has to be changed or switched on: write `printf`
+or `sprintf` as usual, and the form of each conversion selects the routine.
+
+| Conversion | Uses the small routine when | Examples | Otherwise, for instance |
+|---|---|---|---|
+| `%d`, `%i`, `%ld` | it has no flag and no width | `%d`, `%ld` | `%5d`, `%03d`, `%+d` |
+| `%u`, `%lu` | it has no flag and no width, or only the `0` flag and a width up to 5 (`%lu`: 10) | `%u`, `%02u`, `%05u`, `%010lu` | `%5u`, `%-5u`, `%06u` |
+| `%x`, `%X`, `%lx`, `%lX` | it has no flag and no width, or only the `0` flag and a width up to 4 (`long`: 8) | `%x`, `%02X`, `%04x`, `%08lX` | `%4x`, `%#x`, `%06x` |
+| `%c`, `%s` | it has no width | `%c`, `%s` | `%8s`, `%-3c` |
+
+The `h` and `hh` lengths do not change this. A `*` width, `%o`, `%p`, `%lld`, `%llu`, `%llx` and the floating conversions
+always use the general routines. On the dsPIC33 the numeric conversions always use the general routines too: its code
+generator keeps routines that nothing calls, so further ones would make every program larger. Each conversion is judged on its own: `"%u %5u"` uses a small routine for the first and the
+general one for the second, and the program then carries both.
+
+**Where the characters go.** In a program that has no `sprintf` and never uses the value `printf` returns, each character is
+passed straight to `putch`: no code or RAM is spent on a destination buffer or a count. This applies to every conversion,
+small or not.
+
+#### Size, compared with MPLAB XC8
+
+Each figure is a whole program for the PIC18F27Q10: `putch` for EUSART1 and a loop that prints one `volatile` variable,
+followed by `"\r\n"`. Flash and RAM are in bytes, as each compiler reports them, for `cpic` as described here and for MPLAB
+XC8 v4.00 with `-Os` and with `-O2`. `cpic` is run with no
+optimisation option: it has one optimisation level, which is on unless `-O0` is given.
+
+| In the loop | `cpic` flash | `cpic` RAM | XC8 `-Os` flash | XC8 `-Os` RAM | XC8 `-O2` flash | XC8 `-O2` RAM |
+|---|---|---|---|---|---|---|
+| `putch(v)` (no `printf`) | 32 | 3 | 42 | 3 | 42 | 3 |
+| `printf("%x\r\n", v)` | 142 | 16 | 492 | 64 | 612 | 70 |
+| `printf("%u\r\n", v)` | 160 | 15 | 642 | 63 | 766 | 69 |
+| `printf("%d\r\n", v)` | 176 | 17 | 788 | 64 | 914 | 70 |
+| `printf("%lu\r\n", v)` | 238 | 25 | 874 | 72 | 1022 | 77 |
+| `printf("%5u\r\n", v)` (general routine) | 512 | 54 | 984 | 88 | 1144 | 90 |
+| `printf("%.2f\r\n", v)` (general routine) | 1544 | 142 | 5188 | 215 | 6746 | 216 |
+
+The program of the `%u` row is:
+
+```c
+#include <xc.h>
+#include <stdio.h>
+
+void putch(char c)
+{
+    while (!PIR3bits.TX1IF)
+        ;
+    TX1REG = c;
+}
+
+volatile unsigned int v;
+
+int main(void)
+{
+    for (;;)
+        printf("%u\r\n", v);
+}
+```
+
+The same source builds with both compilers (`cpic file.c --device 18F27Q10`, and
+`xc8-cc -mcpu=18F27Q10 -Os -std=c99 file.c`). A larger program shares some routines with its own code, so the cost of adding
+`printf` to it differs a little from these figures.
+
+#### Examples
+
+Identifiers, counts and register dumps need only the small routines:
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdio.h>
+#include <string.h>
+volatile unsigned char ok, done;
+volatile unsigned int id = 0x2A, count = 40000u;
+volatile int offset = -7;
+volatile unsigned long uptime = 86400UL;
+char line[48];
+
+int main(void)
+{
+    sprintf(line, "id=%04X n=%u d=%d t=%lu %s%c", id, count, offset, uptime, "ok", '!');
+    ok = strcmp(line, "id=002A n=40000 d=-7 t=86400 ok!") == 0;
+    done = 1;
+    return 0;
+}
+```
+
+A clock or a date uses zeros to keep its fields two digits wide:
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdio.h>
+#include <string.h>
+volatile unsigned char ok, done;
+volatile unsigned char hours = 9, minutes = 5, seconds = 0;
+char line[12];
+
+int main(void)
+{
+    sprintf(line, "%02u:%02u:%02u", hours, minutes, seconds);
+    ok = strcmp(line, "09:05:00") == 0;
+    done = 1;
+    return 0;
+}
+```
+
+A reading with decimals needs no `float` if it is kept in a smaller unit, such as millivolts or tenths of a degree. Print the
+whole part and the fraction as two integers, the fraction padded with zeros. A negative value needs its sign written first,
+because `-5 / 10` is 0, which has no sign:
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdio.h>
+#include <string.h>
+volatile unsigned char ok, done;
+volatile unsigned int millivolts = 3047;
+volatile int tenths = -5;          /* -0.5 degrees */
+static char out[32];
+static unsigned char pos;
+
+void putch(char c)
+{
+    if (pos < sizeof out - 1)
+        out[pos++] = c;
+}
+
+static void print_tenths(int t)
+{
+    if (t < 0) {
+        putchar('-');
+        t = -t;
+    }
+    printf("%u.%u C", t / 10, t % 10);
+}
+
+int main(void)
+{
+    unsigned int mv = millivolts;
+    printf("%u.%03u V ", mv / 1000, mv % 1000);
+    print_tenths(tenths);
+    ok = strcmp(out, "3.047 V -0.5 C") == 0;
+    done = 1;
+    return 0;
+}
+```
+
+#### Keeping a program small
+
+* Write `%u` and `%d` in place of a padded width such as `%5u` where columns do not matter, and `%04x` or `%02u` (zero
+  padding) where they do.
+* Print readings as two integers, as above, in place of `%f`.
+* Use `puts` for fixed text that ends in a new line: it needs none of the `printf` routines.
+* Print with `printf`, and keep `sprintf` for text that really has to be built in memory.
+
+### 9.6.5 Not provided
 
 There is no input (`scanf`, `getchar`, `gets`) and there are no files (`FILE`, `fopen`, `fprintf`, `stdout`). `snprintf` is not
 provided: size the buffer of `sprintf` for the longest text the format can give.

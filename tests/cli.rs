@@ -605,3 +605,16 @@ fn version_is_printed() {
     assert!(out.status.success());
     assert_eq!(String::from_utf8_lossy(&out.stdout), format!("cpic {}\n", env!("CARGO_PKG_VERSION")));
 }
+
+/// A `printf` sent straight to `putch` goes to the program's own, not to a `static` function of that name in another file.
+#[test]
+fn printf_does_not_write_to_another_files_static_putch() {
+    let d = scratch("two-putch");
+    let (a, b, out) = (d.join("a.c"), d.join("b.c"), d.join("x.hex"));
+    std::fs::write(&a, "volatile char other;\nstatic void putch(char c) { other = c; }\nvoid keep(void) { putch('x'); }\n").unwrap();
+    std::fs::write(&b, "#include <xc.h>\n#include <stdio.h>\nvoid keep(void);\nvoid putch(char c) { TX1REG = c; }\nint main(void) { keep(); printf(\"A\"); return 0; }\n").unwrap();
+    let (ok, err) = cpic(&[a.to_str().unwrap(), b.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+    assert!(asm.contains("movwf TX1REG"), "{asm}");
+}

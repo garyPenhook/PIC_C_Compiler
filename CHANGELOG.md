@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+* Much smaller `printf` and `sprintf` for plain conversions: `%d %i %u %x %X` with no flags and no width (or padded with
+  zeros alone), and `%c %s` with no width, call routines of their own that need no division and no buffer. A program that
+  has no `sprintf` and uses no count of a `printf` also passes each character straight to `putch`. On the PIC18F27Q10 a
+  program that prints one `unsigned int` with `%u` went from 640 bytes of flash and 64 of RAM to 160 and 15. Sizes compared
+  with XC8 and examples are in section 9.6.4 of the manual. The small numeric routines are for the PIC18 and PIC16; the dsPIC33 does not use
+  them. A program that has both a plain and a padded conversion of one kind (`%d` and `%5d`) carries both routines and
+  can be somewhat larger than before.
+
 ## 0.3.0
 * The `.elf` file maps the code to the lines of the C source, with `pic-as`, the built-in assembler and XC-DSC alike, and
   describes the globals, parameters and locals with their C types, so that PicSim shows the source and the variables.

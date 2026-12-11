@@ -4478,6 +4478,8 @@ impl Lower<'_> {
         if !to_buf {
             self.printf_to_putch = true;
         }
+        // the output goes to a buffer, or is counted: without either, `__pf_out` is no more than `putch`
+        self.printf_buffered |= to_buf || value;
         let fi = usize::from(to_buf);
         let Some(fe) = args.get(fi) else {
             self.err("E-ARGS", span, format!("'{name}' needs a format string"));
@@ -4711,6 +4713,14 @@ impl Lower<'_> {
         let k8 = |l: &Self, k: u8| l.cv(CTy::Int(8, false), i128::from(k));
         for piece in pieces {
             match piece {
+                Piece::Lit(bytes) if bytes.len() <= 2 && !bytes.contains(&0) => {
+                    // a character or two cost less written one at a time than as a string
+                    for b in bytes {
+                        let ct = CTy::Int(8, !self.opts.unsigned_char);
+                        let c = self.cv(ct, i128::from(b));
+                        self.pf_call("__pf_out", vec![c], span)?;
+                    }
+                }
                 Piece::Lit(bytes) => {
                     let e = Expr {
                         k: ExprK::Str(bytes),
@@ -4766,6 +4776,51 @@ impl Lower<'_> {
                     } else {
                         v
                     };
+                    // The small routines (see `<stdio.h>`) serve a conversion with no flags and no width, or one padded with
+                    // zeros alone to no more digits than its type can have. `%c` and `%s` take flags that need a width.
+                    let bare = width_arg.is_none() && width == 0;
+                    let zeros = width_arg.is_none() && flags == 2;
+                    // (the dsPIC33's `<stdio.h>` has no routines for the numbers)
+                    let small = self.lookup("__pf_pu").is_some();
+                    let plain = match conv {
+                        b'd' | b'i' => small && bare && flags == 0,
+                        b'u' => small && ((bare && flags == 0) || (zeros && width <= if long { 10 } else { 5 })),
+                        b'x' | b'X' => small && ((bare && flags == 0) || (zeros && width <= if long { 8 } else { 4 })),
+                        b'c' | b's' => bare,
+                        _ => false,
+                    };
+                    if plain && !ll {
+                        let min = k8(self, width.max(1));
+                        match conv {
+                            b'c' => {
+                                let v = self.convert(v, &CTy::Int(8, !self.opts.unsigned_char), cs, false)?;
+                                self.pf_call("__pf_out", vec![v], span)?;
+                            }
+                            b's' => {
+                                let v = self.pf_string(v, cs)?;
+                                self.pf_call("__pf_lit", vec![v], span)?;
+                            }
+                            b'd' | b'i' => {
+                                self.printf_decimal[usize::from(long)] = true;
+                                let (t, h) = if long { (CTy::Int(32, true), "__pf_pld") } else { (CTy::Int(16, true), "__pf_pd") };
+                                let v = self.convert(v, &t, cs, false)?;
+                                self.pf_call(h, vec![v], span)?;
+                            }
+                            b'u' => {
+                                self.printf_decimal[usize::from(long)] = true;
+                                let (t, h) = if long { (CTy::Int(32, false), "__pf_pul") } else { (CTy::Int(16, false), "__pf_pu") };
+                                let v = self.convert(v, &t, cs, false)?;
+                                self.pf_call(h, vec![v, min], span)?;
+                            }
+                            _ => {
+                                let (t, h) = if long { (CTy::Int(32, false), "__pf_pxl") } else { (CTy::Int(16, false), "__pf_px") };
+                                let v = self.convert(v, &t, cs, false)?;
+                                let a = k8(self, if conv == b'X' { b'A' - 10 } else { b'a' - 10 });
+                                self.pf_call(h, vec![v, a, min], span)?;
+                            }
+                        }
+                        continue;
+                    }
                     let u8t = CTy::Int(8, false);
                     let (w, f) = match width_arg {
                         None => (k8(self, width), k8(self, flags)),
@@ -4874,18 +4929,7 @@ impl Lower<'_> {
                             self.pf_call("__pf_c", vec![v, w, f], span)?;
                         }
                         _ => {
-                            let cp = CTy::Ptr(
-                                Box::new(CTy::Int(8, !self.opts.unsigned_char)),
-                                Quals {
-                                    is_const: true,
-                                    ..Quals::default()
-                                },
-                            );
-                            if !v.ty.is_pointer() {
-                                self.err("E-PRINTF", cs, "'%s' needs a string (a pointer to char)");
-                                return None;
-                            }
-                            let v = self.convert(v, &cp, cs, false)?;
+                            let v = self.pf_string(v, cs)?;
                             self.pf_call("__pf_s", vec![v, w, f], span)?;
                         }
                     }
@@ -4909,6 +4953,17 @@ impl Lower<'_> {
             }
             None => Some(self.void_val()),
         }
+    }
+
+    /// The argument of a `%s`, as the `const char *` the routines take.
+    fn pf_string(&mut self, v: Val, span: Span) -> Option<Val> {
+        if !v.ty.is_pointer() {
+            self.err("E-PRINTF", span, "'%s' needs a string (a pointer to char)");
+            return None;
+        }
+        let quals = Quals { is_const: true, ..Quals::default() };
+        let cp = CTy::Ptr(Box::new(CTy::Int(8, !self.opts.unsigned_char)), quals);
+        self.convert(v, &cp, span, false)
     }
 
     /// A call of one of the `<stdio.h>` routines that gives a value.

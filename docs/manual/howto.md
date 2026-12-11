@@ -615,6 +615,9 @@ void report(int t)
 
 `putch` may as well write to a display or to a buffer.
 
+Plain conversions such as `%d`, `%u`, `%s` and `%04x` use small routines; a width padded with spaces, a flag such as `+` or
+`#`, and `%f` bring in larger ones (section 9.6.4).
+
 ### 3.4.9 How do I set up the oscillator in my code?
 
 The oscillator a part starts with is set by its configuration bits (section 3.3.2.1); the program may then change it through

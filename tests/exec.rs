@@ -89,6 +89,8 @@ exec_tests!(
     printf_length,
     printf_long_string,
     printf_order,
+    printf_plain,
+    printf_direct,
     printf_putch,
     goto_dead,
     printf_eg,

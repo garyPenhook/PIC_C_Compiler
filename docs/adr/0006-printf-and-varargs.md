@@ -6,6 +6,13 @@ Status: accepted 2026-12-01; amended 2026-12-04 (varargs, below)
 `printf` family functions are specialised at compile time from constant format strings.
 A non-constant format is an error with a fix-it. User-defined variadic functions are not supported in v1.
 
+## Plain conversions, 2026-12-10
+A conversion with no flags and no width (for `u x X`, also one padded with zeros alone) is expanded to a small routine for
+that conversion in place of the general formatter. When the whole program has no `sprintf` and uses no count of a `printf`,
+`__pf_out` is lowered to a plain call of `putch`. The small routines keep their state in locals, because a `putch` that
+formats with `sprintf` may call them while they run. The dsPIC33 has no small numeric routines, because its code
+generator keeps routines that nothing calls.
+
 ## Why
 The static-frame ABI has no place for a variable argument list. Specialisation gives smaller code than a run-time
 format parser and moves failures to compile time.

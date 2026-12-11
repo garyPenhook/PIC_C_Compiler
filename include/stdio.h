@@ -1,6 +1,7 @@
 /* <stdio.h> (C99 7.19), the output half, specialised at compile time (ADR 0006). `printf` and `sprintf` are not functions:
    a call whose format is a string literal is expanded into calls of the `__pf_*` routines below, one for each piece of the
-   format and each conversion, so a conversion nothing uses costs nothing. Output goes through `putch`, which the program
+   format and each conversion, so a conversion nothing uses costs nothing. A conversion with no flags and no width (and one
+   padded with zeros alone) calls a much smaller routine than the others. Output goes through `putch`, which the program
    defines, as XC8's does:  void putch(char c) { ... }
    Conversions: d i u o x X c s p % with the flags - 0 + space #, a width, and the lengths h hh l ll; and f F e E g G, with a
    precision of 0 to 9 (default 6), for a float or double argument. A width, and the precision of those, may be `*`. No other
@@ -42,6 +43,91 @@ static int __pf_end(void)
         *__pf_sink = 0;
     return (int)__pf_count;
 }
+
+#ifndef __dsPIC33__  /* its code generator keeps routines nothing calls, so these would grow every program */
+/* The plain conversions: `%d %i %u %x %X` with no flags and no width, or padded with zeros alone (`%02u`, `%04x`). The
+   compiler calls these in place of the general routines below when it can: no division, no buffer, no padding. `min` is the
+   least number of digits (1 when no width is given). Their state is in locals, not statics, so that a `putch` that formats
+   may use them while they are running. */
+
+static void __pf_pu(unsigned int v, unsigned char min)
+{
+    /* in the function, so that the table goes when the function does */
+    static const unsigned int __pf_pow16[4] = {10, 100, 1000, 10000};
+    unsigned char i, d, on = 0;
+    for (i = 4; i; i--) {
+        unsigned int p = __pf_pow16[i - 1];
+        for (d = 0; v >= p; d++)
+            v -= p;
+        on |= d;
+        if (on || i < min)
+            __pf_out((char)('0' + d));
+    }
+    __pf_out((char)('0' + (unsigned char)v));
+}
+
+static void __pf_pd(int v)
+{
+    unsigned int u = (unsigned int)v;
+    if (v < 0) {
+        __pf_out('-');
+        u = -u;
+    }
+    __pf_pu(u, 1);
+}
+
+static void __pf_pul(unsigned long v, unsigned char min)
+{
+    /* in the function, so that the table goes when the function does */
+    static const unsigned long __pf_pow32[9] = {10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000};
+    unsigned char i, d, on = 0;
+    for (i = 9; i; i--) {
+        unsigned long p = __pf_pow32[i - 1];
+        for (d = 0; v >= p; d++)
+            v -= p;
+        on |= d;
+        if (on || i < min)
+            __pf_out((char)('0' + d));
+    }
+    __pf_out((char)('0' + (unsigned char)v));
+}
+
+static void __pf_pld(long v)
+{
+    unsigned long u = (unsigned long)v;
+    if (v < 0) {
+        __pf_out('-');
+        u = -u;
+    }
+    __pf_pul(u, 1);
+}
+
+/* `a` is what is added to a digit of 10 to 15: `'a' - 10` or `'A' - 10` */
+static void __pf_px(unsigned int v, unsigned char a, unsigned char min)
+{
+    unsigned char i, d, on = 0;
+    for (i = 4; i; i--) {
+        d = (unsigned char)(v >> 12);
+        v <<= 4;
+        on |= d;
+        if (on || i <= min)
+            __pf_out((char)(d < 10 ? '0' + d : a + d));
+    }
+}
+
+static void __pf_pxl(unsigned long v, unsigned char a, unsigned char min)
+{
+    unsigned char i, d, on = 0;
+    for (i = 8; i; i--) {
+        d = (unsigned char)(v >> 28);
+        v <<= 4;
+        on |= d;
+        if (on || i <= min)
+            __pf_out((char)(d < 10 ? '0' + d : a + d));
+    }
+}
+
+#endif
 
 static void __pf_pad(unsigned char n, char c)
 {

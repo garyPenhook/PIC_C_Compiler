@@ -1628,6 +1628,14 @@ fn constraints_the_conformance_check_found_unchecked() {
     rejects("char s[2] = {\"abc\"}; int main(void) { return 0; }", "E-INIT");
 }
 
+/// A `putch` that conflicts with the header's is reported, whatever its parameters, and `printf` is not lowered to it.
+#[test]
+fn a_conflicting_putch_is_an_error() {
+    for putch in ["void putch(void) {}", "void putch() {}"] {
+        rejects(&format!("{putch}\n#include <stdio.h>\nint main(void) {{ printf(\"%d\", 1); return 0; }}"), "E-REDECL");
+    }
+}
+
 #[test]
 fn stdio_alone_needs_no_putch() {
     accepts("#include <stdio.h>\nint main(void) { return 0; }");
