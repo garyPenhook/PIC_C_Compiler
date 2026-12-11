@@ -169,6 +169,20 @@ thread_local! {
     static FORCE_BYTE_PTR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// Build for speed (`-O2`), for the test of this thread.
+    static SPEED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `check` and `check_on` with the program built for speed: `check` for the PIC18F27Q10, with the vendor compiler's
+/// results, and `check_on` for a part of another family, with the expected values.
+pub fn check_speed(name: &str, other: &str) {
+    SPEED.set(true);
+    check(name);
+    check_on(name, other);
+    SPEED.set(false);
+}
+
 /// `check_on` with the one-byte program-memory pointers kept even where they make the image larger.
 pub fn check_on_forced(name: &str, device: &str) {
     FORCE_BYTE_PTR.set(true);
@@ -187,6 +201,9 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
         .args(["--device", device, "-o"])
         .arg(&hex)
         .args(extra);
+    if SPEED.get() {
+        cmd.arg("-O2");
+    }
     if FORCE_BYTE_PTR.get() {
         cmd.env("CPIC_FORCE_BYTE_PTR", "1");
     }
@@ -243,8 +260,9 @@ pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>
 }
 
 pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Result<Vec<Vec<u8>>, String> {
-    // the forced build of a program runs beside the plain one: each needs a folder of its own
-    let dir = scratch(&format!("{name}{}", if FORCE_BYTE_PTR.get() { "-byte" } else { "" }));
+    // the forced build and the build for speed of a program run beside the plain one: each needs a folder of its own
+    let variant = if FORCE_BYTE_PTR.get() { "-byte" } else if SPEED.get() { "-O2" } else { "" };
+    let dir = scratch(&format!("{name}{variant}"));
     let also: Vec<String> = spec
         .also
         .iter()

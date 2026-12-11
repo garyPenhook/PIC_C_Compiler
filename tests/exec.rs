@@ -128,6 +128,22 @@ exec_tests!(
     di_race
 );
 
+/// The programs again, built with `-O2`: those with loops, switches, arithmetic and copies, which that option compiles
+/// differently.
+mod speed {
+    macro_rules! speed_tests {
+        ($($name:ident),* $(,)?) => { $( #[test] fn $name() { super::common::check_speed(stringify!($name), "16F18345"); } )* };
+    }
+
+    speed_tests!(arith, shifts, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr);
+
+    /// On two PIC18: the program recurses deeper than the RAM of the PIC16 above holds.
+    #[test]
+    fn recursion() {
+        super::common::check_speed("recursion", "18F46K22");
+    }
+}
+
 #[test]
 fn several_source_files() {
     common::check_path("several_source_files", &common::root().join("tests/c/multi/main.c"));

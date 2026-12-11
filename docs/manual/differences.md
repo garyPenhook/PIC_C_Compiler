@@ -83,7 +83,7 @@ the headers both have:
 | assembler and linker | its own assembler for each module, then a linker that places psects (DS-50002737L chapters 6 and 7) | one assembly file with every address fixed, assembled by XC8's `pic-as` or, without it, by `cpic` itself (PIC18 and PIC16) | 6, 7 |
 | listing files | `.lst` with the call graph and pointer reference graph | the `.S` file and `--report` | 6.6, 8 |
 | debugging | ELF with C source lines, on `-g` options | ELF with C source lines and typed variables, always | 7.5 |
-| optimisation levels | `-O0` to `-O3`, `-Os` | the optimiser on, or off with `-O0` | 4.6.10, 5.13 |
+| optimisation levels | `-O0` to `-O3`, `-Os` | size (the default, `-Os`), speed (`-O2`) or off (`-O0`) | 4.6.10, 5.13 |
 | messages | numbered messages (chapter 10 of DS-50002737L) | named codes such as `E-TYPE` (chapter 10 of this guide) | 10 |
 | parts | the PIC10, PIC12, PIC16 and PIC18 families | the PIC18 parts of section 2.1.1 and the enhanced mid-range PIC16 parts of section 2.1.7 | 2.1 |
 

@@ -160,6 +160,35 @@ fn each_family_defines_its_own_macros() {
     }
 }
 
+/// `-O2` builds for speed, `-Os` and `-O1` are the default, and the last `-O` option counts.
+#[test]
+fn the_last_optimisation_option_counts() {
+    let dir = scratch("levels");
+    let src = dir.join("l.c");
+    std::fs::write(
+        &src,
+        "volatile unsigned int r[8]; unsigned int a[8];\n\
+         int main(void) { unsigned char i; for (i = 0; i < 8; i++) a[i] = i * 100u; for (i = 0; i < 8; i++) r[i] = a[i] / 7u + (a[i] << 5); return 0; }\n",
+    )
+    .unwrap();
+    let build = |options: &[&str]| {
+        let out = dir.join("l.hex");
+        let mut args = vec![src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()];
+        args.extend(options);
+        let (ok, err) = cpic(&args);
+        assert!(ok, "{options:?}: {err}");
+        std::fs::read_to_string(out.with_extension("S")).unwrap()
+    };
+    let size = build(&[]);
+    let speed = build(&["-O2"]);
+    assert_ne!(speed, size, "-O2 built the same code as no option");
+    for same in [&["-Os"][..], &["-O1"], &["-O2", "-Os"], &["-O0", "-Os"]] {
+        assert!(build(same) == size, "{same:?}");
+    }
+    assert!(build(&["-Os", "-O2"]) == speed);
+    assert!(build(&["-O2", "-O0"]) == build(&["-O0"]));
+}
+
 #[test]
 fn a_syntax_error_is_reported_at_its_place() {
     let dir = scratch("syntax");

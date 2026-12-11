@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+* `-O2` now builds for speed (PIC18 and PIC16): repeated instruction runs stay inline instead of becoming shared routines,
+  and more code is written out. On the PIC18F27Q10 `benchmarks/bench.c` takes 46% fewer cycles and 13% more flash, and
+  `benchmarks/large/large.c` 19% fewer cycles and 24% more flash. Before, `-O2` was accepted and did nothing. A build
+  with no option, `-Os` or `-O1` is unchanged, and the last `-O` option now counts (`-O0 -Os` used to stay at `-O0`).
 * Much smaller `printf` and `sprintf` for plain conversions: `%d %i %u %x %X` with no flags and no width (or padded with
   zeros alone), and `%c %s` with no width, call routines of their own that need no division and no buffer. A program that
   has no `sprintf` and uses no count of a `printf` also passes each character straight to `putch`. On the PIC18F27Q10 a

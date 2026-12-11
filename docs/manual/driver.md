@@ -228,7 +228,8 @@ purpose.
 | | `-h`, `--help` | the usage | | 4.6.16 |
 | | `-V`, `--version` | the version | | 4.6.16 |
 | Optimisation | `-O0` | no optimisation | optimised | 4.6.10 |
-| | `-O1`, `-O2`, `-Os` | accepted; the same as no option | | 4.6.10 |
+| | `-O2` | optimise for speed (PIC18, PIC16) | optimised for size | 4.6.10 |
+| | `-O1`, `-Os` | the same as no option | | 4.6.10 |
 | Memory | `--stack-size N` | bytes of the software stack | the RAM left free | 4.6.11 |
 | | `--vla-size N` | bytes of the pool of variable length arrays | 256 | 4.6.12 |
 | Tools | `--devices DIR` | device descriptions to use instead of the built-in ones | built in | 4.6.13 |
@@ -357,10 +358,25 @@ statement. It is meant for finding a fault in the compiler, and its form changes
 cpic main.c --device 18F27Q10 -O0
 ```
 
-The optimiser has one level, and it is on unless `-O0` is given. `-O0` turns off every optimisation of section 5.13: the
-code is larger and slower, and each statement's code is plainly there to read. `-O1`, `-O2` and `-Os` are accepted, so that
-a makefile written for another compiler works, and mean the same as no option. A program that behaves differently with and
-without `-O0` has found a fault in the compiler; please report it.
+The optimiser is on unless `-O0` is given. It makes the program small: that is what no option does, and `-Os` and `-O1`
+mean the same. `-O2` makes it faster at the cost of flash, on the PIC18 and the enhanced mid-range PIC16; on the dsPIC33 it
+changes nothing. With `-O2` the compiler
+
+* does not move repeated runs of instructions into shared routines, each use of which costs a call and a return (PIC18);
+* writes out more copies, shifts and comparisons where it would otherwise loop or call a routine;
+* chooses a jump table for a `switch` where that is faster.
+
+How much it gains depends on the program. Two measured on the PIC18F27Q10 with the simulator, from `benchmarks`:
+
+| Program | Flash, bytes | Instruction cycles | Flash, bytes, `-O2` | Instruction cycles, `-O2` |
+|---|---|---|---|---|
+| `bench.c` | 5690 | 2 084 236 | 6430 | 1 120 825 |
+| `large/large.c` | 10066 | 1 859 102 | 12454 | 1 499 606 |
+
+A program that fits the part without `-O2` can be too large with it. `-O0` turns off every optimisation of section 5.13: the
+code is larger and slower, and each statement's code is plainly there to read. Of several `-O` options the last one counts.
+A program that behaves differently with and without `-O0`, or with and without `-O2`, has found a fault in the compiler;
+please report it.
 
 ### 4.6.11 `--stack-size N`: the software stack
 

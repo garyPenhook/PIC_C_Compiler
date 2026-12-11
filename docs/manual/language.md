@@ -2050,7 +2050,7 @@ names C objects `_name`, has to be changed.
 
 ## 5.13 Optimizations
 
-The optimiser is on unless `-O0` is given (section 4.6.10). It works on the whole program, so its passes see across functions
+The optimiser is on unless `-O0` is given, and makes the program small unless `-O2` asks for speed (section 4.6.10). It works on the whole program, so its passes see across functions
 and files:
 
 * constant folding and propagation, also through function arguments and results, and across functions;

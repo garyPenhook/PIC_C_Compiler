@@ -24,7 +24,8 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   --report        print words per routine and every RAM object
   --ir            print the intermediate representation handed to the back end
   -O0             no optimisation
-  -O1, -O2, -Os   accepted, and the same as giving no -O option: the optimiser has one level
+  -O2             optimise for speed: faster code that takes more flash (PIC18 and PIC16)
+  -O1, -Os        the same as giving no -O option: optimise for size
   --stack-size N  bytes of the software stack of recursive routines (default: the RAM the program leaves free)
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
@@ -106,6 +107,7 @@ fn real_main() -> ExitCode {
     );
     let mut builtin = false;
     let (mut asm_only, mut want_report, mut optimise, mut dump_ir) = (false, false, true, false);
+    let mut speed = false;
     let mut stack_size: Option<u32> = None;
     let mut modules = Modules::default();
     let mut fo = front::FrontOptions::default();
@@ -174,8 +176,17 @@ fn real_main() -> ExitCode {
                 dump_ir = true;
                 Ok(())
             }
+            // of several -O options the last one counts
             "-O0" => {
-                optimise = false;
+                (optimise, speed) = (false, false);
+                Ok(())
+            }
+            "-O1" | "-Os" => {
+                (optimise, speed) = (true, false);
+                Ok(())
+            }
+            "-O2" => {
+                (optimise, speed) = (true, true);
                 Ok(())
             }
             "--stack-size" => value("a number of bytes").and_then(|v| match v.parse::<u32>() {
@@ -196,7 +207,6 @@ fn real_main() -> ExitCode {
                     "--vla-size needs a number of bytes from 1 to 65535, not `{v}`"
                 )),
             }),
-            "-O1" | "-O2" | "-Os" => Ok(()),
             s if s.starts_with('-') => Err(format!("unknown option {s}\n{USAGE}")),
             _ if matches!(Path::new(&a).extension().and_then(|e| e.to_str()), Some("s" | "S" | "asm" | "as")) => {
                 modules.files.push(a.into());
@@ -272,6 +282,7 @@ fn real_main() -> ExitCode {
     let pic18 = dev.device.family == "pic18";
     program.seek_sum = dev.device.family == "pic16e";
     program.flash_small = pic18 && dev.memory.program.size <= 0x1_0000 || dev.device.family == "pic16e";
+    program.speed = speed;
     if optimise {
         backend::opt::optimize(&mut program, true);
         if dev.device.family != "dspic33" {

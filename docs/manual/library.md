@@ -468,8 +468,8 @@ small or not.
 
 Each figure is a whole program for the PIC18F27Q10: `putch` for EUSART1 and a loop that prints one `volatile` variable,
 followed by `"\r\n"`. Flash and RAM are in bytes, as each compiler reports them, for `cpic` as described here and for MPLAB
-XC8 v4.00 with `-Os` and with `-O2`. `cpic` is run with no
-optimisation option: it has one optimisation level, which is on unless `-O0` is given.
+XC8 v4.00 with `-Os` and with `-O2`. `cpic` is run with no optimisation option, which
+builds for size.
 
 | In the loop | `cpic` flash | `cpic` RAM | XC8 `-Os` flash | XC8 `-Os` RAM | XC8 `-O2` flash | XC8 `-O2` RAM |
 |---|---|---|---|---|---|---|
