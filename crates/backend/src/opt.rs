@@ -2861,6 +2861,79 @@ fn forward_temps(p: &mut Program) -> bool {
     changed
 }
 
+/// `T = c ? a : b` followed by `x = T`: a front-end temporary written by every arm of an `If` and read once, by the
+/// statement right after it. The arms write `x` instead, and the copy goes. Each arm must be the one assignment (its
+/// value is worked out before `x` changes, and no condition is evaluated after an arm ran), and the `If` must have an
+/// `else` so that every path writes `T`. `x` is a whole, non-volatile variable of the width of `T`.
+fn merge_branch_temps(p: &mut Program) -> bool {
+    let vars = p.vars.clone();
+    let mut cnt = Cnt { reads: HashMap::new(), writes: HashMap::new() };
+    let mut addr = HashSet::new();
+    for (_, body) in all_bodies(p) {
+        w_block(&mut cnt, body);
+        addr.extend(scan(body).addr);
+    }
+    let arms_writes = |b: &[S], t: VarId| matches!(b, [S { st: St::Assign(d, e), .. }] if d.base == Base::Var(t) && d.idx.is_none() && d.bit.is_none() && d.dbit.is_none() && d.off == 0 && u32::from(d.width()) == vars[t].bytes * 8 && u32::from(e.w) == vars[t].bytes * 8);
+    fn go(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, cnt: &Cnt, arms_writes: &dyn Fn(&[S], VarId) -> bool) -> bool {
+        let mut changed = false;
+        let mut i = 0;
+        while i + 1 < b.len() {
+            let hit = (|| {
+                let St::If(arms, other) = &b[i].st else { return None };
+                let St::Assign(x, r) = &b[i + 1].st else { return None };
+                let ExK::Load(rp) = &r.k else { return None };
+                let (Base::Var(t), Base::Var(xv)) = (rp.base.clone(), x.base.clone()) else { return None };
+                let whole = |pl: &Place, v: VarId| pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && u32::from(pl.width()) == vars[v].bytes * 8;
+                let ok = t != xv
+                    && whole(rp, t)
+                    && whole(x, xv)
+                    && vars[t].name == "(temporary)"
+                    && vars[t].kind == VarKind::Hidden
+                    && !vars[t].volatile
+                    && !vars[t].by_ref
+                    && !addr.contains(&t)
+                    && cnt.reads.get(&t) == Some(&1)
+                    && cnt.writes.get(&t).copied() == Some(arms.len() as u32 + 1)
+                    && vars[t].bytes == vars[xv].bytes
+                    && !vars[xv].volatile
+                    && !vars[xv].by_ref
+                    && !addr.contains(&xv)
+                    && !other.is_empty()
+                    && arms.iter().all(|(_, a)| arms_writes(a, t))
+                    && arms_writes(other, t);
+                ok.then(|| (t, x.clone()))
+            })();
+            if let Some((_, x)) = hit {
+                if let St::If(arms, other) = &mut b[i].st {
+                    for blk in arms.iter_mut().map(|(_, a)| a).chain(std::iter::once(other)) {
+                        if let St::Assign(d, _) = &mut blk[0].st {
+                            *d = x.clone();
+                        }
+                    }
+                }
+                b.remove(i + 1);
+                changed = true;
+                continue;
+            }
+            i += 1;
+        }
+        for s in b.iter_mut() {
+            for sub in blocks_mut(&mut s.st) {
+                changed |= go(sub, vars, addr, cnt, arms_writes);
+            }
+        }
+        changed
+    }
+    let mut changed = false;
+    for (_, body) in all_bodies(p) {
+        if body.iter().any(|s| matches!(s.st, St::Asm(_))) {
+            continue;
+        }
+        changed |= go(body, &vars, &addr, &cnt, &arms_writes);
+    }
+    changed
+}
+
 /// Constants held in a routine's own locals flow forward through the routine's top-level statements:
 /// into the straight-line ones, into the conditions of an `If` (one whose condition is known is
 /// replaced by the arm it takes) and through a loop run at compile time. Any other compound statement
@@ -6032,6 +6105,7 @@ fn optimize_core(p: &mut Program) {
         changed |= eval_pure_calls(p);
         changed |= propagate_locals(p);
         changed |= forward_temps(p);
+        changed |= merge_branch_temps(p);
         changed |= thread_flags(p);
         changed |= flash_rereads(p);
         changed |= global_value_sets(p);

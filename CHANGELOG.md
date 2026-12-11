@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+* `x = c ? a : b` writes `x` from each arm instead of building the value in a temporary and copying it: two words less for a
+  16-bit pointer or integer.
 * `&array + index` on the PIC18 adds the array's address to the index as two immediates (`movlw low(a)` / `addwf`, `movlw high(a)` /
   `addwfc`) in place of staging the address in a temporary first: 4 words less at each use, 52 bytes in a 1.5 KB program.
 * A loop counter wider than a byte (`int i`, `unsigned`, `size_t`) is kept in a byte when its loop has a constant start and
