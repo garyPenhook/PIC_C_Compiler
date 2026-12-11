@@ -445,7 +445,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.2.0`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.3.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
