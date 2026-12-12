@@ -1,6 +1,10 @@
 # Changelog
 
 ## Unreleased
+* A loop counter that is read after its loop (`for (i = 0; i < 10; i++) ...; use(i);`, or the same written as a `while`) is kept in a
+  byte when its exit value fits one, and so is a `long` counter read by byte (`(uint8_t)i`, `i >> 8`): both took the full width before.
+  A compare of such a byte with a constant is made on the byte. The counter must still be the routine's own variable, written
+  only by constants and by loops that test it first against a constant, and never have its address taken.
 * `a[i] = p[i]` into a small local array (2 to 4 byte elements) reads through FSR0 and writes `movff POSTINC0, PLUSW1`, and a
   value loaded through a pointer is stored from the statement that stores it, instead of going through a temporary: the copy
   loop of a 5-element `int` array is 14 words smaller on the PIC18, and `ring_cmd` 26 words (1432 to 1380 bytes, XC8 -Os 1396).

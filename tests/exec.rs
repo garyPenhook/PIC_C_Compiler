@@ -25,6 +25,7 @@ exec_tests!(
     skip_branch,
     scaled_idx,
     ptr_copy,
+    loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
     conf_limits,
@@ -347,4 +348,19 @@ fn ptr_copy_q41() {
 #[test]
 fn ptr_copy_pic16() {
     common::check_on("ptr_copy", "16F18345");
+}
+
+#[test]
+fn loop_after_k22() {
+    common::check_on("loop_after", "18F46K22");
+}
+
+#[test]
+fn loop_after_q41() {
+    common::check_on("loop_after", "18F16Q41");
+}
+
+#[test]
+fn loop_after_pic16() {
+    common::check_on("loop_after", "16F18345");
 }

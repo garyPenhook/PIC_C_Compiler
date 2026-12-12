@@ -708,6 +708,24 @@ fn fold(e: &mut Ex) {
         ExK::Abs(x) if x.w == w => x.as_const().map(|v| (as_i64(v, x.w, true).unsigned_abs() as u32) & mask(w)),
         ExK::Com(x) if x.w == w => x.as_const().map(|v| !v),
         ExK::NotB(x) => x.as_const().map(|v| (v == 0) as u32),
+        // A byte widened without a sign compared with a constant of 0 to 255, or with another such byte: the compare is made
+        // on the bytes (the widening cannot change the order, whether the wide compare is signed or not).
+        ExK::Cmp(k, a, b)
+            if a.w == b.w
+                && a.w > 8
+                && {
+                    let byte = |x: &Ex| matches!(&x.k, ExK::Conv(i) if i.w == 8 && !i.signed);
+                    let small = |x: &Ex| x.as_const().is_some_and(|c| (0..=255).contains(&as_i64(c, x.w, x.signed)));
+                    (byte(a) && (byte(b) || small(b))) || (small(a) && byte(b))
+                } =>
+        {
+            let narrow = |x: &Ex| match &x.k {
+                ExK::Conv(i) => (**i).clone(),
+                _ => Ex::konst(x.as_const().unwrap_or(0), 8, false),
+            };
+            *e = Ex::new(ExK::Cmp(*k, Box::new(narrow(a)), Box::new(narrow(b))), w, signed);
+            return;
+        }
         ExK::Cmp(k, a, b) if a.w == b.w => match (a.as_const(), b.as_const()) {
             (Some(x), Some(y)) => {
                 let s = a.signed || b.signed;
@@ -3731,6 +3749,12 @@ fn blocks_mut(st: &mut St) -> Vec<&mut Vec<S>> {
     }
 }
 
+/// Whether a statement of `b`, at any depth, is a label, a jump to one, a call of a subroutine of the routine or raw assembly:
+/// code that can enter or leave the middle of a block.
+fn has_jump_label(b: &[S]) -> bool {
+    b.iter().any(|s| matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Asm(_)) || sub_blocks_of(&s.st).into_iter().any(has_jump_label))
+}
+
 fn has_continue(s: &S) -> bool {
     matches!(s.st, St::Continue) || sub_blocks_of(&s.st).into_iter().any(|b| b.iter().any(has_continue))
 }
@@ -6174,7 +6198,8 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
         vars: &'a [Var],
         /// Counters of loops that qualify, and those that do not or are used otherwise.
         ok: HashMap<VarId, bool>,
-        /// The places that name the variable, and the ones of them that are the head of a qualifying loop.
+        /// The places that name the variable, and the ones of them that are writes whose value is known to stay in a
+        /// byte: the head of a qualifying loop, a constant, the step of a loop that tests the variable first.
         named: HashMap<VarId, u32>,
         heads: HashMap<VarId, u32>,
     }
@@ -6197,22 +6222,71 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
                     self.bad(v);
                 }
             }
+            // `v = c` with a constant a byte holds.
+            if let St::Assign(dp, de) = &s.st
+                && let Some(v) = whole_var(dp, self.vars)
+                && let Some(c) = de.as_const()
+                && (0..=255).contains(&as_i64(c, de.w, de.signed))
+            {
+                *self.heads.entry(v).or_default() += 1;
+                self.ok.entry(v).or_insert(true);
+            }
+            // `while (v < N) { ...; v += s; }`: the step is the last statement, nothing else in the body writes `v`, so it
+            // runs only with `v < N` and leaves at most N - 1 + s, which a byte holds. The value after the loop is the same.
+            if let St::While(c, body) = &s.st
+                && let ExK::Cmp(k @ (CmpKind::Lt | CmpKind::Le), a, b) = &c.k
+                && let ExK::Load(pl) = &a.k
+                && let Some(v) = whole_var(pl, self.vars)
+                && a.w as u32 == self.vars[v].bytes * 8
+                && let Some(n) = b.as_const()
+                && let Some((last, rest)) = body.split_last()
+                && let Some(step) = match &last.st {
+                    St::Add(dp, k) if whole_var(dp, self.vars) == Some(v) => Some(i64::from(*k)),
+                    St::Assign(dp, de) if whole_var(dp, self.vars) == Some(v) => match &de.k {
+                        ExK::Bin(BinKind::Add, l, r) => [(l, r), (r, l)].iter().find_map(|(x, y)| match (&x.k, y.as_const()) {
+                            (ExK::Load(q), Some(st)) if whole_var(q, self.vars) == Some(v) && x.w == de.w => Some(as_i64(st, y.w, y.signed)),
+                            _ => None,
+                        }),
+                        _ => None,
+                    },
+                    _ => None,
+                }
+                && (1..=255).contains(&step)
+                && !writes_var(rest, v)
+                && !has_jump_label(rest)
+            {
+                let n = as_i64(n, b.w, b.signed);
+                let top = if *k == CmpKind::Lt { n - 1 } else { n };
+                if n >= 0 && top + step <= 255 {
+                    *self.heads.entry(v).or_default() += 1;
+                    self.ok.entry(v).or_insert(true);
+                }
+            }
         }
         fn place(&mut self, pl: &Place, _: Acc) {
-            if let Base::Var(v) = pl.base {
-                *self.named.entry(v).or_default() += 1;
+            match pl.base {
+                Base::Var(v) => *self.named.entry(v).or_default() += 1,
+                // a pointer: what it points at is read through its bytes
+                Base::Ptr(v) => self.bad(v),
+                _ => {}
             }
         }
         fn ex(&mut self, e: &Ex) {
             match &e.k {
-                ExK::Addr(pl) if matches!(pl.base, Base::Var(_)) => {
-                    if let Base::Var(v) = pl.base {
+                ExK::Addr(pl) if matches!(pl.base, Base::Var(_) | Base::Ptr(_)) => {
+                    if let Base::Var(v) | Base::Ptr(v) = pl.base {
                         self.bad(v);
                     }
                 }
+                ExK::Load(pl) if matches!(pl.base, Base::Ptr(_)) => {
+                    if let Base::Ptr(v) = pl.base {
+                        self.bad(v);
+                    }
+                }
+                // A read of the whole variable or of some of its bytes (the high ones are zero).
                 ExK::Load(pl) => {
                     if let Base::Var(v) = pl.base
-                        && !(whole_var(pl, self.vars) == Some(v) && e.w as u32 == self.vars[v].bytes * 8)
+                        && (pl.idx.is_some() || pl.bit.is_some() || pl.dbit.is_some() || pl.off + pl.bytes() > self.vars[v].bytes)
                     {
                         self.bad(v);
                     }
@@ -6251,6 +6325,39 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
     let vars = p.vars.clone();
     fn heads(b: &mut [S], set: &HashSet<VarId>, vars: &[Var]) {
         for s in b {
+            // `v += k`: a byte add.
+            if let St::Add(dp, _) = &mut s.st
+                && let Some(v) = whole_var(dp, vars)
+                && set.contains(&v)
+            {
+                dp.ty = Ty::Int(8, false);
+            }
+            // `v = c` and `v = v + s`: the byte is stored, the sum is a byte sum.
+            if let St::Assign(dp, de) = &mut s.st
+                && let Some(v) = whole_var(dp, vars)
+                && set.contains(&v)
+            {
+                let step = match &de.k {
+                    ExK::Bin(BinKind::Add, l, r) => [(l, r), (r, l)].iter().find_map(|(x, y)| match (&x.k, y.as_const()) {
+                        (ExK::Load(q), Some(st)) if whole_var(q, vars) == Some(v) => Some(st),
+                        _ => None,
+                    }),
+                    _ => None,
+                };
+                let new = match (de.as_const(), step) {
+                    (Some(c), _) => Some(Ex::konst(c, 8, false)),
+                    (None, Some(st)) => {
+                        let mut inner = dp.clone();
+                        inner.ty = Ty::Int(8, false);
+                        Some(Ex::new(ExK::Bin(BinKind::Add, Box::new(Ex::new(ExK::Load(inner), 8, false)), Box::new(Ex::konst(st, 8, false))), 8, false))
+                    }
+                    _ => None,
+                };
+                if let Some(new) = new {
+                    dp.ty = Ty::Int(8, false);
+                    *de = new;
+                }
+            }
             if let St::For { var, from, limit, .. } = &mut s.st
                 && let Some(v) = whole_var(var, vars)
                 && set.contains(&v)
@@ -6265,17 +6372,24 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
         }
     }
     for (_, body) in all_bodies(p) {
+        heads(body, &set, &vars);
         m_block(body, &mut |e: &mut Ex| {
             if let ExK::Load(pl) = &e.k
                 && let Base::Var(v) = pl.base
                 && set.contains(&v)
             {
-                let mut inner = pl.clone();
-                inner.ty = Ty::Int(8, false);
-                *e = Ex::new(ExK::Conv(Box::new(Ex::new(ExK::Load(inner), 8, false))), e.w, e.signed);
+                if pl.off == 0 && pl.bytes() == 1 && e.w == 8 {
+                    // already the first byte, which is the whole variable now
+                } else if pl.off == 0 {
+                    let mut inner = pl.clone();
+                    inner.ty = Ty::Int(8, false);
+                    *e = Ex::new(ExK::Conv(Box::new(Ex::new(ExK::Load(inner), 8, false))), e.w, e.signed);
+                } else {
+                    // a byte above the first: the value is below 256, so it is zero
+                    *e = Ex::konst(0, e.w, e.signed);
+                }
             }
         });
-        heads(body, &set, &vars);
     }
     for &v in &set {
         let var = &mut p.vars[v];
