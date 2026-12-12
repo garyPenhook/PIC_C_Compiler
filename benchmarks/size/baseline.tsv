@@ -1,19 +1,19 @@
 program	part	compiler	flags	flash	unit	ram
-fixmath	18F45K22	cpic		904	B	42
+fixmath	18F45K22	cpic		786	B	42
 fixmath	18F45K22	xc8	-O2	1098	B	46
 fixmath	18F45K22	xc8	-Os	1006	B	46
-fixmath	16F18345	cpic		504	words	50
+fixmath	16F18345	cpic		457	words	50
 fixmath	16F18345	xc8	-O2	644	words	48
 fixmath	16F18345	xc8	-Os	562	words	48
-kernels	18F45K22	cpic		282	B	83
+kernels	18F45K22	cpic		250	B	81
 kernels	18F45K22	xc8	-O2	312	B	74
 kernels	18F45K22	xc8	-Os	298	B	74
-kernels	16F18345	cpic		163	words	84
+kernels	16F18345	cpic		142	words	82
 kernels	16F18345	xc8	-O2	205	words	77
 kernels	16F18345	xc8	-Os	175	words	76
-textproto	18F45K22	cpic		642	B	50
+textproto	18F45K22	cpic		630	B	48
 textproto	18F45K22	xc8	-O2	774	B	42
 textproto	18F45K22	xc8	-Os	706	B	42
-textproto	16F18345	cpic		416	words	55
+textproto	16F18345	cpic		401	words	55
 textproto	16F18345	xc8	-O2	496	words	45
 textproto	16F18345	xc8	-Os	440	words	45
