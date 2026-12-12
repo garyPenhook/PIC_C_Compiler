@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 * A loop counter that is read after its loop (`for (i = 0; i < 10; i++) ...; use(i);`, or the same written as a `while`) is kept in a
   byte when its exit value fits one, and so is a `long` counter read by byte (`(uint8_t)i`, `i >> 8`): both took the full width before.
   A compare of such a byte with a constant is made on the byte. The counter must still be the routine's own variable, written
