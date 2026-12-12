@@ -62,7 +62,7 @@ source is a known program-memory address; dropping `const` warns. A string liter
 gets a copy in RAM (section 5.3.8.5).
 
 **What it means for you.** A function that reads text through a `const char *` works on a string literal in program memory and on a
-buffer in RAM, with the same code. A `const` table of integers lives in program memory and costs no RAM. A function that
+buffer in RAM, with the same code. A `const` table, structure or `float` made of constants lives in program memory and costs no RAM (section 5.3.13.1). A function that
 *writes* through a pointer takes a plain `T *`, which can only point into RAM. See section 5.3.8.
 
 **Status.** Part built. The record also describes `__rom` and `__ram` qualifiers and 2-byte "flash" pointers; they are not
@@ -98,13 +98,14 @@ back end.
 
 ## ADR 0006: printf and varargs
 
-**Decision.** A call of `printf` or `sprintf` with a string-literal format is expanded at compile time into calls of one routine
+**Decision.** A call of `printf`, `sprintf` or `snprintf` with a string-literal format is expanded at compile time into calls of one routine
 per conversion. A format that is not a literal is an error with a suggested remedy. A function you write yourself may be
 variadic (amended 2026-12-04): each call stores its variable arguments, promoted, in an area of the called function, and
 `<stdarg.h>` reads them from there.
 
 **What it means for you.** Smaller code than a run-time format interpreter, and format mistakes are found when you compile.
-The price is that a format cannot be chosen at run time. Your own variadic functions work as in C, except that one cannot be
+The price is that the format of these three cannot be chosen at run time;
+`vprintf`, `vsprintf` and `vsnprintf` read theirs then (section 9.6.5). Your own variadic functions work as in C, except that one cannot be
 called through a function pointer; each takes RAM for the most variable arguments any call passes. See sections 5.8.5 and
 9.6.3, and Appendix A.4.
 

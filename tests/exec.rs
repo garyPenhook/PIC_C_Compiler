@@ -59,6 +59,12 @@ exec_tests!(
     flash_reread,
     ptr_narrow,
     flash_ptr_table,
+    const_agg,
+    critical,
+    snprintf,
+    vsnprintf_int,
+    own_vprintf,
+    snprintf_isr,
     ptr_index,
     init,
     recursion,
@@ -364,4 +370,23 @@ fn loop_after_q41() {
 #[test]
 fn loop_after_pic16() {
     common::check_on("loop_after", "16F18345");
+}
+
+/// Constant structures in program memory built without the optimiser and for speed, on both 8-bit families.
+#[test]
+fn const_aggregates_at_every_level() {
+    if !common::require_sim("const_agg at -O0 and -O2") {
+        return;
+    }
+    // no table takes RAM, the one declared `extern` before its definition included
+    let dir = common::scratch("const-agg-ram");
+    let hex = common::cpic_build("tests/c/const_agg.c".as_ref(), &dir, &["tests/c/const_agg_b.c"]).unwrap();
+    let listing = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+    for table in ["C_tbl", "C_w", "C_cal", "C_cmds", "C_other", "C_gain"] {
+        assert!(!listing.lines().any(|l| l.starts_with(&format!("{table} equ "))), "{table} is in RAM");
+    }
+    common::check_speed("const_agg", "16F18076");
+    common::check_on_unoptimised("const_agg", "18F27Q10");
+    common::check_on_unoptimised("const_agg", "16F18076");
+    common::check_on_forced("const_agg", "18F27Q10");
 }

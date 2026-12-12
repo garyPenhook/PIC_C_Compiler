@@ -371,7 +371,7 @@ How much it gains depends on the program. Two measured on the PIC18F27Q10 with t
 | Program | Flash, bytes | Instruction cycles | Flash, bytes, `-O2` | Instruction cycles, `-O2` |
 |---|---|---|---|---|
 | `bench.c` | 5584 | 1 990 505 | 6368 | 1 040 746 |
-| `large/large.c` | 9442 | 1 480 458 | 11644 | 1 220 833 |
+| `large/large.c` | 9462 | 1 481 289 | 11684 | 1 221 624 |
 
 A program that fits the part without `-O2` can be too large with it. `-O0` turns off every optimisation of section 5.13: the
 code is larger and slower, and each statement's code is plainly there to read. Of several `-O` options the last one counts.
@@ -461,7 +461,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.4.2`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.5.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
@@ -493,7 +493,7 @@ These macros are defined in every source file:
 | `__CHAR_UNSIGNED__` | `1` unless `-fsigned-char` |
 
 `<xc.h>` adds `__XC`, `__XC8` and `__XC8_VERSION` (`40000`), and `__PICC18__` on a PIC18 or `__PICC__` and `__PICCPRO__` on a PIC16,
-for source that tests them (section 9.7.9). On the dsPIC33 it adds nothing to `<cpic.h>`.
+for source that tests them (section 9.7.10). On the dsPIC33 it adds nothing to `<cpic.h>`.
 
 <!-- check: device 16F18345 -->
 ```c

@@ -414,15 +414,26 @@ impl Pp {
                     seen_else: false,
                 });
             }
-            "elif" => {
+            // `#elifdef` and `#elifndef` are C23's, honoured under C99 and C11 too: ignored in a skipped group, one would
+            // leave the wrong group compiled without a word
+            d @ ("elif" | "elifdef" | "elifndef") => {
                 let Some(c) = self.conds.last() else {
-                    return self.diags.error("E-PP", span, "#elif without #if");
+                    return self.diags.error("E-PP", span, format!("#{d} without #if"));
                 };
                 if c.seen_else {
-                    return self.diags.error("E-PP", span, "#elif after #else");
+                    return self.diags.error("E-PP", span, format!("#{d} after #else"));
                 }
                 let (parent, taken) = (c.parent, c.taken);
-                let v = parent && !taken && self.eval_if(rest, span);
+                let v = parent
+                    && !taken
+                    && match (d, rest.first()) {
+                        ("elif", _) => self.eval_if(rest, span),
+                        (_, Some(t)) if t.k == Tk::Ident => self.macros.contains_key(&t.text) == (d == "elifdef"),
+                        _ => {
+                            self.diags.error("E-PP", span, format!("#{d} needs a macro name"));
+                            false
+                        }
+                    };
                 let c = self.conds.last_mut().unwrap();
                 c.active = v;
                 c.taken |= v;
@@ -1499,6 +1510,12 @@ mod tests {
             "yes"
         );
         assert_eq!(ok("#if 0\na\n#elif 1\nb\n#else\nc\n#endif"), "b");
+        let q = "#define Q 1\n";
+        assert_eq!(ok(&format!("{q}#if 0\na\n#elifdef Q\nb\n#else\nc\n#endif")), "b");
+        assert_eq!(ok(&format!("{q}#if 0\na\n#elifndef Q\nb\n#else\nc\n#endif")), "c");
+        assert_eq!(ok("#if 0\na\n#elifndef Q\nb\n#else\nc\n#endif"), "b");
+        assert_eq!(ok(&format!("{q}#ifdef Q\na\n#elifdef Q\nb\n#endif")), "a");
+        assert_eq!(ok("#if 0\n#if 1\n#elifdef\n#endif\n#endif\nz"), "z");
         assert_eq!(
             ok("#ifdef Q\na\n#else\nb\n#endif\n#ifndef Q\nc\n#endif"),
             "b c"

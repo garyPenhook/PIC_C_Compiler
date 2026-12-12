@@ -1,14 +1,16 @@
-/* <stdio.h> (C99 7.19), the output half, specialised at compile time (ADR 0006). `printf` and `sprintf` are not functions:
-   a call whose format is a string literal is expanded into calls of the `__pf_*` routines below, one for each piece of the
-   format and each conversion, so a conversion nothing uses costs nothing. A conversion with no flags and no width (and one
+/* <stdio.h> (C99 7.19), the output half, specialised at compile time (ADR 0006). `printf`, `sprintf` and `snprintf` are not
+   functions: a call whose format is a string literal is expanded into calls of the `__pf_*` routines below, one for each
+   piece of the format and each conversion, so a conversion nothing uses costs nothing. A conversion with no flags and no width (and one
    padded with zeros alone) calls a much smaller routine than the others. Output goes through `putch`, which the program
    defines, as XC8's does:  void putch(char c) { ... }
-   Conversions: d i u o x X c s p % with the flags - 0 + space #, a width, and the lengths h hh l ll; and f F e E g G, with a
-   precision of 0 to 9 (default 6), for a float or double argument. A width, and the precision of those, may be `*`. No other
-   precision, no `%a`, no `%n`, no input. */
+   Conversions: d i u o x X c s p % with the flags - 0 + space #, a width, and the lengths h hh l ll j z t; and f F e E g G,
+   with a precision of 0 to 9 (default 6), for a float or double argument. A width, and the precision of those, may be `*`. No
+   other precision, no `%a`, no `%n`, no input.
+   `vprintf`, `vsprintf` and `vsnprintf` are functions that read their format when the program runs (`__vpf`, below). */
 #ifndef _CPIC_STDIO_H
 #define _CPIC_STDIO_H
 #include <stddef.h>
+#include <stdarg.h>
 
 #define EOF (-1)
 
@@ -29,6 +31,41 @@ static void __pf_out(char c)
         __pf_count = n;
     }
     __pf_count++;
+}
+
+/* `snprintf` and `vsnprintf`: the same, storing no more than the room left. In a program that has one, the compiler makes
+   `__pf_out` a call of `__pf_out_n`; in any other the routines of this group are emptied. */
+static unsigned int __pf_room = 0xFFFF;     /* what `sprintf` may store: no limit */
+static char __pf_none;                      /* where the terminating null goes when the size is 0 */
+
+static void __pf_out_n(char c)
+{
+    if (__pf_sink) {
+        if (__pf_room) {
+            __pf_room--;
+            *__pf_sink++ = c;
+        }
+    } else {
+        unsigned int n = __pf_count;
+        putch(c);
+        __pf_sink = 0;
+        __pf_count = n;
+    }
+    __pf_count++;
+}
+
+static void __pf_begin_n(char *buf, unsigned int size)
+{
+    __pf_sink = size ? buf : &__pf_none;
+    __pf_room = size ? size - 1 : 0;
+    __pf_count = 0;
+}
+
+static int __pf_end_n(void)
+{
+    *__pf_sink = 0;
+    __pf_room = 0xFFFF;
+    return (int)__pf_count;
 }
 
 static void __pf_begin(char *buf)
@@ -613,5 +650,226 @@ static int puts(const char *s)
         putch(*s++);
     putch('\n');
     return 0;
+}
+
+/* The format of `vprintf`, `vsprintf` and `vsnprintf`, read as the program runs. It takes what the expanded `printf` takes,
+   and a precision on integers and strings as well. The length `ll` (and `j`), `%a` and `%n` are not provided: from the
+   first of them on, the rest of the format is written as it stands and no more arguments are taken. */
+
+/* `%f %e %g`, given the bits of the value: emptied by the compiler in a program that passes no `float` to a variadic
+   function. No floating type is named here, which would bring the float library into every program of some parts. */
+static void __vpf_float(unsigned long bits, unsigned char prec, unsigned char width, unsigned char flags, char conv)
+{
+    if (conv == 'f' || conv == 'F')
+        __pf_f(bits, prec, width, flags);
+    else
+        __pf_eg(bits, prec, width, flags, conv);
+}
+
+/* `prec` is below 0 when none was given */
+static void __vpf_int(unsigned long v, unsigned char neg, unsigned char base, char conv, unsigned char width,
+                      unsigned char flags, int prec)
+{
+    char tmp[11], sign = 0;
+    unsigned char n = 0, d, prefix = 0;
+    unsigned int zeros = 0, len;
+    unsigned char zero = v == 0;
+    while (v) {
+        d = (unsigned char)(v % base);
+        tmp[n++] = (char)(d < 10 ? '0' + d : (conv == 'X' ? 'A' : 'a') + d - 10);
+        v /= base;
+    }
+    if (!n && prec)
+        tmp[n++] = '0';
+    if (prec > (int)n)
+        zeros = (unsigned int)prec - n;
+    if (conv == 'd' || conv == 'i') {
+        if (neg)
+            sign = '-';
+        else if (flags & 8)
+            sign = '+';
+        else if (flags & 16)
+            sign = ' ';
+    }
+    if (flags & 4) {
+        if (base == 16 && !zero)
+            prefix = 2;
+        else if (base == 8 && !zeros && (!n || tmp[n - 1] != '0'))
+            zeros = 1;
+    }
+    len = n + zeros + (sign ? 1 : 0) + prefix;
+    if (prec >= 0)
+        flags &= (unsigned char)~2;
+    if (!(flags & 3) && width > len)
+        __pf_pad((unsigned char)(width - len), ' ');
+    if (sign)
+        __pf_out(sign);
+    if (prefix) {
+        __pf_out('0');
+        __pf_out(conv);
+    }
+    if ((flags & 3) == 2 && width > len)
+        __pf_pad((unsigned char)(width - len), '0');
+    while (zeros--)
+        __pf_out('0');
+    while (n)
+        __pf_out(tmp[--n]);
+    if ((flags & 1) && width > len)
+        __pf_pad((unsigned char)(width - len), ' ');
+}
+
+static void __vpf(const char *f, va_list ap)
+{
+    char c;
+    while ((c = *f++) != 0) {
+        const char *start = f - 1;
+        unsigned char flags = 0, width = 0, h = 0, l = 0, unknown = 0;
+        int prec = -1;
+        if (c != '%') {
+            __pf_out(c);
+            continue;
+        }
+        for (;;) {
+            c = *f++;
+            if (c == '-')
+                flags |= 1;
+            else if (c == '0')
+                flags |= 2;
+            else if (c == '#')
+                flags |= 4;
+            else if (c == '+')
+                flags |= 8;
+            else if (c == ' ')
+                flags |= 16;
+            else
+                break;
+        }
+        if (c == '*') {
+            int w = va_arg(ap, int);
+            flags = __pf_sflags(w, flags);
+            width = __pf_swidth(w);
+            c = *f++;
+        } else {
+            unsigned int w = 0;
+            for (; c >= '0' && c <= '9'; c = *f++)
+                if (w <= 255)
+                    w = w * 10 + (unsigned char)(c - '0');
+            width = w > 255 ? 255 : (unsigned char)w;
+        }
+        if (c == '.') {
+            c = *f++;
+            prec = 0;
+            if (c == '*') {
+                prec = va_arg(ap, int);
+                if (prec < 0)
+                    prec = -1;
+                c = *f++;
+            } else {
+                for (; c >= '0' && c <= '9'; c = *f++)
+                    if (prec <= 255)
+                        prec = prec * 10 + (c - '0');
+            }
+        }
+        for (;; c = *f++) {
+            if (c == 'h')
+                h++;
+            else if (c == 'l')
+                l++;
+            else if (c == 'j')
+                l += 2;
+            else if (c != 'z' && c != 't')
+                break;
+        }
+        if (l > 1)
+            unknown = 1;
+        else switch (c) {
+        case 'd':
+        case 'i': {
+            long v = l ? va_arg(ap, long) : va_arg(ap, int);
+            if (h == 1)
+                v = (short)v;
+            else if (h)
+                v = (signed char)v;
+            __vpf_int(v < 0 ? -(unsigned long)v : (unsigned long)v, v < 0, 10, c, width, flags, prec);
+            break;
+        }
+        case 'u':
+        case 'o':
+        case 'x':
+        case 'X': {
+            unsigned long v = l ? va_arg(ap, unsigned long) : va_arg(ap, unsigned int);
+            if (h == 1)
+                v = (unsigned short)v;
+            else if (h)
+                v = (unsigned char)v;
+            __vpf_int(v, 0, c == 'u' ? 10 : c == 'o' ? 8 : 16, c, width, flags, prec);
+            break;
+        }
+        case 'c':
+            __pf_c(va_arg(ap, int), width, flags);
+            break;
+        case 's': {
+            const char *s = va_arg(ap, const char *);
+            unsigned int n = 0;
+            unsigned int most = prec < 0 ? 0xFFFFu : (unsigned int)prec;
+            while (n < most && s[n])
+                n++;
+            if (!(flags & 1) && width > n)
+                __pf_pad((unsigned char)(width - n), ' ');
+            {
+                unsigned int i;
+                for (i = 0; i < n; i++)
+                    __pf_out(s[i]);
+            }
+            if ((flags & 1) && width > n)
+                __pf_pad((unsigned char)(width - n), ' ');
+            break;
+        }
+        case 'p': {
+            const void *p = va_arg(ap, const void *);
+            __pf_p((unsigned long)p, width, flags);
+            break;
+        }
+        case 'f':
+        case 'F':
+        case 'e':
+        case 'E':
+        case 'g':
+        case 'G':
+            __vpf_float(va_arg(ap, unsigned long), __pf_sprec(prec), width, flags, c);
+            break;
+        case '%':
+            __pf_out('%');
+            break;
+        default:
+            unknown = 1;
+            break;
+        }
+        if (unknown) {
+            __pf_lit(start);
+            return;
+        }
+    }
+}
+
+static int vsnprintf(char *s, size_t n, const char *format, va_list ap)
+{
+    __pf_begin_n(s, n);
+    __vpf(format, ap);
+    return __pf_end_n();
+}
+
+static int vsprintf(char *s, const char *format, va_list ap)
+{
+    __pf_begin(s);
+    __vpf(format, ap);
+    return __pf_end();
+}
+
+static int vprintf(const char *format, va_list ap)
+{
+    __pf_begin((char *)0);
+    __vpf(format, ap);
+    return __pf_end();
 }
 #endif

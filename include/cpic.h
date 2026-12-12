@@ -35,6 +35,25 @@
 #endif
 #endif
 
+/* A section that interrupts must not enter, wherever it is called from:
+       unsigned char s;
+       di_save(s);          keeps the global interrupt enable in s, then di()
+       ...                  objects shared with interrupt routines are still declared volatile
+       ei_restore(s);       ei() only if the enable was set, so sections nest and may be used in an interrupt routine */
+#ifdef __dsPIC33__
+#define __CPIC_GIE INTCON2bits.GIE
+#elif defined(INTCON0)
+#define __CPIC_GIE INTCON0bits.GIE
+#else
+#define __CPIC_GIE INTCONbits.GIE
+#endif
+#ifndef di_save
+#define di_save(s) do { (s) = __CPIC_GIE; di(); } while (0)
+#endif
+#ifndef ei_restore
+#define ei_restore(s) do { if (s) ei(); } while (0)
+#endif
+
 /* __delay_ms(n), __delay_us(n): busy-wait n milliseconds or microseconds at the clock the program says it runs at, which is
    the macro _XTAL_FREQ (a whole number of Hz, defined before the call). The delay is counted in instruction cycles (four
    clocks each) and is exact for a constant n; a variable n must be 8 or 16 bits. */

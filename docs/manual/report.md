@@ -90,7 +90,7 @@ Program: 324 words (648 bytes); cycles are static: each instruction once, a call
   | `__icall0`, `__icall1`, ... | the dispatcher for calls through function pointers of one signature (section 5.3.8.4) |
   | `__mul2`, `__div2`, ... | multiplication and division helpers (`__div2` also gives the remainder of `%`); the digit is the operand width in bytes. They are added when you use `*`, `/` or `%` on values that are not constants or powers of two |
   | `__PLn` | a shared piece of code, called from several places to save space (pointer-address arithmetic, sign extension, ...) |
-  | `C___pf_u16`, `C___pf_lit`, ... | the routines that `printf` and `sprintf` formats expand into (they are ordinary C functions of `<stdio.h>`, so they have the `C_` prefix; section 9.6.3) |
+  | `C___pf_u16`, `C___pf_lit`, ... | the routines that `printf`, `sprintf` and `snprintf` formats expand into (they are ordinary C functions of `<stdio.h>`, so they have the `C_` prefix; section 9.6.3) |
   | `(string literals and constant tables)` | not code: the program memory taken by `const` tables and strings read through `const char *` |
 
 * **cycles** are *instruction cycles*, the unit the processor executes at (four oscillator clocks each, so 16 million a second

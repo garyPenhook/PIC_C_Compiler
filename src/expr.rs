@@ -2544,6 +2544,7 @@ impl Lower<'_> {
             bytes,
             alias: None,
             relocs: Vec::new(),
+            packed: false,
         });
         self.flash.len() - 1
     }
@@ -3839,11 +3840,11 @@ impl Lower<'_> {
             };
         }
         if let ExprK::Ident(n) = &f.k
-            && (n == "printf" || n == "sprintf")
+            && (n == "printf" || n == "sprintf" || n == "snprintf")
             && self.lookup(n).is_none()
             && matches!(self.lookup("__pf_begin"), Some(Sym::Func(_)))
         {
-            return self.call_printf(n == "sprintf", args, span, value);
+            return self.call_printf(n != "printf", n == "snprintf", args, span, value);
         }
         let direct =
             matches!(&f.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)) | None));
@@ -3969,6 +3970,7 @@ impl Lower<'_> {
                         v = self.convert(v, &CTy::Ptr(p, Quals { is_const: false, ..q }), a.span, false)?;
                     }
                     ty = promote(&v.ty);
+                    self.va_float |= ty.is_float();
                     // an object pointer goes as a generic pointer, which holds any address, so that `va_arg` reads it the
                     // same way whatever the qualifiers on either side (ADR 0006); see `check_va_pointers`
                     if let CTy::Ptr(p, q) = ty.clone() {
@@ -4473,14 +4475,16 @@ impl Lower<'_> {
 
     /// `printf(fmt, ...)` and `sprintf(buf, fmt, ...)` with a literal format (ADR 0006): a call of `__pf_begin`, then one call
     /// for each piece of the format and each conversion, then `__pf_end`, which gives the count. The routines are in `<stdio.h>`.
-    fn call_printf(&mut self, to_buf: bool, args: &[Expr], span: Span, value: bool) -> Option<Val> {
-        let name = if to_buf { "sprintf" } else { "printf" };
+    fn call_printf(&mut self, to_buf: bool, bounded: bool, args: &[Expr], span: Span, value: bool) -> Option<Val> {
+        let name = if bounded { "snprintf" } else if to_buf { "sprintf" } else { "printf" };
+        self.printf_bounded |= bounded;
         if !to_buf {
             self.printf_to_putch = true;
         }
         // the output goes to a buffer, or is counted: without either, `__pf_out` is no more than `putch`
         self.printf_buffered |= to_buf || value;
-        let fi = usize::from(to_buf);
+        // what precedes the format: the buffer, and its size
+        let fi = usize::from(to_buf) + usize::from(bounded);
         let Some(fe) = args.get(fi) else {
             self.err("E-ARGS", span, format!("'{name}' needs a format string"));
             return None;
@@ -4584,6 +4588,14 @@ impl Lower<'_> {
                     long = true;
                 }
                 i += 1;
+            }
+            // `j` is 64 bits here; `z` and `t` are the 16 of `int`
+            if hs == 0 && !long {
+                match fmt.get(i) {
+                    Some(b'j') => (ll, i) = (true, i + 1),
+                    Some(b'z' | b't') => i += 1,
+                    _ => {}
+                }
             }
             let long = long && !ll;
             if hs > 0 && (long || ll) {
@@ -4691,9 +4703,7 @@ impl Lower<'_> {
         }
         // the destination and the arguments, evaluated in order
         let mut refs: Vec<&Expr> = Vec::new();
-        if to_buf {
-            refs.push(&args[0]);
-        }
+        refs.extend(args[..fi].iter());
         refs.extend(args[fi + 1..].iter());
         let mut vals = self.ordered(&refs)?;
         // C evaluates every argument before the function runs. A value still to be computed here would be computed between
@@ -4709,7 +4719,12 @@ impl Lower<'_> {
         } else {
             self.cv(chp.clone(), 0)
         };
-        self.pf_call("__pf_begin", vec![begin], span)?;
+        if bounded {
+            let size = vals.next()?;
+            self.pf_call("__pf_begin_n", vec![begin, size], span)?;
+        } else {
+            self.pf_call("__pf_begin", vec![begin], span)?;
+        }
         let k8 = |l: &Self, k: u8| l.cv(CTy::Int(8, false), i128::from(k));
         for piece in pieces {
             match piece {
@@ -4939,7 +4954,7 @@ impl Lower<'_> {
         if !value && !to_buf {
             return Some(self.void_val());
         }
-        let end = self.pf_call("__pf_end", vec![], span)?;
+        let end = self.pf_call(if bounded { "__pf_end_n" } else { "__pf_end" }, vec![], span)?;
         match end {
             Some(ex) if value => Some(Val {
                 ty: INT,

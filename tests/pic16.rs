@@ -76,7 +76,7 @@ const WIDE: &[&str] = &[
     "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
     "generic", "globals", "goto_dead", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
     "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide",
-    "xcmacros", "flash_ptr_table", "ptr_narrow", "flash_reread", "ptr_index", "div_pair_gap",
+    "xcmacros", "flash_ptr_table", "const_agg", "ptr_narrow", "flash_reread", "ptr_index", "div_pair_gap",
 ];
 
 /// The part named first in each data sheet's list, and an LF part of a family that has them.
@@ -94,7 +94,7 @@ fn one_part_of_each_data_sheet_runs_the_wide_set() {
 /// The largest parts (2 KB of RAM, 16K words) run the rest of the C programs too, and their results are compared with
 /// the vendor compiler's where the program has no hand-computed values.
 const LARGE: &[&str] = &[
-    "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "regptr", "xchdr", "blink",
+    "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "critical", "snprintf", "vsnprintf_int", "own_vprintf", "regptr", "xchdr", "blink",
     "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "narrow_opts", "float_alias", "float_chain", "ll", "ll2", "ll_const",
     "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "float_recursion", "review_misc", "stdlib", "stdlib_end", "string",
     "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp",

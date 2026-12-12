@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.4.2 (`cpic --version`).
+Version 0.5.0 (`cpic --version`).
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
@@ -31,7 +31,8 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
   and `double`, structures and unions by value, bit-fields, pointers to data, program memory and functions, recursion,
   variadic functions, variable length arrays, compound literals, designated initialisers, flexible array members,
   `_Generic`, `_Static_assert`, `_Alignof`, `_Noreturn`, anonymous structures and unions, wide and Unicode literals.
-* The whole preprocessor, with `#pragma once`, `push_macro`, `pop_macro` and `#warning`.
+* The whole preprocessor, with `#pragma once`, `push_macro`, `pop_macro`, `#warning`, and C23's `#elifdef` and `#elifndef`.
+* `const` tables, structures and `float`s are kept in program memory and take no RAM.
 * Several source files in one command: `cpic main.c uart.c --device 18F27Q10`.
 * Not supported, and refused with a message: `_Complex`, `_Atomic`, `_Thread_local`, hexadecimal floating constants,
   K&R parameter lists, `case` labels inside nested statements, `malloc`, `<setjmp.h>`, `<signal.h>`, `<time.h>`.
@@ -39,7 +40,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 ## Using the hardware
 
 * `<cpic.h>` declares the part's registers, their bits and fields (`LATBbits.LATB0`, `T0CON1bits.T0CKPS`), and
-  `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `ei`, `di`, `__delay_ms` and `__delay_us`.
+  `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `ei`, `di`, `di_save`, `ei_restore`, `__delay_ms` and `__delay_us`.
 * `<xc.h>` is `<cpic.h>` with XC8's compiler macros, for source written for XC8.
 * `#pragma config` for the configuration words and ID locations.
 * Interrupt routines with `__interrupt()`: priorities, and the PIC18-Q41's vector table with `irq()`.
@@ -49,7 +50,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 ## Library
 
 `<ctype.h>`, `<string.h>`, `<stdlib.h>` (conversions, `rand`, `qsort`, `bsearch`), `<stdio.h>` (`printf`, `sprintf`,
-`putchar`, `puts` through your `putch`), `<math.h>` and `<errno.h>`, and the freestanding headers `<float.h>`,
+`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<math.h>` and `<errno.h>`, and the freestanding headers `<float.h>`,
 `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`, `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`,
 `<stdnoreturn.h>` and `<uchar.h>`.
 

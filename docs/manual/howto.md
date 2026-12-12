@@ -578,7 +578,8 @@ unsigned int now(void)
 ```
 
 `di()` is written so that an interrupt arriving at the moment it runs cannot leave the bit set (section 5.9.6). A function
-called from both an interrupt routine and the main line is copied (section 5.9.4).
+called from both an interrupt routine and the main line is copied (section 5.9.4). Where the code may run with interrupts
+already off, use `di_save(s)` and `ei_restore(s)` (section 9.7.5): `ei()` would turn them on.
 
 ### 3.4.7 How can I prevent misuse of my code?
 

@@ -60,3 +60,11 @@ specialised.
   of the caller, the area included, around a call that can come back to it (ADR 0004, 0008).
 * A call through a pointer to a variadic function is refused (`E-UNSUPPORTED`): the dispatcher of a signature (DIALECT.md) does
   not know which function's area to fill.
+
+## Run-time formats, 2026-12-12
+`snprintf` with a literal format is expanded like `sprintf`. In a program that has it or `vsnprintf`, `__pf_out` is lowered
+to a call of `__pf_out_n`, which counts the room left, so other programs carry no check. `vprintf`, `vsprintf` and
+`vsnprintf` cannot be specialised, as their format is not known: `<stdio.h>` has an interpreter for them over the same
+routines. Its floating conversions are emptied unless the program passes a `float` to a variadic function, and the header
+names no floating type, which would bring the float library into every dsPIC33 program. This replaces the opt-in proposed
+under "Revisit when": a program pays for the interpreter only by calling one of the three functions.

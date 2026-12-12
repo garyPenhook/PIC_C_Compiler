@@ -221,7 +221,8 @@ interrupt at the moment of enabling.
 wide, and the processor reads one byte at a time: if the interrupt came between the two byte reads, `main` could get the low
 byte of one value and the high byte of another. The program reads it with interrupts off (`di(); ...; ei();`). This is the
 pattern for any object wider than a byte that both sides use. (`di()` clears the enable until it stays clear, since an
-interrupt arriving at that moment would set it again: section 5.9.6.) (A one-byte object can be read without it.)
+interrupt arriving at that moment would set it again: section 5.9.6.) (A one-byte object can be read without it. A function that may also be called with interrupts off uses `di_save` and
+`ei_restore` instead, section 9.7.5.)
 
 **Build and size.** 61 words (122 bytes) and 10 bytes of RAM. (`--report` lists every object; two of the bytes are
 `ticks`.)
@@ -371,8 +372,8 @@ return value of `add(p, origin)` is a temporary that the compiler allocates in `
 
 **A table in program memory.** `static const unsigned char squares[8] = {...}` is not copied into RAM: the compiler places it in
 program memory and reads it with table reads, which is why the program has 4 words under "(string literals and constant
-tables)" in `--report`. Const tables of integers cost no RAM. Reading `squares[6]` is a table read, a few instructions. A
-`const` *structure* is kept in RAM (section 5.3.13).
+tables)" in `--report`. Const tables cost no RAM, and neither do `const` structures (section 5.3.13). Reading `squares[6]`
+is a table read, a few instructions.
 
 **Function pointers.** `ops` is an array of two pointers to functions taking and returning `int`. The pointer holds a small
 number that names the function, one byte each, so the array is 2 bytes (XC8 would use more). `ops[0](21)` calls through a

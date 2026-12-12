@@ -648,7 +648,7 @@ cpic: 1 error; nothing was written
 
 ### E-PRINTF
 
-**`printf` format error.** The format of `printf` or `sprintf` is not a string literal, ends inside a conversion, has a different number of conversions and arguments, has a field width over 255, has a `%f`, `%e` or `%g` precision over 9, gives one of those an argument that is not floating, or gives `%p` one that is not a pointer to an object. A call with no format at all is `E-ARGS`.
+**`printf` format error.** The format of `printf`, `sprintf` or `snprintf` is not a string literal, ends inside a conversion, has a different number of conversions and arguments, has a field width over 255, has a `%f`, `%e` or `%g` precision over 9, gives one of those an argument that is not floating, or gives `%p` one that is not a pointer to an object. A call with no format at all is `E-ARGS`.
 
 Example:
 
@@ -1264,7 +1264,7 @@ example.c:1:7: warning[W-SECTION]: '__section' is ignored: the compiler places e
 
 ### W-PRINTF
 
-**A `printf` argument wider than its conversion.** An integer argument of `printf` or `sprintf` has more bits than its
+**A `printf` argument wider than its conversion.** An integer argument of `printf`, `sprintf` or `snprintf` has more bits than its
 conversion takes: `%d`, `%u`, `%x` and `%o` take 16 bits, with `l` 32 and with `ll` 64. The value is printed cut to the bits
 the conversion takes. Also, a floating argument given to an integer conversion, which is printed converted to an integer.
 

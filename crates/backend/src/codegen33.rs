@@ -221,7 +221,8 @@ impl<'p> G<'p> {
                 self.add_imm(3, pl.off);
                 // A view of a merged table (`FlashObj::alias`) starts its own offset into that table.
                 let at = self.p.flash[*t].alias.map_or(0, |(_, o)| o);
-                Acc::Prog { even: (at + pl.off).is_multiple_of(2) }
+                let packed = self.p.flash[*t].packed && pl.idx.is_some();
+                Acc::Prog { even: !packed && (at + pl.off).is_multiple_of(2) }
             }
             Base::FlashNext(_) => {
                 self.err("internal: a table read through the table pointer used as a place");

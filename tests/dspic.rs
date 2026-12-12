@@ -59,7 +59,7 @@ fn run(names: Vec<String>, device: &str) -> Vec<String> {
 /// feature matters here it has a program of its own in `tests/cdspic`.
 const NOT_FOR_THIS_PART: &[&str] = &[
     "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "eidi", "isr1",
-    "isr_calls", "isr_shared", "isr_shared2", "priorities",
+    "isr_calls", "isr_shared", "isr_shared2", "priorities", "snprintf_isr",
     // not a part feature: a table of 3-byte pointers is in RAM on this part, and the word read of an entry at an odd address
     // traps (a defect of the code generator for the dsPIC33, which this program shows)
     "flash_ptr_table",

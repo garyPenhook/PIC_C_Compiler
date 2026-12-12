@@ -31,7 +31,7 @@ installed.
 | standards | C90 and C99 (`-std=c90`, `-std=c99`; 4.6) | C99 and C11, C11 the default; no C90 mode | 4.6.2, 5.1 |
 | `__bit` objects | ordinary variables: global, `static` local, a function result (5.3.2.1) | only a file-scope object placed with `__at` at a bit address | 5.3.4 |
 | bit-fields | unsigned only, at most 8 bits (5.3.5.2) | any integer type, signed or unsigned, as wide as its type | 5.3.7 |
-| `const` objects | in program memory, whatever their type (5.3.8.1) | in program memory when they are integers or arrays of integers; a `const` `float`, pointer, structure or `long long` is in RAM | 5.3.13 |
+| `const` objects | in program memory, whatever their type (5.3.8.1) | in program memory when they are integers, `float`s, arrays, structures or unions of these, or (PIC18, PIC16) structures of pointers to program memory and functions; other pointers and `long long` are in RAM | 5.3.13 |
 | data pointers | 8, 16 or 24 bits, chosen for each pointer from what it is seen to point to (5.3.6.3) | 2 bytes for a pointer to a non-`const` object (RAM), 3 bytes for a pointer to `const` (either memory) | 5.3.8 |
 | function pointers | 16 or 24 bits, the address of the function (5.3.6.4) | 1 byte, the number of the function, called through a dispatcher; at most 255 functions have their address taken; no conversion to an integer | 5.3.8.4 |
 | `const` table at a fixed address | `const int t[] __at(0x200) = {...};` places the table there (5.4.4.2) | refused (`E-DECL`): only an uninitialised `const` object may be placed with `__at` | 5.4.4 |
@@ -65,8 +65,8 @@ the headers both have:
 | Topic | XC8 | `cpic` | This guide |
 |---|---|---|---|
 | `malloc`, `calloc`, `realloc`, `free` | a simple heap, sized with `-mheap` (5.4.7.1) | none | 5.4.8 |
-| `printf` family | `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf`, and the `scanf` family (5.11.2) | `printf` and `sprintf`, with a string literal as the format; no `scanf` | 9.6 |
-| `%a`, `%n`, a precision on integers and strings | supported | refused | 9.6.3 |
+| `printf` family | `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf`, and the `scanf` family (5.11.2) | the same without `scanf`; the format of `printf`, `sprintf` and `snprintf` must be a string literal | 9.6 |
+| `%a`, `%n`, a precision on integers and strings | supported | `%a` and `%n` not provided; the precision only in `vprintf`, `vsprintf` and `vsnprintf` | 9.6.3 |
 | the precision of `%f`, `%e`, `%g`; a width | not limited so | at most 9; at most 255 | 9.6.3 |
 | `<string.h>` search results | `char *`, `void *`, as in C | `const char *`, `const void *` | 9.4.3 |
 | `strtok`, `strspn`, `strcspn`, `strpbrk`, `strerror` | provided | not provided | 9.4.5 |

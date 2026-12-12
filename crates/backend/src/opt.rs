@@ -1125,7 +1125,7 @@ fn space_of(e: &Ex, vars: &[Var], funcs: &[Func], flash: &[FlashObj], sp: &HashM
             }
         }
         // an entry of a table of addresses of tables (`FlashObj::relocs`; a zero entry is null, which is not read through)
-        ExK::Load(p) if matches!(p.base, Base::Flash(t) if !flash[t].relocs.is_empty()) => Space::Flash,
+        ExK::Load(p) if matches!(p.base, Base::Flash(t) if !flash[t].relocs.is_empty() && !flash[t].packed) => Space::Flash,
         ExK::Load(p) => match generic_var(p, vars) {
             Some(v) => sp.get(&v).copied().unwrap_or(Space::Either),
             None => Space::Either,
@@ -2012,7 +2012,7 @@ fn specialize_literals(p: &mut Program) -> bool {
             let f = p.flash.len();
             // The first `__SLIT` name not taken yet.
             let asm = (0..).map(|n| format!("__SLIT{n}")).find(|a| p.flash.iter().all(|t| &t.asm != a)).unwrap();
-            p.flash.push(FlashObj { asm, bytes: table, alias: None, relocs: Vec::new() });
+            p.flash.push(FlashObj { asm, bytes: table, alias: None, relocs: Vec::new(), packed: false });
             m_block(&mut p.funcs[fi].body, &mut |e: &mut Ex| {
                 if let ExK::Load(pl) = &mut e.k
                     && matches!(pl.base, Base::Ptr(v) if v == pv)
@@ -2221,7 +2221,7 @@ fn specialize_const_arrays(p: &mut Program) -> bool {
                     p.flash[t].alias = Some((target, o));
                     p.flash[t].asm = if o == 0 { asm.clone() } else { format!("{asm}+{o}") };
                 }
-                p.flash.push(FlashObj { asm, bytes: data, alias: None, relocs: Vec::new() });
+                p.flash.push(FlashObj { asm, bytes: data, alias: None, relocs: Vec::new(), packed: false });
                 for t in table_of.values_mut() {
                     if let Some(&o) = at.get(&t.0) {
                         *t = (target, t.1 + o);
@@ -6558,7 +6558,7 @@ fn pool_literals(p: &mut Program) {
         let pool = p.vars.len();
         p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None });
         let f = p.flash.len();
-        p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None, relocs: Vec::new() });
+        p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None, relocs: Vec::new(), packed: false });
         let first = used[0].0;
         drop.extend(used.iter().map(|(i, _, _)| *i));
         drop.remove(&first);

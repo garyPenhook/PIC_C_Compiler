@@ -2167,10 +2167,13 @@ impl<'p> Gen<'p> {
             return;
         }
         let from_flash = matches!(src.base, Base::Flash(_));
+        // The FSR that walks the destination.
+        let mut to = 0;
         if from_flash {
-            // A whole constant table has no index to compute, so TBLPTR can be pointed after
-            // the destination (whose index may itself read a table).
-            self.point_fsr(0, dst);
+            // The destination is pointed first, as its index may itself read a table and move TBLPTR. A source index
+            // may read an array through FSR0, so with one the destination is walked by FSR1, which no index uses.
+            to = u8::from(src.idx.is_some());
+            self.point_fsr(to, dst);
             self.point_tblptr(src);
         } else {
             self.point_fsr(1, src);
@@ -2185,7 +2188,7 @@ impl<'p> Gen<'p> {
             self.label(&l);
             if from_flash {
                 self.ins("tblrd*+");
-                self.ins("movff TABLAT, POSTINC0");
+                self.ins(format!("movff TABLAT, POSTINC{to}"));
             } else {
                 self.ins("movff POSTINC1, POSTINC0");
             }

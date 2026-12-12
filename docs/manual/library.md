@@ -28,8 +28,8 @@ Two rules of the compiler apply to the library functions as to any function:
 
 | Header | Contents | Section |
 |---|---|---|
-| `<cpic.h>` | the part's registers, `ei`, `di`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us` | 9.7.1 to 9.7.8 |
-| `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7.9 |
+| `<cpic.h>` | the part's registers, `ei`, `di`, `di_save`, `ei_restore`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us` | 9.7.1 to 9.7.9 |
+| `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7.10 |
 | `<ctype.h>` | character classes and case | 9.3 |
 | `<string.h>` | strings and blocks of memory | 9.4 |
 | `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, `exit` | 9.5 |
@@ -354,6 +354,10 @@ watchdog, if it is on, resets the part. There are no `atexit` functions to call 
 void putch(char c);                         /* written by the program */
 int printf(const char *format, ...);
 int sprintf(char *buf, const char *format, ...);
+int snprintf(char *buf, size_t size, const char *format, ...);
+int vprintf(const char *format, va_list ap);
+int vsprintf(char *buf, const char *format, va_list ap);
+int vsnprintf(char *buf, size_t size, const char *format, va_list ap);
 int putchar(int c);
 int puts(const char *s);
 ```
@@ -362,22 +366,26 @@ int puts(const char *s);
 
 The output functions write each character by calling `putch`, which the program defines, as with XC8: to send it to a UART, an
 LCD, or a buffer. Section 3.4.4 has a `putch` for the PIC18F27Q10's UART. A program that calls `printf`, `putchar` or `puts`
-must define `putch` (`E-UNDEF`); one that only calls `sprintf` need not.
+must define `putch` (`E-UNDEF`), as must one that calls `vprintf`; one that only writes to buffers need not.
 
 ### 9.6.2 `putchar` and `puts`
 
 `putchar(c)` writes `(char)c` and returns `c`. `puts(s)` writes the string `s` and a `'\n'`, and returns 0.
 
-### 9.6.3 `printf` and `sprintf`
+### 9.6.3 `printf`, `sprintf` and `snprintf`
 
 `printf` writes the format with each conversion replaced by its argument, through `putch`. `sprintf` writes the same characters
 to `buf` instead, with a terminating 0. Both return the number of characters written (without the 0).
 
+`snprintf` stores at most `size - 1` characters and then the 0, and returns the number the whole text has, so a result of
+`size` or more says that it was cut. With a `size` of 0 nothing is stored and `buf` may be a null pointer. A program that
+calls `snprintf` or `vsnprintf` checks the room left as each character is stored, `sprintf`'s included.
+
 **They are not ordinary functions.** The format must be a string literal (`E-PRINTF`). The compiler reads it when it compiles
 the call and turns the call into a sequence of calls of small routines (one for each piece of text and each conversion), so
 that a program that never prints a `long` or a `float` carries no code for them, and a mistake in the format is found when the
-program is compiled ([ADR 0006](../adr/0006-printf-and-varargs.md)). So `printf` has no address, and `vprintf` and the like
-do not exist. Plain conversions have routines of their own, much smaller than the others (section 9.6.4).
+program is compiled ([ADR 0006](../adr/0006-printf-and-varargs.md)). So `printf`, `sprintf` and `snprintf` have no address;
+for a format known only when the program runs, see section 9.6.5. Plain conversions have routines of their own, much smaller than the others (section 9.6.4).
 
 A conversion is `%`, then any of the flags, then a width, a precision, a length, and the conversion character:
 
@@ -393,7 +401,8 @@ A conversion is `%`, then any of the flags, then a width, a precision, a length,
 | `hh` | the argument is printed as converted to `signed char` or `unsigned char` |
 | `h` | the argument is printed as converted to `short` (16 bits, the same as `int`) |
 | `l` | the argument is a `long` (32 bits) |
-| `ll` | the argument is a `long long` (64 bits) |
+| `ll`, `j` | the argument is a `long long` (64 bits) |
+| `z`, `t` | the argument is a `size_t` or a `ptrdiff_t` (16 bits) |
 
 One length modifier at most is given: `h` and `l` together (`%hld`) are refused (`E-PRINTF`). An integer argument wider than
 the conversion takes, such as a `long` for `%d`, is printed cut to the conversion's width and warned about (`W-PRINTF`).
@@ -597,17 +606,57 @@ int main(void)
 * Use `puts` for fixed text that ends in a new line: it needs none of the `printf` routines.
 * Print with `printf`, and keep `sprintf` for text that really has to be built in memory.
 
-### 9.6.5 Not provided
+### 9.6.5 `vprintf`, `vsprintf` and `vsnprintf`
 
-There is no input (`scanf`, `getchar`, `gets`) and there are no files (`FILE`, `fopen`, `fprintf`, `stdout`). `snprintf` is not
-provided: size the buffer of `sprintf` for the longest text the format can give.
+These take a `va_list`, so that a function of your own can format its variable arguments. Unlike `printf`, they are
+functions that read the format while the program runs. They take the conversions, flags, widths and lengths of section
+9.6.3, and a precision on integers and strings as well. Differences:
+
+* Mistakes in the format are not found when the program is compiled.
+* `ll`, `j`, `%a` and `%n` are not provided: from the first of them on, the rest of the format is written as it stands and no
+  more arguments are taken.
+* `%f`, `%e` and `%g` are included only when the program passes a `float` to some variadic function. The other conversions
+  are all linked together, so a program that uses one of these functions carries all of them: use `printf`, `sprintf` or
+  `snprintf` where the format is a literal.
+
+<!-- check: results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+volatile unsigned char ok, done;
+volatile int channel = 3;
+char line[16];
+
+static int message(const char *format, ...)
+{
+    va_list ap;
+    int n;
+    va_start(ap, format);
+    n = vsnprintf(line, sizeof line, format, ap);
+    va_end(ap);
+    return n;
+}
+
+int main(void)
+{
+    int n = message("channel %d is %s", channel, "not ready");   /* cut to 15 characters */
+    ok = n == 22 && strcmp(line, "channel 3 is no") == 0;
+    done = 1;
+    return 0;
+}
+```
+
+### 9.6.6 Not provided
+
+There is no input (`scanf`, `getchar`, `gets`) and there are no files (`FILE`, `fopen`, `fprintf`, `stdout`).
 
 ## 9.7 `<cpic.h>` and `<xc.h>`
 
 `<cpic.h>` declares the special function registers of the part named with `--device`, written from the compiler's description
 of the part (section 5.2.3): each register as a `volatile unsigned char` at its address (`PORTB`, `T0CON0`), with its bits as a
 structure (`PORTBbits.RB0`, `T0CON0bits.T0EN`), and the registers of two or three bytes as `unsigned int` or `__uint24`
-(`TMR1`, `TBLPTR`). On the dsPIC33 each register is 16 bits. It also defines the macros of sections 9.7.1 to 9.7.8, which
+(`TMR1`, `TBLPTR`). On the dsPIC33 each register is 16 bits. It also defines the macros of sections 9.7.1 to 9.7.9, which
 are described here in the form of the XC8 guide's chapter 9: the synopsis, what the macro does on each family, an example,
 and where to read more.
 
@@ -619,13 +668,14 @@ and where to read more.
 | `__delay_ms(n)` | waits `n` milliseconds | 9.7.2 |
 | `__delay_us(n)` | waits `n` microseconds | 9.7.3 |
 | `di()` | disables interrupts | 9.7.4 |
-| `ei()` | enables interrupts | 9.7.5 |
-| `NOP()` | one instruction that does nothing | 9.7.6 |
-| `RESET()` | resets the device | 9.7.7 |
-| `SLEEP()` | enters Sleep mode | 9.7.8 |
+| `di_save(s)`, `ei_restore(s)` | disables interrupts, then puts the enable back as it was | 9.7.5 |
+| `ei()` | enables interrupts | 9.7.6 |
+| `NOP()` | one instruction that does nothing | 9.7.7 |
+| `RESET()` | resets the device | 9.7.8 |
+| `SLEEP()` | enters Sleep mode | 9.7.9 |
 
 `<xc.h>` includes `<cpic.h>` and, on the PIC18 and PIC16, defines the macros by which source written for XC8 knows its
-compiler (section 9.7.9).
+compiler (section 9.7.10).
 
 ### 9.7.1 `CLRWDT`
 
@@ -663,7 +713,7 @@ int main(void)
 
 **See also**
 
-Section 5.2.4 (configuration bits), section 3.3.2.3 (finding the cause of a reset), `SLEEP` (9.7.8).
+Section 5.2.4 (configuration bits), section 3.3.2.3 (finding the cause of a reset), `SLEEP` (9.7.9).
 
 ### 9.7.2 `__delay_ms`
 
@@ -802,9 +852,50 @@ int main(void) { for (;;) (void)read_ticks(); }
 
 **See also**
 
-`ei` (9.7.5), section 5.9.6 (enabling interrupts), section 3.4.6 (sharing data with an interrupt routine).
+`ei` (9.7.6), section 5.9.6 (enabling interrupts), section 3.4.6 (sharing data with an interrupt routine).
 
-### 9.7.5 `ei`
+### 9.7.5 `di_save` and `ei_restore`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void di_save(unsigned char s);      /* a macro: s is assigned */
+void ei_restore(unsigned char s);
+```
+
+**Description**
+
+`di_save(s)` keeps the global interrupt enable in `s` and then does what `di()` does; `ei_restore(s)` does what `ei()` does
+only if the enable was set. A function that uses the pair may be called with interrupts on or off, from the main line or
+from an interrupt routine, and sections may be nested. `di()` followed by `ei()` turns interrupts on even where they were
+off before. Objects shared with an interrupt routine are still declared `volatile`. A program may define its own `di_save`
+and `ei_restore` before including `<cpic.h>`.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+volatile unsigned long total;
+
+void add(unsigned int n)
+{
+    unsigned char s;
+    di_save(s);
+    total += n;
+    ei_restore(s);
+}
+
+int main(void) { for (;;) add(1); }
+```
+
+**See also**
+
+`di` (9.7.4), section 3.4.6 (sharing data with an interrupt routine).
+
+### 9.7.6 `ei`
 
 **Synopsis**
 
@@ -849,7 +940,7 @@ int main(void)
 
 `di` (9.7.4), section 5.9 (interrupts), Appendix A.3 (a timer interrupt).
 
-### 9.7.6 `NOP`
+### 9.7.7 `NOP`
 
 **Synopsis**
 
@@ -883,7 +974,7 @@ int main(void) { settle(); for (;;) ; }
 
 `__delay_us` (9.7.3), section 5.12.1 (inline assembly).
 
-### 9.7.7 `RESET`
+### 9.7.8 `RESET`
 
 **Synopsis**
 
@@ -921,7 +1012,7 @@ int main(void)
 
 Section 3.3.2.3 (finding the cause of a reset), section 3.4.13 (objects that are not cleared at start-up).
 
-### 9.7.8 `SLEEP`
+### 9.7.9 `SLEEP`
 
 **Synopsis**
 
@@ -955,9 +1046,9 @@ int main(void)
 
 **See also**
 
-`CLRWDT` (9.7.1), `ei` (9.7.5).
+`CLRWDT` (9.7.1), `ei` (9.7.6).
 
-### 9.7.9 `<xc.h>`
+### 9.7.10 `<xc.h>`
 
 `<xc.h>` is for source written for MPLAB XC8, which includes it to reach the registers. It includes `<cpic.h>` and, on the
 PIC18 and PIC16, defines:
@@ -1129,7 +1220,8 @@ int main(void)
 | `atoi`, `atol` | `<stdlib.h>` | 9.5.2 |
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
 | `CLRWDT` | `<cpic.h>` | 9.7.1 |
-| `di`, `ei` | `<cpic.h>` | 9.7.4, 9.7.5, 5.9.6 |
+| `di`, `ei` | `<cpic.h>` | 9.7.4, 9.7.6, 5.9.6 |
+| `di_save`, `ei_restore` | `<cpic.h>` | 9.7.5 |
 | `div`, `ldiv` | `<stdlib.h>` | 9.5.1 |
 | `__delay_ms`, `__delay_us` | `<cpic.h>` | 9.7.2, 9.7.3, 5.2.9 |
 | `exit` | `<stdlib.h>` | 9.5.6 |
@@ -1138,18 +1230,19 @@ int main(void)
 | `labs` | `<stdlib.h>` | 9.5.1 |
 | `acos` ... `trunc`, `errno` | `<math.h>`, `<errno.h>` | 9.9 |
 | `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
-| `NOP` | `<cpic.h>` | 9.7.6 |
+| `NOP` | `<cpic.h>` | 9.7.7 |
 | `offsetof` | `<stddef.h>` | 9.8.2 |
 | `printf` | `<stdio.h>` | 9.6.3 |
 | `putch` | written by the program | 9.6.1 |
 | `putchar`, `puts` | `<stdio.h>` | 9.6.2 |
 | `qsort` | `<stdlib.h>` | 9.5.5 |
 | `rand`, `srand` | `<stdlib.h>` | 9.5.4 |
-| `RESET`, `SLEEP` | `<cpic.h>` | 9.7.7, 9.7.8 |
-| `sprintf` | `<stdio.h>` | 9.6.3 |
+| `RESET`, `SLEEP` | `<cpic.h>` | 9.7.8, 9.7.9 |
+| `snprintf`, `sprintf` | `<stdio.h>` | 9.6.3 |
 | `strcat`, `strncat`, `strcpy`, `strncpy` | `<string.h>` | 9.4.1 |
 | `strchr`, `strrchr`, `strstr`, `strlen` | `<string.h>` | 9.4.3 |
 | `strcmp`, `strncmp` | `<string.h>` | 9.4.2 |
 | `strtol`, `strtoul` | `<stdlib.h>` | 9.5.2 |
 | `tolower`, `toupper` | `<ctype.h>` | 9.3 |
 | `va_arg`, `va_copy`, `va_end`, `va_start` | `<stdarg.h>` | 9.8.1, 5.8.5 |
+| `vprintf`, `vsnprintf`, `vsprintf` | `<stdio.h>` | 9.6.5 |

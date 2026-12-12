@@ -174,6 +174,18 @@ thread_local! {
     static SPEED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// Build without the optimiser (`-O0`), for the test of this thread.
+    static UNOPTIMISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `check_on` with the program built without the optimiser.
+pub fn check_on_unoptimised(name: &str, device: &str) {
+    UNOPTIMISED.set(true);
+    check_on(name, device);
+    UNOPTIMISED.set(false);
+}
+
 /// `check` and `check_on` with the program built for speed: `check` for the PIC18F27Q10, with the vendor compiler's
 /// results, and `check_on` for a part of another family, with the expected values.
 pub fn check_speed(name: &str, other: &str) {
@@ -203,6 +215,9 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
         .args(extra);
     if SPEED.get() {
         cmd.arg("-O2");
+    }
+    if UNOPTIMISED.get() {
+        cmd.arg("-O0");
     }
     if FORCE_BYTE_PTR.get() {
         cmd.env("CPIC_FORCE_BYTE_PTR", "1");
@@ -262,7 +277,7 @@ pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>
 
 pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Result<Vec<Vec<u8>>, String> {
     // the forced build and the build for speed of a program run beside the plain one: each needs a folder of its own
-    let variant = if FORCE_BYTE_PTR.get() { "-byte" } else if SPEED.get() { "-O2" } else { "" };
+    let variant = if FORCE_BYTE_PTR.get() { "-byte" } else if SPEED.get() { "-O2" } else if UNOPTIMISED.get() { "-O0" } else { "" };
     let dir = scratch(&format!("{name}{variant}"));
     let also: Vec<String> = spec
         .also

@@ -36,6 +36,10 @@ Targets: no operation slower or larger than XC8's, and the errors of section 9.9
 
 Measure a change with `tools/float-bench/float_bench.py`, which prints these tables (cargo build --release first).
 
+## Open failures (2026-12-12)
+* dsPIC33: `static const int *lst[2];` filled at run time, then `*lst[k]` with `k` not known until run time, never finishes
+  in basil-sim (DSPIC33CK64MC105; the same in 0.4.2). Not yet known whether the code generator or the simulator is at fault.
+
 ## Next
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
 2. The features chapter 12 of the manual lists as refused. `<math.h>` and `<errno.h>` are done (their speed is above); the

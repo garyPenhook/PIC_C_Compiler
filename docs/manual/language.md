@@ -69,7 +69,7 @@ What the standard leaves to the implementation is listed, item by item, in chapt
 The parts are those of section 2.1.1, chosen with `--device`. `#include <cpic.h>` declares the registers of that part
 (section 5.2.3). For source written for XC8, `#include <xc.h>` is `<cpic.h>` and also defines `__XC`, `__XC8`, `__XC8_VERSION` (`40000`)
 and `__PICC18__` (PIC18) or `__PICC__` (PIC16), so that such source compiles unchanged where it uses only what `cpic` supports
-(section 9.7.9).
+(section 9.7.10).
 
 ### 5.2.2 Instruction set support
 
@@ -273,6 +273,7 @@ read-modify-write of its byte.
 | `RESET()` | `reset` | a software reset |
 | `ei()` | | sets the global interrupt enable: `INTCONbits.GIE`, or `INTCON0bits.GIE` on the PIC18-Q41 (GIEH with priorities) |
 | `di()` | | clears it, and on the PIC18F27Q10 and K22 parts repeats until it reads clear (section 5.9.6) |
+| `di_save(s)`, `ei_restore(s)` | | keep the enable in `s` and clear it, then set it again only if it was set (section 9.7.5) |
 
 ### 5.2.9 Delays
 
@@ -497,7 +498,7 @@ int main(void)
   not be recursive, nor be called through a function pointer.
 * **Initialisers** follow C99 6.7.8: nested braces, braces left out, `.member` and `[index]` designators, chained (`[1].x = 3`),
   string literals for `char` arrays, and an initialiser that is another structure (`struct S b = a;`).
-* **`const`.** A `const` structure or union is kept in RAM (XC8 keeps it in program memory).
+* **`const`.** A `const` structure or union with constant initialisers is kept in program memory (section 5.3.13.1).
 * **Flexible array member.** A last member `unsigned char data[];` adds nothing to `sizeof`, cannot be initialised, and is
   reached through a pointer to a larger object; such a structure may not be an array element or a member.
 
@@ -872,16 +873,20 @@ An object declared `const` cannot be changed by the program. Where it is kept de
 
 | `const` object | Kept in |
 |---|---|
-| An array of an integer type, or an object of an integer type with static storage duration, initialised and not `volatile` (the integer types up to 32 bits, `_Bool` and enumerations) | program memory: read with table reads; it takes no RAM and no start-up code |
-| A `float` or `double`, a pointer, a structure or union, a 64-bit integer, or an array of any of these | RAM, given its value at start-up |
-| An automatic scalar | RAM, like any local |
+| An object or array of an integer type (up to 32 bits, `_Bool` and enumerations too), `float` or `double`, or a structure or union made of these, initialised with constants and not `volatile` | program memory: read with table reads; it takes no RAM and no start-up code |
+| A structure or union that also holds pointers, or an array of them, when every pointer in it is null, a function, a string literal or another object in program memory | program memory on the PIC18 and PIC16; RAM on the dsPIC33 |
+| A `static const` array of string literals | program memory on the PIC18 and PIC16; RAM on the dsPIC33 |
+| Any other pointer or array of pointers, a 64-bit integer or anything that holds one, a structure with a `volatile` member, or an object with a value known only when the program runs | RAM, given its value at start-up or where it is declared |
+| An automatic scalar, structure or union | RAM, like any local |
 | An object placed with `__at` | program memory (section 5.4.4) |
 | A string literal | program memory (section 5.3.12); also in RAM when it is used as a `char *` (section 5.3.8.5) |
 
-So `const char *const names[] = { "a", "b" };` keeps the strings in program memory and the array of pointers to them in RAM.
-XC8 keeps all of these in program memory; a table of `float` that should take no RAM can be kept as scaled integers instead.
+A structure that holds pointers, declared `extern` before it is defined, stays in RAM when something uses it before the
+definition is compiled (the source files are compiled in the order given): the declaration does not say what its pointers
+will be. Declared and only then defined, as in a file that includes its own header, it is in program memory.
 
-A pointer to an object in program memory must be a `const T *` (section 5.3.8.2).
+A pointer to an object in program memory must be a `const T *` (section 5.3.8.2): giving `&table[0]` to a `struct row *`
+is refused where the table is in program memory.
 
 <!-- check: results v:1 done:1; expect v=30 done=1 -->
 ```c
@@ -1051,8 +1056,8 @@ int main(void)
 
 ### 5.4.3 Objects in program memory
 
-A `const` array of an integer type, or a `const` object of an integer type with static storage, that has an initialiser, is
-kept in program memory (section 5.3.13.1), as are string literals. It is read with a table read: the address goes into
+A `const` object of the types section 5.3.13.1 lists, that has a constant initialiser, is kept in program memory, as are
+string literals. It is read with a table read: the address goes into
 `TBLPTR` and `TBLRD*+` copies each byte into `TABLAT`. An object may be as large as program memory allows.
 
 ### 5.4.4 Absolute objects in program memory
@@ -1554,7 +1559,8 @@ int main(void)
 * A `va_list` may be passed to another function, `va_copy` copies one, and a variadic function may be recursive.
 * A variadic function cannot be called through a function pointer (`E-UNSUPPORTED`).
 
-`printf` and `sprintf` are not variadic functions in this sense: each call is expanded when it is compiled (section 9.6).
+`printf`, `sprintf` and `snprintf` are not variadic functions in this sense: each call is expanded when it is compiled
+(section 9.6).
 
 ### 5.8.6 Inline functions
 
@@ -1773,7 +1779,8 @@ the PIC18F27Q10 and the K22 parts), and the global enable with `ei()`. `di()` di
 
 On the PIC18F27Q10 and the K22 parts, an interrupt that arrives while `GIE` is being cleared can still be taken, and its
 `retfie` sets `GIE` again (DS40001412H 9.3: "RETFIE ... sets the GIE/GIEH bit"). `di()` therefore clears the bit until it reads
-back clear: use it rather than `INTCONbits.GIE = 0`. On the PIC18-Q41 one write is enough. `ei()` and `di()` act on `GIEH` when
+back clear: use it rather than `INTCONbits.GIE = 0`. Code that may run with interrupts already off uses `di_save` and
+`ei_restore` (section 9.7.5), since `ei()` turns them on whatever they were. On the PIC18-Q41 one write is enough. `ei()` and `di()` act on `GIEH` when
 priorities are used, which holds off both priorities.
 
 ### 5.9.7 Accessing objects from interrupt routines
@@ -2088,6 +2095,7 @@ All the directives of C99 are supported:
 | `#include "file"`, `#include <file>`, `#include MACRO` | the search order is in section 4.7.3 |
 | `#define`, `#undef` | object-like and function-like macros, variadic macros with `__VA_ARGS__`, `#` and `##`, and the GNU `, ## __VA_ARGS__` that drops the comma when there are no variable arguments |
 | `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else`, `#endif`, `defined` | integer arithmetic in `#if` is done in 64 bits |
+| `#elifdef`, `#elifndef` | from C23, under `-std=c99` and `-std=c11` too |
 | `#line N`, `#line N "file"` | sets what `__LINE__` and `__FILE__` give; messages still give the real place in the file |
 | `#error text` | stops with `E-PP-ERROR` |
 | `#warning text` | a warning `W-PP-WARNING` (C23, and XC8) |

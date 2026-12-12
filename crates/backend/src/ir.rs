@@ -88,6 +88,9 @@ pub struct FlashObj {
     /// `static const char *const names[]`. `bytes` has zeros there; the code generator writes the three bytes of the
     /// address (a generic pointer to program memory) once the tables are placed.
     pub relocs: Vec<(u32, usize, u32)>,
+    /// A table of structures or unions: an element may start at an odd offset, and `relocs` covers only some of its
+    /// pointer-sized members.
+    pub packed: bool,
 }
 
 /// A scalar storage place: `bytes` bytes starting `off` bytes into `base`, or a single bit of

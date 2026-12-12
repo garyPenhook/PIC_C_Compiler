@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0
+* `const` structures, unions and `float`s with constant initialisers are in program memory and take no RAM, as integer
+  tables already did; on the PIC18 and PIC16 so are structures of strings and functions, such as a command table (one
+  declared `extern` and used before its definition is compiled stays in RAM). Such an
+  object is no longer listed among the debugger's variables, and giving its address to a pointer to non-`const` is now
+  refused where it was a warning. A program that reads strings from such a table can be a little larger: `benchmarks/large`
+  takes 35 bytes less RAM and 20 bytes more flash (40 with `-O2`), with the same results.
+* `snprintf`, `vsnprintf`, `vsprintf` and `vprintf`; `%zu`, `%td` and `%jd` in `printf` formats.
+* `di_save(s)` and `ei_restore(s)` in `<cpic.h>`: a section without interrupts that leaves the enable as it found it.
+* `#elifdef` and `#elifndef` are honoured. Before, one inside a skipped group was passed over, which compiled the `#else`
+  group without a message.
+
 ## 0.4.2
 * `float` addition, subtraction, multiplication and division on the PIC18 and PIC16 are assembly routines that take their
   operands in the scratch registers, in place of the C of `include/__float.h`. The results are bit for bit what they were,

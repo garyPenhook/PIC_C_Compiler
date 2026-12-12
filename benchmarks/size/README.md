@@ -31,7 +31,7 @@ the PIC16; RAM is bytes. `x XC8` is the row's flash divided by XC8's `-Os` on th
 
 `baseline.tsv` holds the cpic and XC8 rows of the last recorded run.
 
-## Where it stands (2026-12-12, cpic 0.4.2)
+## Where it stands (2026-12-12, cpic 0.5.0)
 
 | Program | Part | cpic | XC8 -Os | SDCC 4.6.5 |
 |---|---|---|---|---|

@@ -210,6 +210,10 @@ pub struct Lower<'a> {
     pub(crate) printf_to_putch: bool,
     /// A `sprintf`, or a `printf` whose count is used: the output needs its destination and its count.
     pub(crate) printf_buffered: bool,
+    /// An `snprintf` was expanded: the output must stop at the size given.
+    pub(crate) printf_bounded: bool,
+    /// A `float` was given to a variadic function, so a `va_list` format may have to print one.
+    pub(crate) va_float: bool,
     /// A plain decimal conversion of 16 bits, and of 32, is used: its table of powers of ten is needed.
     pub(crate) printf_decimal: [bool; 2],
     /// Structure and union types (by number) with a member that was refused.
@@ -342,6 +346,8 @@ impl<'a> Lower<'a> {
             rejected: HashSet::new(),
             printf_to_putch: false,
             printf_buffered: false,
+            printf_bounded: false,
+            va_float: false,
             printf_decimal: [false; 2],
             broken_aggs: HashSet::new(),
             defining: HashSet::new(),
@@ -1908,13 +1914,14 @@ impl<'a> Lower<'a> {
             }
             // a `const` table is in program memory wherever it is defined, so a declaration of it already says so; the
             // definition fills in the bytes
-            let loc = if q.is_const && !q.is_volatile && is_static_flash_ok(&ty) {
+            let loc = if q.is_const && !q.is_volatile && flash_ok(&ty, false) {
                 let asm = self.unique(format!("C_{name}"));
                 self.flash.push(FlashObj {
                     asm,
                     bytes: vec![],
                     alias: None,
                     relocs: Vec::new(),
+                    packed: matches!(ty.base_elem(), CTy::Agg(_)),
                 });
                 Loc::Flash(self.flash.len() - 1)
             } else {
@@ -2049,10 +2056,17 @@ impl<'a> Lower<'a> {
             && let Loc::Flash(t) = o.loc
             && let Some(init) = init
         {
-            let Some(vals) = self.flat_init(&ty, init, span, false) else {
+            let relocs_ok = matches!(self.dev.device.family.as_str(), "pic18" | "pic16e");
+            let failed = self.failed;
+            let Some((bytes, relocs)) = self.flash_image(&ty, init, span, relocs_ok) else {
+                if self.failed == failed {
+                    self.err("E-INIT", span, format!("'{name}' is in program memory, so its initialiser must be constant"));
+                }
                 return;
             };
-            self.flash[t].bytes = flash_bytes(&ty, &vals);
+            self.flash[t].bytes = bytes;
+            self.flash[t].relocs = relocs;
+            self.flash[t].packed = matches!(ty.base_elem(), CTy::Agg(_));
             let ob = Obj {
                 ty,
                 defined: true,
@@ -2063,25 +2077,34 @@ impl<'a> Lower<'a> {
             self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
             return;
         }
-        // a `const` table that is not volatile and is initialised with constants lives in program memory (a static
-        // object of any shape, or an automatic array; an automatic scalar is an ordinary variable)
-        if prior.is_none()
+        // a `const` object that is not volatile and is initialised with constants lives in program memory (a static
+        // object of any shape, or an automatic array; an automatic scalar or structure is an ordinary variable). A
+        // structure that holds pointers goes there too, on the parts whose tables can hold the address of another, when
+        // every pointer is null, a function, or the address of something in program memory
+        let relocs_ok = matches!(self.dev.device.family.as_str(), "pic18" | "pic16e");
+        // a declaration that nothing has used yet (the object's `extern` in its own header) does not hold it to RAM
+        let declared = match &prior {
+            Some(Obj { loc: Loc::Var(v), defined: false, .. }) if q.is_const && init.is_some() && !self.is_named(*v) => Some(*v),
+            _ => None,
+        };
+        let first = prior.is_none() || declared.is_some();
+        if first
             && q.is_const
             && !q.is_volatile
             && let Some(init) = init
-            && is_static_flash_ok(&ty)
-            && !matches!(ty.base_elem(), CTy::Agg(_))
+            && (flash_ok(&ty, false) || relocs_ok && matches!(ty.base_elem(), CTy::Agg(_)) && flash_ok(&ty, true))
             && storage != Storage::Register
             && (is_static || ty.is_array())
-            && let Some(vals) = self.quietly(|l| l.flat_init(&ty, init, span, false))
+            && let Some((bytes, relocs)) = self.quietly(|l| l.flash_image(&ty, init, span, relocs_ok))
         {
-            self.new_flash_obj(name, span, ty, q, &vals);
+            self.new_flash_obj(name, span, ty, q, bytes, relocs);
+            self.replace_declaration(declared);
             return;
         }
         // A table of string-literal addresses (`static const char *const names[] = { "a", "b" }`) on a PIC18 lives in program
         // memory too: its entries are addresses the code generator writes once the tables are placed, where in RAM it would
         // cost a copy of them at start-up. Anything but literals and zeros stays an ordinary array.
-        if prior.is_none()
+        if first
             && q.is_const
             && !q.is_volatile
             && is_static
@@ -2109,21 +2132,15 @@ impl<'a> Lower<'a> {
                     let val = l.rv(e)?;
                     l.assign_conv(val, &elem, e.span)
                 });
-                fn target(ex: &Ex) -> Option<(usize, u32)> {
-                    match &ex.k {
-                        ExK::FlashAddr(t, off) => Some((*t, *off)),
-                        ExK::Conv(x) => target(x),
-                        _ => None,
-                    }
-                }
-                match val.and_then(|v| target(&v.ex)) {
+                match val.and_then(|v| flash_target(&v.ex)) {
                     Some((t, off)) if pre.is_empty() => relocs.push((i as u32 * esz, t, off)),
                     _ => ok = false,
                 }
             }
             if ok {
-                self.new_flash_obj(name, span, ty, q, &vec![None; slots.len()]);
-                self.flash.last_mut().unwrap().relocs = relocs;
+                let bytes = flash_bytes(&ty, &vec![None; slots.len()]);
+                self.new_flash_obj(name, span, ty, q, bytes, relocs);
+                self.replace_declaration(declared);
                 return;
             }
         }
@@ -2193,8 +2210,73 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn new_flash_obj(&mut self, name: &str, span: Span, ty: CTy, q: Quals, vals: &[Option<Slot>]) {
-        let bytes = flash_bytes(&ty, vals);
+    /// Whether any code lowered so far reads, writes or takes the address of `v`.
+    fn is_named(&self, v: VarId) -> bool {
+        let blocks = self.funcs.iter().flatten().map(|f| f.body.as_slice()).chain([self.startup.as_slice(), self.cur.as_slice()]);
+        backend::opt::referenced(blocks).0.contains(&v)
+    }
+
+    /// The table just made takes the place of the variable `v` that a declaration of its name made: it takes its label,
+    /// and `v` takes no RAM.
+    fn replace_declaration(&mut self, v: Option<VarId>) {
+        if let Some(v) = v
+            && let Some(t) = self.flash.last_mut()
+        {
+            std::mem::swap(&mut t.asm, &mut self.vars[v].asm);
+            self.vars[v].bytes = 0;
+        }
+    }
+
+    /// The bytes of a constant object in program memory, and the addresses of other tables in it (`FlashObj::relocs`).
+    /// `None` when the initialiser is not one of constants: the object then has to be in RAM.
+    #[allow(clippy::type_complexity)]
+    fn flash_image(&mut self, ty: &CTy, init: &Init, span: Span, relocs_ok: bool) -> Option<(Vec<u8>, Vec<(u32, usize, u32)>)> {
+        if !matches!(ty.base_elem(), CTy::Agg(_)) {
+            let vals = self.flat_init(ty, init, span, false)?;
+            return Some((flash_bytes(ty, &vals), Vec::new()));
+        }
+        let Init::List(items, sp) = init else { return None };
+        let mut leaves = Vec::new();
+        let mut pos = 0;
+        self.init_into(ty, items, &mut pos, 0, true, false, &mut leaves)?;
+        if pos < items.len() {
+            self.diags.warn("W-INIT", *sp, "excess elements in the initialiser");
+        }
+        let mut image = vec![0u8; ty.size()? as usize];
+        let mut relocs: Vec<(u32, usize, u32)> = Vec::new();
+        for l in &leaves {
+            // a later initialiser of the same place replaces the earlier one (C99 6.7.8p19)
+            if l.bits.is_none() {
+                relocs.retain(|r| r.0 != l.off);
+            }
+            match &l.slot {
+                Slot::Const(k) => put_const(&mut image, l, *k),
+                Slot::Expr(e) if l.ty.is_pointer() => {
+                    let (val, pre) = self.capture(|x| {
+                        let val = x.rv(e)?;
+                        x.assign_conv(val, &l.ty, e.span)
+                    });
+                    let val = val?;
+                    if !pre.is_empty() {
+                        return None;
+                    }
+                    if let Some(k) = val.k.or_else(|| const_value(&val.ex).map(i128::from)) {
+                        put_const(&mut image, l, k);
+                    } else if relocs_ok && l.ty.width() == 24 {
+                        let (t, off) = flash_target(&val.ex)?;
+                        put_const(&mut image, l, 0);
+                        relocs.push((l.off, t, off));
+                    } else {
+                        return None;
+                    }
+                }
+                Slot::Expr(_) | Slot::Agg(_) => return None,
+            }
+        }
+        Some((image, relocs))
+    }
+
+    fn new_flash_obj(&mut self, name: &str, span: Span, ty: CTy, q: Quals, bytes: Vec<u8>, relocs: Vec<(u32, usize, u32)>) {
         let asm = self.unique(if self.fid.is_none() {
             format!("C_{name}")
         } else {
@@ -2204,7 +2286,8 @@ impl<'a> Lower<'a> {
             asm,
             bytes,
             alias: None,
-            relocs: Vec::new(),
+            relocs,
+            packed: matches!(ty.base_elem(), CTy::Agg(_)),
         });
         let loc = Loc::Flash(self.flash.len() - 1);
         let ob = Obj {
@@ -2806,16 +2889,7 @@ impl<'a> Lower<'a> {
             for l in &leaves {
                 match &l.slot {
                     Slot::Const(k) => {
-                        if let Some((shift, width)) = l.bits {
-                            let v = (*k as u64 & ((1u64 << width) - 1)) << shift;
-                            for i in 0..u32::from(field_storage(shift, width) / 8) {
-                                image[(l.off + i) as usize] |= (v >> (8 * i)) as u8;
-                            }
-                        } else {
-                            for i in 0..l.ty.size().unwrap_or(1) {
-                                image[(l.off + i) as usize] = (*k >> (8 * i)) as u8;
-                            }
-                        }
+                        put_const(&mut image, l, *k);
                     }
                     Slot::Expr(e) => self.static_pointer_store(v, l.off, &l.ty, e, span),
                     Slot::Agg(_) => unreachable!("rejected while the leaves were made"),
@@ -4002,10 +4076,8 @@ impl<'a> Lower<'a> {
         let Some(putch) = self.fsyms.iter().position(|f| f.name == name && name == "putch") else {
             return false;
         };
-        let of_header = |n: &str| n.starts_with("__pf_") || n == "puts" || n == "putchar";
         // `__pf_out` writes to `putch` only for `printf`: for `sprintf` alone it writes to the buffer
-        let pf_out = self.fsyms.iter().position(|f| f.name == "__pf_out");
-        let skip = |a: FuncId, b: FuncId| b == putch && Some(a) == pf_out && !self.printf_to_putch;
+        let skip = |a: FuncId, b: FuncId| b == putch && matches!(self.fsyms[a].name.as_str(), "__pf_out" | "__pf_out_n") && !self.printf_to_putch;
         let reaches = |from: FuncId| {
             let mut seen = vec![false; self.fsyms.len()];
             let mut todo = vec![from];
@@ -4026,7 +4098,75 @@ impl<'a> Lower<'a> {
         // its address taken is a use of it, and so is a call with no function around it to record
         !self.fn_ids.contains(&putch)
             && self.call_edges.iter().any(|e| e.1 == putch)
-            && !(0..self.fsyms.len()).any(|g| g != putch && (!of_header(&self.fsyms[g].name) || self.fn_ids.contains(&g)) && reaches(g))
+            && !(0..self.fsyms.len()).any(|g| g != putch && (!(self.builtin_files.contains(&self.fsyms[g].span.file) && of_header(&self.fsyms[g].name)) || self.fn_ids.contains(&g)) && reaches(g))
+    }
+
+    /// Fits the routines of `<stdio.h>` to what the program uses: the length check of `snprintf` and `vsnprintf` goes into
+    /// `__pf_out` only in a program that has one of them, and what reads a format at run time is emptied where nothing
+    /// calls it (the dsPIC33's code generator keeps routines nothing calls).
+    fn finish_stdio(&mut self) {
+        // a program may have functions of its own by these names, which are left alone
+        let ours = |id: FuncId| self.builtin_files.contains(&self.fsyms[id].span.file);
+        let used = |name: &str| {
+            let is = |id: FuncId| ours(id) && self.fsyms[id].name == name;
+            self.call_edges.iter().any(|&(a, b, _)| is(b) && !(ours(a) && of_header(&self.fsyms[a].name)))
+                || self.fn_ids.iter().any(|&f| is(f))
+        };
+        let (vprintf, vsprintf, vsnprintf) = (used("vprintf"), used("vsprintf"), used("vsnprintf"));
+        let bounded = self.printf_bounded || vsnprintf;
+        let formats = vprintf || vsprintf || vsnprintf;
+        let emptied: Vec<FuncId> = (0..self.fsyms.len())
+            .filter(|&id| ours(id))
+            .filter(|&id| match self.fsyms[id].name.as_str() {
+                "__pf_out_n" | "__pf_begin_n" | "__pf_end_n" => !bounded,
+                "__vpf" | "__vpf_int" => !formats,
+                "__vpf_float" => !formats || !self.va_float,
+                "vprintf" => !vprintf,
+                "vsprintf" => !vsprintf,
+                "vsnprintf" => !vsnprintf,
+                _ => false,
+            })
+            .collect();
+        self.printf_to_putch |= vprintf;
+        self.printf_buffered |= vprintf || vsprintf || bounded;
+        for &id in &emptied {
+            // a caller that stays still writes the parameters; nothing else names them or the locals any more
+            let called = self.call_edges.iter().any(|&(a, b, _)| b == id && !emptied.contains(&a));
+            if let Some(Some(f)) = self.funcs.get_mut(id) {
+                f.body = vec![S { st: St::Return, span: f.span }];
+                for v in self.vars.iter_mut().filter(|v| v.owner == Some(id) && !(called && v.kind == VarKind::Param)) {
+                    v.bytes = 0;
+                }
+            }
+        }
+        if !bounded {
+            // what only the emptied routines of `snprintf` name
+            let files = &self.builtin_files;
+            let statics: Vec<VarId> = ["__pf_room", "__pf_none"]
+                .iter()
+                .filter_map(|n| match self.links.get(Linkage::Library, n) {
+                    Some(Linked::Obj(Obj { loc: Loc::Var(v), span, .. }, _)) if files.contains(&span.file) => Some(v),
+                    _ => None,
+                })
+                .collect();
+            for v in statics {
+                self.vars[v].bytes = 0;
+                self.vars[v].init = None;
+            }
+        }
+        if !bounded {
+            return;
+        }
+        let find = |name: &str| (0..self.fsyms.len()).find(|&id| self.fsyms[id].name == name && self.builtin_files.contains(&self.fsyms[id].span.file));
+        let (Some(out), Some(out_n)) = (find("__pf_out"), find("__pf_out_n")) else { return };
+        let signed = !self.opts.unsigned_char;
+        let place = |v: VarId| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, signed) };
+        let c = Ex::new(ExK::Load(place(self.fsyms[out].params[0])), 8, signed);
+        let to = place(self.fsyms[out_n].params[0]);
+        let Some(Some(f)) = self.funcs.get_mut(out) else { return };
+        let span = f.span;
+        f.body = vec![S { st: St::Call(out_n, vec![(to, c)]), span }, S { st: St::Return, span }];
+        self.call_edges.push((out, out_n, span));
     }
 
     /// When the program has no `sprintf` and uses no count of a `printf`, the text goes to `putch` and nowhere else:
@@ -4396,6 +4536,7 @@ impl<'a> Lower<'a> {
             );
         }
         self.link_asm_modules();
+        self.finish_stdio();
         for f in &self.fsyms {
             if f.called && !f.defined && !self.rejected.contains(&f.name) && !self.only_unused_output(&f.name) {
                 let sp = f.span;
@@ -5159,8 +5300,46 @@ fn flash_bytes(ty: &CTy, vals: &[Option<Slot>]) -> Vec<u8> {
     bytes
 }
 
-fn is_static_flash_ok(ty: &CTy) -> bool {
-    matches!(ty.base_elem(), CTy::Int(..) | CTy::Bool)
+/// Whether a function of this name is one of the output routines of `<stdio.h>`.
+fn of_header(n: &str) -> bool {
+    n.starts_with("__pf_") || n.starts_with("__vpf") || matches!(n, "puts" | "putchar" | "vprintf" | "vsprintf" | "vsnprintf")
+}
+
+/// Writes the constant `k` of one scalar of an initialiser into the image of its object.
+fn put_const(image: &mut [u8], l: &Leaf, k: i128) {
+    if let Some((shift, width)) = l.bits {
+        let mask = ((1u64 << width) - 1) << shift;
+        let v = (k as u64) << shift & mask;
+        for i in 0..u32::from(field_storage(shift, width) / 8) {
+            let b = &mut image[(l.off + i) as usize];
+            *b = *b & !((mask >> (8 * i)) as u8) | (v >> (8 * i)) as u8;
+        }
+    } else {
+        for i in 0..l.ty.size().unwrap_or(1) {
+            image[(l.off + i) as usize] = (k >> (8 * i)) as u8;
+        }
+    }
+}
+
+/// The table and offset that a generic pointer to program memory points to.
+fn flash_target(ex: &Ex) -> Option<(usize, u32)> {
+    match &ex.k {
+        ExK::FlashAddr(t, off) => Some((*t, *off)),
+        ExK::Conv(x) => flash_target(x),
+        _ => None,
+    }
+}
+
+/// Whether a `const` object of this type can be in program memory: integers, `float`, and arrays, structures and unions of
+/// them, with pointers among them when `pointers` is set. A `long long` cannot, nor can a `volatile` member.
+fn flash_ok(ty: &CTy, pointers: bool) -> bool {
+    match ty {
+        CTy::Int(..) | CTy::Bool | CTy::Float => true,
+        CTy::Array(el, _) => flash_ok(el, pointers),
+        CTy::Agg(a) => a.ll.is_none() && a.def.borrow().as_ref().is_some_and(|d| d.members.iter().all(|m| !m.q.is_volatile && flash_ok(&m.ty, pointers))),
+        CTy::Ptr(..) => pointers,
+        _ => false,
+    }
 }
 
 /// The type a parameter has in the generated code: a structure or union passed by value is the address of the caller's copy.

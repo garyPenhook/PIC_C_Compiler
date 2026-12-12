@@ -109,5 +109,14 @@ Known defect, not changed here: the dsPIC33 code generator keeps a table of 3-by
 and reads an entry at an odd address with a word move, which traps. `tests/c/flash_ptr_table.c` shows it and is left out of
 the dsPIC33 run.
 
+## Amendment (2026-12-12): constant aggregates and floats in program memory
+
+A `const` object with a constant initialiser is in program memory when it is made of integers and `float`s, in arrays,
+structures and unions (`flash_ok`). This depends on the type alone, so that an `extern` declaration and the definition
+agree. One that also holds pointers is placed there only when its definition is the first declaration seen and every pointer
+is null, a function number, or the address of a table (`FlashObj::relocs`, PIC18 and enhanced mid-range). `long long` and
+`volatile` members keep an object in RAM. An element of such a table may start at an odd address (`FlashObj::packed`), which
+the dsPIC33 reads byte by byte.
+
 ## How to reverse
 The rule is a front-end change only. The kind field is already in the IR.
