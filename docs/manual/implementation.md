@@ -183,7 +183,7 @@ the bytes it needs.
 
 **The order of allocation of bit-fields within a unit (6.7.2.1).** From the least significant bit upwards (section 5.3.7).
 
-**The alignment of non-bit-field members of structures (6.7.2.1).** One byte: there is no padding between members or at the end.
+**The alignment of non-bit-field members of structures (6.7.2.1).** One byte on the PIC18 and PIC16: there is no padding between members or at the end. On the dsPIC33 a member of two bytes or more is on an even address, and the structure is padded to suit (section 2.1.8).
 
 **The integer type compatible with each enumerated type (6.7.2.2).** The first of `unsigned char`, `signed char`, `unsigned
 int`, `int` that holds all its constants, as in XC8 (section 5.3.10).
@@ -274,7 +274,7 @@ address, a pointer to `const` three bytes (section 11.7), and a function pointer
 | a pointer to `const` (`const char *`, `const void *`) | 3 |
 | a pointer to a function | 1 |
 | an enumeration | 1 or 2 (section 11.9) |
-| a structure | the sum of its members (no padding) |
+| a structure | the sum of its members (no padding; the dsPIC33 pads, section 2.1.8) |
 
 ```c
 _Static_assert(sizeof(_Bool) == 1 && sizeof(int) == 2 && sizeof(__uint24) == 3, "");

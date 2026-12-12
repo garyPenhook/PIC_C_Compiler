@@ -1141,7 +1141,7 @@ too.
 
 * `<stdbool.h>`: `bool` (`_Bool`), `true` (1), `false` (0), `__bool_true_false_are_defined`.
 * `<iso646.h>`: `and` `and_eq` `bitand` `bitor` `compl` `not` `not_eq` `or` `or_eq` `xor` `xor_eq`.
-* `<stdalign.h>`: `alignas` and `alignof` (C11); every alignment is 1, and `alignas` with more than 1 is refused (section 5.1.3).
+* `<stdalign.h>`: `alignas` and `alignof` (C11); every alignment is 1 on the PIC18 and PIC16, and `alignas` with more than 1 is refused (section 5.1.3); the dsPIC33 also has alignment 2 (section 2.1.8).
 * `<stdnoreturn.h>`: `noreturn` (C11).
 * `<uchar.h>`: `char16_t` (`unsigned int`) and `char32_t` (`unsigned long`), the types of `u'x'` and `U'x'` (C11). The conversion
   functions `mbrtoc16` and the others are not provided.

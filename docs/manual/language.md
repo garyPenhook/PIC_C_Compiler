@@ -30,7 +30,7 @@ and unions; wide and Unicode string literals.
 | `inline` | the optimiser decides what to inline (section 5.8.6) |
 | `_Noreturn`, `<stdnoreturn.h>` | checked for nothing; a `_Noreturn` function that returns simply returns |
 | `register` | only its rule that the address of such an object cannot be taken (section 5.4.7) |
-| `_Alignas(1)`, `_Alignas(0)`, `_Alignas(type)` | every type has alignment 1, so these change nothing |
+| `_Alignas(1)`, `_Alignas(0)`, `_Alignas(type)` | every type has alignment 1 on the PIC18 and PIC16, so these change nothing; for the dsPIC33 see section 2.1.8 |
 | `static` and qualifiers in an array parameter, `int a[static 4]` | the qualifiers are the pointer's own; `static` is a promise the compiler does not check |
 | `#pragma` other than `config`, `once`, `push_macro` and `pop_macro` | ignored, as C99 6.10.6 allows (section 5.14.4) |
 
@@ -490,7 +490,8 @@ int main(void)
 
 * **Layout.** Members follow one another with no padding, in the order declared, as in XC8: `sizeof` a structure is the sum of
   its members' sizes, and `offsetof` a member the sum of those before it. A union is as large as its largest member, and all its
-  members start at its first byte.
+  members start at its first byte. The
+  dsPIC33 pads as XC-DSC does, to keep words on even addresses (section 2.1.8).
 * **Anonymous** structures and unions (C11) are members whose members are reached directly, as in the example of section
   3.3.4.2.
 * **By value.** A structure may be assigned (`a = b`), passed as an argument, returned (`s = f();`, `f().x`), and be the value

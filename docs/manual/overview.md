@@ -169,6 +169,9 @@ or `CPIC_DFP` names it); no XC-DSC start-up code or library is linked except the
   holding one) is on an even address, and the size of a structure is a multiple of its alignment, so `struct { char c; int i; }`
   is 4 bytes here and 3 on the PIC18. `_Alignof` gives 2 for those types. Bit-fields keep the XC8 layout. The test suite
   compares sizes and offsets with XC-DSC's.
+* **Odd addresses.** A generic pointer and `__uint24` take 3 bytes, so every other element of an array of them starts at an
+  odd address, where a word move raises an address error trap (DS70005399D 4.2.2). A program with such an array moves words
+  byte by byte through a pointer, and by an index that cannot be shown to be even, and is a little larger for it.
 * **Interrupts.** A routine is named after its source or trap: `void __interrupt() T1(void)`, `AddressError`, `U1RX`
   (the names of the `IFSx` flags and traps; XC-DSC's `_T1Interrupt` is accepted too). It is placed in the vector the linker
   script names `__T1Interrupt`. `irq(SOURCE)` names the source or trap instead, so the routine may be called anything:

@@ -722,7 +722,7 @@ cpic: 1 error; nothing was written
 
 ### E-ALIGN
 
-**A bad `_Alignas`.** The alignment is not zero or a power of two, or `_Alignas` is on a typedef, a register object, a function or a parameter. An alignment of 0 or 1, and the alignment of any type (always 1 on this target), are accepted and change nothing. A larger power of two is `E-UNSUPPORTED`: data is placed at the next free address and cannot be aligned.
+**A bad `_Alignas`.** The alignment is not zero or a power of two, or `_Alignas` is on a typedef, a register object, a function or a parameter. An alignment of 0 or 1, and the alignment of any type (1 on the PIC18 and PIC16, at most 2 on the dsPIC33), are accepted and change nothing. A larger power of two is `E-UNSUPPORTED`: data is placed at the next free address and cannot be aligned.
 
 **What to do.** Remove it, or use `_Alignas(1)`.
 

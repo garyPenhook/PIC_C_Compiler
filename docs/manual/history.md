@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| O | December 2026 | For `cpic` 0.5.1: on the dsPIC33, words of arrays with 3-byte elements are moved byte by byte where the address may be odd (section 2.1.8); the statements about alignment and padding now say where the dsPIC33 differs. |
 | N | December 2026 | For `cpic` 0.5.0: `const` structures and `float`s in program memory (section 5.3.13.1); `snprintf`, `vsnprintf`, `vsprintf`, `vprintf` and the `j`, `z`, `t` lengths (section 9.6); `di_save` and `ei_restore` (section 9.7.5; `ei` and what follows it are renumbered); `#elifdef` and `#elifndef`. |
 | M | December 2026 | For `cpic` 0.4.2: `float` addition, subtraction, multiplication and division are assembly on the PIC18 and PIC16 (section 5.3.2); new sizes for `<math.h>` (section 9.9), plain `printf` (section 9.6.4) and `-O2` (section 4.6.10). |
 | L | December 2026 | For `cpic` 0.4.0: the start-up code copies initialised data from a flash image with a loop (section 5.10.2). |
