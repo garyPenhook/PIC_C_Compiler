@@ -116,7 +116,8 @@ exact result rounded to the format. The errors of the functions of `<math.h>` ar
 **The accuracy of the conversions between floating-point internal representations and string representations performed by the
 library functions in `<stdio.h>`, `<stdlib.h>` and `<wchar.h>` (5.2.4.2.2).** `printf`'s `%f` writes the value rounded to the
 precision given; the digits beyond the about 7 significant digits a `float` holds are those of its exact binary value. A
-decimal floating constant in the source is converted correctly rounded. There is no `strtod`.
+decimal floating constant in the source is converted correctly rounded. `strtod` and `atof` give the nearest `float`, except
+that a number within about one part in 10^15 of the middle of two values may round either way (section 9.5.2).
 
 **The rounding behaviors characterized by non-standard values of `FLT_ROUNDS` (5.2.4.2.2).** `FLT_ROUNDS` is 1, to nearest.
 

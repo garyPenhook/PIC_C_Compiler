@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.5.1 (`cpic --version`).
+Version 0.6.0 (`cpic --version`).
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
@@ -49,8 +49,8 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 
 ## Library
 
-`<ctype.h>`, `<string.h>`, `<stdlib.h>` (conversions, `rand`, `qsort`, `bsearch`), `<stdio.h>` (`printf`, `sprintf`,
-`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<math.h>` and `<errno.h>`, and the freestanding headers `<float.h>`,
+`<ctype.h>`, `<string.h>`, `<stdlib.h>` (conversions, `rand`, `qsort`, `bsearch`, a heap), `<stdio.h>` (`printf`, `sprintf`,
+`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<math.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<tgmath.h>`, and the freestanding headers `<float.h>`,
 `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`, `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`,
 `<stdnoreturn.h>` and `<uchar.h>`.
 

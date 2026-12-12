@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 * A structure or union read through a pointer to `const` can be assigned, passed, returned, given to `?:` and used in an
   initialiser (`*d = *s;` with `const struct p *s`). It was refused (`E-UNSUPPORTED`).
 * `<string.h>` has `strspn`, `strcspn`, `strpbrk`, `strtok`, `strcoll`, `strxfrm` and `strerror`; `<stdlib.h>` has

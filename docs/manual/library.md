@@ -32,10 +32,13 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7.10 |
 | `<ctype.h>` | character classes and case | 9.3 |
 | `<string.h>` | strings and blocks of memory | 9.4 |
-| `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, `exit` | 9.5 |
+| `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, the heap, `exit` | 9.5 |
 | `<stdio.h>` | `printf`, `sprintf`, `putchar`, `puts`, through `putch` | 9.6 |
 | `<math.h>` | mathematics on `float` | 9.9 |
 | `<errno.h>` | the error number | 9.9 |
+| `<inttypes.h>` | `printf` formats for the types of `<stdint.h>`, and functions on `intmax_t` | 9.8.7 |
+| `<locale.h>` | the "C" locale | 9.8.8 |
+| `<tgmath.h>` | type-generic mathematics | 9.8.9 |
 | `<stdarg.h>` | variable arguments | 9.8.1 |
 | `<stddef.h>` | `size_t`, `ptrdiff_t`, `wchar_t`, `NULL`, `offsetof`, `max_align_t` | 9.8.2 |
 | `<stdint.h>` | integer types of given widths, and their limits | 9.8.3 |
@@ -48,13 +51,7 @@ Two rules of the compiler apply to the library functions as to any function:
 
 These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
 parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>`, `<stdio.h>`, `<math.h>` and `<errno.h>` that make sense on a PIC18 with no
-operating system. Three more are small enough to say here:
-
-* `<inttypes.h>`: the `PRI` macros for `printf`, `imaxabs`, `imaxdiv`, `strtoimax` and `strtoumax`; `intmax_t` is
-  `long long`. There are no `SCN` macros, as there is no `scanf`.
-* `<locale.h>`: `setlocale` and `localeconv`, with the "C" locale alone.
-* `<tgmath.h>`: it includes `<math.h>`. `float`, `double` and `long double` are one type and there are no complex types,
-  so each type-generic macro is the function itself.
+operating system, with `<inttypes.h>`, `<locale.h>` and `<tgmath.h>`.
 
 There is no `<assert.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>` or `<complex.h>`;
 including one is `E-PP-INCLUDE`.
@@ -224,7 +221,7 @@ ldiv_t ldiv(long n, long d);
 * `div` and `ldiv` return the quotient, rounded towards zero, and the remainder, which has the sign of the dividend, so that
   `quot * d + rem == n` (C99 7.20.6.2). A divisor of 0 gives the results of section 5.5.3.
 
-`llabs` and `lldiv` are not provided.
+`llabs` and `lldiv` are the same for `long long`.
 
 ### 9.5.2 Converting text to numbers
 
@@ -1219,6 +1216,94 @@ too.
 * `<uchar.h>`: `char16_t` (`unsigned int`) and `char32_t` (`unsigned long`), the types of `u'x'` and `U'x'` (C11). The conversion
   functions `mbrtoc16` and the others are not provided.
 
+### 9.8.7 `<inttypes.h>`
+
+It includes `<stdint.h>` and adds the format macros of C99 7.8 and four functions on `intmax_t`, which is `long long`.
+
+<!-- check: skip -->
+```c
+typedef struct { intmax_t quot; intmax_t rem; } imaxdiv_t;
+intmax_t imaxabs(intmax_t x);
+imaxdiv_t imaxdiv(intmax_t n, intmax_t d);
+intmax_t strtoimax(const char *s, char **end, int base);
+uintmax_t strtoumax(const char *s, char **end, int base);
+```
+
+`imaxabs`, `imaxdiv`, `strtoimax` and `strtoumax` behave as `llabs`, `lldiv`, `strtoll` and `strtoull` (sections 9.5.1 and
+9.5.2); as with those, pass a `const char **` as `end` for a string in program memory.
+
+The format macros are `PRId`, `PRIi`, `PRIo`, `PRIu`, `PRIx` and `PRIX`, each followed by `8`, `16`, `32`, `64`,
+`LEAST8` to `LEAST64`, `FAST8` to `FAST64`, `MAX` or `PTR`. Those of 64 bits and `MAX` need `ll` or `j`, which `printf`,
+`sprintf` and `snprintf` convert and `vprintf`, `vsprintf` and `vsnprintf` do not (section 9.6.5). There are no `SCN`
+macros, as there is no `scanf`.
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#include <inttypes.h>
+#include <stdio.h>
+#include <string.h>
+
+volatile char ok, done;
+volatile int32_t count = -100000L;
+
+int main(void)
+{
+    char text[16];
+    snprintf(text, sizeof text, "n=%" PRId32, (int32_t)count);
+    ok = strcmp(text, "n=-100000") == 0 && imaxabs(-5000000000LL) == 5000000000LL;
+    done = 1;
+    return 0;
+}
+```
+
+### 9.8.8 `<locale.h>`
+
+<!-- check: skip -->
+```c
+char *setlocale(int category, const char *locale);
+struct lconv *localeconv(void);
+```
+
+There is one locale, "C". The categories are `LC_ALL`, `LC_COLLATE`, `LC_CTYPE`, `LC_MONETARY`, `LC_NUMERIC` and `LC_TIME`.
+`setlocale` returns `"C"` when `locale` is `"C"`, `""` or a null pointer (which asks for the locale in use), and a null
+pointer for any other name or category. `localeconv` returns a `struct lconv` with `decimal_point` `"."`, the other strings
+empty and every `char` member 255 (`CHAR_MAX`: not available), as C99 7.11.2.1 says of the "C" locale.
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#include <locale.h>
+
+volatile char ok, done;
+
+int main(void)
+{
+    ok = setlocale(LC_ALL, "") != 0 && setlocale(LC_ALL, "de_DE") == 0 && localeconv()->decimal_point[0] == '.';
+    done = 1;
+    return 0;
+}
+```
+
+### 9.8.9 `<tgmath.h>`
+
+It includes `<math.h>` (section 9.9). C99 7.22 asks for macros that choose among the `float`, `double` and `long double`
+forms of each function by the type of the argument. Those three are one type here, and there are no complex types, so there
+is nothing to choose: each name is the function itself, and an integer argument is converted to `float`.
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#include <tgmath.h>
+
+volatile char ok, done;
+volatile int n = 25;
+
+int main(void)
+{
+    ok = sqrt(n) == 5.0f;
+    done = 1;
+    return 0;
+}
+```
+
 ## 9.9 `<math.h>` and `<errno.h>`
 
 `<math.h>` has the functions and macros of C99 7.12. `float`, `double` and `long double` are the same type here, so `sin`,
@@ -1302,10 +1387,10 @@ int main(void)
 | `itoa`, `ltoa`, `utoa`, `ultoa` | `<stdlib.h>` | 9.5.3 |
 | `labs`, `llabs` | `<stdlib.h>` | 9.5.1 |
 | `acos` ... `trunc`, `errno` | `<math.h>`, `<errno.h>` | 9.9 |
-| `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` | `<inttypes.h>` | 9.2 |
+| `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, the `PRI` macros | `<inttypes.h>` | 9.8.7 |
 | `malloc`, `calloc`, `realloc`, `free` | `<stdlib.h>` | 9.5.7 |
 | `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
-| `setlocale`, `localeconv` | `<locale.h>` | 9.2 |
+| `setlocale`, `localeconv` | `<locale.h>` | 9.8.8 |
 | `NOP` | `<cpic.h>` | 9.7.7 |
 | `offsetof` | `<stddef.h>` | 9.8.2 |
 | `printf` | `<stdio.h>` | 9.6.3 |
