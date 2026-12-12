@@ -222,7 +222,7 @@ impl<'p> G<'p> {
                 // A view of a merged table (`FlashObj::alias`) starts its own offset into that table.
                 let at = self.p.flash[*t].alias.map_or(0, |(_, o)| o);
                 let packed = self.p.flash[*t].packed && pl.idx.is_some();
-                Acc::Prog { even: !packed && (at + pl.off).is_multiple_of(2) }
+                Acc::Prog { even: !packed && (at + pl.off).is_multiple_of(2) && self.index_keeps_even(pl) }
             }
             Base::FlashNext(_) => {
                 self.err("internal: a table read through the table pointer used as a place");
@@ -244,8 +244,7 @@ impl<'p> G<'p> {
                         if pl.idx.is_some() {
                             self.i("add W0,W3,W3");
                         }
-                        // A word array element is even when the array and the offset are.
-                        Acc::Reg { even: (a + off) % 2 == 0 }
+                        Acc::Reg { even: (a + off).is_multiple_of(2) && self.index_keeps_even(pl) }
                     }
                     (Base::Ptr(v), None) => {
                         let a = self.addr[*v];
@@ -254,12 +253,19 @@ impl<'p> G<'p> {
                             self.i("add W0,W3,W3");
                         }
                         self.add_imm(3, off);
-                        Acc::Reg { even: off % 2 == 0 }
+                        // A pointer may hold the address of an odd element.
+                        Acc::Reg { even: off.is_multiple_of(2) && !self.p.odd_elems }
                     }
                     _ => Acc::Direct(0),
                 }
             }
         }
+    }
+
+    /// Whether adding the place's index to an even address leaves it even. Without `Program::odd_elems` a word is only
+    /// ever indexed by an even number of bytes; with it the index has to show that.
+    fn index_keeps_even(&self, pl: &Place) -> bool {
+        !self.p.odd_elems || pl.idx.as_ref().is_none_or(|ix| is_even(ix))
     }
 
     /// `[W3]` or `[W3+k]` as an operand.
@@ -1813,6 +1819,18 @@ impl<'p> G<'p> {
             };
             self.out.extend(lines);
         }
+    }
+}
+
+/// Whether the value of `e` is even whatever it loads.
+fn is_even(e: &Ex) -> bool {
+    match &e.k {
+        ExK::Const(c) => c % 2 == 0,
+        ExK::Conv(a) => is_even(a),
+        ExK::Bin(BinKind::Mul | BinKind::And, a, b) => is_even(a) || is_even(b),
+        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::Or | BinKind::Xor, a, b) => is_even(a) && is_even(b),
+        ExK::Bin(BinKind::Shl, _, b) => matches!(b.k, ExK::Const(n) if n > 0),
+        _ => false,
     }
 }
 

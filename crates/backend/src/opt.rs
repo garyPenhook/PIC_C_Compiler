@@ -6637,7 +6637,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { reserved: Vec::new(), has_int24: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
+        Program { reserved: Vec::new(), has_int24: false, odd_elems: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None }).collect(),

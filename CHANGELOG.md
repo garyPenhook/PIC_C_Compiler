@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+* dsPIC33: an array of pointers or of `__uint24`, whose every other element starts at an odd address, could be read or
+  written with a word move there, which raises an address error trap: a program that did so restarted over and over. Words
+  are now moved byte by byte where the address may be odd; a program with such an array is a little larger for it.
+
 ## 0.5.0
 * `const` structures, unions and `float`s with constant initialisers are in program memory and take no RAM, as integer
   tables already did; on the PIC18 and PIC16 so are structures of strings and functions, such as a command table (one

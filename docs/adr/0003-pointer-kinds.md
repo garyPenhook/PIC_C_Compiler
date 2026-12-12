@@ -105,9 +105,10 @@ that told data from program memory, and it goes with the test that read it. It q
 value to another such pointer or parameter; a comparison, a difference, a store in a wide variable or any use the scan does
 not account for keeps the three bytes).
 
-Known defect, not changed here: the dsPIC33 code generator keeps a table of 3-byte pointers in RAM with the entries unaligned,
-and reads an entry at an odd address with a word move, which traps. `tests/c/flash_ptr_table.c` shows it and is left out of
-the dsPIC33 run.
+On the dsPIC33 a table of 3-byte pointers is in RAM, and every other entry starts at an odd address, as do elements of
+`__uint24` arrays. A word move there raises an address error trap (DS70005399D 4.2.2). Where a program has such an array
+(`ir::Program::odd_elems`), the code generator moves words byte by byte through a pointer, and by an index that it cannot
+show to be even. `tests/c/flash_ptr_table.c` and `tests/cdspic/odd_elements.c` run these.
 
 ## Amendment (2026-12-12): constant aggregates and floats in program memory
 

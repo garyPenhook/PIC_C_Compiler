@@ -481,6 +481,10 @@ pub struct Program {
     pub reserved: Vec<(u32, u32)>,
     /// The source declares an object of the `__int24` type: a 24-bit value is then not always a generic pointer.
     pub has_int24: bool,
+    /// Some array has elements of an odd size that need an even address (generic pointers, `__uint24`), so every other
+    /// one starts at an odd address, as does what a pointer to it reaches. The dsPIC33, which reads a word only at an
+    /// even address, then moves words byte by byte wherever it cannot tell that the address is even.
+    pub odd_elems: bool,
     /// Every program-memory address fits 16 bits (a PIC18 with at most 64 KB of program memory, or an enhanced mid-range
     /// part, whose FSR value for a program word is its address with bit 15 set), so a pointer that only ever holds such
     /// addresses is kept in two bytes (`opt::pointer_spaces`).

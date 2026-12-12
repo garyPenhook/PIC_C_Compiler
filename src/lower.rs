@@ -261,6 +261,8 @@ pub struct Lower<'a> {
     pub(crate) ntemp: u32,
     /// `__int24` appears in the source (`ir::Program::has_int24`).
     pub(crate) has_int24: bool,
+    /// An array of elements of an odd size that hold a word was declared (`ir::Program::odd_elems`).
+    odd_elems: bool,
     /// Depth of the expression being lowered.
     pub(crate) rdepth: u32,
     pub(crate) failed: bool,
@@ -374,6 +376,7 @@ impl<'a> Lower<'a> {
             span: Span::default(),
             ntemp: 0,
             has_int24: false,
+            odd_elems: false,
             rdepth: 0,
             failed: false,
             vla_save: Vec::new(),
@@ -1246,6 +1249,7 @@ impl<'a> Lower<'a> {
                             }
                         },
                     };
+                    self.odd_elems |= ty.align(true) > 1 && ty.size().is_some_and(|n| n % 2 == 1);
                     ty = CTy::Array(Box::new(ty), count);
                 }
                 Derive::Func {
@@ -4619,6 +4623,7 @@ impl<'a> Lower<'a> {
         let mut program = Program {
             reserved: self.at_ranges,
             has_int24: self.has_int24,
+            odd_elems: self.odd_elems,
             flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false,
             structs: Default::default(),
             vars: self.vars,

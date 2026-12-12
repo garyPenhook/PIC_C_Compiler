@@ -60,9 +60,6 @@ fn run(names: Vec<String>, device: &str) -> Vec<String> {
 const NOT_FOR_THIS_PART: &[&str] = &[
     "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "eidi", "isr1",
     "isr_calls", "isr_shared", "isr_shared2", "priorities", "snprintf_isr",
-    // not a part feature: a table of 3-byte pointers is in RAM on this part, and the word read of an entry at an odd address
-    // traps (a defect of the code generator for the dsPIC33, which this program shows)
-    "flash_ptr_table",
 ];
 
 /// Programs whose results XC-DSC does not give, because cpic follows XC8 where the two differ (the size of an enumeration,
@@ -70,7 +67,7 @@ const NOT_FOR_THIS_PART: &[&str] = &[
 /// syntax (`__at`, `__bit`, `__persistent`, `__uint24`) or its library (`printf` to `putch`). Their hand-computed values
 /// are checked.
 const WITHOUT_ORACLE: &[&str] = &[
-    "at", "bit_assign", "place_qualifiers", "div_pow2", "blink", "bitfields", "bitfields2", "conf_consts", "conf_limits", "conf_pp",
+    "at", "bit_assign", "odd_elements", "place_qualifiers", "div_pow2", "blink", "bitfields", "bitfields2", "conf_consts", "conf_limits", "conf_pp",
     "enums", "printf", "printf_eg", "printf_float", "printf_length", "printf_ll", "printf_order", "printf_plain", "printf_direct", "printf_putch", "sprintf_only", "conf_c11", "conf_constexpr",
     "conf_decl", "flexible", "structs", "init", "shift_counts", "isr_trap", "isr", "isr_irq", "alignas", "at_ram", "asm_module",
     // XC-DSC (-O1) answers `(int8_t)(x / 2 + 1) < 0`, `<= 0`, `> 0` and `>= 0` inconsistently (for x = -128 the first and
