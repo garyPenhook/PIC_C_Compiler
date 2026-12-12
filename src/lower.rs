@@ -4450,10 +4450,11 @@ impl<'a> Lower<'a> {
             self.vars[v].persistent = true;
             self.vars[v].volatile = true;
         }
-        // On the 8-bit cores the addition and multiplication of `include/__float.h` are assembly of the code generators'
-        // own, which takes its operands in `__A` and `__B` and leaves the result in `__A`; the C bodies serve the dsPIC33.
+        // On the 8-bit cores the addition, multiplication and division of `include/__float.h` are assembly of the code
+        // generators' own, which takes its operands in `__A` and `__B` and leaves the result in `__A`; the C bodies serve
+        // the dsPIC33.
         if self.dev.device.family != "dspic33" && funcs.iter().any(|f| f.name == "__f_pack") {
-            for f in funcs.iter_mut().filter(|f| f.name == "__fadd" || f.name == "__fmul") {
+            for f in funcs.iter_mut().filter(|f| matches!(f.name.as_str(), "__fadd" | "__fmul" | "__fdiv")) {
                 f.reg = true;
                 f.body = vec![S { st: St::Return, span: f.span }];
             }

@@ -835,7 +835,7 @@ pub fn routine_effects(p: &Program) -> Vec<Option<Effects>> {
         .map(|f| {
             // The routines in assembly touch the scratch registers alone (and `PRODH:PRODL`).
             if f.reg {
-                return matches!(f.name.as_str(), "__fadd" | "__fmul").then(Effects::default);
+                return matches!(f.name.as_str(), "__fadd" | "__fmul" | "__fdiv").then(Effects::default);
             }
             let mut e = Effects::default();
             e.block(&f.body)?;

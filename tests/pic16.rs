@@ -107,6 +107,20 @@ fn the_largest_parts_run_the_larger_programs() {
     run(cross(WIDE, &devices), true);
 }
 
+/// A program of several pages with float routines moved into their calls gives the right results, and the pages
+/// are still followed through them.
+#[test]
+fn float_routines_keep_page_tracking() {
+    let path = program("float_paged");
+    run(vec![("float_paged".into(), "16F18076".into())], false);
+    let dir = common::scratch("pic16-float-paged");
+    let hex = common::cpic_build_for("16F18076", &path, &dir, &[]).unwrap();
+    let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+    let count = |ops: &[&str]| text.lines().filter(|l| l.split_whitespace().next().is_some_and(|w| ops.contains(&w))).count();
+    let (selects, transfers) = (count(&["movlp"]), count(&["call", "goto"]));
+    assert!(count(&["goto"]) + count(&["call"]) > 0 && selects * 2 < transfers, "{selects} movlp for {transfers} call and goto");
+}
+
 /// `#pragma config` writes the configuration words, from 8007h on (a word is two bytes of the hex file at twice its
 /// address, 1000Eh): PIC16F15313 with `FEXTOSC = OFF` (100), `RSTOSC = HFINT1` (110) and `WDTE = OFF` (00) has
 /// CONFIG1 = 3FECh and CONFIG3 = 3F9Fh, every other bit being 1 (DS40001897C registers 5-1 to 5-3, pages 76-78).

@@ -63,6 +63,20 @@ fn factor(s: &mut u64, a: u32) -> u32 {
     (((r >> 50) as u32 & 1) << 31) | e << 23 | frac
 }
 
+/// A divisor for `a`: one whose quotient lies near the smallest or the largest normal number.
+fn divisor(s: &mut u64, a: u32) -> u32 {
+    let r = splitmix(s);
+    let target = if r & 1 == 0 { 1 } else { 254 };
+    let e = ((a >> 23 & 0xFF) as i32 + 127 - target + ((r >> 1) % 5) as i32 - 2).clamp(1, 254) as u32;
+    let frac = match r >> 8 & 3 {
+        // the same mantissa and its neighbours: quotients of one, and just under or over it
+        0 => a & 0x7F_FFFF,
+        1 => (a & 0x7F_FFFF) ^ 1,
+        _ => (r >> 16) as u32 & 0x7F_FFFF,
+    };
+    (((r >> 50) as u32 & 1) << 31) | e << 23 | frac
+}
+
 fn flush(f: f32) -> f32 {
     if f.is_subnormal() { 0.0f32.copysign(f) } else { f }
 }
@@ -162,6 +176,9 @@ fn matches_the_host(device: &str) {
         }
         for k in (1..N).step_by(4) {
             b[k] = factor(&mut s, a[k]);
+        }
+        for k in (3..N).step_by(8) {
+            b[k] = divisor(&mut s, a[k]);
         }
         let iv: Vec<i32> = (0..N)
             .map(|_| match splitmix(&mut s) % 4 {

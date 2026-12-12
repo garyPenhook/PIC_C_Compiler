@@ -1,12 +1,13 @@
 # Changelog
 
 ## Unreleased
-* `float` addition, subtraction and multiplication on the PIC18 and PIC16 are assembly routines that take their operands
-  in the scratch registers, in place of the C of `include/__float.h`. The results are bit for bit what they were, except
-  which NaN comes back from adding two NaNs. On the PIC18F27Q10, in flash added and cycles a call: `x + y` from 1358
-  bytes and 628 cycles to 386 and 132, `x * y` from 1350 and 1270 to 384 and 181 (XC8 -Os: 654 and 238, 606 and 455).
-  The PIC16 has no multiplier, and there the product takes a loop of 24 steps. The `<math.h>` functions gain as well:
-  `logf` went from 4850 bytes to 3358 and takes a quarter of the cycles. The dsPIC33 keeps the C routines.
+* `float` addition, subtraction, multiplication and division on the PIC18 and PIC16 are assembly routines that take their
+  operands in the scratch registers, in place of the C of `include/__float.h`. The results are bit for bit what they were,
+  except which NaN comes back from adding two NaNs. On the PIC18F27Q10, in flash added and cycles a call: `x + y` from
+  1358 bytes and 628 cycles to 386 and 132, `x * y` from 1350 and 1270 to 384 and 181, `x / y` from 934 and 1104 to 300
+  and 621 (XC8 -Os: 654 and 238, 606 and 455, 504 and 1261). The PIC16 has no multiplier, and there the product takes a
+  loop of 24 steps. The `<math.h>` functions gain as well: `logf` went from 4850 bytes to 2936 and takes about a quarter of
+  the cycles. The dsPIC33 keeps the C routines.
 
 ## 0.4.1
 * A loop counter that is read after its loop (`for (i = 0; i < 10; i++) ...; use(i);`, or the same written as a `while`) is kept in a

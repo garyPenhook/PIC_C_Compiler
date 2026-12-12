@@ -7504,6 +7504,7 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
         match (func.reg, func.name.as_str()) {
             (true, "__fadd") => g.emit_fadd(),
             (true, "__fmul") => g.emit_fmul(),
+            (true, "__fdiv") => g.emit_fdiv(),
             _ => g.block(&func.body),
         }
         if let Some(at) = check {

@@ -2,8 +2,8 @@
 //! for step: that file says how the registers are used. Here `incf` and `decf` set no Carry, and there is no `cpfslt`
 //! or `tstfsz`.
 
-use super::G;
-use crate::asm::Cc;
+use super::{G, Mem};
+use crate::asm::{Cc, Item};
 
 impl G<'_> {
     /// `__fadd`: `__A` + `__B` into `__A`.
@@ -12,7 +12,7 @@ impl G<'_> {
         let [b0, b1, b2, b3] = [0, 1, 2, 3].map(|i| self.b(i));
         let (ea, eb) = (self.c(0), self.c(1));
         let (sign, differ) = (self.c(2), self.c(3));
-        let [ordered, finite, nan, both_b, both_zero, align, bits, shift, aligned, add, norm, round, up, pack] =
+        let [ordered, finite, nan, done, both_b, both_zero, align, bits, shift, aligned, add, norm, round, up, pack] =
             std::array::from_fn(|_| self.fresh());
 
         self.fop("movf", &b3, "w");
@@ -38,22 +38,22 @@ impl G<'_> {
         self.label(&ordered);
         self.fop("movf", &a3, "w");
         self.fo("movwf", &sign);
-        self.fop("incfsz", &ea, "w");
-        self.br(Cc::Always, &finite);
+        self.f_skip_br("incfsz", &ea, "w", &finite);
         // an infinity or a NaN: a NaN, or infinities of unlike signs, give a NaN, and anything else the infinity
         self.fop("movf", &a2, "w");
         self.ins("andlw 0x7F");
         self.fop("iorwf", &a1, "w");
         self.fop("iorwf", &a0, "w");
         self.br(Cc::Nz, &nan);
-        self.fop("incfsz", &eb, "w");
-        self.ins("return");
-        self.fbit("btfss", &differ, 7);
-        self.ins("return");
+        // (no `return` right after a skip: in an inlined routine it is a branch, which a paged program makes two words)
+        self.fop("incf", &eb, "w");
+        self.br(Cc::Nz, &done);
+        self.f_skip_br("btfss", &differ, "7", &done);
         // of unlike signs: the one NaN, 0x7FC00000, whichever infinity is in `__A`
         self.fbit("bcf", &a3, 7);
         self.label(&nan);
         self.fbit("bsf", &a2, 6);
+        self.label(&done);
         self.ins("return");
 
         self.label(&finite);
@@ -111,12 +111,10 @@ impl G<'_> {
         }
         self.ins("btfsc STATUS, 0");
         self.fbit("bsf", &b3, 0);
-        self.fop("decfsz", &eb, "f");
-        self.br(Cc::Always, &shift);
+        self.f_skip_br("decfsz", &eb, "f", &shift);
 
         self.label(&aligned);
-        self.fbit("btfss", &differ, 7);
-        self.br(Cc::Always, &add);
+        self.f_skip_br("btfss", &differ, "7", &add);
         // the difference, never negative; an exact cancellation is +0, which `__A` then holds
         self.fop("movf", &b3, "w");
         self.fop("subwf", &a3, "f");
@@ -131,14 +129,12 @@ impl G<'_> {
         self.br(Cc::Nz, &norm);
         self.ins("return");
         self.label(&norm);
-        self.fbit("btfsc", &a2, 7);
-        self.br(Cc::Always, &round);
+        self.f_skip_br("btfsc", &a2, "7", &round);
         self.ins("bcf STATUS, 0");
         for x in [&a3, &a0, &a1, &a2] {
             self.fop("rlf", x, "f");
         }
-        self.fop("decfsz", &ea, "f");
-        self.br(Cc::Always, &norm);
+        self.f_skip_br("decfsz", &ea, "f", &norm);
         for x in [&a0, &a1, &a2] {
             self.fo("clrf", x);
         }
@@ -161,8 +157,7 @@ impl G<'_> {
         self.ins("btfsc STATUS, 0");
         self.fbit("bsf", &a3, 0);
         self.fop("incf", &ea, "f");
-        self.fop("incfsz", &ea, "w");
-        self.br(Cc::Always, &round);
+        self.f_skip_br("incfsz", &ea, "w", &round);
         // overflow: an exponent of 255 over a zero mantissa is the infinity
         for x in [&a0, &a1, &a2] {
             self.fo("clrf", x);
@@ -170,13 +165,11 @@ impl G<'_> {
         self.br(Cc::Always, &pack);
 
         self.label(&round);
-        self.fbit("btfss", &a3, 7);
-        self.br(Cc::Always, &pack);
+        self.f_skip_br("btfss", &a3, "7", &pack);
         self.ins("movlw 0x7F");
         self.fop("andwf", &a3, "w");
         self.br(Cc::Nz, &up);
-        self.fbit("btfss", &a0, 0);
-        self.br(Cc::Always, &pack);
+        self.f_skip_br("btfss", &a0, "0", &pack);
         self.label(&up);
         self.ins("movlw 1");
         self.fop("addwf", &a0, "f");
@@ -237,8 +230,7 @@ impl G<'_> {
         self.ins("movlw 24");
         self.fo("movwf", &count);
         self.label(&step);
-        self.fbit("btfss", &b0, 0);
-        self.br(Cc::Always, &skip);
+        self.f_skip_br("btfss", &b0, "0", &skip);
         for (i, (x, y)) in [(&a0, &p[3]), (&a1, &p[4]), (&a2, &p[5])].into_iter().enumerate() {
             self.fop("movf", x, "w");
             self.fop(if i == 0 { "addwf" } else { "addwfc" }, y, "f");
@@ -250,8 +242,7 @@ impl G<'_> {
         for x in p.iter().rev() {
             self.fop("rrf", x, "f");
         }
-        self.fop("decfsz", &count, "f");
-        self.br(Cc::Always, &step);
+        self.f_skip_br("decfsz", &count, "f", &step);
 
         // `__B3:__A3` is the biased exponent, `ea + eb - 127`, as a signed word
         self.fop("movf", &b3, "w");
@@ -263,8 +254,7 @@ impl G<'_> {
         self.ins("movlw 0");
         self.fop("subwfb", &b3, "f");
         // the leading one is bit 47 or bit 46 of the product: bring it to bit 47
-        self.fbit("btfss", &p[5], 7);
-        self.br(Cc::Always, &left);
+        self.f_skip_br("btfss", &p[5], "7", &left);
         self.fop("incf", &a3, "f");
         self.ins("btfsc STATUS, 2");
         self.fop("incf", &b3, "f");
@@ -285,20 +275,17 @@ impl G<'_> {
         self.ins("btfss STATUS, 2");
         self.fbit("bsf", &p[2], 0);
         // exponents from 255 up are the infinity, and negative ones zero
-        self.fbit("btfsc", &b3, 7);
-        self.br(Cc::Always, &zero);
+        self.f_skip_br("btfsc", &b3, "7", &zero);
         self.fop("movf", &b3, "w");
         self.br(Cc::Nz, &infinity);
         self.fop("incf", &a3, "w");
         self.br(Cc::Z, &infinity);
 
-        self.fbit("btfss", &p[2], 7);
-        self.br(Cc::Always, &pack);
+        self.f_skip_br("btfss", &p[2], "7", &pack);
         self.ins("movlw 0x7F");
         self.fop("andwf", &p[2], "w");
         self.br(Cc::Nz, &up);
-        self.fbit("btfss", &a0, 0);
-        self.br(Cc::Always, &pack);
+        self.f_skip_br("btfss", &a0, "0", &pack);
         self.label(&up);
         self.ins("movlw 1");
         self.fop("addwf", &a0, "f");
@@ -308,27 +295,8 @@ impl G<'_> {
         self.br(Cc::Nc, &pack);
         self.fop("incf", &a3, "f");
 
-        // an exponent of zero, after rounding, is too small for a normal number
         self.label(&pack);
-        self.fop("movf", &a3, "w");
-        self.br(Cc::Z, &zero);
-        self.ins("bcf STATUS, 0");
-        self.fop("rrf", &a3, "f");
-        self.fbit("bcf", &a2, 7);
-        self.ins("btfsc STATUS, 0");
-        self.fbit("bsf", &a2, 7);
-        self.fbit("btfsc", &sign, 7);
-        self.fbit("bsf", &a3, 7);
-        self.ins("return");
-
-        self.label(&zero);
-        for x in [&a0, &a1, &a2] {
-            self.fo("clrf", x);
-        }
-        self.fop("movf", &sign, "w");
-        self.ins("andlw 0x80");
-        self.fo("movwf", &a3);
-        self.ins("return");
+        self.f_pack_tail(&sign, &zero);
 
         // an operand is an infinity or a NaN: a NaN, or zero times infinity, is a NaN
         self.label(&special);
@@ -346,16 +314,191 @@ impl G<'_> {
             self.fop("movf", e, "w");
             self.br(Cc::Z, &nan);
         }
-        self.label(&infinity);
+        self.f_inf_nan_tail(&sign, &infinity, &nan);
+    }
+
+    /// `__fdiv`: `__A` / `__B` into `__A`. The quotient of the mantissas is made in `__C0..__C2` by 24 steps of
+    /// comparing and subtracting, the remainder staying in `__A0..__A2`; a one put in `__C0` falls out of `__C2` with
+    /// the last of them. `__C3` holds the sign in its bit 7 and `__B3:__A3` ends as the exponent.
+    pub(super) fn emit_fdiv(&mut self) {
+        let [a0, a1, a2, a3] = [0, 1, 2, 3].map(|i| self.a(i));
+        let [b0, b1, b2, b3] = [0, 1, 2, 3].map(|i| self.b(i));
+        let q = [self.c(0), self.c(1), self.c(2)];
+        let sign = self.c(3);
+        let [a_special, b_special, by_zero, compare, subtract, push, divided, round, zero, infinity, nan] =
+            std::array::from_fn(|_| self.fresh());
+
+        self.fop("movf", &b3, "w");
+        self.fop("xorwf", &a3, "w");
+        self.fo("movwf", &sign);
+        // the exponents: `__A3` and `__B3`
+        for (lo, hi) in [(&a2, &a3), (&b2, &b3)] {
+            self.fop("rlf", lo, "w");
+            self.fop("rlf", hi, "f");
+        }
+        self.fop("incf", &a3, "w");
+        self.br(Cc::Z, &a_special);
+        self.fop("incf", &b3, "w");
+        self.br(Cc::Z, &b_special);
+        self.fop("movf", &b3, "w");
+        self.br(Cc::Z, &by_zero);
+        self.fop("movf", &a3, "w");
+        self.br(Cc::Z, &zero);
+        self.fbit("bsf", &a2, 7);
+        self.fbit("bsf", &b2, 7);
+
+        // `__B3:__A3` is the biased exponent, `ea - eb + 127`, as a signed word
+        self.fop("movf", &b3, "w");
+        self.fop("subwf", &a3, "f");
+        self.fo("clrf", &b3);
+        self.ins("movlw 0");
+        self.fop("subwfb", &b3, "f");
+        self.ins("movlw 127");
+        self.fop("addwf", &a3, "f");
+        self.ins("movlw 0");
+        self.fop("addwfc", &b3, "f");
+        self.ins("movlw 1");
+        self.fo("movwf", &q[0]);
+        self.fo("clrf", &q[1]);
+        self.fo("clrf", &q[2]);
+        // a dividend mantissa below the divisor's is taken one place higher, so that the quotient's leading bit is one
+        let dividend = [a0.clone(), a1.clone(), a2.clone()];
+        let divisor = [b0.clone(), b1.clone(), b2.clone()];
+        self.f_minus(&dividend, &divisor, "w");
+        self.br(Cc::C, &subtract);
+        self.ins("movlw 1");
+        self.fop("subwf", &a3, "f");
+        self.ins("movlw 0");
+        self.fop("subwfb", &b3, "f");
+        self.ins("bcf STATUS, 0");
+        for x in &dividend {
+            self.fop("rlf", x, "f");
+        }
+        self.br(Cc::Always, &subtract);
+
+        self.label(&compare);
+        self.f_minus(&dividend, &divisor, "w");
+        self.br(Cc::Nc, &push);
+        self.label(&subtract);
+        self.f_minus(&dividend, &divisor, "f");
+        self.ins("bsf STATUS, 0");
+        // Carry is the quotient's next bit
+        self.label(&push);
+        for x in &q {
+            self.fop("rlf", x, "f");
+        }
+        self.br(Cc::C, &divided);
+        // the remainder doubles; what it shifts out makes it certainly not below the divisor
+        for x in &dividend {
+            self.fop("rlf", x, "f");
+        }
+        self.br(Cc::C, &subtract);
+        self.br(Cc::Always, &compare);
+
+        // one more bit of the quotient rounds it. It cannot be a tie, and rounding up cannot carry out of the mantissa.
+        self.label(&divided);
+        self.ins("bcf STATUS, 0");
+        for x in &dividend {
+            self.fop("rlf", x, "f");
+        }
+        self.br(Cc::C, &round);
+        self.f_minus(&dividend, &divisor, "w");
+        self.label(&round);
+        self.ins("movlw 0");
+        for x in &q {
+            self.fop("addwfc", x, "f");
+        }
+        // exponents from 255 up are the infinity, and negative ones zero
+        self.f_skip_br("btfsc", &b3, "7", &zero);
+        self.fop("movf", &b3, "w");
+        self.br(Cc::Nz, &infinity);
+        self.fop("incf", &a3, "w");
+        self.br(Cc::Z, &infinity);
+        for (from, to) in [(&q[0], &a0), (&q[1], &a1), (&q[2], &a2)] {
+            self.fop("movf", from, "w");
+            self.fo("movwf", to);
+        }
+        self.f_pack_tail(&sign, &zero);
+
+        // `__A` is an infinity or a NaN: with a NaN in either, or an infinity in both, the result is a NaN
+        self.label(&a_special);
+        self.f_nan_if_mantissa(0, &nan);
+        self.fop("incf", &b3, "w");
+        self.br(Cc::Z, &nan);
+        self.br(Cc::Always, &infinity);
+        // a finite number over an infinity is zero
+        self.label(&b_special);
+        self.f_nan_if_mantissa(1, &nan);
+        self.br(Cc::Always, &zero);
+        // zero over zero is a NaN, anything else over zero an infinity
+        self.label(&by_zero);
+        self.fop("movf", &a3, "w");
+        self.br(Cc::Z, &nan);
+        self.f_inf_nan_tail(&sign, &infinity, &nan);
+    }
+
+    /// The skip instruction `op m, last` and after it a branch to `l`, taken when nothing is skipped. One item, so
+    /// that a paged program can make the branch `movlp; goto` without the skip landing between them.
+    fn f_skip_br(&mut self, op: &str, m: &Mem, last: &str, l: &str) {
+        self.items.push(Item::SkipBr(format!("{op} {}, {last}", m.text()), l.to_string()));
+    }
+
+    /// `x` - `y` of three bytes, into `W` alone (`d` is "w") or into `x`; Carry is set when nothing was borrowed.
+    fn f_minus(&mut self, x: &[Mem; 3], y: &[Mem; 3], d: &str) {
+        for (i, (x, y)) in x.iter().zip(y).enumerate() {
+            self.fop("movf", y, "w");
+            self.fop(if i == 0 { "subwf" } else { "subwfb" }, x, d);
+        }
+    }
+
+    /// Branches to `nan` when the operand (0 for `__A`, 1 for `__B`), whose exponent is 255, has a fraction.
+    fn f_nan_if_mantissa(&mut self, operand: usize, nan: &str) {
+        let [m0, m1, m2] = [0, 1, 2].map(|i| if operand == 0 { self.a(i) } else { self.b(i) });
+        self.fop("movf", &m2, "w");
+        self.ins("andlw 0x7F");
+        self.fop("iorwf", &m1, "w");
+        self.fop("iorwf", &m0, "w");
+        self.br(Cc::Nz, nan);
+    }
+
+    /// Ends a routine with the number whose mantissa is in `__A0..__A2`, biased exponent in `__A3` and sign in
+    /// bit 7 of `sign`; an exponent of zero, and a branch to `zero`, give the zero of that sign.
+    fn f_pack_tail(&mut self, sign: &Mem, zero: &str) {
+        let [a0, a1, a2, a3] = [0, 1, 2, 3].map(|i| self.a(i));
+        self.fop("movf", &a3, "w");
+        self.br(Cc::Z, zero);
+        self.ins("bcf STATUS, 0");
+        self.fop("rrf", &a3, "f");
+        self.fbit("bcf", &a2, 7);
+        self.ins("btfsc STATUS, 0");
+        self.fbit("bsf", &a2, 7);
+        self.fbit("btfsc", sign, 7);
+        self.fbit("bsf", &a3, 7);
+        self.ins("return");
+
+        self.label(zero);
+        for x in [&a0, &a1, &a2] {
+            self.fo("clrf", x);
+        }
+        self.fop("movf", sign, "w");
+        self.ins("andlw 0x80");
+        self.fo("movwf", &a3);
+        self.ins("return");
+    }
+
+    /// Ends a routine with, at `infinity`, the infinity of the sign in bit 7 of `sign` and, at `nan`, the one NaN.
+    fn f_inf_nan_tail(&mut self, sign: &Mem, infinity: &str, nan: &str) {
+        let [a0, a1, a2, a3] = [0, 1, 2, 3].map(|i| self.a(i));
+        self.label(infinity);
         self.fo("clrf", &a0);
         self.fo("clrf", &a1);
         self.ins("movlw 0x80");
         self.fo("movwf", &a2);
-        self.fop("movf", &sign, "w");
+        self.fop("movf", sign, "w");
         self.ins("iorlw 0x7F");
         self.fo("movwf", &a3);
         self.ins("return");
-        self.label(&nan);
+        self.label(nan);
         self.fo("clrf", &a0);
         self.fo("clrf", &a1);
         self.ins("movlw 0xC0");
