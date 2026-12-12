@@ -1892,6 +1892,17 @@ impl<'p> Gen<'p> {
         Mem { sym: name.to_string(), addr: self.tgt.sfr.get(name).copied(), obj: None, reg: false }
     }
 
+    /// An expression of variables and constants with plain operators: working it out leaves FSR0 and FSR1 alone.
+    fn byte_math(e: &Ex) -> bool {
+        match &e.k {
+            ExK::Const(_) => true,
+            ExK::Load(p) => !p.indirect() && p.bit.is_none() && !matches!(&p.base, Base::Abs { name, .. } if crate::ir::indirect_sfr(name)),
+            ExK::Conv(x) | ExK::Neg(x) | ExK::Com(x) => Self::byte_math(x),
+            ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor | BinKind::Shl | BinKind::Shr, a, b) => Self::byte_math(a) && Self::byte_math(b),
+            _ => false,
+        }
+    }
+
     /// The Byte index expression and the doublings of it that `plusw_point` would use for `p`, if it applies.
     fn plusw_shape(&self, p: &Place) -> Option<(Ex, u32)> {
         let (Base::Var(v), Some(ix)) = (&p.base, &p.idx) else { return None };
@@ -4485,6 +4496,50 @@ impl<'p> Gen<'p> {
                     self.gen_val(e);
                     self.fo("movwf", &ind);
                 }
+            }
+            return;
+        }
+        // `a[i] = *s` of two to four bytes into a small array picked by a Byte variable, from a place named through a pointer
+        // or an index: FSR0 points at the source, FSR1 at the array (`lfsr 1`, W the offset), and the bytes go across
+        // `movff POSTINC0, PLUSW1`, not through a temporary.
+        if p.indirect()
+            && self.tgt.opt
+            && (2..=4).contains(&p.bytes())
+            && e.w as u32 == 8 * p.bytes()
+            && let ExK::Load(q) = &e.k
+            && q.indirect()
+            && q.bit.is_none()
+            && q.dbit.is_none()
+            && q.bytes() == p.bytes()
+            && !matches!(q.base, Base::Flash(_) | Base::FlashNext(_))
+            && self.plusw_shape(q).is_none()
+            && !self.walk_hit(p)
+            && !self.walk_hit(q)
+            && !q.sel().any(|x| x.has_call())
+            && let Some((x, shift)) = self.plusw_shape(p)
+            && Self::byte_math(&x)
+            && let Base::Var(v) = &p.base
+            && self.tgt.sfr.contains_key("PLUSW1")
+        {
+            let n = p.bytes();
+            self.point_fsr(0, q);
+            match self.simple(&x) {
+                Some(xs) => self.src_to_w(&xs.byte(0)),
+                None => self.gen_val(&x),
+            }
+            for _ in 0..shift {
+                self.ins("addwf WREG, w, c");
+            }
+            self.uses[*v] += 1;
+            let sym = &self.p.vars[*v].asm;
+            let at = if p.off == 0 { sym.clone() } else { format!("{sym}+{}", p.off) };
+            self.ins(format!("lfsr 1, {at}"));
+            let (post, pw) = (self.sfr_mem("POSTINC0"), self.sfr_mem("PLUSW1"));
+            for i in 0..n {
+                if i > 0 {
+                    self.ins("incf WREG, w, c");
+                }
+                self.movff(&pw, &post);
             }
             return;
         }

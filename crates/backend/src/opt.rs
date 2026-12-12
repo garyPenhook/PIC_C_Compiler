@@ -2785,7 +2785,24 @@ fn forward_temps(p: &mut Program) -> bool {
                 i += 1;
                 continue;
             };
-            if !temp(t) || !whole(dst, t, vars) || !movable(e, vars, addr) || u32::from(e.w) != vars[t].bytes * 8 {
+            // A value read through a pointer or an index is moved only into the statement right after it, when that
+            // statement is the plain store of it: nothing lies between, so what it reads cannot change.
+            let plain_load = |ex: &Ex| match &ex.k {
+                ExK::Load(pl) => {
+                    !matches!(pl.base, Base::FlashNext(_))
+                        && pl.bit.is_none()
+                        && pl.dbit.is_none()
+                        && match &pl.base {
+                            Base::Var(v) | Base::Ptr(v) => !vars[*v].volatile,
+                            _ => false,
+                        }
+                        && pl.idx.as_ref().is_none_or(|ix| movable(ix, vars, addr))
+                }
+                _ => false,
+            };
+            let stored_next = matches!(b.get(i + 1).map(|n| &n.st), Some(St::Assign(d, r))
+                if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)));
+            if !temp(t) || !whole(dst, t, vars) || u32::from(e.w) != vars[t].bytes * 8 || !(movable(e, vars, addr) || (stored_next && plain_load(e))) {
                 i += 1;
                 continue;
             }

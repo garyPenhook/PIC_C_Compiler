@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+* `a[i] = p[i]` into a small local array (2 to 4 byte elements) reads through FSR0 and writes `movff POSTINC0, PLUSW1`, and a
+  value loaded through a pointer is stored from the statement that stores it, instead of going through a temporary: the copy
+  loop of a 5-element `int` array is 14 words smaller on the PIC18, and `ring_cmd` 26 words (1432 to 1380 bytes, XC8 -Os 1396).
+
 ## 0.4.0
 * An index scaled by the element size inside a `for` loop over a byte with constant bounds (`a[i]` over `int` elements, `i` up to
   127) is worked out in a byte, and a temporary holding such an index is read where it is used, up to two statements on, so
