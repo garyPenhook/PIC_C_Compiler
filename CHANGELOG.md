@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2
 * `float` addition, subtraction, multiplication and division on the PIC18 and PIC16 are assembly routines that take their
   operands in the scratch registers, in place of the C of `include/__float.h`. The results are bit for bit what they were,
   except which NaN comes back from adding two NaNs. On the PIC18F27Q10, in flash added and cycles a call: `x + y` from

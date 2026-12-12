@@ -7,8 +7,8 @@ Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 | | |
 |---|---|
 | Title | *cpic C Compiler User's Guide* |
-| Document | CPIC-UG, revision L (chapter 13 lists the revisions) |
-| Describes | `cpic` version 0.4.1 ([`CHANGELOG.md`](../../CHANGELOG.md)) |
+| Document | CPIC-UG, revision M (chapter 13 lists the revisions) |
+| Describes | `cpic` version 0.4.2 ([`CHANGELOG.md`](../../CHANGELOG.md)) |
 | Targets | PIC18, enhanced mid-range PIC16 (PIC16F1xxxx) and dsPIC33CK64MC105-family microcontrollers |
 | Source | `docs/MANUAL.md` and `docs/manual/*.md`; the PDF edition is built from the same files (section 1.4) |
 

@@ -367,9 +367,12 @@ exponent and 23 of fraction, as in XC8. `<float.h>` describes it (`FLT_DIG` 6, `
 | Functions | `<math.h>` (section 9.9) |
 | Not provided | `<fenv.h>`, `<complex.h>`, and `printf`'s `%a` |
 
-A program that uses `float` or `double` gets a library of routines written in C, added before its own source; a program that
-does not use them does not see it, and a routine that is not called takes no space. The library is checked bit for bit
-against the host's single-precision arithmetic by the test `tests/floatfuzz.rs`.
+A program that uses `float` or `double` gets a library of routines, added before its own source; a program that does not use
+them does not see it, and a routine that is not called takes no space. The library is written in C, except that on the PIC18
+and the enhanced mid-range PIC16 addition (and with it subtraction), multiplication and division are assembly. On the
+PIC18F27Q10 an addition takes about 130 instruction cycles, a multiplication 180 and a division 620 (averages over 32 pairs
+of operands), and each of the three routines is under 400 bytes. The library is checked bit for bit against the host's
+single-precision arithmetic by the test `tests/floatfuzz.rs`.
 
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c

@@ -86,7 +86,7 @@ own source is generated or compiled with it.
 | Interrupt entry and exit (saving and restoring registers) | generated for each interrupt routine (section 5.9) |
 | The standard headers and their functions (`<string.h>`, `<stdlib.h>`, ...) | built into the compiler as C source, compiled with the program; a function the program does not call takes no space (chapter 9) |
 | The register declarations of `<cpic.h>` | written by the compiler from its description of the part (section 5.2.3) |
-| Floating-point arithmetic | a library in C, added to a program that uses `float` or `double` (section 5.3.2) |
+| Floating-point arithmetic | a library (C, and assembly for `+ - * /` on the PIC18 and PIC16), added to a program that uses `float` or `double` (section 5.3.2) |
 | 64-bit arithmetic | a library in C, added to a program that uses `long long` (section 5.3.3) |
 | `printf` | expanded at each call into calls of small routines (section 9.6) |
 | Microchip's device headers (`<pic18f27q10.h>`, ...) | read from the device pack, for a program that includes one by name (section 4.7.3) |
@@ -370,8 +370,8 @@ How much it gains depends on the program. Two measured on the PIC18F27Q10 with t
 
 | Program | Flash, bytes | Instruction cycles | Flash, bytes, `-O2` | Instruction cycles, `-O2` |
 |---|---|---|---|---|
-| `bench.c` | 5744 | 2 011 612 | 6532 | 1 051 525 |
-| `large/large.c` | 9980 | 1 573 622 | 12332 | 1 245 107 |
+| `bench.c` | 5584 | 1 990 505 | 6368 | 1 040 746 |
+| `large/large.c` | 9442 | 1 480 458 | 11644 | 1 220 833 |
 
 A program that fits the part without `-O2` can be too large with it. `-O0` turns off every optimisation of section 5.13: the
 code is larger and slower, and each statement's code is plainly there to read. Of several `-O` options the last one counts.
@@ -461,7 +461,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.4.1`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.4.2`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have

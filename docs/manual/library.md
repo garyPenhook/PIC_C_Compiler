@@ -473,13 +473,13 @@ builds for size.
 
 | In the loop | `cpic` flash | `cpic` RAM | XC8 `-Os` flash | XC8 `-Os` RAM | XC8 `-O2` flash | XC8 `-O2` RAM |
 |---|---|---|---|---|---|---|
-| `putch(v)` (no `printf`) | 32 | 3 | 42 | 3 | 42 | 3 |
+| `putch(v)` (no `printf`) | 30 | 2 | 42 | 3 | 42 | 3 |
 | `printf("%x\r\n", v)` | 142 | 16 | 492 | 64 | 612 | 70 |
 | `printf("%u\r\n", v)` | 160 | 15 | 642 | 63 | 766 | 69 |
 | `printf("%d\r\n", v)` | 176 | 17 | 788 | 64 | 914 | 70 |
 | `printf("%lu\r\n", v)` | 238 | 25 | 874 | 72 | 1022 | 77 |
-| `printf("%5u\r\n", v)` (general routine) | 512 | 54 | 984 | 88 | 1144 | 90 |
-| `printf("%.2f\r\n", v)` (general routine) | 1544 | 142 | 5188 | 215 | 6746 | 216 |
+| `printf("%5u\r\n", v)` (general routine) | 500 | 53 | 984 | 88 | 1144 | 90 |
+| `printf("%.2f\r\n", v)` (general routine) | 1568 | 139 | 5188 | 215 | 6746 | 216 |
 
 The program of the `%u` row is:
 
@@ -1095,10 +1095,12 @@ The figures are measured by `tests/mathlib.rs`, which compiles the header on the
 and checks that the program built for the part computes the same bits.
 
 **Cost.** A function the program does not call takes no space. A function does take `float` arithmetic, so the sizes are
-large: on the PIC18F27Q10, a program that calls only `sqrt` is about 400 words, one that calls only `log` about 2,500, `exp`
-3,100, `sin` 3,900 and `pow` 5,300, the arithmetic routines included and shared between the functions. A program that calls many of
-them may not fit a smaller part. The time is thousands of instruction cycles a call, up to over 100,000 for `pow`. This is several
-times what XC8 takes on the same part, and reducing it, with the cost of `float` addition and multiplication, is planned.
+large: on the PIC18F27Q10, a program that calls only `sqrt` is about 400 words, one that calls only `log` about 1,500, `exp`
+2,200, `sin` 3,100 and `pow` 4,200, the arithmetic routines included and shared between the functions. A program that calls
+many of them may not fit a smaller part. The time is thousands of instruction cycles a call, up to about 40,000 for `pow`.
+Next to XC8 v4.00 with `-Os`, the flash ranges from less (`log`, `pow`) to about one and a half times as much (`sin`, `cos`,
+`tan`) and the time from about half to about one and a half times as much; the results of `sin`, `cos`
+and `tan` are far more accurate. Reducing the size and time further is planned.
 
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c

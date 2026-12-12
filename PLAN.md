@@ -6,43 +6,35 @@ interrupts, `#pragma config`, compile-time `printf`, `_Generic`, compound litera
 arrays, in one or several source files (ADR 0011). The tests run programs for the PIC18F27Q10 in a simulator.
 
 ## Next, first: floating-point speed and size
-Measured 2026-12-10 on the PIC18F27Q10, in the simulator, against XC8 v4.00 and Basil: 32 inputs a operation (`x` from 0.05
-to 50, `y` from -3 to 3), each program less the same program copying `x`. cpic is the most accurate and, except for `div`,
-the slowest.
+Measured 2026-12-12 (cpic 0.4.2) on the PIC18F27Q10, in the simulator, against XC8 v4.00 and Basil: 32 inputs a
+operation (`x` from 0.05 to 50, `y` from -3 to 3), each program less the same program copying `x`
+(`tools/float-bench/float_bench.py`). cpic is the most accurate. Before `+ - * /` became assembly, `add` took 695 cycles
+and 1460 bytes and all twelve operations 19630 bytes.
 
-| Cycles a call | cpic | XC8 -O2 | Basil |   | Flash bytes added | cpic | XC8 -Os | Basil |
+| Cycles a call | cpic | XC8 -Os | Basil |   | Flash bytes added | cpic | XC8 -Os | Basil |
 |---|---|---|---|---|---|---|---|---|
-| add | 695 | 239 | 174 |   | add | 1460 | 654 | 494 |
-| sub | 703 | 280 | 177 |   | sub | 1482 | 712 | 496 |
-| mul | 1331 | 337 | 176 |   | mul | 1420 | 606 | 458 |
-| div | 1152 | 1227 | 822 |   | div | 1014 | 504 | 424 |
-| sqrt | 3943 | 2187 | 3106 |   | sqrt | 706 | 698 | 1120 |
-| exp | 25746 | 6755 | 4185 |   | exp | 6158 | 3662 | 1896 |
-| log | 23661 | 8461 | 3838 |   | log | 5054 | 3242 | 1908 |
-| log10 | 34767 | 10988 | 4034 |   | log10 | 5612 | 3596 | 1972 |
-| pow | 177627 | 33763 | 8534 |   | pow | 10524 | 10096 | 2990 |
-| sin | 30670 | 5146 | 3821 |   | sin | 7892 | 3982 | 1792 |
-| cos | 30622 | 5103 | 4003 |   | cos | 7746 | 4000 | 1852 |
-| tan | 48319 | 6661 | 8704 |   | tan | 8640 | 4118 | 2274 |
+| add | 132 | 239 | 174 |   | add | 386 | 654 | 494 |
+| sub | 151 | 273 | 177 |   | sub | 420 | 712 | 496 |
+| mul | 181 | 455 | 176 |   | mul | 384 | 606 | 458 |
+| div | 621 | 1261 | 822 |   | div | 300 | 504 | 424 |
+| sqrt | 3379 | 2247 | 3106 |   | sqrt | 730 | 698 | 1120 |
+| exp | 5719 | 7498 | 4185 |   | exp | 4246 | 3662 | 1896 |
+| log | 4988 | 10276 | 3838 |   | log | 2936 | 3242 | 1908 |
+| log10 | 7109 | 13206 | 4034 |   | log10 | 3462 | 3596 | 1972 |
+| pow | 37622 | 38984 | 8534 |   | pow | 8340 | 10096 | 2990 |
+| sin | 7811 | 6809 | 3821 |   | sin | 6164 | 3982 | 1792 |
+| cos | 7760 | 6744 | 4003 |   | cos | 6050 | 4000 | 1852 |
+| tan | 11192 | 8627 | 8704 |   | tan | 6472 | 4118 | 2274 |
 
-A program using all twelve: cpic 19630 bytes, XC8 -Os 19560, Basil 4922.
+A program using all twelve: cpic 16286 bytes, XC8 -Os 19560, Basil 4922.
 
 Targets: no operation slower or larger than XC8's, and the errors of section 9.9 of the manual kept. In this order:
-1. `__fadd`, `__fmul` and `__fdiv` are assembly on the PIC18 and PIC16 (done; on the PIC18F27Q10 `x + y` 386 bytes and
-   132 cycles, `x * y` 384 and 181, `x / y` 300 and 621; all twelve 16286 bytes; the tables above are from before). Multiply
-   and divide end alike: a tail shared between them would save some 50 bytes in a program with both.
+1. `__fadd`, `__fmul` and `__fdiv` are assembly on the PIC18 and PIC16 (done). Multiply and divide end alike: a tail
+   shared between them would save some 50 bytes in a program with both.
 2. `include/math.h`: measure again, then reduce the work done to twice the precision (`pow` first, then the argument
    reduction of `sin`, `cos` and `tan`), within the limits `tests/mathlib.rs` holds.
 
 Measure a change with `tools/float-bench/float_bench.py`, which prints these tables (cargo build --release first).
-
-## Open failures (2026-12-10)
-* `cargo test -p backend --lib`: `result_build_moves_to_saved_copy_before_overlaid_frame_write` and
-  `result_build_proves_all_paths_across_indirect_reads` fail since commit 253b464 (they pass at e6318e3). The `sole_use`
-  rule of `pass_retarget_build` looks for the result's name only, and the tests read the byte through the name of an
-  overlaid object. From reading the code no valid program does that; confirm it and change the tests, or the rule.
-* `tests/dspic.rs`, `printf_putch`: cpic gives the expected values and the XC-DSC build zeros. The same output comes from
-  the compiler at commit 2b85b97.
 
 ## Next
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
