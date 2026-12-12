@@ -48,8 +48,16 @@ Two rules of the compiler apply to the library functions as to any function:
 
 These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
 parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>`, `<stdio.h>`, `<math.h>` and `<errno.h>` that make sense on a PIC18 with no
-operating system. There is no `<assert.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<locale.h>`, `<inttypes.h>`,
-`<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<tgmath.h>` or `<complex.h>`; including one is `E-PP-INCLUDE`.
+operating system. Three more are small enough to say here:
+
+* `<inttypes.h>`: the `PRI` macros for `printf`, `imaxabs`, `imaxdiv`, `strtoimax` and `strtoumax`; `intmax_t` is
+  `long long`. There are no `SCN` macros, as there is no `scanf`.
+* `<locale.h>`: `setlocale` and `localeconv`, with the "C" locale alone.
+* `<tgmath.h>`: it includes `<math.h>`. `float`, `double` and `long double` are one type and there are no complex types,
+  so each type-generic macro is the function itself.
+
+There is no `<assert.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>` or `<complex.h>`;
+including one is `E-PP-INCLUDE`.
 
 ## 9.3 `<ctype.h>`
 
@@ -168,9 +176,24 @@ void *memset(void *d, int c, size_t n);
 
 Stores `(unsigned char)c` in each of the `n` bytes at `d`, and returns `d`.
 
-### 9.4.5 Not provided
+### 9.4.5 Spans, tokens and the locale functions
 
-`strcoll`, `strxfrm` (locales), `strerror`, `strspn`, `strcspn`, `strpbrk` and `strtok`.
+<!-- check: skip -->
+```c
+size_t strspn(const char *s, const char *set);
+size_t strcspn(const char *s, const char *set);
+const char *strpbrk(const char *s, const char *set);
+char *strtok(char *s, const char *delim);
+int strcoll(const char *a, const char *b);
+size_t strxfrm(char *d, const char *s, size_t n);
+const char *strerror(int e);
+```
+
+They are those of C99 7.21. `strspn` and `strcspn` give the length of the start of `s` made only of characters in, or not
+in, `set`, and `strpbrk` points to the first character of `s` that is in `set`. `strtok` splits a string in RAM into
+tokens, writing a zero after each; it keeps its place between calls, so two strings cannot be split at the same time, and
+not in both an interrupt routine and the main line. There is only the "C" locale, so `strcoll` compares as `strcmp` does
+and `strxfrm` copies. `strerror` names the values of `<errno.h>`.
 
 ## 9.5 `<stdlib.h>`
 
@@ -181,6 +204,7 @@ Stores `(unsigned char)c` in each of the `n` bytes at `d`, and returns `d`.
 #define RAND_MAX 32767
 typedef struct { int quot; int rem; } div_t;
 typedef struct { long quot; long rem; } ldiv_t;
+typedef struct { long long quot; long long rem; } lldiv_t;
 ```
 
 `<stdlib.h>` includes `<stddef.h>` and `<ctype.h>`.
@@ -246,7 +270,20 @@ int main(void)
 }
 ```
 
-`atoll`, `strtoll`, `strtoull`, `atof` and `strtod` are not provided.
+`strtoll`, `strtoull` and `atoll` are the same for `long long`.
+
+<!-- check: skip -->
+```c
+float strtof(const char *s, char **end);
+double strtod(const char *s, char **end);    /* double is float */
+double atof(const char *s);
+```
+
+These read a decimal or hexadecimal floating-point number, `inf`, `infinity` or `nan` (C99 7.20.1.3). The value is the
+nearest `float`; a decimal number within about one part in 10^15 of the middle of two values may round either way. A result
+too large is an infinity and one too small for a normal number is zero, and either sets `errno` to `ERANGE`. As with
+`strtol`, pass a `const char **` as `end` for a string in program memory. The arithmetic is done in 64 bits, so these take
+some flash, and more cycles the larger the exponent is.
 
 ### 9.5.3 Converting numbers to text
 
@@ -343,8 +380,44 @@ void abort(void);
 ```
 
 Both stop the program in a loop that does nothing; `status` is not used. Interrupts that are enabled still run, and the
-watchdog, if it is on, resets the part. There are no `atexit` functions to call and no files to close. `_Exit`, `atexit` and
-`getenv`, `system`, `malloc`, `calloc`, `realloc` and `free` are not provided (section 5.4.8).
+watchdog, if it is on, resets the part. There are no files to close. `_Exit` does the same as `exit`; `atexit`, `getenv` and `system` are not provided.
+
+### 9.5.7 The heap
+
+<!-- check: skip -->
+```c
+void *malloc(size_t n);
+void *calloc(size_t count, size_t size);
+void *realloc(void *p, size_t n);
+void free(void *p);
+```
+
+The heap is `_CPIC_HEAP_SIZE` bytes of RAM, 256 unless the macro is defined before `<stdlib.h>` is included or with `-D`.
+A program that calls none of these functions has no heap. Each block takes two bytes more than it was asked for, and an odd
+size is rounded up. `malloc` returns a null pointer when no free block is large enough; neighbouring free blocks are joined
+as the heap is searched. `calloc` clears the block and returns a null pointer when `count * size` does not fit in a
+`size_t`. `realloc` grows a block where it is when what follows is free, and otherwise moves it; with a size of zero it
+frees the block. The functions are not reentrant: do not use the heap both in an interrupt routine and in the main line.
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#define _CPIC_HEAP_SIZE 64
+#include <stdlib.h>
+
+volatile char ok, done;
+
+int main(void)
+{
+    int *v = malloc(8 * sizeof *v);
+    if (v) {
+        v[7] = 7;
+        ok = v[7] == 7;
+        free(v);
+    }
+    done = 1;
+    return 0;
+}
+```
 
 ## 9.6 `<stdio.h>`
 
@@ -1217,19 +1290,22 @@ int main(void)
 |---|---|---|
 | `abort` | `<stdlib.h>` | 9.5.6 |
 | `abs` | `<stdlib.h>` | 9.5.1 |
-| `atoi`, `atol` | `<stdlib.h>` | 9.5.2 |
+| `atof`, `atoi`, `atol`, `atoll` | `<stdlib.h>` | 9.5.2 |
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
 | `CLRWDT` | `<cpic.h>` | 9.7.1 |
 | `di`, `ei` | `<cpic.h>` | 9.7.4, 9.7.6, 5.9.6 |
 | `di_save`, `ei_restore` | `<cpic.h>` | 9.7.5 |
-| `div`, `ldiv` | `<stdlib.h>` | 9.5.1 |
+| `div`, `ldiv`, `lldiv` | `<stdlib.h>` | 9.5.1 |
 | `__delay_ms`, `__delay_us` | `<cpic.h>` | 9.7.2, 9.7.3, 5.2.9 |
 | `exit` | `<stdlib.h>` | 9.5.6 |
 | `isalnum` ... `isxdigit` | `<ctype.h>` | 9.3 |
 | `itoa`, `ltoa`, `utoa`, `ultoa` | `<stdlib.h>` | 9.5.3 |
-| `labs` | `<stdlib.h>` | 9.5.1 |
+| `labs`, `llabs` | `<stdlib.h>` | 9.5.1 |
 | `acos` ... `trunc`, `errno` | `<math.h>`, `<errno.h>` | 9.9 |
+| `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax` | `<inttypes.h>` | 9.2 |
+| `malloc`, `calloc`, `realloc`, `free` | `<stdlib.h>` | 9.5.7 |
 | `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
+| `setlocale`, `localeconv` | `<locale.h>` | 9.2 |
 | `NOP` | `<cpic.h>` | 9.7.7 |
 | `offsetof` | `<stddef.h>` | 9.8.2 |
 | `printf` | `<stdio.h>` | 9.6.3 |
@@ -1242,7 +1318,8 @@ int main(void)
 | `strcat`, `strncat`, `strcpy`, `strncpy` | `<string.h>` | 9.4.1 |
 | `strchr`, `strrchr`, `strstr`, `strlen` | `<string.h>` | 9.4.3 |
 | `strcmp`, `strncmp` | `<string.h>` | 9.4.2 |
-| `strtol`, `strtoul` | `<stdlib.h>` | 9.5.2 |
+| `strcoll`, `strcspn`, `strerror`, `strpbrk`, `strspn`, `strtok`, `strxfrm` | `<string.h>` | 9.4.5 |
+| `strtof`, `strtod`, `strtol`, `strtoll`, `strtoul`, `strtoull` | `<stdlib.h>` | 9.5.2 |
 | `tolower`, `toupper` | `<ctype.h>` | 9.3 |
 | `va_arg`, `va_copy`, `va_end`, `va_start` | `<stdarg.h>` | 9.8.1, 5.8.5 |
 | `vprintf`, `vsnprintf`, `vsprintf` | `<stdio.h>` | 9.6.5 |

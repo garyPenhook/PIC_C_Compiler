@@ -1886,9 +1886,11 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     };
     // `__persistent` objects are placed last, outside the range start-up clears, so they keep what they held over a reset.
     addr.resize(p.vars.len(), 0);
+    let reachable = crate::opt::reachable_funcs(p);
+    let dead = crate::opt::dead_vars(p, &reachable);
     for (i, v) in p.vars.iter().enumerate() {
         objs.push(Obj { name: v.asm.clone(), bytes: v.bytes, weight: 0, force_access: false, zero: !v.persistent, owner: v.owner, addressed: false });
-        if v.persistent {
+        if v.persistent || dead.contains(&i) {
             continue;
         }
         let even = v.even || v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
@@ -1923,7 +1925,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     });
     at = (at + 1) & !1;
     let clear_end = at;
-    for (i, v) in p.vars.iter().enumerate().filter(|(_, v)| v.persistent) {
+    for (i, v) in p.vars.iter().enumerate().filter(|(i, v)| v.persistent && !dead.contains(i)) {
         let even = v.even || v.bytes >= 2 || matches!(v.ty, crate::types::Ty::Array(..) | crate::types::Ty::Struct(..));
         at = skip_reserved(at, v.bytes, even, &reserved);
         addr[i] = at;
@@ -2095,8 +2097,9 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     func_words.push(("(start-up and program body)".into(), count(&g.out)));
     let mut before = count(&g.out);
     let isr_set: BTreeSet<FuncId> = p.isrs.iter().map(|x| x.0).collect();
+    // a routine nothing can run, as most of a header's are, is not part of the program
     for (fi, f) in p.funcs.iter().enumerate() {
-        if isr_set.contains(&fi) {
+        if isr_set.contains(&fi) || !reachable.contains(&fi) {
             continue;
         }
         g.cur = fi;
@@ -2190,7 +2193,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         let mut scope_of = vec![None; nf];
         let routine = |f: &crate::ir::Func, i: usize| if isr_set.contains(&i) { vector_symbol(&mem.vectors, &f.name) } else { Some(f.asm.clone()) };
         for (i, f) in p.funcs.iter().enumerate() {
-            if let Some(label) = routine(f, i) {
+            if let Some(label) = routine(f, i).filter(|_| isr_set.contains(&i) || reachable.contains(&i)) {
                 scope_of[i] = Some(debug.funcs.len());
                 debug.funcs.push(crate::dwarf::DFunc { name: f.name.clone(), low: 0, high: 0 });
                 debug.labels.push(label);
@@ -2226,7 +2229,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     // Assembly modules are linked with the program: every address of RAM is the program's, so a module of its own data
     // (which the linker would put at the first free address) does not link instead of overwriting a variable.
     let tail_reserve = tgt.linked_modules.then(|| format!("        .section __cpic_ram,bss,address(0x{:X})\n        .space {}", mem.ram.0, mem.ram.1 - mem.ram.0));
-    for (i, v) in p.vars.iter().enumerate() {
+    for (i, v) in p.vars.iter().enumerate().filter(|(i, _)| !dead.contains(i)) {
         head.push(format!("        .equ {}, 0x{:X}    ; {} ({} bytes)", v.asm, addr[i], v.name, v.bytes));
     }
     let mut cfg = Vec::new();

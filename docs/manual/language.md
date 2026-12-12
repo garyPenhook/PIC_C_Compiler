@@ -50,7 +50,7 @@ compiled as something else.
 | A call through a pointer to a variadic function | |
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |
-| `<time.h>`, `<setjmp.h>`, `<signal.h>`, `<complex.h>`, `malloc` | chapter 9 |
+| `<time.h>`, `<setjmp.h>`, `<signal.h>`, `<complex.h>` | chapter 9 |
 | XC8's `__eeprom`, `__rom`, `__ram`, `__reentrant`, `__nonreentrant`, `__attribute__` | section 5.3.14 |
 
 <!-- check: error E-UNSUPPORTED -->
@@ -1174,8 +1174,9 @@ int f(void)
 
 ### 5.4.8 Dynamic memory allocation
 
-There is no `malloc` and no heap: the RAM of a PIC18 is too small for one to be useful, and every object is placed at compile
-time. A variable length array (section 5.3.9) gives storage whose size is known only at run time, for the life of a block.
+`<stdlib.h>` has `malloc`, `calloc`, `realloc` and `free` on a heap of `_CPIC_HEAP_SIZE` bytes (section 9.5.7). RAM is small,
+and a heap can fragment: where the size is known at compile time, an object is better. A variable length array (section
+5.3.9) gives storage whose size is known only at run time, for the life of a block.
 
 ### 5.4.9 Memory models
 

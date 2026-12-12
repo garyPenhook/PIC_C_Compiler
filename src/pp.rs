@@ -56,6 +56,10 @@ pub const LL_LIB: &str = include_str!("../include/__ll.h");
 
 const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("stdint.h", include_str!("../include/stdint.h")),
+    ("inttypes.h", include_str!("../include/inttypes.h")),
+    ("locale.h", include_str!("../include/locale.h")),
+    ("tgmath.h", include_str!("../include/tgmath.h")),
+    ("__strtoll.h", include_str!("../include/__strtoll.h")),
     ("stdbool.h", include_str!("../include/stdbool.h")),
     ("stddef.h", include_str!("../include/stddef.h")),
     ("limits.h", include_str!("../include/limits.h")),

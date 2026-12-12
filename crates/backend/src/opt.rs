@@ -440,6 +440,98 @@ pub fn address_taken_vars<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> Hash
     r.0
 }
 
+/// Empties the string literals (`literals`, indexes into `Program::flash`) that nothing the program can run reads: those
+/// of a function it never calls, as of the headers' functions. The code generators emit nothing for them.
+pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
+    struct Used(HashSet<usize>);
+    impl Used {
+        fn base(&mut self, b: &Base) {
+            if let Base::Flash(t) = b {
+                self.0.insert(*t);
+            }
+        }
+    }
+    impl Visit for Used {
+        fn ex(&mut self, e: &Ex) {
+            match &e.k {
+                ExK::Load(pl) | ExK::Addr(pl) => self.base(&pl.base),
+                ExK::FlashAddr(t, _) => {
+                    self.0.insert(*t);
+                }
+                _ => {}
+            }
+        }
+        fn place(&mut self, pl: &Place, _: Acc) {
+            self.base(&pl.base);
+        }
+        fn stmt(&mut self, s: &S) {
+            if let St::FlashSeek(t, ..) = s.st {
+                self.0.insert(t);
+            }
+        }
+    }
+    let reach = reachable_funcs(p);
+    let mut used = Used(HashSet::new());
+    w_block(&mut used, &p.main.body);
+    for &f in &reach {
+        w_block(&mut used, &p.funcs[f].body);
+    }
+    // a table of addresses keeps what it points to
+    let held: Vec<usize> = p.flash.iter().flat_map(|t| t.relocs.iter().map(|r| r.1)).collect();
+    used.0.extend(held);
+    let dead: HashSet<usize> = literals.difference(&used.0).copied().collect();
+    if dead.is_empty() {
+        return;
+    }
+    for &t in &dead {
+        p.flash[t].bytes.clear();
+    }
+    // a routine that cannot run still names its literals: its body goes with them
+    for (i, f) in p.funcs.iter_mut().enumerate() {
+        if !reach.contains(&i) {
+            let mut r = Used(HashSet::new());
+            w_block(&mut r, &f.body);
+            if !r.0.is_disjoint(&dead) {
+                f.body = vec![S { st: St::Return, span: f.span }];
+            }
+        }
+    }
+}
+
+/// The variables of routines that cannot run (`reach`: those that can), which need no RAM. One that code which does run
+/// names is not among them: inlining leaves a routine's `static` objects to its caller.
+pub(crate) fn dead_vars(p: &Program, reach: &HashSet<FuncId>) -> HashSet<VarId> {
+    struct Named(HashSet<VarId>);
+    impl Named {
+        fn base(&mut self, b: &Base) {
+            if let Base::Var(v) | Base::Ptr(v) = *b {
+                self.0.insert(v);
+            }
+        }
+    }
+    impl Visit for Named {
+        fn ex(&mut self, e: &Ex) {
+            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k {
+                self.base(&pl.base);
+            }
+        }
+        fn place(&mut self, pl: &Place, _: Acc) {
+            self.base(&pl.base);
+        }
+    }
+    let mut named = Named(HashSet::new());
+    w_block(&mut named, &p.main.body);
+    for &f in reach {
+        w_block(&mut named, &p.funcs[f].body);
+    }
+    p.vars
+        .iter()
+        .enumerate()
+        .filter(|(i, v)| v.owner.or(v.static_in).is_some_and(|f| f < p.funcs.len() && !reach.contains(&f)) && !named.0.contains(i))
+        .map(|(i, _)| i)
+        .collect()
+}
+
 /// Read-only walk over statements and expressions.
 trait Visit {
     fn ex(&mut self, _: &Ex) {}
@@ -3165,7 +3257,7 @@ fn propagate_locals(p: &mut Program) -> bool {
 
 /// The routines the program can run: those the main program, or an interrupt handler
 /// calls, those whose address is taken or that an `Asm` block names, and everything they call in turn.
-fn reachable_funcs(p: &Program) -> HashSet<FuncId> {
+pub(crate) fn reachable_funcs(p: &Program) -> HashSet<FuncId> {
     let mut seen: HashSet<FuncId> = reachable_otherwise(p);
     seen.extend(p.isrs.iter().map(|(f, _)| *f));
     for g in scan(&p.main.body).sites.into_keys() {

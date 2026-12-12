@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+* A structure or union read through a pointer to `const` can be assigned, passed, returned, given to `?:` and used in an
+  initialiser (`*d = *s;` with `const struct p *s`). It was refused (`E-UNSUPPORTED`).
+* `<string.h>` has `strspn`, `strcspn`, `strpbrk`, `strtok`, `strcoll`, `strxfrm` and `strerror`; `<stdlib.h>` has
+  `strtoll`, `strtoull`, `atoll`, `llabs`, `lldiv`, `strtof`, `strtod`, `atof` and `_Exit`.
+* `<inttypes.h>`, `<locale.h>` and `<tgmath.h>`; `malloc`, `calloc`, `realloc` and `free` in `<stdlib.h>`, with a heap of
+  `_CPIC_HEAP_SIZE` bytes (256 by default).
+* A function chosen by `_Generic` is called directly. One that returned a structure or a `long long` was refused.
+* A string literal that only an unused function reads takes no flash.
+* dsPIC33: a function that nothing calls takes no flash. Every function of an included header was emitted, so a program
+  including `<string.h>` and `<stdlib.h>` was thousands of words larger than it needed to be. The variables of such a
+  function take no RAM either.
+
 ## 0.5.1
 * dsPIC33: an array of pointers or of `__uint24`, whose every other element starts at an odd address, could be read or
   written with a word move there, which raises an address error trap: a program that did so restarted over and over. Words

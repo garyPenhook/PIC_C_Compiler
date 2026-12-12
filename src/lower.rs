@@ -261,6 +261,8 @@ pub struct Lower<'a> {
     pub(crate) ntemp: u32,
     /// `__int24` appears in the source (`ir::Program::has_int24`).
     pub(crate) has_int24: bool,
+    /// The tables of `flash` that are string literals.
+    pub(crate) literals: HashSet<usize>,
     /// An array of elements of an odd size that hold a word was declared (`ir::Program::odd_elems`).
     odd_elems: bool,
     /// Depth of the expression being lowered.
@@ -376,6 +378,7 @@ impl<'a> Lower<'a> {
             span: Span::default(),
             ntemp: 0,
             has_int24: false,
+            literals: Default::default(),
             odd_elems: false,
             rdepth: 0,
             failed: false,
@@ -2957,7 +2960,7 @@ impl<'a> Lower<'a> {
                 Slot::Agg(e) => {
                     let Some(src) = self.lval(e) else { continue };
                     let bytes = l.ty.size().unwrap_or(0);
-                    if src.ty != l.ty || matches!(src.loc, Loc::DerefGen(_)) || bytes > 255 {
+                    if src.ty != l.ty || bytes > 255 {
                         self.err(
                             "E-INIT",
                             e.span,
@@ -2965,9 +2968,7 @@ impl<'a> Lower<'a> {
                         );
                         continue;
                     }
-                    let (dst, s) = (self.place_of(&lv), self.place_of(&src));
-                    self.span = l.span;
-                    self.emit(St::Copy { dst, src: s, bytes });
+                    self.copy_object(&lv, &src, l.span);
                     continue;
                 }
                 Slot::Const(0) if cleared => continue,
@@ -4654,6 +4655,7 @@ impl<'a> Lower<'a> {
             self.diags.error_with("E-UNSUPPORTED", span, msg);
             return None;
         }
+        backend::opt::drop_unused_literals(&mut program, &self.literals);
         Some(program)
     }
 
@@ -4834,13 +4836,6 @@ impl<'a> Lower<'a> {
                 let (Some(rp), Some(bytes)) = (self.ret_ptr, rt.size()) else {
                     return;
                 };
-                if matches!(lv.loc, Loc::DerefGen(_)) {
-                    self.unsupported(
-                        e.span,
-                        "returning a structure through a pointer to const"
-                    );
-                    return;
-                }
                 if bytes > 255 {
                     self.unsupported(
                         e.span,
@@ -4855,6 +4850,13 @@ impl<'a> Lower<'a> {
                     idx: None,
                     dbit: None,
                     ty: rt.ir(),
+                };
+                let lv = match lv.loc {
+                    Loc::DerefGen(_) => {
+                        let Some(t) = self.agg_snapshot(&lv, e.span) else { return };
+                        t
+                    }
+                    _ => lv,
                 };
                 self.span = span;
                 let src = self.place_of(&lv);

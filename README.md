@@ -35,7 +35,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 * `const` tables, structures and `float`s are kept in program memory and take no RAM.
 * Several source files in one command: `cpic main.c uart.c --device 18F27Q10`.
 * Not supported, and refused with a message: `_Complex`, `_Atomic`, `_Thread_local`, hexadecimal floating constants,
-  K&R parameter lists, `case` labels inside nested statements, `malloc`, `<setjmp.h>`, `<signal.h>`, `<time.h>`.
+  K&R parameter lists, `case` labels inside nested statements, `<setjmp.h>`, `<signal.h>`, `<time.h>`.
 
 ## Using the hardware
 

@@ -165,4 +165,82 @@ static const char *strstr(const char *h, const char *n)
     }
     return 0;
 }
+
+static size_t strspn(const char *s, const char *set)
+{
+    size_t n;
+    const char *p;
+    for (n = 0; s[n]; n++) {
+        for (p = set; *p && *p != s[n]; p++)
+            ;
+        if (*p == 0)
+            break;
+    }
+    return n;
+}
+
+static size_t strcspn(const char *s, const char *set)
+{
+    size_t n;
+    const char *p;
+    for (n = 0; s[n]; n++)
+        for (p = set; *p; p++)
+            if (*p == s[n])
+                return n;
+    return n;
+}
+
+static const char *strpbrk(const char *s, const char *set)
+{
+    s += strcspn(s, set);
+    return *s ? s : 0;
+}
+
+/* C99 7.21.5.7. The string is cut up where it is, so it is in RAM. */
+static char *strtok(char *s, const char *delim)
+{
+    static char *next;
+    char *tok;
+    if (!s)
+        s = next;
+    if (!s)
+        return 0;
+    s += strspn(s, delim);
+    if (*s == 0) {
+        next = 0;
+        return 0;
+    }
+    tok = s;
+    s += strcspn(s, delim);
+    if (*s) {
+        *s = 0;
+        next = s + 1;
+    } else {
+        next = 0;
+    }
+    return tok;
+}
+
+/* the "C" locale is the only one, in which strings collate as `strcmp` compares them (C99 7.21.4.3, 7.21.4.5) */
+static int strcoll(const char *a, const char *b) { return strcmp(a, b); }
+static size_t strxfrm(char *d, const char *s, size_t n)
+{
+    size_t len = strlen(s), i;
+    if (n > len)
+        for (i = 0; i <= len; i++)
+            d[i] = s[i];
+    return len;
+}
+
+/* the messages of the values `<errno.h>` defines; like the search functions it returns a `const char *` */
+static const char *strerror(int e)
+{
+    switch (e) {
+    case 0: return "no error";
+    case 1: return "domain error";               /* EDOM, ERANGE and EILSEQ of <errno.h> */
+    case 2: return "result out of range";
+    case 3: return "illegal byte sequence";
+    default: return "unknown error";
+    }
+}
 #endif

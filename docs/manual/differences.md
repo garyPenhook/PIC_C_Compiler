@@ -59,19 +59,18 @@ installed.
 
 XC8's library is the Microchip Unified Standard Library, with the hosted headers `<assert.h>`, `<complex.h>`, `<errno.h>`,
 `<fenv.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>`, `<setjmp.h>`, `<signal.h>`, `<tgmath.h>`, `<time.h>`, `<wchar.h>` and
-`<wctype.h>`. `cpic` has `<errno.h>` and `<math.h>` (section 9.9) and not the others (section 9.2), and has fewer functions in
-the headers both have:
+`<wctype.h>`. `cpic` has `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>` and `<tgmath.h>` and not the others (section 9.2),
+and has fewer functions in the headers both have:
 
 | Topic | XC8 | `cpic` | This guide |
 |---|---|---|---|
-| `malloc`, `calloc`, `realloc`, `free` | a simple heap, sized with `-mheap` (5.4.7.1) | none | 5.4.8 |
+| `malloc`, `calloc`, `realloc`, `free` | a simple heap, sized with `-mheap` (5.4.7.1) | a heap of `_CPIC_HEAP_SIZE` bytes, a macro | 9.5.7 |
 | `printf` family | `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf`, and the `scanf` family (5.11.2) | the same without `scanf`; the format of `printf`, `sprintf` and `snprintf` must be a string literal | 9.6 |
 | `%a`, `%n`, a precision on integers and strings | supported | `%a` and `%n` not provided; the precision only in `vprintf`, `vsprintf` and `vsnprintf` | 9.6.3 |
 | the precision of `%f`, `%e`, `%g`; a width | not limited so | at most 9; at most 255 | 9.6.3 |
 | `<string.h>` search results | `char *`, `void *`, as in C | `const char *`, `const void *` | 9.4.3 |
-| `strtok`, `strspn`, `strcspn`, `strpbrk`, `strerror` | provided | not provided | 9.4.5 |
+| `strerror` | `char *` | `const char *`, naming the values of `<errno.h>` | 9.4.5 |
 | `rand` | a sequence of its own | the example generator of C99 7.20.2.2 (16838, 5758, 10113, ...): a program that depends on the sequence gives other numbers | 9.5.4 |
-| `atof`, `strtod`, `strtoll`, `llabs`, `lldiv` | provided | not provided | 9.5 |
 | EEPROM | `eeprom_read` and `eeprom_write` for Mid-range parts only, not PIC18 (5.4.5.3) | none; on a PIC18, with either compiler, the program uses the registers | 3.4.14 |
 
 ## 12.5 The Tools

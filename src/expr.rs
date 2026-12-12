@@ -2539,6 +2539,7 @@ impl Lower<'_> {
 
     fn flash_object(&mut self, bytes: Vec<u8>) -> usize {
         let asm = self.unique("C_STR".to_string());
+        self.literals.insert(self.flash.len());
         self.flash.push(FlashObj {
             asm,
             bytes,
@@ -3424,10 +3425,6 @@ impl Lower<'_> {
     fn agg_operands(&mut self, mut dst: LVal, r: &Expr) -> Option<(LVal, LVal)> {
         let mark = self.cur.len();
         let src = self.lval(r)?;
-        if matches!(dst.loc, Loc::DerefGen(_)) {
-            self.unsupported(r.span, "copying a structure through a pointer to const");
-            return None;
-        }
         if src.ty != dst.ty {
             self.err(
                 "E-TYPE",
@@ -3443,19 +3440,59 @@ impl Lower<'_> {
     }
 
     /// Copies the structure `src` into the structure `dst` of the same type.
-    fn copy_object(&mut self, dst: &LVal, src: &LVal, span: Span) -> Option<()> {
-        if matches!(src.loc, Loc::DerefGen(_)) {
-            self.unsupported(span, "copying a structure through a pointer to const");
-            return None;
-        }
+    pub(crate) fn copy_object(&mut self, dst: &LVal, src: &LVal, span: Span) -> Option<()> {
         let bytes = dst.ty.size()?;
         if bytes > 255 {
             self.unsupported(span, "assigning a structure larger than 255 bytes");
             return None;
         }
+        if let Loc::DerefGen(v) = src.loc {
+            return self.copy_generic(v, dst, src, bytes, span);
+        }
         let (dp, sp) = (self.place_of(dst), self.place_of(src));
         self.span = span;
         self.emit(St::Copy { dst: dp, src: sp, bytes });
+        Some(())
+    }
+
+    /// `copy_object` from a structure reached through a generic pointer, `v`: in data memory it is a block copy, in program
+    /// memory its bytes are read one by one.
+    fn copy_generic(&mut self, v: VarId, dst: &LVal, src: &LVal, bytes: u32, span: Span) -> Option<()> {
+        // the bytes from program memory are stored one by one, so only an object named directly takes them: anything else
+        // is filled from a temporary
+        if !matches!(dst.loc, Loc::Var(_) | Loc::Abs(..)) || dst.idx.is_some() {
+            let t = self.agg_temp(&dst.ty);
+            self.copy_generic(v, &t, src, bytes, span)?;
+            return self.copy_object(dst, &t, span);
+        }
+        self.span = span;
+        let addr = self.addr_of(src, span)?;
+        let at = self.temp(24, false);
+        let at_place = Place { base: Base::Var(at), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(24, false) };
+        self.emit(St::Assign(at_place.clone(), addr));
+        let at_ex = Ex::new(ExK::Load(at_place), 24, false);
+        let to = self.place_of(dst);
+        let lo = self.temp(16, false);
+        let lo_place = Place { base: Base::Var(lo), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
+        let from = Place { base: Base::Ptr(lo), off: 0, bit: None, idx: None, dbit: None, ty: src.ty.ir() };
+        let data = vec![
+            S { st: St::Assign(lo_place, conv(at_ex.clone(), 16, false)), span },
+            S { st: St::Copy { dst: to.clone(), src: from, bytes }, span },
+        ];
+        let mut flash = vec![S { st: St::FlashSeekAt(at_ex.clone()), span }];
+        for i in 0..bytes {
+            let next = Place { base: Base::FlashNext(0), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+            let byte = Place { off: to.off + i, ty: Ty::Int(8, false), ..to.clone() };
+            flash.push(S { st: St::Assign(byte, Ex::new(ExK::Load(next), 8, false)), span });
+        }
+        if self.rom_ptrs.contains(&v) {
+            for s in flash {
+                self.emit(s.st);
+            }
+        } else {
+            let is_data = Ex::boolean(ExK::Cmp(CmpKind::Ge, Box::new(at_ex), Box::new(konst(0x80_0000, 24, false))));
+            self.emit(St::If(vec![(is_data, data)], flash));
+        }
         Some(())
     }
 
@@ -3473,7 +3510,7 @@ impl Lower<'_> {
         }
     }
 
-    fn agg_snapshot(&mut self, src: &LVal, span: Span) -> Option<LVal> {
+    pub(crate) fn agg_snapshot(&mut self, src: &LVal, span: Span) -> Option<LVal> {
         let t = self.agg_temp(&src.ty);
         self.copy_object(&t, src, span)?;
         Some(t)
@@ -3823,6 +3860,11 @@ impl Lower<'_> {
     // ---- calls ----------------------------------------------------------------------------------
 
     pub(crate) fn call(&mut self, f: &Expr, args: &[Expr], span: Span, value: bool) -> Option<Val> {
+        // a function chosen by `_Generic` is called as if it were written there, not through a pointer to it
+        if let ExprK::Generic(c, assocs) = &f.k {
+            let pick = self.generic_pick(c, assocs, f.span)?;
+            return self.call(pick, args, span, value);
+        }
         if let ExprK::Ident(n) = &f.k
             && (n == "__builtin_delay_ms" || n == "__builtin_delay_us")
             && self.lookup(n).is_none()
@@ -4139,18 +4181,15 @@ impl Lower<'_> {
             );
             return None;
         }
-        if matches!(src.loc, Loc::DerefGen(_)) {
-            self.unsupported(
-                e.span,
-                "passing a structure that is read through a pointer to const"
-            );
-            return None;
-        }
         let bytes = pt.size()?;
         if bytes > 128 {
             self.unsupported(e.span, "passing a structure larger than 128 bytes");
             return None;
         }
+        let src = match src.loc {
+            Loc::DerefGen(_) => self.agg_snapshot(&src, e.span)?,
+            _ => src,
+        };
         let from = self.place_of(&src);
         let mut off = 0;
         while off < bytes {
