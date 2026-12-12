@@ -28,8 +28,9 @@ the slowest.
 A program using all twelve: cpic 19630 bytes, XC8 -Os 19560, Basil 4922.
 
 Targets: no operation slower or larger than XC8's, and the errors of section 9.9 of the manual kept. In this order:
-1. `__fadd` and `__fmul` of `include/__float.h`, which every function pays for: assembly routines on the PIC18 and PIC16,
-   `__fmul` with the hardware multiplier. `tests/floatfuzz.rs` must stay bit exact.
+1. `__fadd` and `__fmul` are assembly on the PIC18 and PIC16 (done; `x + y` 386 bytes and 132 cycles, `x * y` 384 and
+   181 on the PIC18F27Q10; the tables above are from before). Next `__fdiv` (934 bytes, 1104 cycles). The two routines
+   round and pack alike: one shared tail would save some 50 bytes in a program with both.
 2. `include/math.h`: measure again, then reduce the work done to twice the precision (`pow` first, then the argument
    reduction of `sin`, `cos` and `tan`), within the limits `tests/mathlib.rs` holds.
 

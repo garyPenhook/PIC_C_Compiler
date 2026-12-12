@@ -3622,6 +3622,8 @@ fn drop_dead(p: &mut Program) -> bool {
     }
     // A parameter that is also its routine's result (`coalesce_results`) is read by the callers, through the call.
     all.read.extend(p.funcs.iter().filter_map(|f| f.result));
+    // A register-call routine reads its parameters in assembly: the arguments are what its caller loads.
+    all.read.extend(p.funcs.iter().filter(|f| f.reg).flat_map(|f| f.params.iter().copied()));
     // A `Save` copies the frames of the routines it reaches as they stand: their variables stay.
     let saved = saved_funcs(p);
     let dead = |vars: &[Var], v: VarId| {

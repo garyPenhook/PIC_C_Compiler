@@ -29,6 +29,8 @@ static unsigned long __f_pack(unsigned char neg, int e, unsigned long m, unsigne
     return (neg ? __F_SIGN : 0) | ((unsigned long)e << 23) | (m & 0x7FFFFFUL);
 }
 
+/* On the PIC18 and PIC16 the compiler puts a routine in assembly in place of this body (crates/backend/src/codegen/float.rs
+   and codegen16/float.rs); only the dsPIC33 builds the C. */
 static unsigned long __fadd(unsigned long a, unsigned long b)
 {
     unsigned char sa = (unsigned char)(a >> 31), sb = (unsigned char)(b >> 31), neg;
@@ -97,6 +99,7 @@ static unsigned long __fsub(unsigned long a, unsigned long b)
     return __fadd(a, b ^ __F_SIGN);
 }
 
+/* Assembly on the PIC18 and PIC16, like __fadd. */
 static unsigned long __fmul(unsigned long a, unsigned long b)
 {
     unsigned char neg = (unsigned char)((a ^ b) >> 31);

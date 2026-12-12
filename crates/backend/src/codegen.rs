@@ -120,6 +120,8 @@ pub struct Obj {
 
 const SCRATCH: [&str; 4] = ["A", "B", "C", "D"];
 
+mod float;
+
 /// Which pairs of routines can never be live at once: neither one can reach the other through
 /// the call graph (`calls[f]` lists the routines `f` calls directly; the last entry is the main
 /// program). Indexed `[f][g]`.
@@ -7499,7 +7501,11 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
             g.err(e);
         }
         let check = if swret { Some(g.swret_entry()) } else { None };
-        g.block(&func.body);
+        match (func.reg, func.name.as_str()) {
+            (true, "__fadd") => g.emit_fadd(),
+            (true, "__fmul") => g.emit_fmul(),
+            _ => g.block(&func.body),
+        }
         if let Some(at) = check {
             g.swret_exit(at);
         }

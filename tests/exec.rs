@@ -62,6 +62,7 @@ exec_tests!(
     ptr_index,
     init,
     recursion,
+    float_recursion,
     stack_overflow,
     blink,
     dialect,

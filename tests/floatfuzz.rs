@@ -2,7 +2,8 @@
 //! through the host's `f32`, bit for bit. The library's rules are IEEE single precision, round to nearest even, with
 //! denormal operands read as zero and too-small results made zero (sign kept); a NaN result only has to be a NaN.
 //!
-//! `CPIC_FUZZ_ROUNDS=n` runs n programs (default 3); `CPIC_FUZZ_SEED=s` picks the first seed.
+//! `CPIC_FUZZ_ROUNDS=n` runs n programs (default 3) on the PIC18F27Q10 and on the PIC16F18076; `CPIC_FUZZ_SEED=s` picks
+//! the first seed.
 
 mod common;
 
@@ -33,6 +34,33 @@ fn operand(s: &mut u64) -> u32 {
         7 | 8 => sign | ((120 + (r >> 8) as u32 % 16) << 23) | (r >> 16) as u32 & 0x7F_FFFF,
         _ => sign | ((1 + (r >> 8) as u32 % 254) << 23) | (r >> 16) as u32 & 0x7F_FFFF,
     }
+}
+
+/// A partner for `a` in an addition: a number within a few dozen binary places of it, often of nearly the same
+/// magnitude, so that cancellation, alignment, rounding ties and results at the ends of the range are common. Two
+/// uniform operands rarely reach those.
+fn partner(s: &mut u64, a: u32) -> u32 {
+    let r = splitmix(s);
+    let exp = (a >> 23 & 0xFF) as i32;
+    let shift = if r & 1 == 0 { ((r >> 1) % 3) as i32 - 1 } else { ((r >> 1) % 29) as i32 };
+    let e = (exp - shift).clamp(0, 254) as u32;
+    let frac = match (r >> 8) % 4 {
+        0 => a & 0x7F_FFFF,
+        1 => (a ^ (1 << ((r >> 16) % 4))) & 0x7F_FFFF,
+        // few bits set: exact ties and long runs of borrows
+        2 => (1 << ((r >> 16) % 23)) - u32::from(r >> 60 & 1 == 0),
+        _ => (r >> 24) as u32 & 0x7F_FFFF,
+    };
+    (((r >> 50) as u32 & 1) << 31) | e << 23 | frac
+}
+
+/// A partner for `a` in a multiplication: one whose product with it lies near the smallest or the largest normal number.
+fn factor(s: &mut u64, a: u32) -> u32 {
+    let r = splitmix(s);
+    let target = if r & 1 == 0 { 127 } else { 127 + 254 };
+    let e = (target - (a >> 23 & 0xFF) as i32 + ((r >> 1) % 5) as i32 - 2).clamp(1, 254) as u32;
+    let frac = if r >> 8 & 3 == 0 { 0x7F_FFFF } else { (r >> 16) as u32 & 0x7F_FFFF };
+    (((r >> 50) as u32 & 1) << 31) | e << 23 | frac
 }
 
 fn flush(f: f32) -> f32 {
@@ -103,6 +131,16 @@ int main(void)\n{{\n\
 
 #[test]
 fn the_float_library_matches_the_host() {
+    matches_the_host("18F27Q10");
+}
+
+/// The PIC16 has routines of its own in assembly.
+#[test]
+fn the_float_library_matches_the_host_on_the_pic16() {
+    matches_the_host("16F18076");
+}
+
+fn matches_the_host(device: &str) {
     if !common::require_sim("floatfuzz") {
         return;
     }
@@ -118,7 +156,13 @@ fn the_float_library_matches_the_host() {
         let seed = seed0 + round;
         let mut s = seed;
         let a: Vec<u32> = (0..N).map(|_| operand(&mut s)).collect();
-        let b: Vec<u32> = (0..N).map(|_| operand(&mut s)).collect();
+        let mut b: Vec<u32> = (0..N).map(|_| operand(&mut s)).collect();
+        for k in (0..N).step_by(2) {
+            b[k] = partner(&mut s, a[k]);
+        }
+        for k in (1..N).step_by(4) {
+            b[k] = factor(&mut s, a[k]);
+        }
         let iv: Vec<i32> = (0..N)
             .map(|_| match splitmix(&mut s) % 4 {
                 0 => (splitmix(&mut s) % 200) as i32 - 100,
@@ -128,12 +172,12 @@ fn the_float_library_matches_the_host() {
             })
             .collect();
         let src = program(&a, &b, &iv);
-        let dir = common::scratch(&format!("floatfuzz{seed}"));
+        let dir = common::scratch(&format!("floatfuzz{seed}-{device}"));
         let path = dir.join("f.c");
         std::fs::write(&path, &src).unwrap();
         let spec = common::spec_of(&src);
-        let got = common::run_cpic(&path, &spec, &format!("floatfuzz{seed}"))
-            .unwrap_or_else(|e| panic!("seed {seed}: cpic failed:\n{e}"));
+        let got = common::run_cpic_on(&path, &spec, &format!("floatfuzz{seed}-{device}"), device)
+            .unwrap_or_else(|e| panic!("seed {seed} on {device}: cpic failed:\n{e}"));
         let mut bad = Vec::new();
         for k in 0..N {
             let want = expected(a[k], b[k], iv[k]);
@@ -156,6 +200,6 @@ fn the_float_library_matches_the_host() {
                 }
             }
         }
-        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        assert!(bad.is_empty(), "{device}:\n{}", bad.join("\n"));
     }
 }

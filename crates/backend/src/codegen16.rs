@@ -30,6 +30,7 @@ const SCRATCH: [&str; 4] = ["A", "B", "C", "D"];
 
 mod emit;
 mod expr;
+mod float;
 mod helpers;
 pub(crate) mod layout;
 mod opt;
@@ -277,7 +278,11 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
         }
         g.line_marker(func.span);
         let check = if swret { Some(g.swret_entry()) } else { None };
-        g.block(&func.body);
+        match (func.reg, func.name.as_str()) {
+            (true, "__fadd") => g.emit_fadd(),
+            (true, "__fmul") => g.emit_fmul(),
+            _ => g.block(&func.body),
+        }
         if let Some(at) = check {
             g.swret_exit(at);
         }

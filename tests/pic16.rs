@@ -96,7 +96,7 @@ fn one_part_of_each_data_sheet_runs_the_wide_set() {
 const LARGE: &[&str] = &[
     "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "regptr", "xchdr", "blink",
     "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "narrow_opts", "float_alias", "float_chain", "ll", "ll2", "ll_const",
-    "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "review_misc", "stdlib", "stdlib_end", "string",
+    "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "float_recursion", "review_misc", "stdlib", "stdlib_end", "string",
     "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp",
 ];
 
