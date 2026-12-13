@@ -826,7 +826,7 @@ Those of section 2.1.1. `cpic --device X` with any other name lists them.
 ### 3.5.11 How do I know what code the compiler is producing?
 
 Read the listing beside the hex file (`main.lst`), which has each C line above its instructions. The assembly file itself
-(`main.S`) is kept with `--save-temps`, or written by `-S`, which stops there. Chapter 6 explains its layout and
+(`main.S`) is beside it too; `-S` stops once it is written. Chapter 6 explains its layout and
 names.
 
 ### 3.5.12 How can I tell how big a function is?

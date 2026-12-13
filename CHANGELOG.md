@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.0
+
+* A build keeps the assembly file, `NAME.S`, beside the hex file. Before, it was removed unless `--save-temps` or `-S`
+  was given. A program written all in assembly is unchanged: its sources are the assembly.
+
 ## 0.15.0
 
 * Optimised builds (all but `-O0`) leave out data nothing reads: `const` tables and strings that the code never reaches,

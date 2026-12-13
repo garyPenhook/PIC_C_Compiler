@@ -126,7 +126,7 @@ computed, as the listing (section 6.6) and the map file (section 7.4) show. The 
 ## 6.6 Listing files
 
 Every build writes a listing (section 4.6.19): each C statement above its instructions, the address of each, the RAM map and the
-size of each routine. The `.S` file, kept with `--save-temps`, holds no source line marks: `cpic` gives the assembler those for
+size of each routine. The `.S` file holds no source line marks: `cpic` gives the assembler those for
 the debug information and leaves them out of the file it keeps. (If the assembler fails, the file is left as it saw it.)
 `pic-objdump`, which XC8 provides (XC8 user's guide, section 8.3), disassembles the ELF file with the address
 and the bytes of each instruction:

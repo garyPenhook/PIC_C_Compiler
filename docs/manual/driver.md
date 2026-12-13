@@ -131,11 +131,11 @@ every column.
 ### 4.4.2 Output files
 
 The files are written beside the hex file, with its base name. With no `-o` that is the first source file's name:
-`cpic main.c uart.c` writes `main.hex`, `main.elf`, `main.map` and `main.lst`.
+`cpic main.c uart.c` writes `main.hex`, `main.S`, `main.elf`, `main.map` and `main.lst`.
 
 | File | Written by | Content |
 |---|---|---|
-| `NAME.S` | `cpic` | with `--save-temps` or `-S`: the assembly of the whole program, for `pic-as` (chapter 6) |
+| `NAME.S` | `cpic` | the assembly of the whole program, for `pic-as` (chapter 6) |
 | `NAME.lst` | `cpic` | each C line above its instructions and their addresses (section 4.6.19) |
 | `NAME.hex` | `pic-as` or `cpic` | the program image in Intel HEX: code, constant data, configuration words, ID locations and EEPROM data. This is the file a programmer writes into the part |
 | `NAME.map` | `pic-as` or `cpic` | the linker's map: where each section was placed, and the symbols (section 7.4) |
@@ -148,7 +148,7 @@ The files are written beside the hex file, with its base name. With no `-o` that
 XC8's Cromwell utility, which converts debug formats. `cpic` itself reads none of the three. The built-in assembler (section
 4.6.14) writes neither `.cmf` nor `.hxl`.)
 
-On the dsPIC33 the files are `NAME.hex`, `NAME.map`, `NAME.elf` and `NAME.lst` (and `NAME.S` with `--save-temps`) only: XC-DSC's linker writes the ELF file and the
+On the dsPIC33 the files are `NAME.hex`, `NAME.map`, `NAME.elf`, `NAME.lst` and `NAME.S` only: XC-DSC's linker writes the ELF file and the
 map, and `xc-dsc-bin2hex` converts the ELF file to the hex file (section 7.8).
 
 The folder of the hex file is made when it does not exist. `pic-as` works in a temporary folder of its own; its other
@@ -226,7 +226,7 @@ purpose.
 | Output | `-o FILE` | the hex file, and the base name of the other files | first source file, with `.hex` | 4.6.6 |
 | | `-S` | stop after the assembly file | build the hex file | 4.6.7 |
 | | `--lst` | require the listing on the dsPIC33 | the listing is written | 4.6.19 |
-| | `--save-temps` | keep `NAME.S`, `.sym`, `.cmf`, `.hxl` | not kept | 4.6.19 |
+| | `--save-temps` | keep `.sym`, `.cmf`, `.hxl` | not kept | 4.6.19 |
 | Information | `--report` | words, cycles and RAM of every function and object | off | 4.6.8 |
 | | `--ir` | the intermediate representation | off | 4.6.9 |
 | | `-h`, `--help` | the usage | | 4.6.16 |
@@ -451,7 +451,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.15.0`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.16.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
@@ -510,13 +510,13 @@ const char built[] = __DATE__ " " __TIME__;
 Every build writes a listing, `NAME.lst`, beside the hex file.
 
 ```
-cpic main.c --device 18F27Q10            # main.hex, main.elf, main.map, main.lst
-cpic main.c --device 18F27Q10 --save-temps    # also main.S, main.sym, main.cmf, main.hxl
+cpic main.c --device 18F27Q10            # main.hex, main.S, main.elf, main.map, main.lst
+cpic main.c --device 18F27Q10 --save-temps    # also main.sym, main.cmf, main.hxl
 ```
 
-The other files of a build are intermediates, kept with `--save-temps` (XC8 has `-save-temps` too, which is also accepted).
-Without it, those an earlier build left under the same name are removed: a simulator that reads `NAME.S` would take stale
-symbols from it. If the assembler fails, `NAME.S` is kept.
+A build also keeps the assembly of the program, `NAME.S`. The other files are intermediates, kept with `--save-temps` (XC8 has
+`-save-temps` too, which is also accepted). Without it, those an earlier build left under the same name are removed: a
+simulator would take stale symbols from them.
 
 On the PIC18 and PIC16 the listing is made by `cpic` from its assembly, with either assembler and with `-S`. It gives the
 configuration settings, the RAM map, the size of each routine, and then the code: each C statement above the instructions it

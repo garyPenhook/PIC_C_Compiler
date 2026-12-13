@@ -171,7 +171,7 @@ For `-o NAME.hex` the compiler writes the files of section 4.4.2. Three of them 
 | File | Content | Described in |
 |---|---|---|
 | `NAME.lst` | the listing: each C line above its instructions, with their addresses | section 4.6.19 |
-| `NAME.S` | with `--save-temps`: the assembly the compiler wrote: the address of each object, the code, and the address of each routine | chapter 6 |
+| `NAME.S` | the assembly the compiler wrote: the address of each object, the code, and the address of each routine | chapter 6 |
 | `NAME.hex` | the program, the configuration words and the ID locations, in Intel HEX | section 7.3 |
 | `NAME.map` | the map written by `pic-as`'s linker, with the program's symbols and their addresses | section 7.4 |
 

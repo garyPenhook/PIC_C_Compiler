@@ -717,7 +717,7 @@ fn lst_lists_source_over_instructions() {
     }
 }
 
-/// A build keeps the hex, ELF, map and listing files; the intermediates only with `--save-temps`, and those an earlier build left
+/// A build keeps the hex, assembly, ELF, map and listing files; the intermediates only with `--save-temps`, and those an earlier build left
 /// go, as a simulator would read them over the ELF file.
 #[test]
 fn a_build_keeps_the_intermediates_only_on_request() {
@@ -732,7 +732,7 @@ fn a_build_keeps_the_intermediates_only_on_request() {
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
     assert!(asm.contains(";SYM __halt ") && !asm.contains("#line"), "{asm}");
     let (ok, err) = cpic(&args);
-    assert!(ok && ["hex", "elf", "map", "lst"].iter().all(|e| kept(e)) && !["S", "sym"].iter().any(|e| kept(e)), "{err}");
+    assert!(ok && ["hex", "S", "elf", "map", "lst"].iter().all(|e| kept(e)) && !kept("sym"), "{err}");
 }
 
 /// An optimised build leaves out data nothing reads, and still does every read of what is `volatile`.

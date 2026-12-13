@@ -22,8 +22,8 @@ const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11
   -o FILE         write the hex file to FILE (default: the first source name with .hex)
   -S              stop after writing the assembly
   --lst           fail if the listing cannot be made (every build writes it)
-  --save-temps    keep NAME.S, .sym, .cmf and .hxl; without it a build leaves NAME.hex, .elf, .map and .lst (NAME.lst: each C line above its
-                  instructions, with their addresses)
+  --save-temps    also keep NAME.sym, .cmf and .hxl; without it a build leaves NAME.hex, .S (the assembly), .elf, .map and
+                  .lst (NAME.lst: each C line above its instructions, with their addresses)
   --report        print words per routine and every RAM object
   --ir            print the intermediate representation handed to the back end
   -O0             no optimisation
@@ -94,7 +94,7 @@ fn describe_variables(elf: &Path, mut info: backend::dwarf::DebugInfo, source: &
 /// Removes what a build keeps only with `--save-temps`. Those of an earlier build go too: a simulator takes the symbols of
 /// `NAME.S` over those of the ELF file, and they would no longer be the program's.
 fn discard_temps(hex: &Path) {
-    for ext in ["S", "sym", "cmf", "hxl"] {
+    for ext in ["sym", "cmf", "hxl"] {
         let _ = std::fs::remove_file(hex.with_extension(ext));
     }
 }
@@ -257,10 +257,7 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
         }
     }
     if !o.save_temps {
-        // not `NAME.S`: here that is a source file
-        for ext in ["sym", "cmf", "hxl"] {
-            let _ = std::fs::remove_file(hex.with_extension(ext));
-        }
+        discard_temps(&hex);
     }
     let names: Vec<String> = modules.files.iter().map(|f| f.display().to_string()).collect();
     eprintln!("cpic: {} -> {}", names.join(" "), hex.display());
@@ -774,13 +771,7 @@ fn real_main() -> ExitCode {
             }
         }
         if !save_temps {
-            if warned {
-                for ext in ["sym", "cmf", "hxl"] {
-                    let _ = std::fs::remove_file(hex.with_extension(ext));
-                }
-            } else {
-                discard_temps(&hex);
-            }
+            discard_temps(&hex);
         }
         eprintln!(
             "cpic: {} -> {} ({} words)",

@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| AD | December 2026 | For `cpic` 0.16.0: a build keeps `NAME.S` without `--save-temps` (sections 4.4.2 and 4.6.19). |
 | AC | December 2026 | For `cpic` 0.15.0: section 5.13 says what data an optimised build leaves out, and how to keep a `const` object that nothing reads. |
 | AB | December 2026 | For `cpic` 0.14.0: Appendix E describes the warning for an operand the access bank does not reach, the listing of a program all in assembly, the new directives and the `ovrld` flag, and where data is placed. |
 | AA | December 2026 | For `cpic` 0.13.0: the built-in assembler is the default for the PIC18 and PIC16, and `pic-as` is run only when named (sections 4.6.14 and 4.7.1); `eeprom_read` and `eeprom_write` come with `<cpic_eeprom.h>`; the examples include cpic's own headers. |
