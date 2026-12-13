@@ -1925,6 +1925,30 @@ fn redeclared_names_are_refused() {
         rejects(&main_of(body), "E-REDECL");
     }
     rejects("void f(int t) { typedef int t; } int main(void) { return 0; }", "E-REDECL");
+    // `extern` and a function declaration give a name linkage: the block cannot also have it without (C99 6.7p3)
+    for src in [
+        "int main(void) { int t = 3; extern int t; return t; } int t = 7;",
+        "int main(void) { static int t; extern int t; return t; } int t;",
+        "int main(void) { int t; void t(void); return 0; }",
+        "int main(void) { enum { t }; void t(void); return 0; }",
+        "int main(void) { typedef int t; void t(void); return 0; }",
+        "void f(int t) { extern int t; } int main(void) { return 0; }",
+        "void f(int t) { void t(void); } int main(void) { return 0; }",
+        "int main(void) { int t; extern __bit t; return 0; }",
+        // two `__bit` objects share a byte
+        "__bit t; int main(void) { static __bit t; extern __bit t; return t; }",
+        "enum { t = 5 }; int main(void) { extern int t; return 0; }",
+    ] {
+        let o = rejects(src, "E-REDECL");
+        assert_eq!(o.codes.len(), 1, "{src}: {:?}\n{}", o.codes, o.report);
+    }
+    // declarations with linkage repeat, and an inner block's `extern` reaches past an outer block's own object
+    accepts(
+        "int t = 7; void g(void) {} extern const int c[2]; extern __bit b;\n\
+         int main(void) { extern int t; extern int t; void g(void); void g(void); extern __bit b; extern __bit b;\n\
+         extern const int c[2]; extern const int c[2]; { int t = 1; (void)t; { extern int t; return t - 7 + c[0] + b; } } }\n\
+         const int c[2] = { 0, 1 }; __bit b;",
+    );
     accepts(
         "typedef int t; typedef int t; struct s; typedef struct s u; typedef struct s u;\n\
          typedef int (*p)(int); typedef int (*p)(int x);\n\

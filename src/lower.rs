@@ -26,7 +26,7 @@ pub struct Options {
     pub vla_size: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Loc {
     Var(VarId),
     Flash(usize),
@@ -540,6 +540,15 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn lookup(&self, name: &str) -> Option<&Sym> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
+    }
+    /// Whether the innermost block declares `name` without linkage (C99 6.2.2): a typedef, an enumeration constant, or an
+    /// object of its own, which is one that is not where the file scope's object of the name is.
+    fn declared_unlinked_here(&self, name: &str) -> bool {
+        match self.scopes.last().and_then(|s| s.get(name)) {
+            Some(Sym::Typedef(..) | Sym::EnumConst(_)) => true,
+            Some(Sym::Obj(o)) => !matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if g.loc == o.loc && g.bits == o.bits),
+            _ => false,
+        }
     }
     pub(crate) fn define(&mut self, name: &str, sym: Sym) {
         self.scopes
@@ -1940,7 +1949,7 @@ impl<'a> Lower<'a> {
         }
         if storage == Storage::Extern
             && !global
-            && let Some(Sym::Func(_) | Sym::Typedef(..)) = self.scopes[0].get(name)
+            && let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = self.scopes[0].get(name)
         {
             self.err(
                 "E-REDECL",
@@ -3519,6 +3528,14 @@ impl<'a> Lower<'a> {
                     Some(_) => self.err("E-REDECL", nspan, format!("'{name}' redeclared as a different kind of symbol")),
                     None => self.define(&name, Sym::Typedef(ty, q)),
                 }
+                continue;
+            }
+            // `extern` and a function give the name linkage: it cannot also be the block's own
+            if self.fid.is_some()
+                && (d.spec.storage == Storage::Extern || matches!(ty, CTy::Func(_)))
+                && self.declared_unlinked_here(&name)
+            {
+                self.err("E-REDECL", nspan, format!("redeclaration of '{name}' in the same scope"));
                 continue;
             }
             if let CTy::Func(fty) = &ty {

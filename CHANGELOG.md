@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.2
+
+* Fixed: a block-scope `extern` declaration or function declaration was accepted for a name the block already had without
+  linkage (a local object, a parameter, a `typedef` or an enumeration constant), and after `int t; extern int t;` the name
+  meant the file-scope object. It is now `E-REDECL`.
+* A block-scope `extern` for the name of a file-scope enumeration constant, which C allows, is refused with `E-REDECL`
+  rather than a misleading `E-UNDEF`.
+
 ## 0.10.1
 
 * Fixed: some names declared twice in one scope were accepted: a `typedef` repeated for another type, or naming what is
