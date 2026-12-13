@@ -33,6 +33,9 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
     // The data section, up to the code's PSECT.
     let mut in_code = false;
     let (mut org, mut first_global): (u32, Option<String>) = (0, None);
+    // the initialised `const` objects placed with `__at`: (address, its bytes as written)
+    let mut tables: Vec<(u32, String)> = Vec::new();
+    let mut in_table = false;
     for l in asm.lines() {
         if in_code {
             code.push(l);
@@ -45,8 +48,13 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
             }
         } else if t.starts_with("PSECT code,") {
             in_code = true;
+        } else if t.starts_with("PSECT fixed") {
+            in_table = true;
         } else if let Some(r) = t.strip_prefix("ORG ") {
             org = parse_num(r).unwrap_or(0);
+        } else if in_table && let Some(r) = t.strip_prefix("DB ") {
+            tables.push((org, r.to_string()));
+            in_table = false;
         } else if let Some(r) = t.strip_prefix("GLOBAL ") {
             first_global.get_or_insert_with(|| r.trim().to_string());
         } else if let Some(r) = t.strip_prefix("DS ") {
@@ -90,7 +98,8 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
     let reserved: HashSet<&str> = ["a", "b", "c", "f", "w", "z", "n", "ov", "dc", "wreg", "fast", "access", "banked"].into();
     let rename: HashMap<&str, &str> = aliases
         .iter()
-        .filter(|(m, b)| m != b && seen[b.as_str()] == 1 && !reserved.contains(b.to_ascii_lowercase().as_str()))
+        // (a temporary's description, `(printf argument)`, is not a name to put in an operand)
+        .filter(|(m, b)| m != b && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && seen[b.as_str()] == 1 && !reserved.contains(b.to_ascii_lowercase().as_str()))
         .map(|(m, b)| (m.as_str(), b.as_str()))
         .collect();
 
@@ -158,7 +167,7 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
             if let Some((f, n)) = &cur {
                 let text = lookup(f, *n).unwrap_or_default();
                 let file = f.rsplit('/').next().unwrap_or(f);
-                rows.push(Row::Src(format!("{file}:{n}  {}", text.trim())));
+                rows.push(Row::Src(if file == "cpic-runtime.s" { "(start-up and runtime)".into() } else { format!("{file}:{n}  {}", text.trim()) }));
             }
             shown = cur.clone();
         }
@@ -227,6 +236,12 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
                 out.push_str(&format!("          {t}\n"));
             }
             Row::Ins(a, t) => out.push_str(&format!("{:04X}      {t}\n", a * unit)),
+        }
+    }
+    if !tables.is_empty() {
+        out.push_str("\n; ---- constants at fixed addresses\n");
+        for (a, bytes) in tables {
+            out.push_str(&format!("{a:04X}      DB      {bytes}\n"));
         }
     }
     out

@@ -9,6 +9,17 @@ fn is_mark(line: &str) -> bool {
     t.starts_with("#line ") || t.starts_with(".loc ") || t.starts_with(".file ")
 }
 
+/// The assembly as the user keeps it: without the line marks and the `;SYM` addresses, which are for the assembler's debug
+/// information and the listing.
+pub fn strip(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.lines().filter(|l| !is_mark(l) && !l.starts_with(";SYM ")) {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
 /// `plain`, the assembly of the program, with the line marks of `marked`, the same program generated with marks. Where
 /// the two differ in more than the marks, an instruction that only `plain` has belongs to the line before it.
 pub fn transfer<'a>(plain: &str, marked: &'a str) -> String {

@@ -209,6 +209,17 @@ pub fn run_pic_as_with(pic_as: &Path, dev: &Device, asm: &Path, modules: &Module
     run_in_build_dir(cmd, pic_as, hex, &inputs)
 }
 
+/// Writes `lst`, the disassembly of the dsPIC33 program `elf` with its source lines, by the `xc-dsc-objdump` beside `gcc`.
+pub fn run_objdump(gcc: &Path, dfp: &Path, elf: &Path, lst: &Path) -> Result<(), String> {
+    let tool = gcc.with_file_name(format!("xc-dsc-objdump{}", std::env::consts::EXE_SUFFIX));
+    // `.text` only: the rest is the vector table, one unused entry after another
+    let out = Command::new(&tool).arg(format!("-mdfp={}", dfp.display())).args(["-d", "-S", "-j", ".text"]).arg(elf).output().map_err(|e| format!("cannot run {}: {e}", tool.display()))?;
+    if !out.status.success() {
+        return Err(format!("{} failed: {}", tool.display(), String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    std::fs::write(lst, out.stdout).map_err(|e| format!("cannot write {}: {e}", lst.display()))
+}
+
 /// Assembles and links the dsPIC33 output with `xc-dsc-gcc` (no start-up code or libraries: the generated start-up is the
 /// reset code) and converts the result to Intel hex.
 ///

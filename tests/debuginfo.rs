@@ -31,6 +31,7 @@ fn the_elf_file_names_the_c_source_and_its_variables() {
             assert!(holds(name), "{device}: the ELF file has no '{name}'");
         }
         let asm = std::fs::read_to_string(hex.with_extension("S")).unwrap();
-        assert!(asm.contains(&format!("#line 6 \"{}\"", source.display())), "{device}");
+        // the marks the assembler was given are not left in the file that is kept
+        assert!(!asm.contains("#line") && !asm.contains(";SYM"), "{device}");
     }
 }

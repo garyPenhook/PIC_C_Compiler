@@ -54,6 +54,12 @@ pub const FLOAT_LIB: &str = include_str!("../include/__float.h");
 /// The 64-bit integer library, put in front of a program that has `long long` in it.
 pub const LL_LIB: &str = include_str!("../include/__ll.h");
 
+/// The text of a header the compiler carries, as a `#line` names it: `<stdio.h>`.
+pub fn builtin_header(name: &str) -> Option<&'static str> {
+    let name = name.strip_prefix('<')?.strip_suffix('>')?;
+    BUILTIN_HEADERS.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)
+}
+
 const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("stdint.h", include_str!("../include/stdint.h")),
     ("inttypes.h", include_str!("../include/inttypes.h")),

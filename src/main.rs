@@ -1,6 +1,6 @@
 //! `cpic`: C compiler for PIC microcontrollers.
 //!
-//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
 
 use cpic::{front, pp};
 
@@ -11,7 +11,7 @@ use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
   -std=c99, -std=c11
                   the language standard (default c11)
@@ -21,6 +21,7 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   -funsigned-char plain char is unsigned (the default)
   -o FILE         write the hex file to FILE (default: the first source name with .hex)
   -S              stop after writing the assembly
+  --lst           also write NAME.lst: each C line above its instructions, with their addresses
   --report        print words per routine and every RAM object
   --ir            print the intermediate representation handed to the back end
   -O0             no optimisation
@@ -84,6 +85,23 @@ fn describe_variables(elf: &Path, mut info: backend::dwarf::DebugInfo, source: &
     }
 }
 
+/// The `--lst` listing of a PIC18 or PIC16 program: each source line above its instructions and their addresses.
+fn listing_text(asm: &str, modules: &Modules) -> String {
+    let sources = std::cell::RefCell::new(std::collections::HashMap::<String, Vec<String>>::new());
+    let mut text = backend::listing::listing(asm, &|file, line| {
+        let mut sources = sources.borrow_mut();
+        let lines = sources.entry(file.to_string()).or_insert_with(|| {
+            let text = pp::builtin_header(file).map(str::to_string).or_else(|| std::fs::read_to_string(file).ok());
+            text.unwrap_or_default().lines().map(str::to_string).collect()
+        });
+        lines.get((line as usize).checked_sub(1)?).cloned()
+    });
+    if !modules.files.is_empty() {
+        text.push_str("\n; The code of the assembly modules is not listed.\n");
+    }
+    text
+}
+
 fn main() -> ExitCode {
     // the front end and the back end walk expression trees recursively: a large stack keeps deep (but legal) input from overflowing it
     match std::thread::Builder::new()
@@ -106,6 +124,7 @@ fn real_main() -> ExitCode {
         None::<PathBuf>,
     );
     let mut builtin = false;
+    let mut listing = false;
     let (mut asm_only, mut want_report, mut optimise, mut dump_ir) = (false, false, true, false);
     let mut speed = false;
     let mut stack_size: Option<u32> = None;
@@ -131,6 +150,10 @@ fn real_main() -> ExitCode {
                 Ok(())
             }
             "--dfp" => value("a folder").map(|v| dfp = Some(v.into())),
+            "--lst" => {
+                listing = true;
+                Ok(())
+            }
             "-S" => {
                 asm_only = true;
                 Ok(())
@@ -367,13 +390,29 @@ fn real_main() -> ExitCode {
         }
         stems.push(stem);
     }
-    if let Err(e) = std::fs::write(&asm_path, &generated.out.text) {
-        return fail(format!("cannot write {}: {e}", asm_path.display()));
+    // the assembler is given the marks of the source lines, which it puts in the debug information; the file that is kept
+    // is without them
+    let clean = backend::lines::strip(&generated.out.text);
+    let write_asm = |text: &str| std::fs::write(&asm_path, text).map_err(|e| format!("cannot write {}: {e}", asm_path.display()));
+    if let Err(e) = write_asm(&clean) {
+        return fail(e);
     }
     if want_report {
         print!("{}", report(&dev, &program, &generated));
     }
+    let lst_path = hex.with_extension("lst");
+    let dspic = dev.device.family == "dspic33";
+    // on the PIC18 and PIC16 the listing is made from the assembly; on the dsPIC33, after the link, from the ELF file
+    if listing && !dspic {
+        let text = listing_text(&generated.out.text, &modules);
+        if let Err(e) = std::fs::write(&lst_path, text) {
+            return fail(format!("cannot write {}: {e}", lst_path.display()));
+        }
+    }
     if asm_only {
+        if listing && dspic {
+            return fail("--lst on the dsPIC33 is made from the linked program: it cannot be given with -S");
+        }
         eprintln!(
             "cpic: wrote {} ({} words)",
             asm_path.display(),
@@ -410,6 +449,9 @@ fn real_main() -> ExitCode {
             }
             Err(e) => return fail(e),
         };
+        if let Err(e) = write_asm(&generated.out.text) {
+            return fail(e);
+        }
         match backend::driver::run_xc_dsc(&gcc, &dev, &asm_path, &modules, &pack, &hex, &map_path) {
             Ok(run) => {
                 for line in run.output.lines().filter(|l| !run.ok || l.contains("error") || l.contains("warning")) {
@@ -422,6 +464,12 @@ fn real_main() -> ExitCode {
             Err(e) => return fail(e),
         }
         describe_variables(&hex.with_extension("elf"), generated.debug.clone(), &main_source);
+        if let Err(e) = write_asm(&clean) {
+            return fail(e);
+        }
+        if listing && let Err(e) = backend::driver::run_objdump(&gcc, &pack, &hex.with_extension("elf"), &lst_path) {
+            return fail(e);
+        }
         eprintln!(
             "cpic: {} -> {} ({} words)",
             files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "),
@@ -525,6 +573,9 @@ fn real_main() -> ExitCode {
     for (n, v) in &fo.defines {
         modules.options.push(format!("-D{n}={v}"));
     }
+    if let Err(e) = write_asm(&generated.out.text) {
+        return fail(e);
+    }
     match run_pic_as_with(&pic_as, &dev, &asm_path, &modules, &pack, &hex, &map_path) {
         Ok(run) => {
             for line in run
@@ -544,6 +595,9 @@ fn real_main() -> ExitCode {
         Err(e) => return fail(e),
     }
     describe_variables(&hex.with_extension("elf"), generated.debug.clone(), &main_source);
+    if let Err(e) = write_asm(&clean) {
+        return fail(e);
+    }
     eprintln!(
         "cpic: {} -> {} ({} words)",
         files

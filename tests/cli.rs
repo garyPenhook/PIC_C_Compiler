@@ -687,3 +687,20 @@ fn xc8_extensions_across_parts_and_files() {
     let (ok, err) = build("big", "16F13145", &[("a.c", big), ("boot.S", module)]);
     assert!(ok, "{err}");
 }
+
+/// `--lst` writes each source line above its instructions; the `.S` kept beside it has no line marks.
+#[test]
+fn lst_lists_source_over_instructions() {
+    let d = scratch("lst");
+    let source = d.join("l.c");
+    std::fs::write(&source, "const char t[] __at(0x800) = { 1, 2 };\nvolatile int n;\nint main(void) {\n    n = n + t[0];\n    return 0;\n}\n").unwrap();
+    for device in ["18F27Q10", "16F18076"] {
+        let out = d.join(format!("{device}.hex"));
+        let (ok, err) = cpic(&[source.to_str().unwrap(), "--device", device, "-S", "--lst", "-o", out.to_str().unwrap()]);
+        assert!(ok, "{err}");
+        let lst = std::fs::read_to_string(out.with_extension("lst")).unwrap();
+        assert!(lst.contains("l.c:4  n = n + t[0];") && lst.contains("0000  __reset:") && lst.contains("0800      DB      0x01,0x02"), "{lst}");
+        let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+        assert!(!asm.contains("#line") && !asm.contains(";SYM"), "{asm}");
+    }
+}

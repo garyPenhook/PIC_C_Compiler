@@ -839,8 +839,8 @@ names.
 
 ### 3.5.14 How do I find where variables and functions have been positioned?
 
-The RAM table of `--report`, the `equ` lines at the start of the assembly file, and the symbols at its end (`;SYM C_main
-0x0024`); the map file has the code sections (section 7.4).
+The RAM table of `--report`, the `equ` lines at the start of the assembly file, and the listing of `--lst`, which gives the
+address of every function and instruction (section 4.6.19); the map file has the code sections (section 7.4).
 
 ### 3.5.15 Why are some objects positioned into memory that I reserved?
 

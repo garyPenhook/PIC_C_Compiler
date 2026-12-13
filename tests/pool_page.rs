@@ -31,7 +31,7 @@ fn the_tables_never_cross_a_page() {
         std::fs::write(&c, program(filler)).unwrap();
         let hex = dir.join(format!("p{filler}.hex"));
         let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
-            .args([c.to_str().unwrap(), "--device", "18F46K22", "-S", "-o", hex.to_str().unwrap()])
+            .args([c.to_str().unwrap(), "--device", "18F46K22", "-S", "--lst", "-o", hex.to_str().unwrap()])
             .env("CPIC_FORCE_BYTE_PTR", "1")
             .output()
             .expect("run cpic");
@@ -42,10 +42,12 @@ fn the_tables_never_cross_a_page() {
         }
         narrowed += 1;
         // the labels of the tables: the string literals `C_STR`, `C_STR_2`, ...
-        let at: Vec<u32> = asm
+        let at: Vec<u32> = std::fs::read_to_string(hex.with_extension("lst"))
+            .unwrap()
             .lines()
-            .filter_map(|l| l.strip_prefix(";SYM C_STR"))
-            .filter_map(|l| u32::from_str_radix(l.split_whitespace().last()?.trim_start_matches("0x"), 16).ok())
+            .filter_map(|l| l.split_once("  C_STR"))
+            .filter(|(_, l)| l.ends_with(':'))
+            .filter_map(|(a, _)| u32::from_str_radix(a, 16).ok())
             .collect();
         assert_eq!(at.len(), 3, "filler {filler}: {at:?}");
         let lo = *at.iter().min().unwrap();

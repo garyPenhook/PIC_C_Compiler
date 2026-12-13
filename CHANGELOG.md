@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0
+
+* `--lst` writes a listing, `NAME.lst`: each C line above its instructions, with their addresses (on the dsPIC33, made by
+  `xc-dsc-objdump`).
+* The `.S` file that is kept no longer holds the `#line` marks and `;SYM` comments. The assembler still gets them, so the
+  debug information is unchanged.
+
 ## 0.7.0
 
 XC8 language extensions.

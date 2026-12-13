@@ -136,6 +136,7 @@ The files are written beside the hex file, with its base name. With no `-o` that
 | File | Written by | Content |
 |---|---|---|
 | `NAME.S` | `cpic` | the assembly of the whole program, for `pic-as` (chapter 6). Written also with `-S` |
+| `NAME.lst` | `cpic` | with `--lst`: each C line above its instructions and their addresses (section 4.6.19) |
 | `NAME.hex` | `pic-as` or `cpic` | the program image in Intel HEX: code, constant data, configuration words, ID locations and EEPROM data. This is the file a programmer writes into the part |
 | `NAME.map` | `pic-as` or `cpic` | the linker's map: where each section was placed, and the symbols (section 7.4) |
 | `NAME.elf` | `pic-as` or `cpic` | ELF with DWARF line and variable information about the C source, for a debugger or simulator (section 7.5) |
@@ -147,7 +148,7 @@ The files are written beside the hex file, with its base name. With no `-o` that
 XC8's Cromwell utility, which converts debug formats. `cpic` itself reads none of the three. The built-in assembler (section
 4.6.14) writes neither `.cmf` nor `.hxl`.)
 
-On the dsPIC33 the files are `NAME.S`, `NAME.hex`, `NAME.map` and `NAME.elf` only: XC-DSC's linker writes the ELF file and the
+On the dsPIC33 the files are `NAME.S`, `NAME.hex`, `NAME.map` and `NAME.elf` (and `NAME.lst` with `--lst`) only: XC-DSC's linker writes the ELF file and the
 map, and `xc-dsc-bin2hex` converts the ELF file to the hex file (section 7.8).
 
 The folder of the hex file is made when it does not exist. `pic-as` works in a temporary folder of its own; its other
@@ -223,6 +224,7 @@ purpose.
 | | `-D NAME[=VALUE]` | define a macro | none | 4.6.4 |
 | Output | `-o FILE` | the hex file, and the base name of the other files | first source file, with `.hex` | 4.6.6 |
 | | `-S` | stop after the assembly file | build the hex file | 4.6.7 |
+| | `--lst` | also write a listing, `NAME.lst` | no listing | 4.6.19 |
 | Information | `--report` | words, cycles and RAM of every function and object | off | 4.6.8 |
 | | `--ir` | the intermediate representation | off | 4.6.9 |
 | | `-h`, `--help` | the usage | | 4.6.16 |
@@ -461,7 +463,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.7.0`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.8.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
@@ -514,6 +516,23 @@ const char built[] = __DATE__ " " __TIME__;
 #error "not cpic building for the PIC18F46K22"
 #endif
 ```
+
+### 4.6.19 `--lst`: a listing file
+
+`--lst` writes `NAME.lst` beside the hex file.
+
+```
+cpic main.c --device 18F27Q10 --lst
+```
+
+On the PIC18 and PIC16 the listing is made by `cpic` from its assembly, with either assembler and with `-S`. It gives the
+configuration settings, the RAM map, the size of each routine, and then the code: each C statement above the instructions it
+became, with the address of every instruction (in bytes on the PIC18, in words on the PIC16), and variables under their C names
+where only one object has the name. Constants placed with `__at` are listed last. The code of assembly modules is not listed.
+The instructions of a statement may be in more than one place, because the optimiser moves and merges code.
+
+On the dsPIC33 the listing is the disassembly of the linked program with its C lines, made by `xc-dsc-objdump`, and `--lst`
+cannot be given with `-S`.
 
 ## 4.7 Settings, the environment, and the search for tools
 

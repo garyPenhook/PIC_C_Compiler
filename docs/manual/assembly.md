@@ -78,9 +78,7 @@ C_tab:
    * after the section, one `PSECT fixedN` with `ORG` and `DB` for each initialised `const` object placed with `__at`;
    * the constant tables: each `const` table at its label (`C_tab`) and the string literals (`C_STR`, `C_STR_2`, ...), as `db`
      lines.
-6. **`;SYM` comments**: the address of every label, as the compiler computed it (`;SYM C_get 0x0016`). `pic-as` places the
-   code exactly there, because the section is absolute; the map file (section 7.4) agrees.
-7. **`END __reset`**, which names the entry point.
+6. **`END __reset`**, which names the entry point.
 
 ## 6.3 Names
 
@@ -120,13 +118,15 @@ source, build with `-O0` (section 4.6.10), where each statement's code is where 
 
 ## 6.5 Assembly-level optimisations
 
-The code is placed as the compiler wrote it: the section is absolute, and the addresses of the `;SYM` comments are those of the
-map file. The work an assembly optimiser would do is done by the compiler (section 5.13), which knows the C program.
+The code is placed as the compiler wrote it: the section is absolute, so each instruction is at the address the compiler
+computed, as the listing (section 6.6) and the map file (section 7.4) show. The work an assembly optimiser would do is done by the compiler (section 5.13), which knows the C program.
 
 ## 6.6 Listing files
 
-`pic-as` is not asked for a listing file. The `.S` file with its `;SYM` addresses, together with the map file, gives the same
-information; `pic-objdump`, which XC8 provides (XC8 user's guide, section 8.3), disassembles the ELF file with the address
+`--lst` writes a listing (section 4.6.19): each C statement above its instructions, the address of each, the RAM map and the
+size of each routine. The `.S` file itself holds no source marks or addresses: `cpic` gives the assembler those for the debug
+information and leaves them out of the file it keeps. (If the assembler fails, the file is left as the assembler saw it.)
+`pic-objdump`, which XC8 provides (XC8 user's guide, section 8.3), disassembles the ELF file with the address
 and the bytes of each instruction:
 
 ```
@@ -184,12 +184,12 @@ C_tab:
 What differs from the PIC18 file:
 
 * **`delta=2`.** The code section counts its addresses in words, as the PIC16's program memory is addressed, and `ORG` and
-  the `;SYM` comments give word addresses.
+  the listing give word addresses.
 * **Configuration words** are written `CONFIG CONFIGn = value`, one 14-bit word each, from the setting names of the device
   pack (section 5.2.4).
 * **The data section** gives each object an address in the banked RAM of the part; an address of 70h to 7Fh is in common RAM,
   where the compiler keeps its scratch bytes and the objects used most (section 5.6.2). There are no `GLOBAL` lines, so the
-  map file does not list the program's symbols: the `;SYM` comments give the address of each function and table, and `--report` every
+  map file does not list the program's symbols: the listing (`--lst`) gives the address of each function and table, and `--report` every
   object in RAM (chapter 8).
 * **The vectors.** Without an interrupt routine the start-up code begins at 0000h. With one, 0000h holds `bra __reset` and
   the routine itself starts at the interrupt vector, 0004h (section 5.9.8). With a `powerup` routine, 0000h holds `pagesel
@@ -263,6 +263,6 @@ C_tab:
    register, `.section __FOSC.sec,code`, with the value as a `.pword`; the linker script of the device pack places each
    section at its register's address (section 7.8).
 
-There are no `;SYM` comments and no `END` line: the XC-DSC linker places `.text` where the linker script says. The map file
+There is no `END` line: the XC-DSC linker places `.text` where the linker script says. The map file
 gives the address of the section and of the global symbols (`__reset`, `__halt` and the interrupt entries), but not of the
 functions, whose labels are local; `--report` gives the size of each (chapter 8, section 7.8).
