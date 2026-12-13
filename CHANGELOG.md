@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.13.0
+
+* **The built-in assembler is now the default** for the PIC18 and PIC16: MPLAB XC8 is not needed, and an installed one is
+  no longer run. To assemble with `pic-as`, name it with `--pic-as`, `CPIC_PICAS` or the settings file.
+* New: `<cpic_eeprom.h>` gives `eeprom_read` and `eeprom_write`, so that no program needs `<xc.h>` for them. `<xc.h>`
+  remains, for source written for XC8.
+
 ## 0.12.0
 
 * A program can be written all in assembly: with no C file, the `.s`/`.S` files are assembled and linked alone, with no

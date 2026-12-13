@@ -29,7 +29,8 @@ Two rules of the compiler apply to the library functions as to any function:
 | Header | Contents | Section |
 |---|---|---|
 | `<cpic.h>` | the part's registers, `ei`, `di`, `di_save`, `ei_restore`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us`, `_delay`, and the data EEPROM (`__EEPROM_DATA`, `_EEPROMSIZE`) | 9.7.1 to 9.7.9, 9.7.11 to 9.7.13 |
-| `<xc.h>` | `<cpic.h>`, the macros by which code written for XC8 knows its compiler, and `eeprom_read` and `eeprom_write` | 9.7.10, 9.7.12 |
+| `<cpic_eeprom.h>` | `<cpic.h>` and, on the mid-range parts, `eeprom_read` and `eeprom_write` | 9.7.12 |
+| `<xc.h>` | for source written for XC8: `<cpic_eeprom.h>` and the macros by which such code knows its compiler | 9.7.10 |
 | `<ctype.h>` | character classes and case | 9.3 |
 | `<string.h>` | strings and blocks of memory | 9.4 |
 | `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, the heap, `exit` | 9.5 |
@@ -563,7 +564,7 @@ builds for size.
 The program of the `%u` row is:
 
 ```c
-#include <xc.h>
+#include <cpic.h>
 #include <stdio.h>
 
 void putch(char c)
@@ -582,7 +583,7 @@ int main(void)
 }
 ```
 
-The same source builds with both compilers (`cpic file.c --device 18F27Q10`, and
+The same source builds with both compilers, with `<xc.h>` in place of `<cpic.h>` for XC8 (`cpic file.c --device 18F27Q10`, and
 `xc8-cc -mcpu=18F27Q10 -Os -std=c99 file.c`). A larger program shares some routines with its own code, so the cost of adding
 `printf` to it differs a little from these figures.
 
@@ -744,7 +745,7 @@ and where to read more.
 | `RESET()` | resets the device | 9.7.8 |
 | `SLEEP()` | enters Sleep mode | 9.7.9 |
 | `_delay(n)` | waits `n` instruction cycles | 9.7.11 |
-| `eeprom_read(a)`, `eeprom_write(a, v)` | reads and writes a byte of data EEPROM (`<xc.h>`, mid-range) | 9.7.12 |
+| `eeprom_read(a)`, `eeprom_write(a, v)` | reads and writes a byte of data EEPROM (`<cpic_eeprom.h>`, mid-range) | 9.7.12 |
 | `__EEPROM_DATA(...)` | initial data for data EEPROM | 9.7.13 |
 
 `<xc.h>` includes `<cpic.h>` and, on the PIC18 and PIC16, defines the macros by which source written for XC8 knows its
@@ -1183,7 +1184,7 @@ int main(void)
 
 <!-- check: skip -->
 ```c
-#include <xc.h>
+#include <cpic_eeprom.h>
 unsigned char eeprom_read(unsigned char address);
 void eeprom_write(unsigned char address, unsigned char value);
 EEPROM_READ(address)
@@ -1199,13 +1200,13 @@ sequence only, and the interrupt enable is then put back as it was. An interrupt
 that address the EEPROM, so disable interrupts around a call in the main line when a routine also uses the EEPROM.
 
 On the PIC18 these functions do not exist, as in XC8; section 3.4.14 shows the registers. A program with functions of its own
-by these names defines `_CPIC_NO_EEPROM_FUNCTIONS` before including `<xc.h>`.
+by these names includes `<cpic.h>` and not this header.
 
 **Example**
 
 <!-- check: nomain; device 16F18076 -->
 ```c
-#include <xc.h>
+#include <cpic_eeprom.h>
 int main(void)
 {
     unsigned char starts = eeprom_read(0);
@@ -1491,7 +1492,7 @@ int main(void)
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
 | `CLRWDT` | `<cpic.h>` | 9.7.1 |
 | `_delay` | `<cpic.h>` | 9.7.11, 5.2.9 |
-| `eeprom_read`, `eeprom_write`, `EEPROM_READ`, `EEPROM_WRITE` | `<xc.h>` | 9.7.12, 5.4.6 |
+| `eeprom_read`, `eeprom_write`, `EEPROM_READ`, `EEPROM_WRITE` | `<cpic_eeprom.h>` | 9.7.12, 5.4.6 |
 | `__EEPROM_DATA`, `_EEPROMSIZE` | `<cpic.h>` | 9.7.13, 5.4.6 |
 | `di`, `ei` | `<cpic.h>` | 9.7.4, 9.7.6, 5.9.6 |
 | `di_save`, `ei_restore` | `<cpic.h>` | 9.7.5 |

@@ -33,11 +33,11 @@ const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
   --builtin-assembler
-                  assemble and link without pic-as or a device pack (PIC18 and PIC16; used by itself when
-                  no pic-as is found)
+                  use the built-in assembler (PIC18 and PIC16; the default, which this puts above
+                  $CPIC_PICAS and the settings file)
   -Wl,-pNAME=ADDRESS
                   place the section NAME of the assembly files at ADDRESS (PIC18 and PIC16)
-  --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
+  --pic-as PATH   assemble and link with this pic-as instead (also: $CPIC_PICAS, or pic-as in the settings file)
   --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
                   for in $CPIC_PACKS)
   Files ending in .c are C; in .s, .S, .asm or .as assembly. With no C file the program is the
@@ -132,8 +132,8 @@ fn pin(option: &str) -> Result<backend::hexasm::Pin, String> {
     }
 }
 
-/// The assembler for a PIC18 or PIC16 build: a `pic-as`, or `None` for the built-in one, which is used when asked for and
-/// when none is installed or named.
+/// The assembler for a PIC18 or PIC16 build: `None` for the built-in one, or a `pic-as` when one is asked for, by
+/// `--pic-as`, `CPIC_PICAS` or the settings file. One that is merely installed is not used.
 fn choose_assembler(builtin: bool, named: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
     if builtin {
         return match named {
@@ -141,15 +141,10 @@ fn choose_assembler(builtin: bool, named: Option<PathBuf>) -> Result<Option<Path
             None => Ok(None),
         };
     }
-    match toolchain::resolve_pic_as(named.as_deref()) {
-        Ok(p) => Ok(Some(p)),
-        // not when one was named and is wrong
-        Err(e) if named.is_none() && !toolchain::pic_as_configured() => {
-            eprintln!("cpic: note: using the built-in assembler: {}", e.lines().next().unwrap_or_default());
-            Ok(None)
-        }
-        Err(e) => Err(e),
+    if named.is_none() && !toolchain::pic_as_configured() {
+        return Ok(None);
     }
+    toolchain::resolve_pic_as(named.as_deref()).map(Some)
 }
 
 /// What a build of assembly files alone is told.
@@ -218,7 +213,7 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
             Ok(p) => p,
             Err(e) => {
                 eprintln!("cpic: error: {e}");
-                return fail("the built-in assembler failed");
+                return fail("the built-in assembler failed; --pic-as PATH assembles with MPLAB XC8's pic-as instead");
             }
         };
         // the debugger files name their sources in full
@@ -730,7 +725,7 @@ fn real_main() -> ExitCode {
                 if let Err(e) = write_asm(&generated.out.text) {
                     return fail(e);
                 }
-                return fail("the built-in assembler failed");
+                return fail("the built-in assembler failed; --pic-as PATH assembles with MPLAB XC8's pic-as instead");
             }
         }
         if !save_temps {

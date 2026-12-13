@@ -2,8 +2,9 @@
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-`cpic` is an optimising C compiler for the PIC18 family, the enhanced mid-range PIC16F and PIC16LF parts and the dsPIC33CK64MC105. It translates C99 or C11 source into PIC18, PIC16 or dsPIC33 assembly, and runs the
-assembler and linker of MPLAB XC8 (`pic-as`) to make the hex file that is programmed into the device. It is a *whole-program*
+`cpic` is an optimising C compiler for the PIC18 family, the enhanced mid-range PIC16F and PIC16LF parts and the dsPIC33CK64MC105. It translates C99 or C11 source into PIC18, PIC16 or dsPIC33 assembly, and assembles
+and links it into the hex file that is programmed into the device: itself for the PIC18 and PIC16, with MPLAB XC-DSC for the
+dsPIC33. It is a *whole-program*
 compiler: every source file of the program is compiled together, each time, so that the compiler sees every call and every
 use of every variable. That is what lets it give each function its variables at fixed addresses, share RAM between functions
 that are never active together, and leave out everything nothing uses ([ADR 0002](../adr/0002-whole-program-compilation.md)).
@@ -218,8 +219,7 @@ is refused. The choices the standard leaves to an implementation are in chapter 
 x86-64. Nothing in it is specific to Linux: it looks for its settings file and for the Microchip tools in the usual places of
 Windows and macOS as well (section 4.7), but the test suite has run only on Linux.
 
-It makes the hex file of a PIC18 or PIC16 program with `pic-as` from MPLAB XC8 (the tests use MPLAB XC8 v4.00), or, when
-there is none, with its own assembler (section 4.6.14). A dsPIC33 program needs `xc-dsc-gcc` of MPLAB XC-DSC.
+It makes the hex file of a PIC18 or PIC16 program with its own assembler (section 4.6.14); MPLAB XC8 is not needed. A dsPIC33 program needs `xc-dsc-gcc` of MPLAB XC-DSC.
 
 ## 2.4 Terms
 
@@ -231,8 +231,8 @@ the fixed RAM of each function, shared between functions that cannot be active t
 
 | Tool | Use with `cpic` |
 |---|---|
-| MPLAB XC8 (`pic-as`) | optional: when installed, `cpic` runs it to assemble and link (chapter 7); needed for assembly modules. Version 4.00 is the one tested |
-| Microchip device packs | the assembler's data for each part, found where MPLAB X or XC8 installed them (section 4.7); and Microchip's C headers, for a program that includes one by name |
+| MPLAB XC8 (`pic-as`) | not needed. `--pic-as` assembles and links with it instead (section 4.6.14); the tests compare the two, with version 4.00 |
+| Microchip device packs | not needed, except by a named `pic-as`, or for a program that includes one of Microchip's C headers by name (section 4.7) |
 | MPLAB X IPE, MPLAB X IDE, or another programmer | to program the hex file into the device |
 | MPLAB X IDE debugger or simulator | can load the ELF file written beside the hex file (section 7.5) |
 | VS Code, Make, or any editor and build tool | the compiler is an ordinary command-line program; section 4.8 shows a task and a makefile |

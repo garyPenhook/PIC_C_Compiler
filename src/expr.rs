@@ -4299,7 +4299,7 @@ impl Lower<'_> {
             self.err(
                 "E-DECL",
                 span,
-                format!("'{name}' is missing: include {}", if name.starts_with("__cpic_eeprom") { "<xc.h>" } else { "<stdio.h>" }),
+                format!("'{name}' is missing: include {}", if name.starts_with("__cpic_eeprom") { "<cpic.h>" } else { "<stdio.h>" }),
             );
             return None;
         };

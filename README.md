@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.12.0 (`cpic --version`). A program can be written all in assembly.
+Version 0.13.0 (`cpic --version`). The PIC18 and PIC16 need nothing from MPLAB XC8.
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
@@ -21,7 +21,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 
 | Family | Parts | Needs, for the hex file |
 |---|---|---|
-| PIC18 (23) | 27Q10; 04Q41, 05Q41, 06Q41, 14Q41, 15Q41, 16Q41; (L)F23K22 to (L)F46K22 | nothing; `pic-as` of MPLAB XC8 is used when installed |
+| PIC18 (23) | 27Q10; 04Q41, 05Q41, 06Q41, 14Q41, 15Q41, 16Q41; (L)F23K22 to (L)F46K22 | nothing |
 | Enhanced mid-range PIC16 (67) | 16F13xxx, 15xxx, 17xxx, 180xx and 183xx, F and LF | the same |
 | dsPIC33CK (6) | CK32MC102/103/105, CK64MC102/103/105 | `xc-dsc-gcc` of MPLAB XC-DSC |
 
@@ -66,8 +66,9 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 
 ## The built-in assembler
 
-For the PIC18 and PIC16, `cpic` writes the hex and debugger files itself when no `pic-as` is found, or when asked with
-`--builtin-assembler`. The hex file is byte for byte the one `pic-as` makes from the same assembly.
+For the PIC18 and PIC16, `cpic` writes the hex and debugger files itself: MPLAB XC8 is not needed. Its `pic-as` is run only
+when named with `--pic-as`, `CPIC_PICAS` or the settings file. The hex file is byte for byte the one `pic-as` makes from the
+same assembly.
 
 It assembles and links assembly modules (`.s`, `.S`), inline assembly and programs written all in assembly, with `banksel`, `pagesel`, `fcall`,
 sections, macros and conditional assembly. It is not all of `pic-as`: what it does not know is an error that names the

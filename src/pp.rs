@@ -78,6 +78,7 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("iso646.h", include_str!("../include/iso646.h")),
     ("cpic.h", include_str!("../include/cpic.h")),
     ("xc.h", include_str!("../include/xc.h")),
+    ("cpic_eeprom.h", include_str!("../include/cpic_eeprom.h")),
     ("string.h", include_str!("../include/string.h")),
     ("ctype.h", include_str!("../include/ctype.h")),
     ("stdlib.h", include_str!("../include/stdlib.h")),

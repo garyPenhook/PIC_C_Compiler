@@ -36,7 +36,7 @@ where XC8's guide uses another name for the same thing, that name is given too.
 | **main line** | The code that runs from `main`, as opposed to interrupt routines. |
 | **map file** | The file in which the linker lists where each section and symbol was placed (section 7.4). |
 | **overlay** | Giving the frames of two functions the same RAM because they are never active at once (section 5.4.2.2). |
-| **pic-as** | The assembler and linker of MPLAB XC8, which `cpic` runs to make the hex file of a PIC18 or PIC16 program (chapter 7). |
+| **pic-as** | The assembler and linker of MPLAB XC8, which `cpic` runs, only when told to, to make the hex file of a PIC18 or PIC16 program (chapter 7). |
 | **powerup routine** | An assembly routine that reset runs before the start-up code (section 5.10.3). |
 | **program memory** | The non-volatile memory that holds the instructions and the constant data (section 2.1.2). |
 | **psect** | A program section of `pic-as`: a block of code or data that the linker places as a unit (section 7.2). |

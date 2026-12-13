@@ -6,7 +6,7 @@ Five lessons take you from a blinking LED to a program that uses structures, tab
 recursion. Every program is in [`examples/tutorial`](../../examples/tutorial) and is built and run by the test suite
 (`tests/tutorial.rs`), so the figures in this chapter are what the compiler produces. All of them are for the PIC18F27Q10.
 
-What you need: the compiler built (section 3.1), the device pack and `pic-as` found (section 4.7), and for the last three
+What you need: the compiler built (section 3.1), and for the last three
 lessons the simulator `basil-sim` (from the `picsim` folder next to this one). Lessons 1 to 3 can
 also be put on a real part; the circuits are the plainest possible and the lessons say what they assume.
 

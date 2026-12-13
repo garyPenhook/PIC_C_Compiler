@@ -438,9 +438,15 @@ fn configuration_words_left_out_are_written_at_their_defaults() {
     let src = d.join("x.c");
     std::fs::write(&src, "#pragma config WDTE = OFF\nint main(void) { return 0; }\n").unwrap();
     let hex = d.join("x.hex");
-    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "--save-temps", "-o", hex.to_str().unwrap()]);
+    // with `pic-as` where there is one, which warns of a configuration word it is not given
+    let pic_as = backend::driver::find_pic_as().map(|p| p.display().to_string());
+    let mut args = vec![src.to_str().unwrap(), "--device", "18F27Q10", "--save-temps", "-o", hex.to_str().unwrap()];
+    if let Some(pic_as) = &pic_as {
+        args.extend(["--pic-as", pic_as]);
+    }
+    let (ok, err) = cpic(&args);
     assert!(ok, "{err}");
-    assert!(!err.contains("pic-as"), "the assembler had something to say:\n{err}");
+    assert!(!err.contains("pic-as:"), "the assembler had something to say:\n{err}");
     let asm = std::fs::read_to_string(d.join("x.S")).unwrap();
     assert!(asm.contains("CONFIG CONFIG1L = 0xFF") && asm.contains("CONFIG CONFIG6H = 0xFF"), "{asm}");
     assert!(!asm.contains("CONFIG5H"), "CONFIG5H has no implemented bit:\n{asm}");
@@ -496,7 +502,7 @@ fn help_lists_every_option() {
 /// in the ELF symbol table and the map; local labels and the scratch bytes are not.
 #[test]
 fn program_symbols_are_global() {
-    let dir = scratch("globals");
+    let dir = scratch("globals-module");
     let src = dir.join("g.c");
     std::fs::write(
         &src,

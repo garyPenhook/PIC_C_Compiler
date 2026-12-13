@@ -2,8 +2,8 @@
 
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
-`cpic` is the only program you run. It reads the C source files, compiles them into one assembly file, runs `pic-as` (for a
-PIC18 or PIC16) or `xc-dsc-gcc` (for a dsPIC33) to assemble and link that file, and prints a summary of the memory the program uses. This chapter describes how to run it,
+`cpic` is the only program you run. It reads the C source files, compiles them into one assembly file, assembles and links that file
+(itself for a PIC18 or PIC16, with `xc-dsc-gcc` for a dsPIC33), and prints a summary of the memory the program uses. This chapter describes how to run it,
 what it does at each step, the files it writes, its messages, every option, and where it looks for the tools and files it
 needs.
 
@@ -59,7 +59,7 @@ main.c  uart.c  ...              the source files of the program
   |   checker                    types, constants, conversions; the files joined into one program
   |   back end                   optimisation, RAM allocation, code generation
 app.S                            one assembly file for the whole program
-  |   pic-as                     assembler and linker: MPLAB XC8 (PIC18, PIC16)
+  |   built-in assembler         assembler and linker (PIC18, PIC16); or a pic-as you name
   |   or xc-dsc-gcc              or MPLAB XC-DSC, then xc-dsc-bin2hex (dsPIC33)
 app.hex                          the program image, with app.map, app.elf and the rest of section 4.4.2
 ```
@@ -198,12 +198,13 @@ Problems that are not in the source are given on one line that starts with `cpic
 | `cpic: unknown option -x` | an option `cpic` does not have |
 | `cpic: -o needs a file` | an option that takes a value is the last argument |
 | `cpic: the hardware return stack can need 33 levels but the device has 31` | calls nest too deeply (section 5.7.1) |
-| `cpic: device pack PIC18F-Q_DFP 1.31.492 not found. Looked for: ...` | `pic-as` needs a pack that is not installed (section 4.7.2) |
+| `cpic: device pack PIC18F-Q_DFP 1.31.492 not found. Looked for: ...` | a named `pic-as`, or an include of a pack header, needs a pack that is not installed (section 4.7.2) |
 | `cpic: warning: device pack PIC18F-Q_DFP 1.31.492 is not installed; using 1.28.451 (...)` | another version of the pack was found and is used |
 
 ### 4.5.3 Messages of the assembler
 
-What `pic-as` reports is passed on with `pic-as:` in front; on the dsPIC33, what `xc-dsc-gcc` and `xc-dsc-bin2hex` report is
+When the built-in assembler cannot take something, `cpic` names the file and line and ends with `cpic: error: the built-in
+assembler failed` ([Appendix E](assembler.md)). What a named `pic-as` reports is passed on with `pic-as:` in front; on the dsPIC33, what `xc-dsc-gcc` and `xc-dsc-bin2hex` report is
 passed on with `xc-dsc:` in front. A correct program should get none. If `pic-as` fails, the
 compiler says `cpic: the assembler or linker failed; see NAME.S` and keeps the assembly file to look at. Please report such a
 failure, with the source: it is a fault in `cpic`.
@@ -236,9 +237,9 @@ purpose.
 | Memory | `--stack-size N` | bytes of the software stack | the RAM left free | 4.6.11 |
 | | `--vla-size N` | bytes of the pool of variable length arrays | 256 | 4.6.12 |
 | Tools | `--devices DIR` | device descriptions to use instead of the built-in ones | built in | 4.6.13 |
-| | `--pic-as PATH` | the `pic-as` assembler (PIC18, PIC16) | searched for | 4.6.14 |
+| | `--pic-as PATH` | assemble and link with this `pic-as` (PIC18, PIC16) | none | 4.6.14 |
 | | `-Wl,-pNAME=ADDRESS` | place a section of the assembly files at an address (PIC18, PIC16) | — | [E.4](assembler.md#e4-a-program-all-in-assembly) |
-| | `--builtin-assembler` | write the hex and debugger files without `pic-as` (PIC18, PIC16) | off, unless no `pic-as` is found | 4.6.14 |
+| | `--builtin-assembler` | use the built-in assembler (PIC18, PIC16) | the default | 4.6.14 |
 | | `--dfp DIR` | the device pack | searched for | 4.6.15 |
 
 ### 4.6.1 `--device NAME`: the part
@@ -335,8 +336,8 @@ Names the hex file. The other files of section 4.4.2 are written beside it with 
 cpic main.c --device 18F27Q10 -S
 ```
 
-Writes the assembly file and stops: `pic-as` is not run, and neither the assembler nor a device pack is needed. Use it to
-read the code the compiler made (chapter 6), or to check a program on a machine without MPLAB XC8.
+Writes the assembly file and stops: nothing is assembled. Use it to
+read the code the compiler made (chapter 6), or to check a program.
 
 ### 4.6.8 `--report`: where everything went
 
@@ -418,21 +419,17 @@ environment variable `CPIC_DEVICES` does the same.
 cpic main.c --device 18F27Q10 --pic-as /opt/microchip/xc8/v4.00/pic-as/bin/pic-as
 ```
 
-Names the `pic-as` program to run. Without it the compiler looks for one as section 4.7.1 describes. A path that is not a
-file is an error; the compiler does not then look elsewhere. A dsPIC33 build does not use `pic-as`, and ignores the option:
-its assembler is found as section 4.7.1 describes.
+Assembles and links with that `pic-as` instead of the assembler built into `cpic`; `CPIC_PICAS` or the settings file may
+name one too (section 4.7.1). A path that is not a file is an error. A dsPIC33 build does not use `pic-as`, and ignores the
+option: its assembler is found as section 4.7.1 describes.
 
 ```
-cpic main.c --device 18F27Q10 --builtin-assembler
+cpic main.c --device 18F27Q10
 ```
 
-Writes the hex file and the debugger files of a PIC18 or PIC16 program with the assembler built into `cpic`: neither
-`pic-as` nor a device pack is needed. The hex file is, byte for byte, the one `pic-as` makes from the same `.S` file; the test suite compares the two
-for every part. It is also used without being asked for when no `pic-as` is found, and the compiler then says so:
-
-```text
-cpic: note: using the built-in assembler: pic-as not found. Looked in:
-```
+With no `pic-as` named, `cpic` assembles and links a PIC18 or PIC16 program itself: neither MPLAB XC8 nor a device pack is
+needed. `--builtin-assembler` asks for the same when `CPIC_PICAS` or the settings file names a `pic-as`. The hex file is,
+byte for byte, the one `pic-as` makes from the same `.S` file; the test suite compares the two for every part.
 
 Beside the hex file it writes `NAME.elf` and `NAME.map`, and with `--save-temps` `NAME.sym` (section 7.5). The ELF file loads the same bytes,
 names the same symbols at the same addresses and gives each instruction the same line of `NAME.S` as the one `pic-as`
@@ -441,9 +438,6 @@ and the map is `cpic`'s own: the address ranges the program takes and its symbol
 
 It assembles and links inline assembly, assembly modules and programs written all in assembly (no C file). [Appendix E](assembler.md) describes it completely: what it
 writes, the language it accepts, how it places sections, its messages, and where it differs from `pic-as`.
-
-It is not used by itself when `CPIC_PICAS` or the settings file names a `pic-as` that is not there: that is an error, as
-in section 4.7.1.
 
 ### 4.6.15 `--dfp DIR`: the device pack
 
@@ -457,7 +451,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.12.0`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.13.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
@@ -537,18 +531,15 @@ none. If it cannot be made the build warns; with `--lst` that is an error, and `
 
 ### 4.7.1 Finding `pic-as`
 
-The first of these that is given is used:
+A PIC18 or PIC16 build runs no `pic-as` unless one is named: an installed MPLAB XC8 is not looked for. The first of these
+that is given names it:
 
 1. `--pic-as PATH`;
 2. the environment variable `CPIC_PICAS`;
-3. `pic-as = PATH` in the settings file (section 4.7.4);
-4. `pic-as` in a folder of `PATH`;
-5. the newest MPLAB XC8 installed in the usual place: `/opt/microchip/xc8/VERSION/pic-as/bin` on Linux,
-   `/Applications/microchip/xc8/...` on macOS, `C:\Program Files\Microchip\xc8\...` on Windows.
+3. `pic-as = PATH` in the settings file (section 4.7.4).
 
-When one of the first three names a file that does not exist, that is an error: a path you give is never passed over for
-another. When none is found, a program with no assembly modules is assembled by the assembler built into `cpic`
-(section 4.6.14); otherwise the message lists every place looked in.
+A name that is not a file is an error: a path you give is never passed over. To use the `pic-as` of an installed XC8, give
+its path, which on Linux is `/opt/microchip/xc8/VERSION/pic-as/bin/pic-as`.
 
 **For a dsPIC33 part** the compiler runs `xc-dsc-gcc` of MPLAB XC-DSC instead, and the `xc-dsc-bin2hex` beside it. The first
 of these that is given is used:
@@ -564,7 +555,7 @@ There is no command-line option for it. The same rule holds: a path given that i
 ### 4.7.2 Finding the device pack
 
 Each part's description names the device pack it was made from and its version (for the PIC18F27Q10, `PIC18F-Q_DFP` version
-`1.31.492`). `pic-as` needs that pack's `xc8` folder:
+`1.31.492`). A `pic-as` needs that pack's `xc8` folder:
 
 1. `--dfp DIR`, or else the environment variable `CPIC_DFP`, or else `dfp = DIR` in the settings file, is used as it is;
 2. otherwise these folders are searched, in order, for `PACK/VERSION/xc8`:

@@ -3,15 +3,16 @@
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
 XC8 has its own linker, which chapter 7 of its guide describes: it places relocatable sections (*psects*) in memory classes
-and joins object files and libraries. In `cpic` the compiler has placed everything before the assembler runs, so the linker of
-`pic-as` has little to do. This chapter describes how `pic-as` is run, what it is given, and the files it writes. Sections 7.1
+and joins object files and libraries. In `cpic` the compiler has placed everything before the assembler runs, so the linker has
+little to do. `cpic` does this work itself (section 4.6.14 and Appendix E), or gives it to a `pic-as` that you
+name. This chapter describes how such a `pic-as` is run, what it is given, and the files it writes. Sections 7.1
 to 7.6 describe the PIC18; section 7.7 gives what differs on the PIC16, and section 7.8 describes the dsPIC33, which is
 assembled and linked by MPLAB XC-DSC instead.
 
 ## 7.1 How `pic-as` is run
 
-After writing the assembly file, the compiler runs `pic-as` (found as section 4.7.1 says; with `--builtin-assembler`, or
-when there is none, it writes the hex file itself, section 4.6.14) with:
+After writing the assembly file, the compiler assembles and links it itself (section 4.6.14). With a `pic-as` named
+(section 4.7.1), it runs that instead, with:
 
 ```
 pic-as -mcpu=18F27Q10 -mdfp=PACK/xc8 -Wno-1388 -Wl,-Map=NAME.map -o NAME.hex NAME.S

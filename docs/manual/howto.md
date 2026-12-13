@@ -14,8 +14,8 @@ the whole story.
 | Item | Used for | How `cpic` finds it |
 |---|---|---|
 | The `cpic` program | the compiler | built from its source (section 3.1.2); put `target/release` on `PATH`, or copy `cpic` to a folder on it |
-| MPLAB XC8 (for `pic-as`), optional for the PIC18 and PIC16 | assembling and linking; without it, `cpic` writes the hex file itself (section 4.6.14) | section 4.7.1. Version 4.00 is the one tested |
-| The device pack of the part | `pic-as`'s data for the part, and Microchip's own C headers | section 4.7.2. MPLAB X installs packs in `~/.mchp_packs/Microchip` |
+| MPLAB XC8 (for `pic-as`), not needed | only if you choose to assemble with `--pic-as` (section 4.6.14) | section 4.7.1. Version 4.00 is the one tested |
+| The device pack of the part | not needed, except by a named `pic-as`, or to include Microchip's own C headers by name | section 4.7.2. MPLAB X installs packs in `~/.mchp_packs/Microchip` |
 
 The compiler needs neither XC8 nor a pack to check a program and write its assembly (`-S`). The descriptions of the parts are
 built into it.
@@ -508,7 +508,7 @@ Make the object `volatile`: the compiler does not read the assembly to see what 
 
 #### 3.3.7.4 How can I access SFRs from within assembly code?
 
-By the names of the data sheet, which `pic-as` knows from the device pack: `asm("bsf LATB, 0, c")` for a register in the
+By the names of the data sheet, which the assembler knows: `asm("bsf LATB, 0, c")` for a register in the
 Access Bank, `banksel` and `, b` for one outside it.
 
 #### 3.3.7.5 What things must I manage when writing assembly code?
@@ -679,7 +679,7 @@ On a mid-range part, declare the objects `__eeprom` (section 5.4.6), or read and
 
 <!-- check: results r:1 done:1; device 16F18076; expect r=6 done=1 -->
 ```c
-#include <xc.h>
+#include <cpic_eeprom.h>
 __EEPROM_DATA(5, 0, 0, 0, 0, 0, 0, 0);     /* programmed into EEPROM with the program */
 volatile unsigned char r, done;
 
@@ -925,7 +925,7 @@ variables local, use narrower types, or limit the software stack (section 3.5.2)
 
 ### 3.6.8 How do I fix a fixup overflow error?
 
-The compiler chooses the form of every branch and call, so `pic-as` should report none. If it does, please report it with
+The compiler chooses the form of every branch and call, so the assembler should report none. If it does, please report it with
 the source.
 
 ### 3.6.9 What can cause corrupted variables and code failure when using interrupts?

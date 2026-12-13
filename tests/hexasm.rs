@@ -95,7 +95,7 @@ fn compare(source: &Path, device: &str, dir: &Path) -> Result<bool, String> {
         let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(source).args(["--device", device, "--save-temps", "-o"]).arg(&hex).args(extra).output().unwrap();
         (out.status.success(), hex, String::from_utf8_lossy(&out.stderr).into_owned())
     };
-    let (ok, reference, _) = build("pic-as", &[]);
+    let (ok, reference, _) = build("pic-as", &["--pic-as", &pic_as()]);
     if !ok {
         return Ok(false);
     }
@@ -268,7 +268,7 @@ fn compare_modules(device: &str, program: Option<&Path>, modules: &[PathBuf], ex
             false => Err(format!("{name}: {}", String::from_utf8_lossy(&out.stderr))),
         }
     };
-    let (theirs, ours) = (build("pic-as", &[])?, build("builtin", &["--builtin-assembler"])?);
+    let (theirs, ours) = (build("pic-as", &["--pic-as", &pic_as()])?, build("builtin", &["--builtin-assembler"])?);
     if theirs == ours { Ok(()) } else { Err(format!("the hex files under {} differ", dir.display())) }
 }
 
@@ -479,7 +479,7 @@ fn placed_parts_and_eeprom_match_pic_as() {
     if !have_pic_as() {
         return;
     }
-    let dir = common::scratch("hexasm-parts");
+    let dir = common::scratch("hexasm-placed");
     let write = |name: &str, body: String| {
         let path = dir.join(name);
         std::fs::write(&path, format!("#include <xc.inc>\n{body} END\n")).unwrap();
@@ -652,6 +652,11 @@ fn expression(r: &mut Random, depth: u32) -> String {
         text = format!("{text} {op} {right}");
     }
     text
+}
+
+/// The `pic-as` to compare with: `cpic` runs one only when told to.
+fn pic_as() -> String {
+    backend::driver::find_pic_as().expect("a pic-as").display().to_string()
 }
 
 fn have_pic_as() -> bool {

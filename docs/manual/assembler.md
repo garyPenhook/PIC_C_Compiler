@@ -2,7 +2,8 @@
 
 `cpic` has an assembler and linker of its own for the PIC18 and the enhanced mid-range PIC16. With it a program, its inline
 assembly and its assembly modules, or a program written all in assembly (section E.4), are built without MPLAB XC8 and
-without a device pack. This appendix describes all of it.
+without a device pack. It is the assembler `cpic` uses; nothing of Microchip's has to be installed. This appendix describes
+all of it.
 The dsPIC33 is not covered: it is always assembled and linked by XC-DSC (section 7.8).
 
 Its model is XC8's `pic-as` (release 4.00): for the source it accepts, the hex file it writes is meant to be byte for byte
@@ -12,20 +13,18 @@ describes the language in general; this appendix says which of it the built-in a
 
 ## E.1 When it is used
 
-| Command line | Assembler |
+| What is given | Assembler |
 |---|---|
-| `--builtin-assembler` | the built-in one |
-| `--pic-as PATH` | that `pic-as` |
-| neither, and a `pic-as` is found (section 4.7.1) | `pic-as` |
-| neither, and no `pic-as` is found | the built-in one, with a note saying so |
+| nothing | the built-in one, whether or not MPLAB XC8 is installed |
+| `--pic-as PATH`, or `CPIC_PICAS` or the settings file names one (section 4.7.1) | that `pic-as` |
+| `--builtin-assembler` | the built-in one, whatever `CPIC_PICAS` and the settings file say |
 
 ```
-cpic main.c fast.S --device 18F27Q10 --builtin-assembler
+cpic main.c fast.S --device 18F27Q10
 ```
 
-`--builtin-assembler` with `--pic-as` is an error, as is `--builtin-assembler` for a dsPIC33. When `CPIC_PICAS` or the
-settings file names a `pic-as` that is not there, that is an error too: the built-in assembler does not quietly take its
-place.
+`--builtin-assembler` with `--pic-as` is an error, as is `--builtin-assembler` for a dsPIC33. A `pic-as` that is named and
+is not there is an error too: the built-in assembler does not quietly take its place.
 
 ## E.2 What it writes
 

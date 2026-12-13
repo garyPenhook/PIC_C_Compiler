@@ -36,7 +36,7 @@ These are reported by the driver after the front end has accepted the program, o
 | `cpic: error: ...` (others) | the back end refused the program; the text says why. Messages that start `internal:` are faults of the compiler: please report them with the source |
 | `cpic: the hardware return stack can need N levels but the device has M` | the deepest nesting of calls (with recursion held to one level, ADR 0008) is more than the return stack of the device. Call fewer levels deep, or let the compiler inline by calling a function from one place |
 | `cpic: warning: device pack NAME VERSION is not installed; using ...` | the pack version the device description names is missing, and another installed version is used (section 4.7.2) |
-| `pic-as: ...` | a message from the assembler or linker (section 4.5.3). With the assembly the compiler writes, one means a fault of the compiler: please report it |
+| `cpic: error: the built-in assembler failed`, `pic-as: ...` | a message from the assembler or linker (section 4.5.3). With the assembly the compiler writes, one means a fault of the compiler: please report it |
 | `cpic: no --device given`, `cpic: unknown option ...`, `cpic: no source file` | command-line mistakes (section 4.1) |
 | `cpic: unknown device NAME; the PIC18, PIC16 and dsPIC33 parts described are ...` | the part named with `--device` has no description; the message lists the parts that have one (section 4.6.1) |
 | `cpic: FILE is an assembly include file ...` | a `.inc` file was named on the command line (section 4.1) |

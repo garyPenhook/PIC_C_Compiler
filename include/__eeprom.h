@@ -1,5 +1,5 @@
 /* Data EEPROM of the enhanced mid-range parts that have it: what `__eeprom` objects are read and written with, and what
-   <xc.h> names eeprom_read and eeprom_write. The EEPROM is in
+   <cpic_eeprom.h> names eeprom_read and eeprom_write. The EEPROM is in
    NVM region NVMREGS = 1 at NVMADR 7000h up (DS40001839E tables 11-2 and 11-3; DS40002325C 15.2.2): the register
    sequences are those of DS40001839E 11.4.1 to 11.4.3 and DS40002325C examples 15-5 and 15-6, the same on both.
    An interrupt routine and the main line share the NVM registers: do not use the EEPROM from both without masking. */

@@ -1216,7 +1216,7 @@ int main(void)
 * An initial value may hold integers up to 32 bits and `float`, not `long long` or addresses. An `extern __eeprom` array needs
   its length.
 
-`eeprom_read(address)` and `eeprom_write(address, value)` come with `<xc.h>` on these parts, with the macros
+`eeprom_read(address)` and `eeprom_write(address, value)` come with `<cpic_eeprom.h>` on these parts, with the macros
 `EEPROM_READ` and `EEPROM_WRITE` (a program with functions of its own by those names defines `_CPIC_NO_EEPROM_FUNCTIONS`
 first). A write returns once it has started; the next read or write waits for it. Interrupts are off
 for the unlock sequence only. An interrupt routine and the main line share the registers that address the EEPROM, so do not
@@ -1750,7 +1750,7 @@ int main(void)
 }
 ```
 
-* `irq()` (or `__irq()`) lists vector numbers: a name of the data sheet's list as `<xc.h>` has it, with or without `IRQ_`
+* `irq()` (or `__irq()`) lists vector numbers: a name of the data sheet's list as `<cpic.h>` has it, with or without `IRQ_`
   (`TMR0` or `IRQ_TMR0`), or a constant. `default` stands for every vector of the table that no routine names. Two routines
   for one vector are refused (`E-ISR`).
 * A routine with `irq()` may have one parameter of type `unsigned char`: the number of the source that called it, which the

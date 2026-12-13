@@ -35,8 +35,8 @@ place in it, for example "DS40002043F, 11.1.2". A reference to the C standard gi
 |---|---|
 | *the device*, *the part* | the microcontroller the program is compiled for (`--device`): a PIC18, an enhanced mid-range PIC16 or a dsPIC33 |
 | *PIC18*, *PIC16*, *dsPIC33* | the three device families `cpic` compiles for (sections 2.1, 2.1.7, 2.1.8). *PIC16* in this guide always means the enhanced mid-range PIC16F1xxxx core; the older mid-range and baseline parts are not supported |
-| *XC8* | MPLAB XC8 C Compiler v4.00 for PIC, Microchip's compiler for the same parts. `cpic` uses its assembler and linker (`pic-as`); its test suite also builds every test program with XC8, runs both in a simulator, and compares the results |
-| *pic-as* | the assembler and linker of MPLAB XC8, which `cpic` runs to turn its assembly into a hex file |
+| *XC8* | MPLAB XC8 C Compiler v4.00 for PIC, Microchip's compiler for the same parts. `cpic` does not need it; its test suite also builds every test program with XC8, runs both in a simulator, and compares the results |
+| *pic-as* | the assembler and linker of MPLAB XC8. `cpic` writes assembly in its language, and runs it only when told to |
 | *the device pack* | the Microchip device family pack (`PIC18F-Q_DFP`, `PIC18F-K_DFP`) that holds the assembler's data for each part and Microchip's own C headers |
 | *device description* | the compiler's own file for a part (memory, registers, configuration settings), made from the device pack and built into the compiler |
 | *main line* | the code that runs from `main`, as opposed to interrupt routines |
