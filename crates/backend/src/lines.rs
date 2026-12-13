@@ -9,11 +9,11 @@ fn is_mark(line: &str) -> bool {
     t.starts_with("#line ") || t.starts_with(".loc ") || t.starts_with(".file ")
 }
 
-/// The assembly as the user keeps it: without the line marks and the `;SYM` addresses, which are for the assembler's debug
-/// information and the listing.
+/// The assembly as the user keeps it: without the line marks, which are for the assembler's debug information and the
+/// listing. The `;SYM` addresses stay: simulators take the program's symbols from them.
 pub fn strip(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    for line in text.lines().filter(|l| !is_mark(l) && !l.starts_with(";SYM ")) {
+    for line in text.lines().filter(|l| !is_mark(l)) {
         out.push_str(line);
         out.push('\n');
     }

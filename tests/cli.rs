@@ -446,7 +446,7 @@ fn configuration_words_left_out_are_written_at_their_defaults() {
     let src = d.join("x.c");
     std::fs::write(&src, "#pragma config WDTE = OFF\nint main(void) { return 0; }\n").unwrap();
     let hex = d.join("x.hex");
-    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-o", hex.to_str().unwrap()]);
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "--save-temps", "-o", hex.to_str().unwrap()]);
     assert!(ok, "{err}");
     assert!(!err.contains("pic-as"), "the assembler had something to say:\n{err}");
     let asm = std::fs::read_to_string(d.join("x.S")).unwrap();
@@ -688,7 +688,7 @@ fn xc8_extensions_across_parts_and_files() {
     assert!(ok, "{err}");
 }
 
-/// `--lst` writes each source line above its instructions; the `.S` kept beside it has no line marks.
+/// The listing has each source line above its instructions; the `.S` kept beside it has no line marks.
 #[test]
 fn lst_lists_source_over_instructions() {
     let d = scratch("lst");
@@ -696,11 +696,29 @@ fn lst_lists_source_over_instructions() {
     std::fs::write(&source, "const char t[] __at(0x800) = { 1, 2 };\nvolatile int n;\nint main(void) {\n    n = n + t[0];\n    return 0;\n}\n").unwrap();
     for device in ["18F27Q10", "16F18076"] {
         let out = d.join(format!("{device}.hex"));
-        let (ok, err) = cpic(&[source.to_str().unwrap(), "--device", device, "-S", "--lst", "-o", out.to_str().unwrap()]);
+        let (ok, err) = cpic(&[source.to_str().unwrap(), "--device", device, "-S", "-o", out.to_str().unwrap()]);
         assert!(ok, "{err}");
         let lst = std::fs::read_to_string(out.with_extension("lst")).unwrap();
         assert!(lst.contains("l.c:4  n = n + t[0];") && lst.contains("0000  __reset:") && lst.contains("0800      DB      0x01,0x02"), "{lst}");
         let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
-        assert!(!asm.contains("#line") && !asm.contains(";SYM"), "{asm}");
+        assert!(!asm.contains("#line") && asm.contains(";SYM __halt "), "{asm}");
     }
+}
+
+/// A build keeps the hex, ELF, map and listing files; the intermediates only with `--save-temps`, and those an earlier build left
+/// go, as a simulator would read them over the ELF file.
+#[test]
+fn a_build_keeps_the_intermediates_only_on_request() {
+    let d = scratch("temps");
+    let source = d.join("t.c");
+    std::fs::write(&source, "int main(void) { return 0; }\n").unwrap();
+    let out = d.join("t.hex");
+    let args = [source.to_str().unwrap(), "--device", "18F27Q10", "--builtin-assembler", "-o", out.to_str().unwrap()];
+    let kept = |ext: &str| out.with_extension(ext).exists();
+    let (ok, err) = cpic(&[&args[..], &["--save-temps"]].concat());
+    assert!(ok && ["hex", "elf", "map", "S", "sym"].iter().all(|e| kept(e)), "{err}");
+    let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
+    assert!(asm.contains(";SYM __halt ") && !asm.contains("#line"), "{asm}");
+    let (ok, err) = cpic(&args);
+    assert!(ok && ["hex", "elf", "map", "lst"].iter().all(|e| kept(e)) && !["S", "sym"].iter().any(|e| kept(e)), "{err}");
 }

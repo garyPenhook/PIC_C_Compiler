@@ -206,7 +206,7 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
     for (n, _) in with.iter().filter(|(n, _)| n.ends_with(".c")) {
         cmd.arg(n);
     }
-    cmd.args(["--device", e.device.as_deref().unwrap_or("18F27Q10"), "-o", "example.hex"]).args(&e.args);
+    cmd.args(["--device", e.device.as_deref().unwrap_or("18F27Q10"), "--save-temps", "-o", "example.hex"]).args(&e.args);
     let r = cmd.output().expect("run cpic");
     let said = String::from_utf8_lossy(&r.stderr).into_owned() + &String::from_utf8_lossy(&r.stdout);
     let mut problems = Vec::new();

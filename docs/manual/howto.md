@@ -825,7 +825,8 @@ Those of section 2.1.1. `cpic --device X` with any other name lists them.
 
 ### 3.5.11 How do I know what code the compiler is producing?
 
-Read the assembly file it writes beside the hex file (`main.S`); `-S` stops there. Chapter 6 explains its layout and
+Read the listing beside the hex file (`main.lst`), which has each C line above its instructions. The assembly file itself
+(`main.S`) is kept with `--save-temps`, or written by `-S`, which stops there. Chapter 6 explains its layout and
 names.
 
 ### 3.5.12 How can I tell how big a function is?
@@ -839,8 +840,8 @@ names.
 
 ### 3.5.14 How do I find where variables and functions have been positioned?
 
-The RAM table of `--report`, the `equ` lines at the start of the assembly file, and the listing of `--lst`, which gives the
-address of every function and instruction (section 4.6.19); the map file has the code sections (section 7.4).
+The RAM table of `--report`, and the listing, which gives the RAM map and the address of every function and instruction
+(section 4.6.19); the map file has the code sections (section 7.4).
 
 ### 3.5.15 Why are some objects positioned into memory that I reserved?
 

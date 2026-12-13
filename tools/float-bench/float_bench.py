@@ -97,7 +97,7 @@ def build(comp, tag, names):
     os.makedirs(d, exist_ok=True)
     if comp == "cpic":
         open(d + "/p.c", "w").write(c_source(names, False))
-        rc, log = run([CPIC, "p.c", "--device", "18F27Q10", "-o", "p.hex"], d)
+        rc, log = run([CPIC, "p.c", "--device", "18F27Q10", "--save-temps", "-o", "p.hex"], d)
         m = re.search(r"Flash\b.*?(\d+) / \d+ bytes", log); ram = re.search(r"RAM\b.*?(\d+) / \d+ bytes", log)
         if rc or not m:
             raise RuntimeError(log)

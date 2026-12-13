@@ -131,24 +131,24 @@ every column.
 ### 4.4.2 Output files
 
 The files are written beside the hex file, with its base name. With no `-o` that is the first source file's name:
-`cpic main.c uart.c` writes `main.hex`, `main.S`, and so on.
+`cpic main.c uart.c` writes `main.hex`, `main.elf`, `main.map` and `main.lst`.
 
 | File | Written by | Content |
 |---|---|---|
-| `NAME.S` | `cpic` | the assembly of the whole program, for `pic-as` (chapter 6). Written also with `-S` |
-| `NAME.lst` | `cpic` | with `--lst`: each C line above its instructions and their addresses (section 4.6.19) |
+| `NAME.S` | `cpic` | with `--save-temps` or `-S`: the assembly of the whole program, for `pic-as` (chapter 6) |
+| `NAME.lst` | `cpic` | each C line above its instructions and their addresses (section 4.6.19) |
 | `NAME.hex` | `pic-as` or `cpic` | the program image in Intel HEX: code, constant data, configuration words, ID locations and EEPROM data. This is the file a programmer writes into the part |
 | `NAME.map` | `pic-as` or `cpic` | the linker's map: where each section was placed, and the symbols (section 7.4) |
 | `NAME.elf` | `pic-as` or `cpic` | ELF with DWARF line and variable information about the C source, for a debugger or simulator (section 7.5) |
-| `NAME.sym` | `pic-as` or `cpic` | the linker's symbol file |
-| `NAME.cmf` | `pic-as` | the Cromwell map file, from which XC8's tools make other debug formats |
-| `NAME.hxl` | `pic-as` | the log of Hexmate, the tool of XC8 that writes the hex file |
+| `NAME.sym` | `pic-as` or `cpic` | with `--save-temps`: the linker's symbol file |
+| `NAME.cmf` | `pic-as` | with `--save-temps`: the Cromwell map file, from which XC8's tools make other debug formats |
+| `NAME.hxl` | `pic-as` | with `--save-temps`: the log of Hexmate, the tool of XC8 that writes the hex file |
 
 (The XC8 user's guide, DS-50002737L, describes Hexmate and its `.hxl` log in section 8.2; the `.cmf` file is the input of
 XC8's Cromwell utility, which converts debug formats. `cpic` itself reads none of the three. The built-in assembler (section
 4.6.14) writes neither `.cmf` nor `.hxl`.)
 
-On the dsPIC33 the files are `NAME.S`, `NAME.hex`, `NAME.map` and `NAME.elf` (and `NAME.lst` with `--lst`) only: XC-DSC's linker writes the ELF file and the
+On the dsPIC33 the files are `NAME.hex`, `NAME.map`, `NAME.elf` and `NAME.lst` (and `NAME.S` with `--save-temps`) only: XC-DSC's linker writes the ELF file and the
 map, and `xc-dsc-bin2hex` converts the ELF file to the hex file (section 7.8).
 
 The folder of the hex file is made when it does not exist. `pic-as` works in a temporary folder of its own; its other
@@ -224,7 +224,8 @@ purpose.
 | | `-D NAME[=VALUE]` | define a macro | none | 4.6.4 |
 | Output | `-o FILE` | the hex file, and the base name of the other files | first source file, with `.hex` | 4.6.6 |
 | | `-S` | stop after the assembly file | build the hex file | 4.6.7 |
-| | `--lst` | also write a listing, `NAME.lst` | no listing | 4.6.19 |
+| | `--lst` | require the listing on the dsPIC33 | the listing is written | 4.6.19 |
+| | `--save-temps` | keep `NAME.S`, `.sym`, `.cmf`, `.hxl` | not kept | 4.6.19 |
 | Information | `--report` | words, cycles and RAM of every function and object | off | 4.6.8 |
 | | `--ir` | the intermediate representation | off | 4.6.9 |
 | | `-h`, `--help` | the usage | | 4.6.16 |
@@ -323,7 +324,7 @@ _Static_assert(CHAR_MIN == -128, "char is signed with -fsigned-char");
 cpic main.c uart.c --device 18F27Q10 -o build/app.hex
 ```
 
-Names the hex file. The other files of section 4.4.2 are written beside it with its base name (`build/app.S`,
+Names the hex file. The other files of section 4.4.2 are written beside it with its base name (`build/app.lst`,
 `build/app.map`, ...), and its folder is made when needed. The default is the first source file's name with `.hex`. With
 `-S`, `-o` still sets the name of the assembly file: `-S -o build/app.hex` writes `build/app.S`.
 
@@ -432,7 +433,7 @@ for every part. It is also used without being asked for when no `pic-as` is foun
 cpic: note: using the built-in assembler: pic-as not found. Looked in:
 ```
 
-Beside the hex file it writes `NAME.elf`, `NAME.sym` and `NAME.map` (section 7.5). The ELF file loads the same bytes,
+Beside the hex file it writes `NAME.elf` and `NAME.map`, and with `--save-temps` `NAME.sym` (section 7.5). The ELF file loads the same bytes,
 names the same symbols at the same addresses and gives each instruction the same line of `NAME.S` as the one `pic-as`
 makes; the test suite compares these for every part. Its DWARF information is version 2 and describes `NAME.S` alone,
 and the map is `cpic`'s own: the address ranges the program takes and its symbols.
@@ -463,7 +464,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.8.0`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.9.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
@@ -517,13 +518,18 @@ const char built[] = __DATE__ " " __TIME__;
 #endif
 ```
 
-### 4.6.19 `--lst`: a listing file
+### 4.6.19 The listing file, `--lst` and `--save-temps`
 
-`--lst` writes `NAME.lst` beside the hex file.
+Every build writes a listing, `NAME.lst`, beside the hex file.
 
 ```
-cpic main.c --device 18F27Q10 --lst
+cpic main.c --device 18F27Q10            # main.hex, main.elf, main.map, main.lst
+cpic main.c --device 18F27Q10 --save-temps    # also main.S, main.sym, main.cmf, main.hxl
 ```
+
+The other files of a build are intermediates, kept with `--save-temps` (XC8 has `-save-temps` too, which is also accepted).
+Without it, those an earlier build left under the same name are removed: a simulator that reads `NAME.S` would take stale
+symbols from it. If the assembler fails, `NAME.S` is kept.
 
 On the PIC18 and PIC16 the listing is made by `cpic` from its assembly, with either assembler and with `-S`. It gives the
 configuration settings, the RAM map, the size of each routine, and then the code: each C statement above the instructions it
@@ -531,8 +537,8 @@ became, with the address of every instruction (in bytes on the PIC18, in words o
 where only one object has the name. Constants placed with `__at` are listed last. The code of assembly modules is not listed.
 The instructions of a statement may be in more than one place, because the optimiser moves and merges code.
 
-On the dsPIC33 the listing is the disassembly of the linked program with its C lines, made by `xc-dsc-objdump`, and `--lst`
-cannot be given with `-S`.
+On the dsPIC33 the listing is the disassembly of the linked program with its C lines, made by `xc-dsc-objdump`, so `-S` writes
+none. If it cannot be made the build warns; with `--lst` that is an error, and `--lst` cannot be given with `-S`.
 
 ## 4.7 Settings, the environment, and the search for tools
 

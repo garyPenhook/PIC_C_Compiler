@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| S | December 2026 | For `cpic` 0.9.0: every build writes a listing and keeps the intermediate files only with `--save-temps` (section 4.6.19); the assembly file holds its `;SYM` comments again, but no source line marks (chapter 6). |
 | R | December 2026 | For `cpic` 0.8.0: listing files with `--lst` (section 4.6.19); the assembly file kept holds no source marks or `;SYM` comments (chapter 6). |
 | Q | December 2026 | For `cpic` 0.7.0: XC8's `__bit` objects (section 5.3.4), `__rom` and `__ram` (section 5.3.14), initialised tables at a fixed address (section 5.4.4), `__eeprom`, `eeprom_read`, `eeprom_write`, `__EEPROM_DATA` and `_delay` (sections 5.4.6 and 9.7.11 to 9.7.13), and the `powerup` routine (section 5.10.3). |
 | P | December 2026 | For `cpic` 0.6.0: the remaining functions of `<string.h>` (section 9.4.5), the `long long` and floating-point conversions of `<stdlib.h>` (section 9.5.2), the heap (section 9.5.7), `<inttypes.h>`, `<locale.h>` and `<tgmath.h>` (section 9.2); structures are copied through pointers to `const`. |

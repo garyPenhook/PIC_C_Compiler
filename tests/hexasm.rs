@@ -73,7 +73,7 @@ fn devices() -> Vec<String> {
 fn compare(source: &Path, device: &str, dir: &Path) -> Result<bool, String> {
     let build = |name: &str, extra: &[&str]| {
         let hex = dir.join(name).join("p.hex");
-        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(source).args(["--device", device, "-o"]).arg(&hex).args(extra).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(source).args(["--device", device, "--save-temps", "-o"]).arg(&hex).args(extra).output().unwrap();
         (out.status.success(), hex, String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (ok, reference, _) = build("pic-as", &[]);

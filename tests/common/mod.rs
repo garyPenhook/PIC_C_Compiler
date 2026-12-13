@@ -210,7 +210,7 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
     let hex = out_dir.join("cb.hex");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cpic"));
     cmd.arg(src_path)
-        .args(["--device", device, "-o"])
+        .args(["--device", device, "--save-temps", "-o"])
         .arg(&hex)
         .args(extra);
     if SPEED.get() {

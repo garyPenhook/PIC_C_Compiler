@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.9.0
+
+* Every build writes the listing, `NAME.lst`. A build leaves `NAME.hex`, `.elf`, `.map` and `.lst`.
+* `.S`, `.sym`, `.cmf` and `.hxl` are kept only with `--save-temps` (or `-save-temps`); those an earlier build left are
+  removed, so that a simulator does not take symbols from them.
+* Fixed: 0.8.0 left the `;SYM` comments out of the `.S` file, which simulator tools read. Only the `#line` marks are left out.
+* Fixed: when the built-in assembler failed, the line numbers it gave did not match the `.S` file.
+
 ## 0.8.0
 
 * `--lst` writes a listing, `NAME.lst`: each C line above its instructions, with their addresses (on the dsPIC33, made by

@@ -34,7 +34,7 @@ prints is passed on only when it is an error or a warning, with `pic-as:` in fro
 ## 7.2 Sections and placement
 
 The assembly file has one section, `PSECT code,class=CODE,abs,delta=1`, which is absolute: it starts at address 0 and every
-instruction is at the address the compiler computed (the listing of `--lst` shows them, section 4.6.19). The configuration words are
+instruction is at the address the compiler computed (the listing shows them, section 4.6.19). The configuration words are
 in the section `pic-as` makes for `CONFIG` lines. RAM has no section: every object is an `equ` at the address the compiler
 chose. So there is nothing for the linker to place, and no linker options for it: the memory classes and ranges in the linker
 command line of the map file are those `pic-as` sets up for the part, and are not used.

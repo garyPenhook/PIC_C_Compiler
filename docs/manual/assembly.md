@@ -78,7 +78,9 @@ C_tab:
    * after the section, one `PSECT fixedN` with `ORG` and `DB` for each initialised `const` object placed with `__at`;
    * the constant tables: each `const` table at its label (`C_tab`) and the string literals (`C_STR`, `C_STR_2`, ...), as `db`
      lines.
-6. **`END __reset`**, which names the entry point.
+6. **`;SYM` comments**: the address of every label, as the compiler computed it (`;SYM C_get 0x0016`). `pic-as` places the
+   code exactly there, because the section is absolute; the map file (section 7.4) agrees.
+7. **`END __reset`**, which names the entry point.
 
 ## 6.3 Names
 
@@ -123,9 +125,9 @@ computed, as the listing (section 6.6) and the map file (section 7.4) show. The 
 
 ## 6.6 Listing files
 
-`--lst` writes a listing (section 4.6.19): each C statement above its instructions, the address of each, the RAM map and the
-size of each routine. The `.S` file itself holds no source marks or addresses: `cpic` gives the assembler those for the debug
-information and leaves them out of the file it keeps. (If the assembler fails, the file is left as the assembler saw it.)
+Every build writes a listing (section 4.6.19): each C statement above its instructions, the address of each, the RAM map and the
+size of each routine. The `.S` file, kept with `--save-temps`, holds no source line marks: `cpic` gives the assembler those for
+the debug information and leaves them out of the file it keeps. (If the assembler fails, the file is left as it saw it.)
 `pic-objdump`, which XC8 provides (XC8 user's guide, section 8.3), disassembles the ELF file with the address
 and the bytes of each instruction:
 
@@ -189,7 +191,7 @@ What differs from the PIC18 file:
   pack (section 5.2.4).
 * **The data section** gives each object an address in the banked RAM of the part; an address of 70h to 7Fh is in common RAM,
   where the compiler keeps its scratch bytes and the objects used most (section 5.6.2). There are no `GLOBAL` lines, so the
-  map file does not list the program's symbols: the listing (`--lst`) gives the address of each function and table, and `--report` every
+  map file does not list the program's symbols: the listing gives the address of each function and table, and `--report` every
   object in RAM (chapter 8).
 * **The vectors.** Without an interrupt routine the start-up code begins at 0000h. With one, 0000h holds `bra __reset` and
   the routine itself starts at the interrupt vector, 0004h (section 5.9.8). With a `powerup` routine, 0000h holds `pagesel

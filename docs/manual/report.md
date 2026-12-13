@@ -170,11 +170,13 @@ For `-o NAME.hex` the compiler writes the files of section 4.4.2. Three of them 
 
 | File | Content | Described in |
 |---|---|---|
-| `NAME.S` | the assembly the compiler wrote: the address of each object, the code, and the address of each routine | chapter 6 |
+| `NAME.lst` | the listing: each C line above its instructions, with their addresses | section 4.6.19 |
+| `NAME.S` | with `--save-temps`: the assembly the compiler wrote: the address of each object, the code, and the address of each routine | chapter 6 |
 | `NAME.hex` | the program, the configuration words and the ID locations, in Intel HEX | section 7.3 |
 | `NAME.map` | the map written by `pic-as`'s linker, with the program's symbols and their addresses | section 7.4 |
 
-The simulator finds the variables of the program from `NAME.S`, which is why the `.S` file stays next to the hex file.
+A simulator given the ELF file finds the program's variables by their C names. To have them also by their assembly names
+(`C_count`), keep `NAME.S` beside the hex file with `--save-temps`.
 
 `--ir` prints the intermediate representation to the standard output before the back end runs. It is a debugging aid for the
 compiler's own developers and for bug reports: it shows each function's statements in the form the shared back end takes.

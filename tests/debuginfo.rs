@@ -22,7 +22,7 @@ fn the_elf_file_names_the_c_source_and_its_variables() {
     std::fs::write(&source, PROGRAM).unwrap();
     for device in ["18F27Q10", "16F18346"] {
         let hex = dir.join(device).join("typed.hex");
-        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&source).args(["--device", device, "--builtin-assembler", "-o"]).arg(&hex).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&source).args(["--device", device, "--builtin-assembler", "--save-temps", "-o"]).arg(&hex).output().unwrap();
         let said = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success() && !said.contains("warning"), "{said}");
         let elf = std::fs::read(hex.with_extension("elf")).unwrap();
@@ -32,6 +32,6 @@ fn the_elf_file_names_the_c_source_and_its_variables() {
         }
         let asm = std::fs::read_to_string(hex.with_extension("S")).unwrap();
         // the marks the assembler was given are not left in the file that is kept
-        assert!(!asm.contains("#line") && !asm.contains(";SYM"), "{device}");
+        assert!(!asm.contains("#line") && asm.contains(";SYM "), "{device}");
     }
 }

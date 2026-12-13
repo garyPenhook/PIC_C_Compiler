@@ -1,6 +1,6 @@
 //! `cpic`: C compiler for PIC microcontrollers.
 //!
-//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
 
 use cpic::{front, pp};
 
@@ -11,7 +11,7 @@ use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
   -std=c99, -std=c11
                   the language standard (default c11)
@@ -21,7 +21,9 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   -funsigned-char plain char is unsigned (the default)
   -o FILE         write the hex file to FILE (default: the first source name with .hex)
   -S              stop after writing the assembly
-  --lst           also write NAME.lst: each C line above its instructions, with their addresses
+  --lst           fail if the listing cannot be made (every build writes it)
+  --save-temps    keep NAME.S, .sym, .cmf and .hxl; without it a build leaves NAME.hex, .elf, .map and .lst (NAME.lst: each C line above its
+                  instructions, with their addresses)
   --report        print words per routine and every RAM object
   --ir            print the intermediate representation handed to the back end
   -O0             no optimisation
@@ -31,7 +33,7 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   --vla-size N    bytes of RAM for variable length arrays (default 256; taken only by a program that has one)
   --devices DIR   folder of device descriptions to use instead of the built-in ones (or $CPIC_DEVICES)
   --builtin-assembler
-                  write the hex, .elf, .sym and .map files without pic-as or a device pack (PIC18 and PIC16; used
+                  write the hex, .elf and .map files without pic-as or a device pack (PIC18 and PIC16; used
                   by itself when no pic-as is found)
   --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
   --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
@@ -85,6 +87,14 @@ fn describe_variables(elf: &Path, mut info: backend::dwarf::DebugInfo, source: &
     }
 }
 
+/// Removes what a build keeps only with `--save-temps`. Those of an earlier build go too: a simulator takes the symbols of
+/// `NAME.S` over those of the ELF file, and they would no longer be the program's.
+fn discard_temps(hex: &Path) {
+    for ext in ["S", "sym", "cmf", "hxl"] {
+        let _ = std::fs::remove_file(hex.with_extension(ext));
+    }
+}
+
 /// The `--lst` listing of a PIC18 or PIC16 program: each source line above its instructions and their addresses.
 fn listing_text(asm: &str, modules: &Modules) -> String {
     let sources = std::cell::RefCell::new(std::collections::HashMap::<String, Vec<String>>::new());
@@ -125,6 +135,7 @@ fn real_main() -> ExitCode {
     );
     let mut builtin = false;
     let mut listing = false;
+    let mut save_temps = false;
     let (mut asm_only, mut want_report, mut optimise, mut dump_ir) = (false, false, true, false);
     let mut speed = false;
     let mut stack_size: Option<u32> = None;
@@ -150,6 +161,10 @@ fn real_main() -> ExitCode {
                 Ok(())
             }
             "--dfp" => value("a folder").map(|v| dfp = Some(v.into())),
+            "--save-temps" | "-save-temps" => {
+                save_temps = true;
+                Ok(())
+            }
             "--lst" => {
                 listing = true;
                 Ok(())
@@ -403,7 +418,7 @@ fn real_main() -> ExitCode {
     let lst_path = hex.with_extension("lst");
     let dspic = dev.device.family == "dspic33";
     // on the PIC18 and PIC16 the listing is made from the assembly; on the dsPIC33, after the link, from the ELF file
-    if listing && !dspic {
+    if !dspic {
         let text = listing_text(&generated.out.text, &modules);
         if let Err(e) = std::fs::write(&lst_path, text) {
             return fail(format!("cannot write {}: {e}", lst_path.display()));
@@ -467,8 +482,16 @@ fn real_main() -> ExitCode {
         if let Err(e) = write_asm(&clean) {
             return fail(e);
         }
-        if listing && let Err(e) = backend::driver::run_objdump(&gcc, &pack, &hex.with_extension("elf"), &lst_path) {
-            return fail(e);
+        if let Err(e) = backend::driver::run_objdump(&gcc, &pack, &hex.with_extension("elf"), &lst_path) {
+            // the program is built: without `--lst`, a listing that cannot be made is not worth failing for
+            if listing {
+                return fail(e);
+            }
+            let _ = std::fs::remove_file(&lst_path);
+            eprintln!("cpic: warning: no listing: {e}");
+        }
+        if !save_temps {
+            discard_temps(&hex);
         }
         eprintln!(
             "cpic: {} -> {} ({} words)",
@@ -528,8 +551,15 @@ fn real_main() -> ExitCode {
                 for e in &errors {
                     eprintln!("cpic: error: {}: {e}", asm_path.display());
                 }
+                // the line numbers are those of the text the assembler was given
+                if let Err(e) = write_asm(&generated.out.text) {
+                    return fail(e);
+                }
                 return fail("the built-in assembler failed");
             }
+        }
+        if !save_temps {
+            discard_temps(&hex);
         }
         eprintln!(
             "cpic: {} -> {} ({} words)",
@@ -597,6 +627,9 @@ fn real_main() -> ExitCode {
     describe_variables(&hex.with_extension("elf"), generated.debug.clone(), &main_source);
     if let Err(e) = write_asm(&clean) {
         return fail(e);
+    }
+    if !save_temps {
+        discard_temps(&hex);
     }
     eprintln!(
         "cpic: {} -> {} ({} words)",

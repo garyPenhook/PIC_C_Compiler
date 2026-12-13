@@ -31,7 +31,7 @@ fn the_tables_never_cross_a_page() {
         std::fs::write(&c, program(filler)).unwrap();
         let hex = dir.join(format!("p{filler}.hex"));
         let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
-            .args([c.to_str().unwrap(), "--device", "18F46K22", "-S", "--lst", "-o", hex.to_str().unwrap()])
+            .args([c.to_str().unwrap(), "--device", "18F46K22", "-S", "-o", hex.to_str().unwrap()])
             .env("CPIC_FORCE_BYTE_PTR", "1")
             .output()
             .expect("run cpic");
