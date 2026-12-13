@@ -200,6 +200,11 @@ fn function_pointers_across_files_with_their_own_structures() {
     common::check_path("multi_fnptr", &common::root().join("tests/c/multi_fnptr/main.c"));
 }
 
+#[test]
+fn block_extern_behind_a_file_scope_name() {
+    common::check_path("block_extern", &common::root().join("tests/c/block_extern/main.c"));
+}
+
 /// Programs on each kind of interrupt controller: the Q10's, the K22's (IPEN in RCON) and the Q41's.
 #[test]
 fn ei_and_di() {

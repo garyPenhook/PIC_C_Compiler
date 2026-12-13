@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| W | December 2026 | For `cpic` 0.10.3: no change to the text; a block-scope `extern` for the name of a file-scope enumeration constant or `typedef` is accepted. |
 | V | December 2026 | For `cpic` 0.10.2: no change to the text; a block-scope `extern` or function declaration that clashes with a name the block declares is refused. |
 | U | December 2026 | For `cpic` 0.10.1: no change to the text; more names declared twice in one scope are refused. |
 | T | December 2026 | For `cpic` 0.10.0: `<math.h>` is smaller and faster; its cost is given again (section 9.9). |

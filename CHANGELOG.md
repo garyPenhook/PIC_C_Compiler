@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.3
+
+* Fixed: a block-scope `extern` (or function declaration) for a name that an earlier file-scope enumeration constant or
+  `typedef` has was refused. It is legal C: it names the program's object or function, and the constant or type is still
+  what the rest of the file sees. (One declared after the block's `extern` is still refused.)
+* Fixed: an initialised block-scope `extern` and a `static` function declaration in a block, which C does not allow, were
+  accepted. Each is now `E-DECL`.
+
 ## 0.10.2
 
 * Fixed: a block-scope `extern` declaration or function declaration was accepted for a name the block already had without

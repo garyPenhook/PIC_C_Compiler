@@ -60,6 +60,17 @@ fn rejects(files: &[&str], code: &str) -> String {
 }
 
 #[test]
+fn a_block_extern_behind_a_file_scope_name() {
+    let other = "int t = 7; void g(void) {}";
+    accepts(&["enum { t = 5 }; int main(void) { extern int t; return t; } int x(void) { return t; }", other]);
+    accepts(&["typedef int t; int main(void) { { extern int t; (void)t; } t y = 1; return y; }", other]);
+    // the object is the program's: it has to be defined, as the type it is declared
+    rejects(&["enum { t }; int main(void) { extern int t; return t; }"], "E-UNDEF");
+    rejects(&["enum { t }; int main(void) { extern char t; return t; }", other], "E-REDECL");
+    rejects(&["enum { g }; int main(void) { extern int g; return g; }", other], "E-REDECL");
+}
+
+#[test]
 fn what_the_files_share() {
     accepts(&[
         "int f(void); extern int x; int main(void) { return f() + x; }",

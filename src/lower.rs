@@ -542,11 +542,16 @@ impl<'a> Lower<'a> {
         self.scopes.iter().rev().find_map(|s| s.get(name))
     }
     /// Whether the innermost block declares `name` without linkage (C99 6.2.2): a typedef, an enumeration constant, or an
-    /// object of its own, which is one that is not where the file scope's object of the name is.
-    fn declared_unlinked_here(&self, name: &str) -> bool {
+    /// object of its own, which is one that is neither the file scope's object of the name nor the program's.
+    fn declared_unlinked_here(&mut self, name: &str) -> bool {
+        let program = self.links.get(Linkage::External, name);
         match self.scopes.last().and_then(|s| s.get(name)) {
             Some(Sym::Typedef(..) | Sym::EnumConst(_)) => true,
-            Some(Sym::Obj(o)) => !matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if g.loc == o.loc && g.bits == o.bits),
+            Some(Sym::Obj(o)) => {
+                let same = |g: &Obj| g.loc == o.loc && g.bits == o.bits;
+                !matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if same(g))
+                    && !matches!(&program, Some(Linked::Obj(g, _)) if same(g))
+            }
             _ => false,
         }
     }
@@ -1949,7 +1954,7 @@ impl<'a> Lower<'a> {
         }
         if storage == Storage::Extern
             && !global
-            && let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = self.scopes[0].get(name)
+            && let Some(Sym::Func(_)) = self.scopes[0].get(name)
         {
             self.err(
                 "E-REDECL",
@@ -3467,7 +3472,12 @@ impl<'a> Lower<'a> {
             let _ = self.base_type(&d.spec);
             return;
         }
+        // the file scope's typedef or enumeration constant, while a block's declaration of its name with linkage is made
+        let mut hidden: Option<(String, Sym)> = None;
         for it in &d.items {
+            if let Some((name, sym)) = hidden.take() {
+                self.scopes[0].insert(name, sym);
+            }
             let Some((name, nspan)) = it.decl.name.clone() else {
                 continue;
             };
@@ -3530,13 +3540,24 @@ impl<'a> Lower<'a> {
                 }
                 continue;
             }
-            // `extern` and a function give the name linkage: it cannot also be the block's own
-            if self.fid.is_some()
-                && (d.spec.storage == Storage::Extern || matches!(ty, CTy::Func(_)))
-                && self.declared_unlinked_here(&name)
-            {
-                self.err("E-REDECL", nspan, format!("redeclaration of '{name}' in the same scope"));
+            if self.fid.is_some() && d.spec.storage == Storage::Extern && it.init.is_some() {
+                self.err("E-DECL", nspan, format!("'{name}': a block's 'extern' declaration cannot be initialised"));
                 continue;
+            }
+            if self.fid.is_some() && d.spec.storage == Storage::Static && matches!(ty, CTy::Func(_)) {
+                self.err("E-DECL", nspan, format!("'{name}': a function declared in a block cannot be 'static'"));
+                continue;
+            }
+            // `extern` and a function give the name linkage: it cannot also be the block's own. It names what has that
+            // linkage in the program (C99 6.2.2p4), whatever the file scope's typedef or constant of the name is
+            if self.fid.is_some() && (d.spec.storage == Storage::Extern || matches!(ty, CTy::Func(_))) {
+                if self.declared_unlinked_here(&name) {
+                    self.err("E-REDECL", nspan, format!("redeclaration of '{name}' in the same scope"));
+                    continue;
+                }
+                if matches!(self.scopes[0].get(&name), Some(Sym::Typedef(..) | Sym::EnumConst(_))) {
+                    hidden = self.scopes[0].remove_entry(&name);
+                }
             }
             if let CTy::Func(fty) = &ty {
                 self.refuse_persistent(&d.spec, "a function");
@@ -3610,6 +3631,9 @@ impl<'a> Lower<'a> {
             let init = it.init.as_ref().filter(|_| !broken);
             self.declare_object(&name, nspan, ty, q, d.spec.storage, init);
             self.note_persistent(&name, nspan, &d.spec, it.init.is_some());
+        }
+        if let Some((name, sym)) = hidden {
+            self.scopes[0].insert(name, sym);
         }
     }
 

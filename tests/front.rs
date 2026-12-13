@@ -1937,10 +1937,18 @@ fn redeclared_names_are_refused() {
         "int main(void) { int t; extern __bit t; return 0; }",
         // two `__bit` objects share a byte
         "__bit t; int main(void) { static __bit t; extern __bit t; return t; }",
-        "enum { t = 5 }; int main(void) { extern int t; return 0; }",
     ] {
         let o = rejects(src, "E-REDECL");
         assert_eq!(o.codes.len(), 1, "{src}: {:?}\n{}", o.codes, o.report);
+    }
+    // C99 6.7.8p5, 6.7.1p5
+    for src in [
+        "enum { t = 5 }; int main(void) { extern int t = 1; return t; }",
+        "int main(void) { extern int u = 1; return u; }",
+        "enum { f }; int main(void) { static void f(void); return 0; }",
+        "int main(void) { static void g(void); return 0; }",
+    ] {
+        rejects(src, "E-DECL");
     }
     // declarations with linkage repeat, and an inner block's `extern` reaches past an outer block's own object
     accepts(
