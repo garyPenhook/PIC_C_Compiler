@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.11.1
+
+* No change to the compiler. The test suite removes its scratch folders when a test program passes, so it no longer
+  fills the temporary directory; after a failure they are kept.
+
 ## 0.11.0
 
 * The built-in assembler (`--builtin-assembler`, or when no `pic-as` is found) now builds programs with assembly modules,

@@ -6,15 +6,48 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, Once};
 
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+/// A folder of this test program's own. It is removed when the program ends, unless something in it panicked: then all
+/// its folders stay, for the failure to be looked into (the messages name them).
 pub fn scratch(name: &str) -> PathBuf {
+    static CLEANUP: Once = Once::new();
+    CLEANUP.call_once(|| {
+        let report = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            PANICKED.store(true, Ordering::SeqCst);
+            report(info);
+        }));
+        // the test harness has no teardown of its own
+        unsafe {
+            atexit(remove_scratch);
+        }
+    });
     let d = std::env::temp_dir().join(format!("cpic-exec-{}-{name}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
+    SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).push(d.clone());
     d
+}
+
+static SCRATCH: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static PANICKED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" {
+    fn atexit(f: extern "C" fn()) -> std::ffi::c_int;
+}
+
+extern "C" fn remove_scratch() {
+    if !PANICKED.load(Ordering::SeqCst) {
+        for d in SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+            // a folder that will not go is only left behind
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
 }
 
 /// True when the simulator is there. Without it the execution tests would pass without running anything, so its

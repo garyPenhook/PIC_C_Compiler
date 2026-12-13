@@ -5,6 +5,8 @@
 
 use std::process::Command;
 
+mod common;
+
 fn program(filler: usize) -> String {
     let mut s = String::from(
         "volatile unsigned char sink;\nvolatile unsigned int out[3];\n\
@@ -22,8 +24,7 @@ fn program(filler: usize) -> String {
 
 #[test]
 fn the_tables_never_cross_a_page() {
-    let dir = std::env::temp_dir().join(format!("cpic-pool-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::scratch("pool");
     let mut narrowed = 0;
     let mut padded = 0;
     for filler in 0..300 {

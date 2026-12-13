@@ -5,6 +5,8 @@ use cpic::front::{FrontOptions, Output, compile_files};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod common;
+
 fn device() -> devdesc::Device {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("devices");
     devdesc::Device::load(&dir.join("18F27Q10.toml")).expect("the 18F27Q10 device description")
@@ -13,12 +15,7 @@ fn device() -> devdesc::Device {
 /// Compiles the sources as the files `f0.c`, `f1.c`, ... of one program.
 fn build(files: &[&str]) -> Output {
     static N: AtomicUsize = AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "cpic-link-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::scratch(&format!("link-{}", N.fetch_add(1, Ordering::Relaxed)));
     let paths: Vec<PathBuf> = files
         .iter()
         .enumerate()

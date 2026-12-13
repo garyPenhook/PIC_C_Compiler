@@ -357,6 +357,7 @@ mod tests {
         assert_eq!(n[0].pack, "PIC16F1xxxx_DFP");
         assert_eq!(n[0].devices, vec!["A".to_string(), "B".to_string()]);
         assert!(packs_needed(&d.join("missing")).is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
@@ -405,6 +406,7 @@ mod tests {
         // --pic-as beats CPIC_PICAS
         s.cli = Some(&new);
         assert_eq!(search_pic_as(&s).unwrap(), new);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -416,8 +418,9 @@ mod tests {
         // a bad explicit path is an error, not a fall-through to the install
         picas_in(&root, "v1.0");
         let bad = root.join("nope");
-        let s = PicAsSearch { cli: Some(&bad), env: None, config: None, path_dirs: vec![], roots: vec![root] };
+        let s = PicAsSearch { cli: Some(&bad), env: None, config: None, path_dirs: vec![], roots: vec![root.clone()] };
         assert!(search_pic_as(&s).unwrap_err()[0].contains("no such file"));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     fn pack(root: &Path, name: &str, ver: &str) -> PathBuf {
@@ -448,7 +451,9 @@ mod tests {
         // explicit folder wins; a bad one is an error
         let s = DfpSearch { explicit: Some(other.clone()), roots: vec![root.clone()], pack: "PIC18F-K_DFP", version: "1.9.1" };
         assert_eq!(search_dfp(&s).unwrap().dir, other);
-        let s = DfpSearch { explicit: Some(root.join("nope")), roots: vec![root], pack: "PIC18F-K_DFP", version: "1.9.1" };
+        let s = DfpSearch { explicit: Some(root.join("nope")), roots: vec![root.clone()], pack: "PIC18F-K_DFP", version: "1.9.1" };
         assert!(search_dfp(&s).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::remove_dir_all(&other).unwrap();
     }
 }

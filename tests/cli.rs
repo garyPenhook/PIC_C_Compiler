@@ -1,7 +1,9 @@
 //! Command-line behaviour that needs no assembler: assembly output (-S) and rejections.
 
-use std::path::PathBuf;
 use std::process::Command;
+
+mod common;
+use common::{root, scratch};
 
 fn cpic(args: &[&str]) -> (bool, String) {
     let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
@@ -12,16 +14,6 @@ fn cpic(args: &[&str]) -> (bool, String) {
         r.status.success(),
         String::from_utf8_lossy(&r.stderr).into_owned(),
     )
-}
-
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-}
-
-fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("cpic-test-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&d).unwrap();
-    d
 }
 
 #[test]
