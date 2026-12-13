@@ -1896,3 +1896,38 @@ fn the_address_of_a_local_is_not_passed_round_a_recursion() {
         accepts(&format!("{body} {END}"));
     }
 }
+
+/// An ordinary identifier has one meaning in a scope: only a typedef may be repeated, and only for the same type
+/// (C11 6.7p3).
+#[test]
+fn redeclared_names_are_refused() {
+    for src in [
+        "typedef int t; typedef long t;",
+        "typedef int t; typedef const int t;",
+        "typedef int *t; typedef const int *t;",
+        "typedef int t[]; typedef int t[3];",
+        "typedef struct { int a; } t; typedef struct { int a; } t;",
+        "int t; typedef int t;",
+        "extern int t[]; typedef int t;",
+        "void t(void); typedef int t;",
+        "enum { t }; typedef int t;",
+        "enum { t }; int t;",
+        "enum { t }; extern int t;",
+        "enum { t }; int t __at(0x500);",
+        "enum { t }; __bit t;",
+        "void f(int a, int a) { (void)a; }",
+        "void f(int a, int a);",
+    ] {
+        let o = rejects(&format!("{src}\nint main(void) {{ return 0; }}"), "E-REDECL");
+        assert_eq!(o.codes.len(), 1, "{src}: {:?}\n{}", o.codes, o.report);
+    }
+    for body in ["typedef int t; typedef char t;", "int t; typedef int t;"] {
+        rejects(&main_of(body), "E-REDECL");
+    }
+    rejects("void f(int t) { typedef int t; } int main(void) { return 0; }", "E-REDECL");
+    accepts(
+        "typedef int t; typedef int t; struct s; typedef struct s u; typedef struct s u;\n\
+         typedef int (*p)(int); typedef int (*p)(int x);\n\
+         int main(void) { typedef char t; typedef char t; t x = 1; return x; }",
+    );
+}

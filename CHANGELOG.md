@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.1
+
+* Fixed: some names declared twice in one scope were accepted: a `typedef` repeated for another type, or naming what is
+  already an object, a function or an enumeration constant; an object after an enumeration constant of its name; and two
+  parameters of one name. Each is now `E-REDECL`. A `typedef` repeated for the same type is still accepted (C11).
+* Still accepted, though C does not allow it: a `typedef` repeated for a type the compiler holds the same way (`int` and
+  `short`, `float` and `double`, a pointer with and without `restrict`); a clash with an object placed with `__at` above
+  data memory; and some clashes with a block-scope `extern` or function declaration.
+
 ## 0.10.0
 
 `<math.h>` is smaller and faster. On the PIC18F27Q10, cycles a call and bytes of flash added, before and now:

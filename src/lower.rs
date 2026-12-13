@@ -1299,6 +1299,11 @@ impl<'a> Lower<'a> {
                         );
                         return None;
                     }
+                    let mut names = std::collections::HashSet::new();
+                    if let Some((n, sp)) = params.iter().filter_map(|p| p.decl.name.as_ref()).find(|(n, _)| !names.insert(n)) {
+                        self.err("E-REDECL", *sp, format!("two parameters are named '{n}'"));
+                        return None;
+                    }
                     if *variadic && params.is_empty() {
                         // C99 6.7.5.3: `...` follows at least one parameter (va_start names the last of them)
                         self.err("E-DECL", span, "a variadic function needs a named parameter before '...'");
@@ -1914,7 +1919,7 @@ impl<'a> Lower<'a> {
         } else {
             self.scopes.last().unwrap().get(name)
         };
-        if let Some(Sym::Func(_) | Sym::Typedef(..)) = clash {
+        if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = clash {
             self.err(
                 "E-REDECL",
                 span,
@@ -3506,7 +3511,14 @@ impl<'a> Lower<'a> {
                     self.err("E-DECL", nspan, "a typedef cannot be initialised");
                     continue;
                 }
-                self.define(&name, Sym::Typedef(ty, q));
+                // a typedef may be repeated, but only for the same type (C11 6.7p3); it shares its scope's names with
+                // every other ordinary identifier
+                match self.scopes.last().and_then(|s| s.get(&name)) {
+                    Some(Sym::Typedef(t, p)) if *t == ty && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) => {}
+                    Some(Sym::Typedef(..)) => self.err("E-REDECL", nspan, format!("conflicting types for the typedef '{name}'")),
+                    Some(_) => self.err("E-REDECL", nspan, format!("'{name}' redeclared as a different kind of symbol")),
+                    None => self.define(&name, Sym::Typedef(ty, q)),
+                }
                 continue;
             }
             if let CTy::Func(fty) = &ty {
@@ -3942,7 +3954,7 @@ impl<'a> Lower<'a> {
                 return;
             }
             let a = a as u32;
-            if let Some(Sym::Func(_) | Sym::Typedef(..)) = self.scopes[0].get(name) {
+            if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = self.scopes[0].get(name) {
                 self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
                 return;
             }
@@ -4015,7 +4027,7 @@ impl<'a> Lower<'a> {
             }
             return;
         }
-        if let Some(Sym::Func(_) | Sym::Typedef(..)) = self.scopes[0].get(name) {
+        if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = self.scopes[0].get(name) {
             self.err(
                 "E-REDECL",
                 span,

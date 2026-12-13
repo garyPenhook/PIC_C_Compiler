@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| U | December 2026 | For `cpic` 0.10.1: no change to the text; more names declared twice in one scope are refused. |
 | T | December 2026 | For `cpic` 0.10.0: `<math.h>` is smaller and faster; its cost is given again (section 9.9). |
 | S | December 2026 | For `cpic` 0.9.0: every build writes a listing and keeps the intermediate files only with `--save-temps` (section 4.6.19); the assembly file holds its `;SYM` comments again, but no source line marks (chapter 6). |
 | R | December 2026 | For `cpic` 0.8.0: listing files with `--lst` (section 4.6.19); the assembly file kept holds no source marks or `;SYM` comments (chapter 6). |
