@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.11.1 (`cpic --version`). The built-in assembler takes assembly modules.
+Version 0.12.0 (`cpic --version`). A program can be written all in assembly.
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
@@ -69,7 +69,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 For the PIC18 and PIC16, `cpic` writes the hex and debugger files itself when no `pic-as` is found, or when asked with
 `--builtin-assembler`. The hex file is byte for byte the one `pic-as` makes from the same assembly.
 
-It assembles and links assembly modules (`.s`, `.S`) as well as inline assembly, with `banksel`, `pagesel`, `fcall`,
+It assembles and links assembly modules (`.s`, `.S`), inline assembly and programs written all in assembly, with `banksel`, `pagesel`, `fcall`,
 sections, macros and conditional assembly. It is not all of `pic-as`: what it does not know is an error that names the
 line. [Appendix E of the manual](docs/manual/assembler.md) describes it completely.
 

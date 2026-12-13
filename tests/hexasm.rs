@@ -251,11 +251,11 @@ fn elf_image(hex: &Path) -> (Vec<u8>, std::collections::BTreeMap<(u32, usize), u
 }
 
 /// The hex of `program` linked with `modules` for `device`, from both assemblers: `Err` when they differ or either fails.
-fn compare_modules(device: &str, program: &Path, modules: &[PathBuf], extra: &[String], dir: &Path) -> Result<(), String> {
+fn compare_modules(device: &str, program: Option<&Path>, modules: &[PathBuf], extra: &[String], dir: &Path) -> Result<(), String> {
     let build = |name: &str, own: &[&str]| {
         let hex = dir.join(name).join("p.hex");
         let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
-            .arg(program)
+            .args(program)
             .args(modules)
             .args(["--device", device, "-o"])
             .arg(&hex)
@@ -298,7 +298,7 @@ fn assembly_modules_match_pic_as() {
         let family = if pic16 { "c16" } else { "c" };
         let delta = vec![format!("-DDELTA={}", if pic16 { 2 } else { 1 })];
         let mut check = |what: &str, program: &Path, modules: &[PathBuf], extra: &[String]| {
-            if let Err(e) = compare_modules(device, program, modules, extra, &dir.join(format!("{what}{k}"))) {
+            if let Err(e) = compare_modules(device, Some(program), modules, extra, &dir.join(format!("{what}{k}"))) {
                 failures.push(format!("{what} on {device}: {e}"));
             }
         };
@@ -344,7 +344,7 @@ fn one_bit_names_match_pic_as() {
         std::fs::write(&module, format!("#include <xc.inc>\nPSECT bits,class=CODE,reloc=2,delta={delta}\n{lines} return\n END\n")).unwrap();
         let program = dir.join("main.c");
         std::fs::write(&program, "int main(void) { return 0; }\n").unwrap();
-        if let Err(e) = compare_modules(device, &program, &[module], &[], &dir.join(device)) {
+        if let Err(e) = compare_modules(device, Some(&program), &[module], &[], &dir.join(device)) {
             failures.push(format!("{device}: {e}"));
         }
     }
@@ -388,7 +388,7 @@ fn config_settings_match_pic_as() {
             std::fs::write(&module, format!("#include <xc.inc>\n{lines} END\n")).unwrap();
             let program = dir.join("main.c");
             std::fs::write(&program, "int main(void) { return 0; }\n").unwrap();
-            if let Err(e) = compare_modules(device, &program, &[module], &[], &dir.join(format!("{device}-{round}"))) {
+            if let Err(e) = compare_modules(device, Some(&program), &[module], &[], &dir.join(format!("{device}-{round}"))) {
                 failures.push(format!("{device} round {round}: {e}"));
             }
         }
@@ -412,7 +412,127 @@ fn the_manual_example_matches_pic_as() {
     let (program, module) = (dir.join("main.c"), dir.join("sum.S"));
     std::fs::write(&program, block("```c\n")).unwrap();
     std::fs::write(&module, block("```asm\n")).unwrap();
-    compare_modules("18F27Q10", &program, &[module], &[], &dir.join("out")).unwrap();
+    compare_modules("18F27Q10", Some(&program), &[module], &[], &dir.join("out")).unwrap();
+}
+
+/// The program of the manual's section on assembly alone builds, and as `pic-as` builds it.
+#[test]
+fn the_manual_program_in_assembly_matches_pic_as() {
+    let text = std::fs::read_to_string(common::root().join("docs/manual/assembler.md")).unwrap();
+    let example = &text[text.find("## E.4").unwrap()..];
+    let from = example.find("```asm\n").unwrap() + "```asm\n".len();
+    let source = &example[from..from + example[from..].find("\n```").unwrap() + 1];
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-manual-alone");
+    let module = dir.join("blink.S");
+    std::fs::write(&module, source).unwrap();
+    let pins = ["-Wl,-presetVec=0h".to_string(), "-Wl,-pisrVec=8h".to_string()];
+    compare_modules("18F27Q10", None, &[module], &pins, &dir.join("out")).unwrap();
+}
+
+/// Programs of assembly alone, with sections placed by `-Wl,-p`: vectors, a section two files share, a RAM section.
+#[test]
+fn programs_of_assembly_alone_match_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-alone");
+    let mut failures = Vec::new();
+    for (device, delta, vector) in [("18F27Q10", 1, "8h"), ("18F46K22", 1, "18h"), ("18F16Q41", 1, "8h"), ("16F18345", 2, "4h"), ("16F18056", 2, "4h")] {
+        let section = |name: &str, reloc: u32, nops: u32| format!("PSECT {name},class=CODE,reloc={reloc},delta={delta}\n REPT {nops}\n nop\n ENDM\n");
+        let first = dir.join(format!("a{device}.S"));
+        let second = dir.join(format!("b{device}.S"));
+        std::fs::write(
+            &first,
+            format!(
+                "#include <xc.inc>\n config {watchdog} = OFF\nPSECT udata_shr_,class={ram},space=1\nv: DS 2\n\
+                 PSECT resetVec,class=CODE,reloc=2,delta={delta}\nstart:\n goto main\n\
+                 PSECT isrVec,class=CODE,reloc=2,delta={delta}\n retfie\n\
+                 PSECT code\nmain:\n movlw low v\n goto main\n{}{} END start\n",
+                section("shared", 2, 3),
+                section("big", 2, 30),
+                ram = if delta == 2 { "COMMON" } else { "COMRAM" },
+                watchdog = if device == "18F46K22" { "WDTEN" } else { "WDTE" },
+            ),
+        )
+        .unwrap();
+        std::fs::write(&second, format!("#include <xc.inc>\n{}{} END\n", section("shared", 4, 2), section("other", 2, 7))).unwrap();
+        for (k, pins) in [vec![], vec!["shared=100h"], vec!["shared=0x20", "big=200h"], vec![if device == "18F16Q41" { "udata_shr_=510h" } else { "udata_shr_=7Ah" }]].into_iter().enumerate() {
+            let options: Vec<String> = ["resetVec=0h".to_string(), format!("isrVec={vector}")]
+                .into_iter()
+                .chain(pins.iter().map(|p| p.to_string()))
+                .map(|p| format!("-Wl,-p{p}"))
+                .collect();
+            if let Err(e) = compare_modules(device, None, &[first.clone(), second.clone()], &options, &dir.join(format!("{device}-{k}"))) {
+                failures.push(format!("{device} {pins:?}: {e}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Where `pic-as` puts each file's part of a section named by `-p`, and EEPROM placed by it.
+#[test]
+fn placed_parts_and_eeprom_match_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-parts");
+    let write = |name: &str, body: String| {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("#include <xc.inc>\n{body} END\n")).unwrap();
+        path
+    };
+    for (k, (first, one, second, two)) in [(2, "db 1", 1, "db 2"), (2, "nop", 4, "db 2"), (2, "db 1,2,3", 4, "nop"), (1, "db 1", 2, "db 2"), (2, "db 1", 2, "nop\n return"), (4, "db 1", 1, "db 2")].into_iter().enumerate() {
+        let a = write(&format!("a{k}.S"), format!("PSECT shared,class=CODE,reloc={first}\n {one}\n"));
+        let b = write(&format!("b{k}.S"), format!("PSECT shared,class=CODE,reloc={second}\n {two}\n"));
+        compare_modules("18F27Q10", None, &[a, b], &["-Wl,-pshared=100h".into()], &dir.join(k.to_string())).unwrap();
+    }
+    for (device, delta, value, address) in [("18F27Q10", 1, "db", "310010h"), ("16F18345", 2, "dw", "0F010h")] {
+        let module = write(&format!("e{device}.S"), format!("PSECT eeprom_data,class=EEDATA,space=3,delta={delta}\n {value} 11h,22h\n"));
+        compare_modules(device, None, &[module], &[format!("-Wl,-peeprom_data={address}")], &dir.join(device)).unwrap();
+    }
+}
+
+#[test]
+fn assembly_alone_refuses_what_it_cannot_do() {
+    let dir = common::scratch("hexasm-alone-errors");
+    let module = dir.join("a.S");
+    std::fs::write(&module, "#include <xc.inc>\nPSECT v,class=CODE,reloc=2\n nop\n END\n").unwrap();
+    for (options, message) in [
+        (vec!["-Wl,-pv=0h", "-Wl,-pv=8h"], "gives the section 'v' an address twice"),
+        (vec!["-Wl,-pw=0h"], "no file has a section of that name"),
+        (vec!["-Wl,-pv=1h"], "off its 'reloc' boundary"),
+        (vec!["-Wl,-Map=x"], "only -Wl,-pNAME=ADDRESS is taken"),
+        (vec!["-S"], "made from C"),
+        (vec!["--stack-size", "10"], "is for C"),
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+            .arg(&module)
+            .args(["--device", "18F27Q10", "--builtin-assembler", "-o"])
+            .arg(dir.join("a.hex"))
+            .args(&options)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && text.contains(message), "{options:?}: {text}");
+    }
+    // memory the part does not have, which `pic-as` would take
+    let data = dir.join("d.S");
+    std::fs::write(&data, "#include <xc.inc>\nPSECT udata_acs\nv: DS 1\nPSECT eeprom_data,class=EEDATA,space=3\n db 1\n END\n").unwrap();
+    for option in ["-Wl,-pudata_acs=3000h", "-Wl,-peeprom_data=0h"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+            .arg(&data)
+            .args(["--device", "18F27Q10", "--builtin-assembler", "-o"])
+            .arg(dir.join("d.hex"))
+            .arg(option)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success() && text.contains("does not fit in the part's memory"), "{option}: {text}");
+    }
 }
 
 /// Sections of random sizes in several modules: the linker's choice of addresses.
@@ -463,7 +583,7 @@ fn random_sections_are_placed_as_by_pic_as() {
             })
             .collect();
         let extra = vec![format!("-DDELTA={}", if pic16 { 2 } else { 1 })];
-        if let Err(e) = compare_modules(device, &program, &modules, &extra, &dir.join(seed.to_string())) {
+        if let Err(e) = compare_modules(device, Some(&program), &modules, &extra, &dir.join(seed.to_string())) {
             failures.push(format!("seed {seed} on {device}: {e}"));
         }
     }

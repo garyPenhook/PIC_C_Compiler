@@ -93,6 +93,8 @@ struct Unit<'a> {
     labels: HashMap<&'a str, u32>,
     /// Names `GLOBAL` or `EXTRN` shares with other files.
     globals: HashSet<&'a str>,
+    /// The labels that are in data memory.
+    data: HashSet<&'a str>,
     /// The statement that gives each `equ` its value.
     defined_at: HashMap<&'a str, usize>,
 }
@@ -1028,7 +1030,7 @@ pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
 
 /// As [`assemble`], with what the debugger files need.
 pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<String>> {
-    link(text, &[], &[], dev)
+    link(text, &[], &[], &[], dev)
 }
 
 /// The lines of one file, with where each is from: what `#line` says, else its place in the text. Comments are taken out.
@@ -1151,6 +1153,7 @@ fn report(errors: Vec<(usize, Origin, String)>, modules: &[Module], files: &[Str
     errors
         .into_iter()
         .map(|(unit, o, e)| match unit {
+            0 if o.at == 0 => e,
             0 => format!("line {}: {e}", o.at),
             _ if o.line == 0 => format!("{}: {e}", modules[unit - 1].name),
             _ => format!("{}: line {}: {e}", files[o.file as usize], o.line),
@@ -1158,10 +1161,18 @@ fn report(errors: Vec<(usize, Origin, String)>, modules: &[Module], files: &[Str
         .collect()
 }
 
-/// Assembles the program `text` with `modules` and links them for `dev`. `reserved` are the data addresses
+/// A section put at an address by name, as the linker option `-Wl,-pNAME=ADDRESS` does: the address is in the units of
+/// the section's location counter.
+pub struct Pin {
+    pub name: String,
+    pub address: u32,
+}
+
+/// Assembles the program `text` with `modules` and links them for `dev`. `pins` place sections by name; `text` is empty
+/// for a program that is all assembly. `reserved` are the data addresses
 /// `(first, one past the last)` that the program's objects occupy and the modules' must stay clear of. An error in the
 /// program's own text names its line there; one in a module names the module and its line.
-pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], dev: &Device) -> Result<Assembled, Vec<String>> {
+pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin], dev: &Device) -> Result<Assembled, Vec<String>> {
     let part = Part::of(dev);
     let pic16 = part.pic16();
     let device = device_symbols(dev);
@@ -1226,6 +1237,9 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], dev: &Devic
                 }
                 if !defined.insert(name) || asm.units[unit].equs.contains_key(name) {
                     error!("'{name}' is defined twice");
+                }
+                if current.is_some_and(|s| sections[s].data) {
+                    asm.units[unit].data.insert(name);
                 }
                 match current {
                     Some(s) if sections[s].absolute => {
@@ -1360,14 +1374,66 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], dev: &Devic
     // the sections the linker places, clear of the absolute ones and of what is reserved
     let mut taken: [Taken; 3] = Default::default();
     taken[Space::Data as usize].keep(reserved);
+    for s in sections.iter().filter(|s| s.absolute) {
+        let space = place::class(dev, s.class).map_or(if s.data { Space::Data } else { Space::Program }, |c| c.space);
+        taken[space as usize].keep(&s.used);
+    }
+    // then those named on the command line: each file's part of one follows the last, from the address given
+    let mut pinned = vec![false; sections.len()];
+    let none = Origin { file: 0, line: 0, at: 0 };
+    for pin in pins {
+        let mut at = pin.address;
+        let parts: Vec<usize> = (0..sections.len()).filter(|&k| sections[k].name == pin.name).collect();
+        if parts.is_empty() {
+            errors.push((0, none, format!("-Wl,-p{}: no file has a section of that name", pin.name)));
+        }
+        for k in parts {
+            let used = sections[k].end > 0 || moving.iter().any(|m| m.1 == k);
+            let s = &mut sections[k];
+            pinned[k] = true;
+            if !used {
+                continue;
+            }
+            let space = place::class(dev, s.class).map_or(if s.data { Space::Data } else { Space::Program }, |c| c.space);
+            // the address is that of the hex file (for the PIC16's EEPROM, words from its start there), and the part has to
+            // have that memory: `pic-as` takes any address, and the bytes end up in the wrong memory or in none
+            let to = u64::from(at) + u64::from(s.end);
+            let within = |from: u32, end: u32| at >= from && to <= u64::from(end);
+            let fits = match space {
+                Space::Program => within(0, dev.memory.program.size),
+                Space::Data => place::ram(dev).iter().any(|&(from, end)| within(from, end)),
+                Space::Eeprom => within(dev.memory.eeprom.start, dev.memory.eeprom.start + dev.memory.eeprom.size),
+            };
+            // the PIC16 counts what is taken of its EEPROM from the start of it
+            let offset = if fits && space == Space::Eeprom && pic16 { at - dev.memory.eeprom.start } else { at };
+            let why = if s.absolute {
+                Some("is absolute: -Wl,-p cannot move it")
+            } else if space == Space::Program && pic16 && s.delta != 2 {
+                Some("is in program memory: it needs 'delta=2'")
+            } else if at == pin.address && at % s.reloc.max(1) != 0 {
+                Some("has an address off its 'reloc' boundary")
+            } else if !fits {
+                Some("does not fit in the part's memory at that address")
+            } else if !taken[space as usize].pin(offset, offset + s.end) {
+                Some("would overlap what is already there")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                errors.push((s.unit, none, format!("the section '{}' {why}", s.name)));
+                continue;
+            }
+            s.base = at;
+            // as `pic-as` does (measured): on the PIC18 a part with `reloc=2` is padded to a word, so that the next does
+            // not start in the middle of one; with any other `reloc`, and on the PIC16, the next follows at once
+            at += if !pic16 && s.reloc == 2 { s.end.next_multiple_of(2) } else { s.end };
+        }
+    }
     let mut pieces = Vec::new();
     let mut placed_sections = Vec::new();
     for (k, s) in sections.iter().enumerate() {
         let class = place::class(dev, s.class);
-        if s.absolute {
-            let space = class.map_or(if s.data { Space::Data } else { Space::Program }, |c| c.space);
-            taken[space as usize].keep(&s.used);
-        } else if s.end > 0 || moving.iter().any(|m| m.1 == k) {
+        if !s.absolute && !pinned[k] && (s.end > 0 || moving.iter().any(|m| m.1 == k)) {
             let at = lines.iter().find(|l| l.section == k).map_or(Origin { file: 0, line: 0, at: 0 }, |l| l.origin);
             match class {
                 None if s.class.is_empty() => errors.push((s.unit, at, format!("the section '{}' has no class to place it by: it is not one `<xc.inc>` declares for this part", s.name))),
@@ -1535,8 +1601,10 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], dev: &Devic
     let mut symbols: Vec<Symbol> = Vec::new();
     for (k, u) in asm.units.iter().enumerate() {
         asm.unit.set(k);
-        let shown = |n: &str| if k == 0 { !temporary(n) } else { u.globals.contains(n) };
-        symbols.extend(u.labels.iter().filter(|(n, _)| shown(n)).map(|(&n, &value)| Symbol { name: n.into(), value, code: true }));
+        // a program that is all assembly has every label of its files
+        // (but not the names a macro's `LOCAL` makes)
+        let shown = |n: &str| if k == 0 { !temporary(n) } else { (text.is_empty() && !n.starts_with("??")) || u.globals.contains(n) };
+        symbols.extend(u.labels.iter().filter(|(n, _)| shown(n)).map(|(&n, &value)| Symbol { name: n.into(), value, code: !u.data.contains(n) }));
         // (a `$` in an `equ` is the place it is used, so such a name has no one value)
         symbols.extend(u.equs.iter().filter(|(n, e)| (k == 0 || u.globals.contains(*n)) && !e.contains('$')).filter_map(|(&n, e)| {
             Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+* A program can be written all in assembly: with no C file, the `.s`/`.S` files are assembled and linked alone, with no
+  start-up code added (PIC18 and PIC16, with `pic-as` or the built-in assembler). The manual's Appendix E, section E.4,
+  has a complete program with an interrupt handler.
+* New: `-Wl,-pNAME=ADDRESS` places a section at an address, for reset and interrupt vectors.
+* The manual's C examples include `<cpic.h>` unless they use something that only `<xc.h>` has.
+
 ## 0.11.1
 
 * No change to the compiler. The test suite removes its scratch folders when a test program passes, so it no longer

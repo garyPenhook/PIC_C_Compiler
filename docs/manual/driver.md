@@ -237,6 +237,7 @@ purpose.
 | | `--vla-size N` | bytes of the pool of variable length arrays | 256 | 4.6.12 |
 | Tools | `--devices DIR` | device descriptions to use instead of the built-in ones | built in | 4.6.13 |
 | | `--pic-as PATH` | the `pic-as` assembler (PIC18, PIC16) | searched for | 4.6.14 |
+| | `-Wl,-pNAME=ADDRESS` | place a section of the assembly files at an address (PIC18, PIC16) | — | [E.4](assembler.md#e4-a-program-all-in-assembly) |
 | | `--builtin-assembler` | write the hex and debugger files without `pic-as` (PIC18, PIC16) | off, unless no `pic-as` is found | 4.6.14 |
 | | `--dfp DIR` | the device pack | searched for | 4.6.15 |
 
@@ -438,7 +439,7 @@ names the same symbols at the same addresses and gives each instruction the same
 makes; the test suite compares these for every part. Its DWARF information is version 2 and describes `NAME.S` alone,
 and the map is `cpic`'s own: the address ranges the program takes and its symbols.
 
-It assembles and links inline assembly and assembly modules. [Appendix E](assembler.md) describes it completely: what it
+It assembles and links inline assembly, assembly modules and programs written all in assembly (no C file). [Appendix E](assembler.md) describes it completely: what it
 writes, the language it accepts, how it places sections, its messages, and where it differs from `pic-as`.
 
 It is not used by itself when `CPIC_PICAS` or the settings file names a `pic-as` that is not there: that is an error, as
@@ -456,7 +457,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.11.1`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.12.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have

@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| Z | December 2026 | For `cpic` 0.12.0: section E.4, new, describes programs written all in assembly and `-Wl,-p`, with a complete example; the sections of Appendix E after it are renumbered; examples that need nothing from `<xc.h>` include `<cpic.h>`. |
 | Y | December 2026 | For `cpic` 0.11.1: no change to the text; the compiler is the same, and its tests remove their scratch folders. |
 | X | December 2026 | For `cpic` 0.11.0: Appendix E, new, describes the built-in assembler, which now takes assembly modules (sections 4.6.14 and 5.12.4). |
 | W | December 2026 | For `cpic` 0.10.3: no change to the text; a block-scope `extern` for the name of a file-scope enumeration constant or `typedef` is accepted. |

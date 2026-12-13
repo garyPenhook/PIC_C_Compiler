@@ -279,7 +279,7 @@ They have not been run on a board. This is the first of them:
 ```c
 // Prints lines over EUSART1.
 // Part: PIC18F27Q10. Register facts: DS40002043F 5.6.5, 18.2, 29.6.
-#include <xc.h>
+#include <cpic.h>
 #include <stdio.h>
 #pragma config FEXTOSC = OFF
 #pragma config RSTOSC = HFINTOSC_64MHZ

@@ -188,6 +188,15 @@ pub struct Modules {
 }
 
 pub fn run_pic_as_with(pic_as: &Path, dev: &Device, asm: &Path, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
+    pic_as_run(pic_as, dev, Some(asm), modules, dfp, hex, map)
+}
+
+/// As [`run_pic_as_with`] for a program that is all assembly: the modules, and no generated file.
+pub fn run_pic_as_alone(pic_as: &Path, dev: &Device, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
+    pic_as_run(pic_as, dev, None, modules, dfp, hex, map)
+}
+
+fn pic_as_run(pic_as: &Path, dev: &Device, asm: Option<&Path>, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
     let cpu = dev.device.name.strip_prefix("PIC").unwrap_or(&dev.device.name).to_string();
     let mut cmd = Command::new(pic_as);
     cmd.arg(format!("-mcpu={cpu}"))
@@ -204,7 +213,7 @@ pub fn run_pic_as_with(pic_as: &Path, dev: &Device, asm: &Path, modules: &Module
         cmd.args(&modules.options);
         cmd.args(modules.reserved.iter().filter(|(s, e)| s < e).map(|(s, e)| format!("-mreserve=ram@0x{s:X}:0x{:X}", e - 1)));
     }
-    let mut inputs = vec![asm];
+    let mut inputs: Vec<&Path> = asm.into_iter().collect();
     inputs.extend(modules.files.iter().map(|p| p.as_path()));
     run_in_build_dir(cmd, pic_as, hex, &inputs)
 }

@@ -961,7 +961,7 @@ about (`W-PERSISTENT`). It is written before the type or beside it, not after a 
 
 <!-- check: results boots:1 done:1; expect boots=3 done=1 -->
 ```c
-#include <xc.h>
+#include <cpic.h>
 volatile unsigned char boots, done;
 __persistent unsigned int magic;
 __persistent unsigned char count;
@@ -1193,7 +1193,7 @@ initialiser, are written into the hex file, so they are set when the part is pro
 
 <!-- check: results r:1 done:1; device 16F18076; expect r=14 done=1 -->
 ```c
-#include <xc.h>
+#include <cpic.h>
 
 __eeprom unsigned char count = 3;
 __eeprom unsigned int limit[2] = { 10, 20 };
@@ -1716,7 +1716,7 @@ source has a vector number, and the controller jumps through the entry of that n
 
 <!-- check: device 18F16Q41; results ticks:1 which:1 done:1; expect ticks=1 which=36 done=1 -->
 ```c
-#include <xc.h>
+#include <cpic.h>
 volatile unsigned char ticks, which = 99, done;
 
 void __interrupt(irq(TMR0)) on_timer0(void)

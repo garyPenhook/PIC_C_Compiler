@@ -6,12 +6,12 @@ use cpic::{front, pp};
 
 use backend::codegen::generate;
 use backend::codegen::ram_ranges;
-use backend::driver::{Modules, report, run_pic_as_with, target_of, usage_summary};
+use backend::driver::{Modules, report, run_pic_as_alone, run_pic_as_with, target_of, usage_summary};
 use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
   -std=c99, -std=c11
                   the language standard (default c11)
@@ -35,9 +35,13 @@ const USAGE: &str = "usage: cpic <file.c>... --device NAME [-o FILE] [-std=c99|c
   --builtin-assembler
                   assemble and link without pic-as or a device pack (PIC18 and PIC16; used by itself when
                   no pic-as is found)
+  -Wl,-pNAME=ADDRESS
+                  place the section NAME of the assembly files at ADDRESS (PIC18 and PIC16)
   --pic-as PATH   the pic-as assembler (default: $CPIC_PICAS, the settings file, PATH, the newest MPLAB XC8)
   --dfp DIR       the device pack's xc8 folder (default: $CPIC_DFP, the settings file, then an installed pack, also looked
                   for in $CPIC_PACKS)
+  Files ending in .c are C; in .s, .S, .asm or .as assembly. With no C file the program is the
+  assembly alone: nothing is added to it.
   -h, --help      print this text
   -V, --version   print the version";
 
@@ -112,6 +116,143 @@ fn listing_text(asm: &str, modules: &Modules) -> String {
     text
 }
 
+/// `-Wl,-pNAME=ADDRESS`, the one linker option taken: the section `NAME` goes at `ADDRESS`. A number is decimal, or
+/// hexadecimal written `0x8` or `8h`, as the linker reads it.
+fn pin(option: &str) -> Result<backend::hexasm::Pin, String> {
+    let wrong = || format!("of the linker's options only -Wl,-pNAME=ADDRESS is taken, not `{option}`");
+    let (name, address) = option.strip_prefix("-Wl,-p").and_then(|o| o.split_once('=')).ok_or_else(wrong)?;
+    let lower = address.to_ascii_lowercase();
+    let value = match (lower.strip_prefix("0x"), lower.strip_suffix('h')) {
+        (Some(hex), _) | (None, Some(hex)) => u32::from_str_radix(hex, 16),
+        (None, None) => lower.parse(),
+    };
+    match value {
+        Ok(address) if !name.is_empty() => Ok(backend::hexasm::Pin { name: name.to_string(), address }),
+        _ => Err(wrong()),
+    }
+}
+
+/// The assembler for a PIC18 or PIC16 build: a `pic-as`, or `None` for the built-in one, which is used when asked for and
+/// when none is installed or named.
+fn choose_assembler(builtin: bool, named: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
+    if builtin {
+        return match named {
+            Some(_) => Err("--builtin-assembler and --pic-as name two assemblers: give one".into()),
+            None => Ok(None),
+        };
+    }
+    match toolchain::resolve_pic_as(named.as_deref()) {
+        Ok(p) => Ok(Some(p)),
+        // not when one was named and is wrong
+        Err(e) if named.is_none() && !toolchain::pic_as_configured() => {
+            eprintln!("cpic: note: using the built-in assembler: {}", e.lines().next().unwrap_or_default());
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// What a build of assembly files alone is told.
+struct AssemblyOnly {
+    out: Option<PathBuf>,
+    builtin: bool,
+    pic_as: Option<PathBuf>,
+    dfp: Option<PathBuf>,
+    save_temps: bool,
+    pins: Vec<backend::hexasm::Pin>,
+    linker_options: Vec<String>,
+}
+
+/// Assembles and links a program that is all assembly: nothing is added to it, no start-up code and no vectors. Files
+/// named like the output are sources here (`prog.S` beside `prog.hex`), so none of them is written or removed.
+fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontOptions, o: AssemblyOnly) -> ExitCode {
+    if dev.device.family == "dspic33" {
+        return fail("a program that is all assembly is for the PIC18 and PIC16: build a dsPIC33 one with XC-DSC");
+    }
+    let mut stems = Vec::new();
+    for m in &modules.files {
+        let stem = m.file_stem().map(|s| s.to_os_string());
+        if stems.contains(&stem) {
+            return fail(format!("{} has the same name as another assembly module: rename it", m.display()));
+        }
+        stems.push(stem);
+    }
+    // as `pic-as`, which writes `NAME.hex` for an output name with another extension or none
+    let hex = o.out.unwrap_or_else(|| modules.files[0].with_extension("hex"));
+    let hex = if hex.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) { hex } else { hex.with_extension("hex") };
+    if let Some(parent) = hex.parent().filter(|p| !p.as_os_str().is_empty())
+        && let Err(e) = std::fs::create_dir_all(parent)
+    {
+        return fail(format!("cannot make {}: {e}", parent.display()));
+    }
+    let map_path = hex.with_extension("map");
+    let pic_as = match choose_assembler(o.builtin, o.pic_as) {
+        Ok(found) => found,
+        Err(e) => return fail(e),
+    };
+    if let Some(pic_as) = pic_as {
+        let pack = match toolchain::resolve_dfp(o.dfp.as_deref(), &[], &dev.device.pack, &dev.device.pack_version) {
+            Ok(d) => d,
+            Err(e) => return fail(e),
+        };
+        if !pack.exact {
+            eprintln!("cpic: warning: device pack {} {} is not installed; using {} ({})", dev.device.pack, dev.device.pack_version, pack.version, pack.dir.display());
+        }
+        modules.options.extend(fo.include_dirs.iter().map(|d| format!("-I{}", d.display())));
+        modules.options.extend(fo.defines.iter().map(|(n, v)| format!("-D{n}={v}")));
+        modules.options.extend(o.linker_options);
+        match run_pic_as_alone(&pic_as, dev, &modules, &pack.dir, &hex, &map_path) {
+            Ok(run) => {
+                for line in run.output.lines().filter(|l| !run.ok || l.contains("error") || l.contains("warning")) {
+                    eprintln!("pic-as: {line}");
+                }
+                if !run.ok {
+                    return fail("the assembler or linker failed");
+                }
+            }
+            Err(e) => return fail(e),
+        }
+    } else {
+        let linked: Result<Vec<_>, _> = modules.files.iter().map(|m| cpic::asmpp::module(m, &fo.include_dirs, &fo.defines, dev)).collect();
+        let mut program = match linked.and_then(|linked| backend::hexasm::link("", &linked, &[], &o.pins, dev).map_err(|e| e.join("\ncpic: error: "))) {
+            Ok(p) => p,
+            Err(e) => {
+                eprintln!("cpic: error: {e}");
+                return fail("the built-in assembler failed");
+            }
+        };
+        // the debugger files name their sources in full
+        let full = |name: &str| std::path::absolute(name).map_or_else(|_| name.to_string(), |p| p.display().to_string());
+        program.files.iter_mut().skip(1).for_each(|f| *f = full(f));
+        let source = full(&modules.files[0].display().to_string());
+        let stem = modules.files[0].file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let mut outputs = vec![
+            (hex.clone(), program.hex().into_bytes()),
+            (hex.with_extension("elf"), backend::hexdebug::elf(&program, dev, &source)),
+            (map_path, backend::hexdebug::map(&program, dev).into_bytes()),
+        ];
+        if o.save_temps {
+            outputs.push((hex.with_extension("sym"), backend::hexdebug::sym(&program, &source, &format!("{stem}.o")).into_bytes()));
+        }
+        for (path, bytes) in outputs {
+            if let Err(e) = std::fs::write(&path, bytes) {
+                return fail(format!("cannot write {}: {e}", path.display()));
+            }
+        }
+    }
+    // a listing left by a C build of the same name would not be this program's
+    let _ = std::fs::remove_file(hex.with_extension("lst"));
+    if !o.save_temps {
+        // not `NAME.S`: here that is a source file
+        for ext in ["sym", "cmf", "hxl"] {
+            let _ = std::fs::remove_file(hex.with_extension(ext));
+        }
+    }
+    let names: Vec<String> = modules.files.iter().map(|f| f.display().to_string()).collect();
+    eprintln!("cpic: {} -> {}", names.join(" "), hex.display());
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
     // the front end and the back end walk expression trees recursively: a large stack keeps deep (but legal) input from overflowing it
     match std::thread::Builder::new()
@@ -140,6 +281,7 @@ fn real_main() -> ExitCode {
     let mut speed = false;
     let mut stack_size: Option<u32> = None;
     let mut modules = Modules::default();
+    let (mut pins, mut linker_options) = (Vec::new(), Vec::new());
     let mut fo = front::FrontOptions::default();
     while let Some(a) = args.next() {
         let mut value = |what: &str| args.next().ok_or_else(|| format!("{a} needs {what}"));
@@ -161,6 +303,15 @@ fn real_main() -> ExitCode {
                 Ok(())
             }
             "--dfp" => value("a folder").map(|v| dfp = Some(v.into())),
+            s if s.starts_with("-Wl,") => pin(s).and_then(|p| {
+                // `pic-as` refuses a second address for a section too
+                if pins.iter().any(|q: &backend::hexasm::Pin| q.name == p.name) {
+                    return Err(format!("-Wl,-p gives the section '{}' an address twice", p.name));
+                }
+                pins.push(p);
+                linker_options.push(s.to_string());
+                Ok(())
+            }),
             "--save-temps" | "-save-temps" => {
                 save_temps = true;
                 Ok(())
@@ -262,9 +413,9 @@ fn real_main() -> ExitCode {
             return fail(e);
         }
     }
-    let Some(file) = files.first().cloned() else {
+    if files.is_empty() && modules.files.is_empty() {
         return fail(format!("no source file\n{USAGE}"));
-    };
+    }
     let Some(device) = device else {
         return fail("no --device given");
     };
@@ -279,6 +430,20 @@ fn real_main() -> ExitCode {
             dev.device.name, dev.device.family
         ));
     }
+
+    if !linker_options.is_empty() && modules.files.is_empty() {
+        return fail("-Wl,-p places the sections of assembly files: none is named");
+    }
+    let Some(file) = files.first().cloned() else {
+        if asm_only || listing || want_report {
+            return fail("-S, --lst and --report are made from C: a program that is all assembly has none of them");
+        }
+        if let Some(option) = std::env::args().find(|a| matches!(a.as_str(), "--ir" | "--stack-size" | "--vla-size")) {
+            return fail(format!("{option} is for C: a program that is all assembly does not take it"));
+        }
+        let options = AssemblyOnly { out, builtin, pic_as, dfp, save_temps, pins, linker_options };
+        return assembly_only(&dev, modules, &fo, options);
+    };
 
     let user_includes = fo.include_dirs.len();
     // the device pack's headers, for a program that includes one by name, searched after the user's -I folders; a missing
@@ -436,6 +601,9 @@ fn real_main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     if dev.device.family == "dspic33" {
+        if !linker_options.is_empty() {
+            return fail("-Wl,-p is for the PIC18 and PIC16");
+        }
         if builtin {
             return fail("--builtin-assembler is for the PIC18 and PIC16: the dsPIC33 needs XC-DSC");
         }
@@ -512,16 +680,8 @@ fn real_main() -> ExitCode {
         ram_ranges(&generated.objs, &generated.layout)
     };
     modules.reserved.extend(program.reserved.iter().copied());
-    let found = if builtin { Err(String::new()) } else { toolchain::resolve_pic_as(pic_as.as_deref()) };
-    let pic_as = match found {
-        Ok(p) => Some(p),
-        // with no pic-as installed, a program the built-in assembler can take is still built
-        Err(_) if builtin => None,
-        // not when one was named and is wrong
-        Err(e) if pic_as.is_none() && !toolchain::pic_as_configured() => {
-            eprintln!("cpic: note: using the built-in assembler: {}", e.lines().next().unwrap_or_default());
-            None
-        }
+    let pic_as = match choose_assembler(builtin, pic_as) {
+        Ok(found) => found,
         Err(e) => return fail(e),
     };
     let Some(pic_as) = pic_as else {
@@ -536,7 +696,7 @@ fn real_main() -> ExitCode {
             Ok(m) => m,
             Err(e) => return fail(e),
         };
-        match backend::hexasm::link(&generated.out.text, &linked, &modules.reserved, &dev) {
+        match backend::hexasm::link(&generated.out.text, &linked, &modules.reserved, &pins, &dev) {
             Ok(program) => {
                 // the debugger files name the assembly file by its full path, as `pic-as`'s do
                 let source = std::path::absolute(&asm_path).unwrap_or_else(|_| asm_path.clone()).display().to_string();
@@ -612,6 +772,7 @@ fn real_main() -> ExitCode {
     for (n, v) in &fo.defines {
         modules.options.push(format!("-D{n}={v}"));
     }
+    modules.options.append(&mut linker_options);
     if let Err(e) = write_asm(&generated.out.text) {
         return fail(e);
     }

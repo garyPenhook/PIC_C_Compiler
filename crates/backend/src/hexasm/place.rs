@@ -4,8 +4,8 @@
 //! so that a bank's own sections come before those that may go in any bank), then by their own size, the larger first,
 //! then the later file first, then in the order declared. A section goes in the first of its class's ranges that has
 //! room. A bank's sections go as low as they can. Program memory, `ABS1` and `BIGRAM` are filled from the top, the
-//! higher free runs first, except that a run left above a section already placed is filled from its bottom. (Measured
-//! on `pic-as` 4.00; `tests/hexasm.rs` compares.)
+//! higher free runs first, except that a run left above a section already placed is filled from its bottom, unless that
+//! section is at the bottom of the range. (Measured on `pic-as` 4.00; `tests/hexasm.rs` compares.)
 
 use devdesc::Device;
 
@@ -43,6 +43,11 @@ fn blocks(end: u32, size: u32) -> Vec<(u32, u32)> {
 }
 
 /// The class `name` of the part, or `None` for one the built-in assembler does not have.
+/// The part's RAM.
+pub(super) fn ram(dev: &Device) -> Vec<(u32, u32)> {
+    merged(dev.memory.data.gpr.iter().filter(|r| !r.system && r.end > r.start).map(|r| (r.start, r.end)).collect())
+}
+
 pub(super) fn class(dev: &Device, name: &str) -> Option<Class> {
     let pic16 = dev.device.family == "pic16e";
     let d = &dev.memory.data;
@@ -98,22 +103,36 @@ pub(super) struct Taken {
 }
 
 impl Taken {
+    /// Takes `from..to` for a section put there by name (`-Wl,-p`), unless something has part of it.
+    pub(super) fn pin(&mut self, from: u32, to: u32) -> bool {
+        let free = !self.ranges.iter().any(|&(s, e, _)| s < to && e > from);
+        if free && to > from {
+            self.ranges.push((from, to, true));
+        }
+        free
+    }
+
     pub(super) fn keep(&mut self, ranges: &[(u32, u32)]) {
         self.ranges.extend(ranges.iter().map(|&(s, e)| (s, e, false)));
     }
 
-    /// The free runs of `start..end`, lowest first, each with whether a section the linker placed ends where it starts.
+    /// The free runs of `start..end`, lowest first, each with whether a section the linker placed ends where it starts,
+    /// in a run of such sections that does not begin at `start`.
     fn gaps(&self, start: u32, end: u32) -> Vec<(u32, u32, bool)> {
         let mut used: Vec<(u32, u32, bool)> = self.ranges.iter().copied().filter(|&(s, e, _)| s < end && e > start).collect();
         used.sort_unstable();
         let mut gaps = Vec::new();
         let (mut at, mut after) = (start, false);
+        // where the run of placed sections that ends at `at` began
+        let mut run = None;
         for (s, e, placed) in used {
             if s > at {
                 gaps.push((at, s, after));
+                run = None;
             }
             if e >= at {
-                (at, after) = (e, placed);
+                run = placed.then(|| run.unwrap_or(s));
+                (at, after) = (e, run.is_some_and(|r| r > start));
             }
         }
         if at < end {
@@ -148,7 +167,7 @@ pub(super) fn place(pieces: &[Piece], taken: &mut [Taken; 3]) -> Result<Vec<u32>
             }
             // from the top, except the room left above a section already placed: the higher runs are tried first
             taken.gaps(start, end).iter().rev().find_map(|gap @ &(from, to, above)| {
-                if above && from > start {
+                if above {
                     low(gap)
                 } else {
                     Some(to.checked_sub(p.size)? / align * align).filter(|&a| a >= from)
