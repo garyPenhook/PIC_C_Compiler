@@ -5,41 +5,38 @@ PIC18 and the enhanced mid-range PIC16 (all 67 parts with a description). C99/C1
 interrupts, `#pragma config`, compile-time `printf`, `_Generic`, compound literals and one-dimensional variable length
 arrays, in one or several source files (ADR 0011). The tests run programs for the PIC18F27Q10 in a simulator.
 
-## Next, first: floating-point speed and size
-Measured 2026-12-12 (cpic 0.4.2) on the PIC18F27Q10, in the simulator, against XC8 v4.00 and Basil: 32 inputs a
-operation (`x` from 0.05 to 50, `y` from -3 to 3), each program less the same program copying `x`
-(`tools/float-bench/float_bench.py`). cpic is the most accurate. Before `+ - * /` became assembly, `add` took 695 cycles
-and 1460 bytes and all twelve operations 19630 bytes.
+## Floating-point speed and size
+Measured 2026-12-13 on the PIC18F27Q10, in the simulator, against XC8 v4.00 and Basil: 32 inputs a operation (`x` from
+0.05 to 50, `y` from -3 to 3), each program less the same program copying `x` (`tools/float-bench/float_bench.py`). No
+operation is slower or larger than XC8's with `-Os`, and cpic is the most accurate.
 
 | Cycles a call | cpic | XC8 -Os | Basil |   | Flash bytes added | cpic | XC8 -Os | Basil |
 |---|---|---|---|---|---|---|---|---|
-| add | 132 | 239 | 174 |   | add | 386 | 654 | 494 |
+| add | 132 | 238 | 174 |   | add | 386 | 654 | 494 |
 | sub | 151 | 273 | 177 |   | sub | 420 | 712 | 496 |
 | mul | 181 | 455 | 176 |   | mul | 384 | 606 | 458 |
 | div | 621 | 1261 | 822 |   | div | 300 | 504 | 424 |
-| sqrt | 3379 | 2247 | 3106 |   | sqrt | 730 | 698 | 1120 |
-| exp | 5719 | 7498 | 4185 |   | exp | 4246 | 3662 | 1896 |
+| sqrt | 1880 | 2247 | 3106 |   | sqrt | 614 | 698 | 1120 |
+| exp | 4834 | 7498 | 4185 |   | exp | 2626 | 3662 | 1896 |
 | log | 4988 | 10276 | 3838 |   | log | 2936 | 3242 | 1908 |
-| log10 | 7109 | 13206 | 4034 |   | log10 | 3462 | 3596 | 1972 |
-| pow | 37622 | 38984 | 8534 |   | pow | 8340 | 10096 | 2990 |
-| sin | 7811 | 6809 | 3821 |   | sin | 6164 | 3982 | 1792 |
-| cos | 7760 | 6744 | 4003 |   | cos | 6050 | 4000 | 1852 |
-| tan | 11192 | 8627 | 8704 |   | tan | 6472 | 4118 | 2274 |
+| log10 | 7109 | 13206 | 4034 |   | log10 | 3458 | 3596 | 1972 |
+| pow | 36655 | 38984 | 8534 |   | pow | 7204 | 10096 | 2990 |
+| sin | 4155 | 6809 | 3821 |   | sin | 3702 | 3982 | 1792 |
+| cos | 4213 | 6744 | 4003 |   | cos | 3668 | 4000 | 1852 |
+| tan | 7502 | 8627 | 8704 |   | tan | 4040 | 4118 | 2274 |
 
-A program using all twelve: cpic 16286 bytes, XC8 -Os 19560, Basil 4922.
+A program using all twelve: cpic 14176 bytes, XC8 -Os 19560, Basil 4922.
 
-Targets: no operation slower or larger than XC8's, and the errors of section 9.9 of the manual kept. In this order:
-1. `__fadd`, `__fmul` and `__fdiv` are assembly on the PIC18 and PIC16 (done). Multiply and divide end alike: a tail
-   shared between them would save some 50 bytes in a program with both.
-2. `include/math.h`: measure again, then reduce the work done to twice the precision (`pow` first, then the argument
-   reduction of `sin`, `cos` and `tan`), within the limits `tests/mathlib.rs` holds.
+What is left, against Basil (which is less accurate): `pow` takes four times Basil's cycles, and a program using all
+twelve is nearly three times Basil's size. Multiply and divide end alike: a tail shared between them would save some 50
+bytes in a program with both.
 
 Measure a change with `tools/float-bench/float_bench.py`, which prints these tables (cargo build --release first).
 
 ## Next
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
-2. The features chapter 12 of the manual lists as refused. `<math.h>` and `<errno.h>` are done (their speed is above); the
-   other hosted headers and the language refusals are not.
+2. The features chapter 12 of the manual lists as refused, and the headers section 9.2 says are not there (`<assert.h>`,
+   `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<complex.h>`).
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. More dsPIC33 families (the CK64MC105 family of six parts is done), and the alternate interrupt vector table. (The enhanced mid-range
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)

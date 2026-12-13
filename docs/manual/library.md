@@ -1455,12 +1455,13 @@ The figures are measured by `tests/mathlib.rs`, which compiles the header on the
 and checks that the program built for the part computes the same bits.
 
 **Cost.** A function the program does not call takes no space. A function does take `float` arithmetic, so the sizes are
-large: on the PIC18F27Q10, a program that calls only `sqrt` is about 400 words, one that calls only `log` about 1,500, `exp`
-2,200, `sin` 3,100 and `pow` 4,200, the arithmetic routines included and shared between the functions. A program that calls
-many of them may not fit a smaller part. The time is thousands of instruction cycles a call, up to about 40,000 for `pow`.
-Next to XC8 v4.00 with `-Os`, the flash ranges from less (`log`, `pow`) to about one and a half times as much (`sin`, `cos`,
-`tan`) and the time from about half to about one and a half times as much; the results of `sin`, `cos`
-and `tan` are far more accurate. Reducing the size and time further is planned.
+large: on the PIC18F27Q10, a program that calls only `sqrtf` is about 340 words, one that calls only `expf` about 1,300,
+`logf` 1,500, `sinf` 1,900 and `powf` 3,600, the arithmetic routines included and shared between the functions. A program
+that calls many of them may not fit a smaller part. Of the functions measured, a call takes from about 2,000 instruction cycles (`sqrt`) to
+about 37,000 (`pow`). Measured next to XC8 v4.00 with `-Os` (`tools/float-bench/float_bench.py`, 32 arguments), `sqrt`,
+`exp`, `log`, `log10`, `pow`, `sin`, `cos` and `tan` each take less flash and less time, and the results of `sin`, `cos`
+and `tan` are far more accurate. An argument of `sin`, `cos` or `tan` of 4096 or more, or very close to a multiple of
+pi/2, takes a longer route: several times as long, and as accurate.
 
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c

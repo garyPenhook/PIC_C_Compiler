@@ -2,6 +2,7 @@
 """Floating point: cpic against XC8 and Basil on the PIC18F27Q10, in the simulator.
 
   tools/float-bench/float_bench.py            all the compilers that are found
+  tools/float-bench/float_bench.py sin cos    only these operations, without the program that uses them all
 
 One program per operation per compiler, each the same loop over 32 inputs (x from 0.05 to 50, y from -3 to 3, fixed
 seed), and one that only copies x. Printed: the flash bytes and the instruction cycles a call that the operation adds to
@@ -52,6 +53,9 @@ OPS = {
     "cos": ("cosf(x)", "r = FCos(x)", lambda x, y: math.cos(x)),
     "tan": ("tanf(x)", "r = FTan(x)", lambda x, y: math.tan(x)),
 }
+ONLY = sys.argv[1:]
+if ONLY:
+    OPS = {n: OPS[n] for n in ["base", *ONLY]}
 arr = lambda v, suf: ", ".join("0x%08X%s" % (bits(f), suf) for f in v)
 
 def c_source(names, xc8):
@@ -144,6 +148,8 @@ for c in COMPS:
             data[c, n] = build(c, n, [n])
         except Exception as ex:
             print("FAILED", c, n, str(ex)[:900])
+    if ONLY:
+        continue
     try:
         data[c, "all"] = build(c, "all", [n for n in OPS if n != "base"])
     except Exception as ex:
@@ -160,4 +166,5 @@ table("flash bytes added over the copy-only program", lambda c, n: data[c, n][0]
 table("cycles per call (average of %d)" % N, lambda c, n: round((data[c, n][2] - data[c, "base"][2]) / N))
 table("largest error in ulp over the inputs", lambda c, n: "%.1f" % max(ulp_err(g, OPS[n][2](x, y)) for g, x, y in zip(data[c, n][3], A, B)))
 print("\ncopy-only program (bytes):", {c: data[c, "base"][0] for c in COMPS if (c, "base") in data})
-print("program using all 12:", {c: "flash %d, RAM %d" % data[c, "all"][:2] for c in COMPS if (c, "all") in data})
+if not ONLY:
+    print("program using all 12:", {c: "flash %d, RAM %d" % data[c, "all"][:2] for c in COMPS if (c, "all") in data})

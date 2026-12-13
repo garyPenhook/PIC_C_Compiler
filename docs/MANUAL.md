@@ -9,7 +9,7 @@ someone who knows that compiler finds each topic where they expect it. Where `cp
 so, and chapter 12 collects the differences. Chapter 1 explains the conventions, and chapter 3 answers the common questions
 with an example each. Appendix C defines the terms, and chapter 13 lists the revisions of the guide.
 
-*Document CPIC-UG, revision S, December 2026; for `cpic` 0.9.0. See the [Notice to Readers](manual/notice.md)
+*Document CPIC-UG, revision T, December 2026; for `cpic` 0.10.0. See the [Notice to Readers](manual/notice.md)
 for the licence, warranty and trademarks.*
 
 Every C example in the guide is compiled, and most are run in a simulator, by the test suite, so the guide describes the

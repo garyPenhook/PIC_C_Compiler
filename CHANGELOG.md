@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.0
+
+`<math.h>` is smaller and faster. On the PIC18F27Q10, cycles a call and bytes of flash added, before and now:
+
+| | cycles | bytes |
+|---|---|---|
+| `sqrt` | 3379 to 1880 | 730 to 614 |
+| `exp` | 5719 to 4834 | 4246 to 2626 |
+| `sin` | 7811 to 4155 | 6164 to 3702 |
+| `cos` | 7760 to 4213 | 6050 to 3668 |
+| `tan` | 11192 to 7502 | 6472 to 4040 |
+| `pow` | 37622 to 36655 | 8340 to 7204 |
+
+`sin`, `cos` and `tan` of arguments below 4096 use a short argument reduction; larger ones, and those very close to a
+multiple of pi/2, use the full one. The limits on the errors are unchanged.
+
 ## 0.9.0
 
 * Every build writes the listing, `NAME.lst`. A build leaves `NAME.hex`, `.elf`, `.map` and `.lst`.

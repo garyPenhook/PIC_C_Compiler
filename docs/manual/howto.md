@@ -715,7 +715,7 @@ Writing needs the unlock sequence of DS40002043F 12.1.2 and 12.3.2, with interru
 
 ### 3.4.15 How do I do mathematics without `float`?
 
-`<math.h>` is there (section 9.9), but its functions take thousands of words and cycles. Most of what a PIC18 program computes
+`<math.h>` is there (section 9.9), but its functions take hundreds to thousands of words and thousands of cycles. Most of what a PIC18 program computes
 needs none of it:
 
 * **Scaling** a reading to units is a multiplication and a division in integers wide enough for the product. With a 10-bit ADC

@@ -17,7 +17,7 @@ typedef float double_t;
 
 /* the 32 bits of a `float`, which the functions work on */
 typedef unsigned long __m_u32;
-typedef union { float f; __m_u32 u; } __m_bits;
+typedef union { float f; __m_u32 u; unsigned char b[4]; /* the low byte first */ } __m_bits;
 
 #define __M_SIGN ((__m_u32)0x80000000UL)
 #define __M_ABS ((__m_u32)0x7FFFFFFFUL)
@@ -502,7 +502,7 @@ static float __m_twosum(float a, float b, float *e)
 /* correctly rounded: the root of the mantissa, one bit at a time */
 static float sqrt(float x)
 {
-    __m_u32 u = __m_u(x), m, root = 0, rem = 0;
+    __m_u32 u = __m_u(x), m, q = 0, rem = 0;
     int e = (int)((u >> 23) & 0xFF);
     unsigned char i;
     if (e == 0)
@@ -519,21 +519,29 @@ static float sqrt(float x)
         m <<= 1;
         e--;
     }
-    /* the 25-bit root of m * 2^25: 24 bits of the result and the bit that rounds it */
+    /* The 25-bit root of m * 2^25: 24 bits of the result and the bit that rounds it, two bits of m * 2^25 a pass,
+       taken from the top of m as it is shifted up (a shift by a count is slow). q is four times the root found so
+       far, which is what a pass compares with. */
+    m <<= 7;
     for (i = 0; i < 25; i++) {
-        rem <<= 2;
-        if (i < 12)
-            rem |= (m >> (23 - 2 * i)) & 3;
-        else if (i == 12)
-            rem |= (m << 1) & 2;
-        root <<= 1;
-        if (rem > (root << 1)) {
-            rem -= (root << 1) | 1;
-            root |= 1;
+        rem <<= 1;
+        if (m & __M_SIGN)
+            rem |= 1;
+        m <<= 1;
+        rem <<= 1;
+        if (m & __M_SIGN)
+            rem |= 1;
+        m <<= 1;
+        if (rem > q) {
+            rem -= q;
+            rem--;
+            q |= 2;
         }
+        q <<= 1;
     }
-    root = (root >> 1) + (root & 1);
-    return __m_f(((__m_u32)(e / 2 + 126) << 23) + root);
+    q >>= 2;
+    q = (q >> 1) + (q & 1);
+    return __m_f(((__m_u32)(e / 2 + 126) << 23) + q);
 }
 
 static float cbrt(float x)
@@ -706,39 +714,56 @@ static float __m_expk(float r, float c)
     return 1.0f + (r + (c + z * p));
 }
 
+/* y * 2^n with the sign given, for a y from 1/2 up to 2: __m_scale without what only other arguments need */
+static float __m_expscale(float y, int n, __m_u32 sign)
+{
+    __m_bits b;
+    int e;
+    b.f = y;
+    e = (int)((unsigned int)(b.u >> 16) >> 7) + n;
+    if (e >= 255)
+        return __m_range(sign);
+    if (e <= 0) {
+        /* one just below the smallest normal number still rounds up to it */
+        if (e == 0 && (b.u & __M_MANT) == __M_MANT)
+            return __m_f(sign | (__m_u32)0x00800000UL);
+        return __m_underflow(sign);
+    }
+    b.u = (b.u + ((__m_u32)(long)n << 23)) | sign;
+    return b.f;
+}
+
 /* e^(hi + lo), the result of exp, exp2, exp10 and pow: |hi| below 128 */
 static float __m_expsum(float hi, float lo, __m_u32 sign)
 {
-    float k, r, s, se, y;
-    long n;
+    __m_bits w;
+    float k, r, s, t;
+    int n;
     if (hi > 88.73f)
         return __m_range(sign);
     if (hi < -87.34f)
         return __m_underflow(sign);
-    k = rint(hi * 1.4426950408889634f);
-    n = (long)k;
+    /* adding 1.5 * 2^23 rounds to a whole number and leaves it, in two's complement, in the low bits */
+    w.f = hi * 1.4426950408889634f + 12582912.0f;
+    n = (short)(unsigned short)w.u;
+    k = w.f - 12582912.0f;
     r = hi - k * __M_LN2_HI;             /* exact: k has at most 8 bits and LN2_HI 16 */
-    s = __m_twosum(r, lo - k * __M_LN2_LO, &se);
-    y = __m_scale(__m_expk(s, se), n);
-    if (__m_isinf(y))
-        return __m_range(sign);
-    if (y == 0.0f)
-        return __m_underflow(sign);
-    return __m_f(__m_u(y) | sign);
+    t = lo - k * __M_LN2_LO;
+    s = r + t;
+    return __m_expscale(__m_expk(s, t - (s - r)), n, sign);
 }
 
 static float exp(float x)
 {
-    if (__m_isnan(x))
-        return x;
-    if (__m_isinf(x))
-        return __m_signbit(x) ? 0.0f : x;
+    __m_u32 u = __m_u(x), a = u & __M_ABS;
+    if (a >= __M_EXP)                    /* a NaN or an infinity */
+        return a == __M_EXP && (u & __M_SIGN) ? 0.0f : x;
     return __m_expsum(x, 0.0f, 0);
 }
 
 static float exp2(float x)
 {
-    float k, r, hi, lo, y;
+    float k, r, hi, lo;
     if (__m_isnan(x))
         return x;
     if (__m_isinf(x))
@@ -751,10 +776,7 @@ static float exp2(float x)
     r = x - k;                           /* exact */
     hi = __m_twoprod(r, 0.693147182464599609375f, &lo);
     lo = lo + r * -1.904654323148236e-09f;
-    y = __m_scale(__m_expk(hi, lo), (long)k);
-    if (__m_isinf(y))
-        return __m_range(0);
-    return y;
+    return __m_expscale(__m_expk(hi, lo), (int)k, 0);
 }
 
 static float expm1(float x)
@@ -950,101 +972,128 @@ static float pow(float x, float y)
 
 /* ---- trigonometry -------------------------------------------------------------------------------------------------- */
 
-/* the bits of 2/pi after the binary point */
-static const __m_u32 __m_2opi[9] = {
-    0xA2F9836EUL, 0x4E441529UL, 0xFC2757D1UL, 0xF534DDC0UL, 0xDB629599UL, 0x3C439041UL,
-    0xFE5163ABUL, 0xDEBBC561UL, 0xB7246E3AUL
+/* the first 192 bits of 2/pi after the binary point */
+static const unsigned char __m_2opi[24] = {
+    0xA2, 0xF9, 0x83, 0x6E, 0x4E, 0x44, 0x15, 0x29, 0xFC, 0x27, 0x57, 0xD1,
+    0xF5, 0x34, 0xDD, 0xC0, 0xDB, 0x62, 0x95, 0x99, 0x3C, 0x43, 0x90, 0x41
 };
 
-/* |x| = q * pi/2 + r + *rl with |r| <= pi/4, for finite |x|; returns r and sets q mod 4 (Payne and Hanek) */
-static float __m_reduce(float x, float *rl, unsigned char *q)
+/* __m_reduce for any |x| >= pi/4, a its bits (Payne and Hanek): x * 2/pi mod 4 from the bits of 2/pi that matter,
+   in bytes, the low one first */
+static float __m_reducewide(__m_u32 a, float *rl, unsigned char *q)
 {
-    __m_u32 a = __m_u(x) & __M_ABS, m, w, c, acc, p[4], fh, fl;
-    unsigned int limb[6];
-    unsigned int col[8];
-    int e = (int)(a >> 23) - 127, i0, f, s, n;
-    unsigned char i, neg = 0, sh;
+    __m_bits mm;
+    unsigned char p[20], i, j, k, at, j0, n, carry, x, neg = 0, lz = 0;
+    unsigned int w, c;
     float h, l, t, te;
-    *rl = 0.0f;
-    *q = 0;
-    if (a <= (__m_u32)0x3F490FDAUL)       /* pi/4 */
-        return __m_f(a);
-    m = (a & __M_MANT) | (__m_u32)0x00800000UL;
-    /* 96 bits of 2/pi from bit i0 on: those before it only add whole multiples of 4 to x * 2/pi */
-    i0 = e - 24 < 1 ? 1 : e - 24;
-    n = (i0 - 1) >> 5;
-    sh = (unsigned char)((i0 - 1) & 31);
-    for (i = 0; i < 3; i++) {
-        w = __m_2opi[n + i] << sh;
-        if (sh)
-            w |= __m_2opi[n + i + 1] >> (32 - sh);
-        limb[5 - 2 * i] = (unsigned int)(w >> 16);
-        limb[4 - 2 * i] = (unsigned int)(w & 0xFFFF);
-    }
-    /* m times the 96 bits, in columns of 16 bits */
-    for (i = 0; i < 8; i++)
-        col[i] = 0;
-    acc = 0;
-    c = 0;
-    for (i = 0; i < 8; i++) {
-        if (i < 6) {
-            w = (__m_u32)limb[i] * (m & 0xFFFF);
-            acc += w & 0xFFFF;
-            c += w >> 16;
-        }
-        if (i >= 1 && i < 7) {
-            w = (__m_u32)limb[i - 1] * (m >> 16);
-            acc += w & 0xFFFF;
-            c += w >> 16;
-        }
-        col[i] = (unsigned int)(acc & 0xFFFF);
-        acc = (acc >> 16) + c;
+    /* n is the exponent of x plus 1: 0 to 129, as |x| >= pi/4 */
+    n = (unsigned char)(((unsigned int)(a >> 16) >> 7) - 126);
+    /* 96 bits of 2/pi from byte j0 on: those before it only add whole multiples of 4 to x * 2/pi */
+    j0 = n > 26 ? (unsigned char)((n - 26) >> 3) : 0;
+    /* m * 2^n, with which the binary point of the product is at bit 120 */
+    n = (unsigned char)(n - (j0 << 3));
+    at = n >> 3;
+    mm.u = ((a & __M_MANT) | (__m_u32)0x00800000UL) << (n & 7);
+    for (k = 0; k < 20; k++)
+        p[k] = 0;
+    for (i = 0; i < 4; i++) {
         c = 0;
+        k = (unsigned char)(at + i);
+        j = (unsigned char)(j0 + 11);
+        for (n = 12; n; n--, j--, k++) {
+            w = (unsigned int)mm.b[i] * __m_2opi[j] + p[k] + c;
+            p[k] = (unsigned char)w;
+            c = w >> 8;
+        }
+        p[k] = (unsigned char)c;            /* past p[15] is past what is wanted */
     }
-    for (i = 0; i < 4; i++)
-        p[i] = (__m_u32)col[2 * i] | ((__m_u32)col[2 * i + 1] << 16);
-    /* the binary point is f bits up: two bits of q above it, 64 bits of the fraction below it */
-    f = i0 - e + 118;
-    s = f - 64;
-    n = s >> 5;
-    sh = (unsigned char)(s & 31);
-    fl = p[n];
-    fh = p[n + 1];
-    w = n + 2 < 4 ? p[n + 2] : 0;
-    if (sh) {
-        fl = (fl >> sh) | (fh << (32 - sh));
-        fh = (fh >> sh) | (w << (32 - sh));
-        w >>= sh;
-        if (sh == 31)                    /* the second bit of q is in the next word */
-            w |= p[n + 3] << 1;
-    }
-    *q = (unsigned char)(w & 3);
-    if (fh & __M_SIGN) {
-        (*q)++;
-        fl = ~fl + 1;
-        fh = ~fh + (fl == 0);
+    /* two bits of q above the point, the fraction below it: taken from -1/2 to 1/2 */
+    n = p[15];
+    if (p[14] & 0x80) {
+        n++;
         neg = 1;
+        for (k = 0; k < 15; k++)
+            p[k] = (unsigned char)~p[k];
     }
-    *q &= 3;
-    /* the fraction as a float and the part below it */
-    s = 0;
-    while (!(fh & __M_SIGN) && s < 64) {
-        fh = (fh << 1) | (fl >> 31);
-        fl <<= 1;
-        s++;
+    *q = (unsigned char)(n & 3);
+    /* the fraction as a float and the part below it: its top 48 bits, after the leading zeros */
+    while (!(p[14] & 0x80) && lz < 72) {
+        carry = 0;
+        for (k = 7; k < 15; k++) {
+            x = p[k];
+            p[k] = (unsigned char)((x << 1) | carry);
+            carry = x >> 7;
+        }
+        lz++;
     }
-    h = __m_f((__m_u32)(126 - s) << 23 | ((fh >> 8) & __M_MANT));
-    l = __m_scale((float)(((fh & 0xFF) << 16) | (fl >> 16)), (long)(-48 - s));
-    /* times pi/2 */
-    t = __m_twoprod(h, 1.57079637050628662109375f, &te);
-    te = te + h * -4.37113900018624283e-8f + l * 1.5707963705f;
-    h = __m_twosum(t, te, &l);
+    /* Its top 24 bits make h: the first of them is the bit a float leaves out, where the low bit of the exponent
+       goes. A byte at a time, which is shorter than shifting 32 bits. */
+    n = (unsigned char)(126 - lz);
+    mm.b[0] = p[12];
+    mm.b[1] = p[13];
+    mm.b[2] = (unsigned char)(n & 1 ? p[14] : p[14] & 0x7F);
+    mm.b[3] = n >> 1;
+    h = mm.f;
+    /* the next 23 bits, as the fraction of a number from 1 to 2, which spares a conversion */
+    mm.b[0] = p[9];
+    mm.b[1] = p[10];
+    mm.b[2] = p[11];
+    mm.b[3] = 0;
+    mm.u = __M_ONE | (mm.u >> 1);
+    l = mm.f - 1.0f;
+    mm.u = 0;
+    n = (unsigned char)(127 - 24 - lz);
+    mm.b[2] = (unsigned char)(n << 7);
+    mm.b[3] = n >> 1;
+    l = l * mm.f;
+    /* times pi/2, in three parts: h cut in two halves of 12 bits, so the large products are exact */
+    mm.f = h;
+    mm.b[0] = 0;
+    mm.b[1] &= 0xF0;
+    t = mm.f;
+    te = h - t;
+    l = te * 0.0004837512969970703f + h * 7.549790126404332e-08f + l * 1.5707963705f;
+    l = (te * 1.5703125f + t * 0.0004837512969970703f) + l;
+    t = t * 1.5703125f;
+    h = t + l;
+    l = (t - h) + l;
     if (neg) {
         h = -h;
         l = -l;
     }
     *rl = l;
     return h;
+}
+
+/* |x| = q * pi/2 + r + *rl with |r| <= pi/4 or a little more, a the bits of a finite |x|; returns r and sets q mod 4 */
+static float __m_reduce(__m_u32 a, float *rl, unsigned char *q)
+{
+    __m_bits w;
+    float k, t, v, y;
+    *rl = 0.0f;
+    *q = 0;
+    w.u = a;
+    if (a <= (__m_u32)0x3F490FDAUL)       /* pi/4 */
+        return w.f;
+    if (a < (__m_u32)0x45800000UL) {
+        /* Below 4096, in three parts of pi/2 (Cody and Waite): k has 12 bits, as the first two parts have, so those
+           products are exact. Adding 1.5 * 2^23 rounds to a whole number and leaves it in the low bits. */
+        y = w.f;
+        k = y * 0.63661975f + 12582912.0f;
+        w.f = k;
+        *q = w.b[0] & 3;
+        k = k - 12582912.0f;
+        t = (y - k * 1.5703125f) - k * 0.0004837512969970703f;
+        v = k * 7.549790126404332e-08f;
+        y = t - v;
+        /* near a multiple of pi/2 too little is left of r for the bits of pi/2 used here */
+        w.f = y;
+        if ((w.b[3] & 0x7F) >= 0x3B) {  /* |y| >= 2^-9 */
+            *rl = (t - y) - v;
+            return y;
+        }
+    }
+    return __m_reducewide(a, rl, q);
 }
 
 static float __m_sink(float r, float rl)
@@ -1063,11 +1112,11 @@ static float __m_cosk(float r, float rl)
 }
 
 /* sin(|x| + q0 * pi/2) */
-static float __m_sinq(float x, unsigned char q0)
+static float __m_sinq(__m_u32 a, unsigned char q0)
 {
     float r, rl, y;
     unsigned char q;
-    r = __m_reduce(x, &rl, &q);
+    r = __m_reduce(a, &rl, &q);
     q = (unsigned char)((q + q0) & 3);
     y = (q & 1) ? __m_cosk(r, rl) : __m_sink(r, rl);
     return (q & 2) ? -y : y;
@@ -1075,35 +1124,42 @@ static float __m_sinq(float x, unsigned char q0)
 
 static float sin(float x)
 {
-    float y;
-    if (!__m_isfinite(x))
-        return __m_isnan(x) ? x : __m_domain();
-    if ((__m_u(x) & __M_ABS) < (__m_u32)0x39800000UL)
+    __m_u32 u = __m_u(x), a = u & __M_ABS;
+    if (a >= __M_EXP)
+        return a > __M_EXP ? x : __m_domain();
+    if (a < (__m_u32)0x39800000UL)
         return x;
-    y = __m_sinq(x, 0);
-    return __m_signbit(x) ? -y : y;
+    /* sin(-x) = sin(x + 2 quarter turns) */
+    return __m_sinq(a, u & __M_SIGN ? 2 : 0);
 }
 
 static float cos(float x)
 {
-    if (!__m_isfinite(x))
-        return __m_isnan(x) ? x : __m_domain();
-    return __m_sinq(x, 1);
+    __m_u32 a = __m_u(x) & __M_ABS;
+    if (a >= __M_EXP)
+        return a > __M_EXP ? x : __m_domain();
+    return __m_sinq(a, 1);
 }
 
 static float tan(float x)
 {
+    __m_u32 u = __m_u(x), a = u & __M_ABS;
     float r, rl, s, c, y;
     unsigned char q;
-    if (!__m_isfinite(x))
-        return __m_isnan(x) ? x : __m_domain();
-    if ((__m_u(x) & __M_ABS) < (__m_u32)0x39800000UL)
+    if (a >= __M_EXP)
+        return a > __M_EXP ? x : __m_domain();
+    if (a < (__m_u32)0x39800000UL)
         return x;
-    r = __m_reduce(x, &rl, &q);
+    r = __m_reduce(a, &rl, &q);
     s = __m_sink(r, rl);
     c = __m_cosk(r, rl);
-    y = (q & 1) ? -c / s : s / c;
-    return __m_signbit(x) ? -y : y;
+    if (q & 1) {                         /* -c / s */
+        y = s;
+        s = -c;
+        c = y;
+    }
+    y = s / c;
+    return u & __M_SIGN ? -y : y;
 }
 
 /* pi/2, pi/4 and pi in two parts */
@@ -1458,7 +1514,7 @@ static float __m_sinpi(float x)
 {
     float k = rint(x), t = x - k, h, l, y;
     h = __m_twoprod(t, 3.1415927410125732421875f, &l);
-    y = __m_sinq(h, 0);
+    y = __m_sinq(__m_u(h) & __M_ABS, 0);
     if (h < 0.0f)
         y = -y;
     y = y + __m_cosk(h, 0.0f) * (l - t * 8.74227800037248566e-8f);
