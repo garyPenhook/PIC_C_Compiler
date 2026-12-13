@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.0
+
+* Optimised builds (all but `-O0`) leave out data nothing reads: `const` tables and strings that the code never reaches,
+  and local and `static` variables that are written and never read. Other variables are kept, as a debugger or a
+  programming tool may read them. A read of a fixed element of a `const` table is the value itself. Reads of `volatile` objects and registers, and calls, still happen. A
+  table placed with `__at`, or named by assembly, stays. A variable that is left out cannot be watched in a debugger.
+* Fixed: a `volatile` variable, or a `volatile` member of a structure, was not read when the value went unused.
+
 ## 0.14.0
 
 * The built-in assembler warns when an operand marked for the PIC18's access bank is at an address the access bank does

@@ -469,6 +469,8 @@ pub struct StructDbg {
 
 #[derive(Clone, Debug)]
 pub struct Program {
+    /// The variables with external linkage: something outside the program, such as a debugger, may read them.
+    pub exported: std::collections::HashSet<VarId>,
     /// Layout of every structure, by symbol id.
     pub structs: std::collections::HashMap<usize, StructDbg>,
     pub vars: Vec<Var>,

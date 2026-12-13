@@ -311,6 +311,15 @@ impl CTy {
             _ => false,
         }
     }
+    /// A structure or union, or an array of them, with a `volatile` member at any depth: the object as a whole is then
+    /// treated as `volatile`, so that no access to it is left out.
+    pub fn has_volatile_member(&self) -> bool {
+        match self {
+            CTy::Agg(a) => a.def.borrow().as_ref().is_some_and(|d| d.members.iter().any(|m| m.q.is_volatile || m.ty.has_volatile_member())),
+            CTy::Array(e, _) => e.has_volatile_member(),
+            _ => false,
+        }
+    }
     pub fn is_float(&self) -> bool {
         matches!(self, CTy::Float)
     }

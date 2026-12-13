@@ -493,6 +493,13 @@ fn real_main() -> ExitCode {
             Err(e) => return fail(format!("cannot read {}: {e}", m.display())),
         }
     }
+    let modules_named: Vec<String> = fo
+        .asm_modules
+        .iter()
+        .flat_map(|(_, text)| text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+        .filter(|w| w.starts_with("C_"))
+        .map(str::to_string)
+        .collect();
     let compiled = front::compile_files(&files, &dev, &fo);
     eprint!("{}", compiled.report);
     let Some(mut program) = compiled.program else {
@@ -509,6 +516,9 @@ fn real_main() -> ExitCode {
     program.speed = speed;
     if optimise {
         backend::opt::optimize(&mut program, true);
+        // what the modules name stays, though no C code may read it
+        let named = modules_named.iter().cloned().collect();
+        backend::opt::drop_unused_data(&mut program, &named);
         if dev.device.family != "dspic33" {
             backend::opt::split_narrow_shifts(&mut program);
             backend::opt::narrow_loop_counters(&mut program);

@@ -440,9 +440,8 @@ pub fn address_taken_vars<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> Hash
     r.0
 }
 
-/// Empties the string literals (`literals`, indexes into `Program::flash`) that nothing the program can run reads: those
-/// of a function it never calls, as of the headers' functions. The code generators emit nothing for them.
-pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
+/// The tables of `Program::flash` that `b` reads or takes the address of.
+fn tables_of(b: &[S]) -> HashSet<usize> {
     struct Used(HashSet<usize>);
     impl Used {
         fn base(&mut self, b: &Base) {
@@ -470,16 +469,23 @@ pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
             }
         }
     }
-    let reach = reachable_funcs(p);
     let mut used = Used(HashSet::new());
-    w_block(&mut used, &p.main.body);
+    w_block(&mut used, b);
+    used.0
+}
+
+/// Empties the string literals (`literals`, indexes into `Program::flash`) that nothing the program can run reads: those
+/// of a function it never calls, as of the headers' functions. The code generators emit nothing for them.
+pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
+    let reach = reachable_funcs(p);
+    let mut used = tables_of(&p.main.body);
     for &f in &reach {
-        w_block(&mut used, &p.funcs[f].body);
+        used.extend(tables_of(&p.funcs[f].body));
     }
     // a table of addresses keeps what it points to
     let held: Vec<usize> = p.flash.iter().flat_map(|t| t.relocs.iter().map(|r| r.1)).collect();
-    used.0.extend(held);
-    let dead: HashSet<usize> = literals.difference(&used.0).copied().collect();
+    used.extend(held);
+    let dead: HashSet<usize> = literals.difference(&used).copied().collect();
     if dead.is_empty() {
         return;
     }
@@ -489,9 +495,7 @@ pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
     // a routine that cannot run still names its literals: its body goes with them
     for (i, f) in p.funcs.iter_mut().enumerate() {
         if !reach.contains(&i) {
-            let mut r = Used(HashSet::new());
-            w_block(&mut r, &f.body);
-            if !r.0.is_disjoint(&dead) {
+            if !tables_of(&f.body).is_disjoint(&dead) {
                 f.body = vec![S { st: St::Return, span: f.span }];
             }
         }
@@ -3728,14 +3732,14 @@ fn drop_dead(p: &mut Program) -> bool {
     for (_, body) in all_bodies(p) {
         retain_stmts(body, &mut |s: &mut S| {
             let drop = match &mut s.st {
-                St::Assign(pl, e) => matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pl.dbit.is_none() && pure(e),
+                St::Assign(pl, e) => matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pl.dbit.is_none() && pure(e) && unused_data::quiet(e, &vars),
                 St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::Clear(pl) | St::ClearMem(pl, _) => matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pl.dbit.is_none(),
                 St::StrSet { dst, parts, .. } => {
                     matches!(dst.base, Base::Var(v) if dead(&vars, v)) && dst.idx.is_none() && parts.iter().all(|p| matches!(p, StrSrc::Lit(_)))
                 }
                 St::Call(_, args) => {
                     let n = args.len();
-                    args.retain(|(pl, e)| !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(e)));
+                    args.retain(|(pl, e)| !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(e) && unused_data::quiet(e, &vars)));
                     changed |= args.len() != n;
                     false
                 }
@@ -3747,7 +3751,7 @@ fn drop_dead(p: &mut Program) -> bool {
         m_block(body, &mut |e: &mut Ex| {
             if let ExK::Call(_, args) = &mut e.k {
                 let n = args.len();
-                args.retain(|(pl, a)| !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(a)));
+                args.retain(|(pl, a)| !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(a) && unused_data::quiet(a, &vars)));
                 changed |= args.len() != n;
             }
         });
@@ -4059,7 +4063,7 @@ pub fn without_write_only(p: &Program, names: &HashSet<String>) -> Option<Progra
     for (_, body) in all_bodies(&mut q) {
         retain_stmts(body, &mut |s: &mut S| {
             let drop = match &s.st {
-                St::Assign(pl, e) => matches!(pl.base, Base::Var(v) if dead(v)) && pl.idx.is_none() && pl.dbit.is_none() && pure(e),
+                St::Assign(pl, e) => matches!(pl.base, Base::Var(v) if dead(v)) && pl.idx.is_none() && pl.dbit.is_none() && pure(e) && unused_data::quiet(e, &vars),
                 St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::Clear(pl) | St::ClearMem(pl, _) => matches!(pl.base, Base::Var(v) if dead(v)) && pl.idx.is_none() && pl.dbit.is_none(),
                 _ => false,
             };
@@ -4120,6 +4124,8 @@ pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> 
 
 mod array_init;
 mod duplicate;
+mod unused_data;
+pub use unused_data::drop_unused_data;
 pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};
 
 /// A routine called once, as a statement of its caller, that is handed one of the caller's own variables
@@ -6730,7 +6736,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { reserved: Vec::new(), has_int24: false, odd_elems: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
+        Program { exported: Default::default(), reserved: Vec::new(), has_int24: false, odd_elems: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None }).collect(),

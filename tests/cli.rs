@@ -734,3 +734,70 @@ fn a_build_keeps_the_intermediates_only_on_request() {
     let (ok, err) = cpic(&args);
     assert!(ok && ["hex", "elf", "map", "lst"].iter().all(|e| kept(e)) && !["S", "sym"].iter().any(|e| kept(e)), "{err}");
 }
+
+/// An optimised build leaves out data nothing reads, and still does every read of what is `volatile`.
+#[test]
+fn data_nothing_reads_is_left_out() {
+    let dir = common::scratch("unused-data");
+    let source = dir.join("u.c");
+    std::fs::write(
+        &source,
+        "#include <cpic.h>\n\
+         volatile unsigned char in, out;\n\
+         struct { volatile unsigned char f; unsigned char g; } vs;\n\
+         const unsigned char never_read[32] = {1};\n\
+         const unsigned char folded[4] = {4,3,2,1};\n\
+         const unsigned char by_asm[2] = {5,6};\n\
+         static unsigned char scalar, array[16], counter, ping, pong, step, sum;\n\
+         unsigned char watched;\n\
+         int main(void) {\n\
+             unsigned char x = in * 7, local[8];\n\
+             local[in & 7] = 1; scalar = vs.f; array[in & 15] = in; counter++;\n\
+             ping = pong + 1; pong = ping + 1; out = folded[2] + 1; step = in; sum = step + 1; watched = sum;\n\
+             asm(\"movlw low(C_by_asm)\");\n\
+             for (;;) ;\n\
+         }\n",
+    )
+    .unwrap();
+    let build = |name: &str, extra: &[&str]| {
+        let asm = dir.join(name);
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&source).args(["--device", "18F27Q10", "-S", "-o"]).arg(&asm).args(extra).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        std::fs::read_to_string(&asm).unwrap()
+    };
+    let asm = build("u.S", &[]);
+    for gone in ["C_never_read", "C_folded", "C_scalar", "C_array", "C_counter", "C_ping", "C_pong"] {
+        assert!(!asm.contains(gone), "{gone}: {asm}");
+    }
+    assert!(asm.contains("C_by_asm:") && !asm.contains("tblrd"), "{asm}");
+    // `in` is read for `x`, for both indexes and for the element stored; `vs.f` once
+    let reads = |name: &str| asm.lines().filter(|l| l.contains(name) && l.trim_start().starts_with("mov")).count();
+    assert!(reads("C_in") >= 4 && reads("C_vs") == 1, "{asm}");
+    // a variable of external linkage may be read from outside the program
+    assert!(asm.contains("C_watched") && asm.contains("C_step") && asm.contains("C_sum"), "{asm}");
+    let plain = build("u0.S", &["-O0"]);
+    assert!(plain.contains("C_never_read") && plain.contains("C_scalar"), "{plain}");
+    // what is left of a removed store, a call or a read, keeps the variables it works with
+    std::fs::write(
+        &source,
+        "#include <cpic.h>\n\
+         volatile unsigned char in, out;\n\
+         volatile unsigned char tab[8];\n\
+         struct S; extern struct S e; struct S { volatile unsigned char f; }; struct S e;\n\
+         static unsigned char f(unsigned char a) { out = a; return a; }\n\
+         static void g(struct S s) { s.f; }\n\
+         int main(void) {\n\
+             unsigned char arg = in + 1, idx = in & 7;\n\
+             unsigned char x = f(arg), y = tab[idx], z = e.f;\n\
+             g(e);\n\
+             for (;;) ;\n\
+         }\n",
+    )
+    .unwrap();
+    let kept = build("k.S", &[]);
+    for name in ["C_main__arg", "C_main__idx"] {
+        let stored = kept.lines().any(|l| l.contains("movwf") && l.contains(name) || l.contains("movff") && l.split(',').nth(1).is_some_and(|to| to.contains(name)));
+        assert!(stored, "{name}: {kept}");
+    }
+    assert!(kept.contains("movff C_e,") && kept.contains("movff C_g__s,"), "{kept}");
+}

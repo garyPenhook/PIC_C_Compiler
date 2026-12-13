@@ -39,6 +39,11 @@ pub(crate) struct Links {
 }
 
 impl Links {
+    /// The variables the files share: those with external linkage.
+    pub(crate) fn external_vars(&self) -> std::collections::HashSet<VarId> {
+        self.external.values().filter_map(|l| match l { Linked::Obj(Obj { loc: Loc::Var(v), .. }, _) => Some(*v), _ => None }).collect()
+    }
+
     fn table(&mut self, l: Linkage) -> Option<&mut HashMap<String, Linked>> {
         match l {
             Linkage::Internal => None,

@@ -2157,7 +2157,9 @@ and files:
 
 * constant folding and propagation, also through function arguments and results, and across functions;
 * removal of code that cannot run, of computations whose results are not used, and of stores whose value is never read;
-* removal of functions and objects nothing uses;
+* removal of functions and objects nothing uses: a local or `static` variable that is written and never read goes with its stores, and a
+  `const` table or string that the code never reaches is not put in program memory (a read of a fixed element of one is
+  the value itself);
 * inlining of functions called from one place, and copies of a function for a constant argument where that makes the program
   smaller (section 5.8.6);
 * overlaying of frames (section 5.4.2.2), and placement of the most used objects in the Access Bank (section 5.4.2.3);
@@ -2170,6 +2172,12 @@ Some decisions are made by building the program more than one way and keeping th
 The optimiser never removes or reorders an access to a `volatile` object, to an object whose address is taken, or to a
 special function register ([ADR 0009](../adr/0009-address-taken-is-volatile.md)). A program that behaves differently with and
 without `-O0` has found a fault in the compiler.
+
+Data that is left out cannot be seen in a debugger or in the hex file. A variable declared outside a function without
+`static` is always kept, so that a debugger can show what the program writes there. A `volatile` object, an object whose address is
+taken and an object an assembly module names are always kept. To keep a `const` object that nothing reads, such as a
+version string for a production tool, place it with `__at` (PIC18 and PIC16), or name it in assembly, as
+`asm("GLOBAL C_version");` does; or build with `-O0`.
 
 ## 5.14 Preprocessing
 

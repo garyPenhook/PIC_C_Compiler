@@ -512,6 +512,7 @@ impl<'a> Lower<'a> {
     ) -> VarId {
         let asm = self.unique(asm);
         let bytes = ty.size().unwrap_or(0);
+        let volatile = volatile || ty.has_volatile_member();
         self.vars.push(Var {
             asm,
             name: name.to_string(),
@@ -922,7 +923,7 @@ impl<'a> Lower<'a> {
                 self.vars[v].ty = ty.ir();
                 self.vars[v].ctype = debug_type(&ty, &mut self.debug_types);
                 self.vars[v].bytes = ty.size().unwrap_or(0);
-                self.vars[v].volatile |= o.q.is_volatile || ty.has_union();
+                self.vars[v].volatile |= o.q.is_volatile || ty.has_union() || ty.has_volatile_member();
             }
         }
     }
@@ -1731,7 +1732,7 @@ impl<'a> Lower<'a> {
                     is_restrict: false,
                     ..pquals.get(i).copied().unwrap_or_default()
                 };
-                self.vars[v].volatile = q.is_volatile;
+                self.vars[v].volatile |= q.is_volatile;
                 let ob = Obj {
                     ty: fty.params[i].clone(),
                     q,
@@ -2064,7 +2065,7 @@ impl<'a> Lower<'a> {
                         self.vars[v].ty = o2.ty.ir();
                         self.vars[v].ctype = debug_type(&o2.ty, &mut self.debug_types);
                         self.vars[v].bytes = bytes;
-                        self.vars[v].volatile |= q.is_volatile || o2.ty.has_union();
+                        self.vars[v].volatile |= q.is_volatile || o2.ty.has_union() || o2.ty.has_volatile_member();
                     }
                     Loc::Flash(t) if !o.defined => self.flash[t].bytes = vec![0; bytes as usize],
                     _ => {}
@@ -4972,6 +4973,7 @@ impl<'a> Lower<'a> {
             has_int24: self.has_int24,
             odd_elems: self.odd_elems,
             flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false,
+            exported: self.links.external_vars(),
             structs: Default::default(),
             vars: self.vars,
             funcs,
