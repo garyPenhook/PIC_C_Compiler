@@ -46,8 +46,10 @@ The hex file is in Intel HEX format, with extended linear address records for th
 | Addresses | Content |
 |---|---|
 | 000000h up | the code and constant tables, as one block |
+| above the code | the bytes of initialised `const` objects placed with `__at`, at their addresses (section 5.4.4) |
 | 200000h up | the ID locations given with `#pragma config IDLOCn` (section 5.2.4.3) |
 | 300000h up | the configuration registers, when the program has `#pragma config` (section 5.2.4.4) |
+| 310000h up | the initial data EEPROM bytes of `__EEPROM_DATA`, at the EEPROM's address on the part (PIC18F27Q10 shown) |
 
 For the program of section 6.2, the hex file ends with the configuration words and the end-of-file record:
 

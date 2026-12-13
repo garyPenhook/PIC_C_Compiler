@@ -236,8 +236,16 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
     if fetch_nop {
         g.ins("nop");
     }
+    if p.powerup {
+        g.items.push(Item::Keep(true));
+        g.ins("pagesel powerup");
+        g.ins("goto powerup");
+        g.items.push(Item::Keep(false));
+    }
     if !p.isrs.is_empty() {
-        g.items.push(Item::Br(Cc::Always, "__reset".into()));
+        if !p.powerup {
+            g.items.push(Item::Br(Cc::Always, "__reset".into()));
+        }
         g.items.push(Item::Org(4));
         if fetch_nop {
             g.ins("nop");
@@ -249,6 +257,13 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
     g.temp_cur = 0;
     g.depth = 0;
     g.bsr = None;
+    // where XC8's `powerup` routine returns to (`goto start`): the start-up code itself, so that only the jump to the routine
+    // has to fit below the interrupt vector
+    if p.powerup {
+        g.items.push(Item::Keep(true));
+        g.label("start");
+        g.items.push(Item::Keep(false));
+    }
     g.label("__reset");
     g.runtime_marker();
     g.startup();
@@ -670,10 +685,17 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     let mut text = String::new();
     text.push_str(&format!("; cpic output for {}\n", p.device));
     text.push_str("#include <xc.inc>\n\n");
+    if p.powerup {
+        text.push_str("GLOBAL powerup, start\n");
+    }
     for (name, _, v) in &p.config {
         text.push_str(&format!("CONFIG {name} = 0x{v:04X}\n"));
     }
     text.push_str(&p.edata_asm(2));
+    match p.fixed_asm(2, asmd.words) {
+        Ok(t) => text.push_str(&t),
+        Err(e) => errors.push((Span::default(), e)),
+    }
     text.push_str("\n; ---- data (addresses chosen by the compiler)\n");
     for (i, o) in objs.iter().enumerate() {
         if let Some(a) = layout.addr[i] {

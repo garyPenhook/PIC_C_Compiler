@@ -44,7 +44,8 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 * `<xc.h>` is `<cpic.h>` with XC8's compiler macros, for source written for XC8.
 * `#pragma config` for the configuration words and ID locations.
 * Interrupt routines with `__interrupt()`: priorities, and the PIC18-Q41's vector table with `irq()`.
-* `__at` for fixed addresses, `__bit`, `__persistent`, `__uint24`.
+* `__at` for fixed addresses (initialised `const` tables too), `__bit`, `__persistent`, `__uint24`, `__rom`/`__ram`,
+  `_delay`, a `powerup` assembly routine, and on mid-range parts `__eeprom` and `eeprom_read`/`eeprom_write`.
 * Inline assembly with `asm()`, and assembly modules (`.s`, `.S`) linked with the program.
 
 ## Library

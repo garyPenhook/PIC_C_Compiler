@@ -994,7 +994,7 @@ fn indexing_may_be_written_backwards() {
 fn at_bit_and_uint24() {
     accepts(&main_of("") .replace("int main", "extern volatile unsigned char R __at(0xC00);\nextern volatile __bit B __at(0x6000);\nextern volatile __uint24 W __at(0xC04);\nextern const unsigned char CFG __at(0x300000);\nint main"));
     // a __bit that is not placed, __at inside a function, a clash of addresses, an initialiser, a non-constant address
-    rejects("__bit b;\nint main(void){return 0;}", "E-UNSUPPORTED");
+    accepts("__bit b;\nint main(void){ b = 1; return b; }");
     rejects(
         "int main(void){ extern char c __at(0xC00); return 0; }",
         "E-UNSUPPORTED",
@@ -1024,11 +1024,15 @@ fn at_bit_and_uint24() {
     rejects("extern const unsigned char X __at(0x400);\nextern const unsigned char X __at(0x401);\nint main(void){ return X; }", "E-REDECL");
     rejects("extern unsigned char CFG __at(0x300000);\nint main(void){ return CFG; }", "E-UNSUPPORTED");
     // `__bit` is the type of a placed file-scope object and nothing else (XC8 also refuses parameters and pointers; it allows
-    // allocated bits and results, which this compiler does not): one error each, the name stays declared
+    // allocated bits and results): one error each, the name stays declared
     errors("int main(void){ __bit l; l = 1; return l; }", &["E-UNSUPPORTED"]);
-    errors("int main(void){ static __bit s; s = 1; return s; }", &["E-UNSUPPORTED"]);
+    accepts("int main(void){ static __bit s; s = 1; return s; }");
     errors("void g(__bit x) {}\nint main(void){ g(1); return 0; }", &["E-UNSUPPORTED"]);
-    errors("__bit f(void) { return 1; }\nint main(void){ return f(); }", &["E-UNSUPPORTED"]);
+    accepts("__bit f(void) { return 1; }\nint main(void){ return f(); }");
+    // one name is one object: not a bit and a byte, nor `__persistent` in one place only
+    errors("__bit f;\nunsigned char f = 7;\nint main(void){ return f; }", &["E-REDECL"]);
+    errors("extern __bit f;\n__persistent __bit f;\nint main(void){ return f; }", &["E-REDECL"]);
+    errors("__bit b = 1;\nint main(void){ return 0; }", &["E-DECL"]);
     errors("extern __bit B __at(0x6000);\nint main(void){ __bit *p; p = 0; return p != 0; }", &["E-UNSUPPORTED"]);
     errors("typedef __bit flag;\nint main(void){ return 0; }", &["E-UNSUPPORTED"]);
     errors("struct s { __bit a; };\nint main(void){ return 0; }", &["E-UNSUPPORTED"]);
@@ -1720,7 +1724,6 @@ fn printf_argument_wider_than_its_conversion_warns() {
 #[test]
 fn a_refused_at_declaration_is_one_error() {
     for (decl, code) in [
-        ("const int t[] __at(0x200) = { 1, 2 };", "E-DECL"),
         ("int t[2] __at(0x1000000);", "E-CONST"),
         ("static int t[2] __at(0x100);", "E-DECL"),
         ("const int t[2] __at(0x400000);", "E-CONST"),

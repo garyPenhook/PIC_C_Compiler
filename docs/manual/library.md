@@ -28,8 +28,8 @@ Two rules of the compiler apply to the library functions as to any function:
 
 | Header | Contents | Section |
 |---|---|---|
-| `<cpic.h>` | the part's registers, `ei`, `di`, `di_save`, `ei_restore`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us` | 9.7.1 to 9.7.9 |
-| `<xc.h>` | `<cpic.h>`, and the macros by which code written for XC8 knows its compiler | 9.7.10 |
+| `<cpic.h>` | the part's registers, `ei`, `di`, `di_save`, `ei_restore`, `NOP`, `CLRWDT`, `SLEEP`, `RESET`, `__delay_ms`, `__delay_us`, `_delay`, and the data EEPROM (`__EEPROM_DATA`, `_EEPROMSIZE`) | 9.7.1 to 9.7.9, 9.7.11 to 9.7.13 |
+| `<xc.h>` | `<cpic.h>`, the macros by which code written for XC8 knows its compiler, and `eeprom_read` and `eeprom_write` | 9.7.10, 9.7.12 |
 | `<ctype.h>` | character classes and case | 9.3 |
 | `<string.h>` | strings and blocks of memory | 9.4 |
 | `<stdlib.h>` | numbers to and from text, `abs`, `div`, `rand`, `qsort`, `bsearch`, the heap, `exit` | 9.5 |
@@ -743,6 +743,9 @@ and where to read more.
 | `NOP()` | one instruction that does nothing | 9.7.7 |
 | `RESET()` | resets the device | 9.7.8 |
 | `SLEEP()` | enters Sleep mode | 9.7.9 |
+| `_delay(n)` | waits `n` instruction cycles | 9.7.11 |
+| `eeprom_read(a)`, `eeprom_write(a, v)` | reads and writes a byte of data EEPROM (`<xc.h>`, mid-range) | 9.7.12 |
+| `__EEPROM_DATA(...)` | initial data for data EEPROM | 9.7.13 |
 
 `<xc.h>` includes `<cpic.h>` and, on the PIC18 and PIC16, defines the macros by which source written for XC8 knows its
 compiler (section 9.7.10).
@@ -1136,6 +1139,114 @@ These are the macros XC8 v4.00 defines for the same parts (DS-50002737L table 5-
 defines none of them. A program written for `cpic` should include `<cpic.h>` and test `__CPIC__` (section
 4.6.18).
 
+On the mid-range parts with data EEPROM it also gives XC8's names `eeprom_read`, `eeprom_write`, `EEPROM_READ` and
+`EEPROM_WRITE` (section 9.7.12).
+
+### 9.7.11 `_delay`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+void _delay(unsigned long n);
+```
+
+**Description**
+
+Waits exactly `n` instruction cycles, as XC8's built-in of the name does (DS-50002737L 9.2.9). `n` is a constant from 0 to
+50463240; a variable or a larger value is `E-DELAY`. An instruction cycle is four clock periods on the PIC18 and PIC16 and two
+on the dsPIC33. No `_XTAL_FREQ` is needed. An interrupt during the delay makes it longer by the interrupt's time, and the
+watchdog is not cleared.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+int main(void)
+{
+    LATBbits.LATB0 = 1;
+    _delay(16);                       /* 16 instruction cycles */
+    LATBbits.LATB0 = 0;
+    for (;;) ;
+}
+```
+
+**See also**
+
+`__delay_ms` (9.7.2), `__delay_us` (9.7.3), section 5.2.9 (delays).
+
+### 9.7.12 `eeprom_read`, `eeprom_write`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <xc.h>
+unsigned char eeprom_read(unsigned char address);
+void eeprom_write(unsigned char address, unsigned char value);
+EEPROM_READ(address)
+EEPROM_WRITE(address, value)
+```
+
+**Description**
+
+Read and write one byte of data EEPROM, on the mid-range (PIC16) parts that have it. `address` counts from 0 to
+`_EEPROMSIZE - 1`. Each call first waits for a write in progress to finish. `eeprom_write` returns once the write has started:
+a byte takes typically 5 ms and at most 7 ms on the PIC16F18076 (DS40002325C 41.3.5). Interrupts are off for the unlock
+sequence only, and the interrupt enable is then put back as it was. An interrupt routine and the main line share the registers
+that address the EEPROM, so disable interrupts around a call in the main line when a routine also uses the EEPROM.
+
+On the PIC18 these functions do not exist, as in XC8; section 3.4.14 shows the registers. A program with functions of its own
+by these names defines `_CPIC_NO_EEPROM_FUNCTIONS` before including `<xc.h>`.
+
+**Example**
+
+<!-- check: nomain; device 16F18076 -->
+```c
+#include <xc.h>
+int main(void)
+{
+    unsigned char starts = eeprom_read(0);
+    eeprom_write(0, starts + 1);      /* counts the starts of the device */
+    for (;;) ;
+}
+```
+
+**See also**
+
+`__EEPROM_DATA` (9.7.13), section 5.4.6 (`__eeprom` objects).
+
+### 9.7.13 `__EEPROM_DATA`
+
+**Synopsis**
+
+<!-- check: skip -->
+```c
+#include <cpic.h>
+__EEPROM_DATA(a, b, c, d, e, f, g, h);
+```
+
+**Description**
+
+At file scope, puts eight bytes into the hex file as initial data EEPROM contents, after the EEPROM objects and data already
+placed, as XC8's macro does (DS-50002737L 9.2.8). It needs a part with data EEPROM, PIC18 or PIC16. The bytes are set when the
+device is programmed, not when it starts. The arguments are constants; a shorter list must be filled out with zeros.
+
+**Example**
+
+<!-- check: nomain -->
+```c
+#include <cpic.h>
+__EEPROM_DATA('c', 'p', 'i', 'c', 1, 0, 0, 0);
+int main(void) { for (;;) ; }
+```
+
+**See also**
+
+Section 5.4.6, section 3.4.14 (using data EEPROM).
+
 ## 9.8 Types and Limits
 
 ### 9.8.1 `<stdarg.h>`
@@ -1378,6 +1489,9 @@ int main(void)
 | `atof`, `atoi`, `atol`, `atoll` | `<stdlib.h>` | 9.5.2 |
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
 | `CLRWDT` | `<cpic.h>` | 9.7.1 |
+| `_delay` | `<cpic.h>` | 9.7.11, 5.2.9 |
+| `eeprom_read`, `eeprom_write`, `EEPROM_READ`, `EEPROM_WRITE` | `<xc.h>` | 9.7.12, 5.4.6 |
+| `__EEPROM_DATA`, `_EEPROMSIZE` | `<cpic.h>` | 9.7.13, 5.4.6 |
 | `di`, `ei` | `<cpic.h>` | 9.7.4, 9.7.6, 5.9.6 |
 | `di_save`, `ei_restore` | `<cpic.h>` | 9.7.5 |
 | `div`, `ldiv`, `lldiv` | `<stdlib.h>` | 9.5.1 |

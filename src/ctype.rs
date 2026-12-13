@@ -159,6 +159,7 @@ impl AggTy {
                                 is_const: q.is_const || m.q.is_const,
                                 is_volatile: q.is_volatile || m.q.is_volatile,
                                 is_restrict: false,
+                                space: crate::ast::Space::Any,
                             },
                             b,
                         ));

@@ -87,6 +87,10 @@ fn compile_files_inner(paths: &[PathBuf], dev: &devdesc::Device, fo: &FrontOptio
     for m in [format!("_{name}"), format!("__{name}")].into_iter().chain(family_macros(dev).iter().map(|m| m.to_string())) {
         defines.push((m, "1".into()));
     }
+    // XC8's name for the bytes of data EEPROM
+    if dev.device.family != "dspic33" {
+        defines.push(("_EEPROMSIZE".into(), dev.memory.eeprom.size.to_string()));
+    }
     if fo.unsigned_char {
         defines.push(("__CHAR_UNSIGNED__".into(), "1".into()));
     }

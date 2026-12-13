@@ -360,6 +360,11 @@ impl<'p> G<'p> {
             }
             St::DelayUs(e) => self.delay(e, false),
             St::DelayMs(e) => self.delay(e, true),
+            St::DelayCycles(n) => {
+                self.items.push(Item::Keep(true));
+                self.emit_cycles(*n, 0);
+                self.items.push(Item::Keep(false));
+            }
             St::Halt => self.br(Cc::Always, "__halt"),
             St::Int { level, on } => self.int_control(*level, *on),
             St::Save { id, items, body } => self.save_block(*id, items, body),

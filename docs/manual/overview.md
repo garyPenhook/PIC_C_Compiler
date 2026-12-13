@@ -154,7 +154,8 @@ The test suite builds and runs a set of programs on every one of these parts, an
 * **Assembly modules** work as on the PIC18 (section 5.12.4) but are written in the mid-range instruction set, and name C objects
   `C_name` the same way. Put a module's RAM in a psect of class `RAM` (`PSECT mydata,class=RAM,space=1,delta=1`).
 
-Not provided on the PIC16: the vector table of the Q41 and the data EEPROM routines (use the registers).
+Not provided on the PIC16: the vector table of the Q41. The data EEPROM routines and `__eeprom` are for the PIC16 parts
+(section 5.4.6).
 
 ### 2.1.8 The dsPIC33
 

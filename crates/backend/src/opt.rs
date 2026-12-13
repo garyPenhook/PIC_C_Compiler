@@ -645,7 +645,7 @@ fn w_block<V: Visit>(v: &mut V, b: &[S]) {
             }
             St::Save { body, .. } => w_block(v, body),
             St::DelayUs(e) | St::DelayMs(e) => w_ex(v, e),
-            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Halt | St::Int { .. } => {}
+            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
             St::FlashSeek(_, _, e) => {
                 if let Some(e) = e {
                     w_ex(v, e);
@@ -758,7 +758,7 @@ fn m_stmt(s: &mut S, f: &mut dyn FnMut(&mut Ex)) {
         }
         St::Save { body, .. } => m_block(body, f),
         St::DelayUs(e) | St::DelayMs(e) => m_ex(e, f),
-        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Halt | St::Int { .. } => {}
+        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
         St::FlashSeek(_, _, e) => {
             if let Some(e) = e {
                 m_ex(e, f);
@@ -3338,6 +3338,7 @@ fn value_writes(b: &[S], vars: &[Var], vals: &mut HashMap<VarId, HashSet<u32>>) 
             | St::Asm(_)
             | St::DelayUs(_)
             | St::DelayMs(_)
+            | St::DelayCycles(_)
             | St::Halt
             | St::Int { .. } => {}
         }
@@ -6733,7 +6734,7 @@ mod local_storage_tests {
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None }).collect(),
-            funcs: vec![func.clone()], flash: vec![], main: Func { body: vec![], ..func }, label_names: vec![],
+            funcs: vec![func.clone()], flash: vec![], fixed: vec![], powerup: false, main: Func { body: vec![], ..func }, label_names: vec![],
             device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![], isrs: vec![], ivt: vec![], n_saves: 0,
             isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false }
     }

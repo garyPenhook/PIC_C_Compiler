@@ -65,8 +65,8 @@ gets a copy in RAM (section 5.3.8.5).
 buffer in RAM, with the same code. A `const` table, structure or `float` made of constants lives in program memory and costs no RAM (section 5.3.13.1). A function that
 *writes* through a pointer takes a plain `T *`, which can only point into RAM. See section 5.3.8.
 
-**Status.** Part built. The record also describes `__rom` and `__ram` qualifiers and 2-byte "flash" pointers; they are not
-implemented (the manual does not provide them). The record says function pointers are 2 or 3 bytes; the compiler uses one byte
+**Status.** Part built. The record also describes `__rom` and `__ram` qualifiers and 2-byte "flash" pointers; the qualifiers
+are checked but do not change a pointer's size, and there are no 2-byte flash pointers. The record says function pointers are 2 or 3 bytes; the compiler uses one byte
 holding the function's number (see `DIALECT.md`), so that every call stays a direct call and the whole-program properties hold.
 
 ## ADR 0004: frame model

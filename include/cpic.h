@@ -60,4 +60,19 @@
 #define __delay_ms(x) __builtin_delay_ms((x), _XTAL_FREQ)
 #define __delay_us(x) __builtin_delay_us((x), _XTAL_FREQ)
 
+/* XC8's _delay(n): busy-wait exactly n instruction cycles, a constant up to 50463240. */
+#define _delay(x) __builtin_delay_cycles(x)
+
+#if defined(_EEPROMSIZE) && _EEPROMSIZE
+/* XC8's __EEPROM_DATA: eight bytes of initial data EEPROM, at file scope, each use after the one before (DS-50002737L
+   9.2.8). The arguments are C constant expressions. */
+#define __EEPROM_DATA(a, b, c, d, e, f, g, h) \
+    static const __eeprom unsigned char __CPIC_CAT(__eeprom_data, __COUNTER__)[8] = { a, b, c, d, e, f, g, h }
+#define __CPIC_CAT(a, b) __CPIC_CAT2(a, b)
+#define __CPIC_CAT2(a, b) a##b
+#ifdef __PIC16__
+#include <__eeprom.h>
+#endif
+#endif
+
 #endif

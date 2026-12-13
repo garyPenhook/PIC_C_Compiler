@@ -20,6 +20,7 @@ where XC8's guide uses another name for the same thing, that name is given too.
 | **device description** | The compiler's own file for a part (memory, registers, configuration settings), made from Microchip's device pack and built into the compiler ([`DEVICE-FORMAT.md`](../DEVICE-FORMAT.md)). |
 | **device pack**, **DFP** | A Microchip device family pack (`PIC18F-Q_DFP`, `PIC16F1xxxx_DFP`, `dsPIC33CK-MC_DFP`, ...): the assembler's data for each part, its linker script and Microchip's own C headers (section 4.7.2). |
 | **diagnostic** | A message about the source: an error (`E-...`) or a warning (`W-...`) (chapter 10). |
+| **data EEPROM** | Non-volatile data memory of some parts, outside the program and RAM, read and written a byte at a time (section 5.4.6). |
 | **enhanced mid-range** | The PIC16F1xxxx core: 14-bit instructions, banks of 128 bytes, linear data memory, a 16-level hardware stack and automatic context saving (section 2.1.7). |
 | **frame** | The RAM at fixed addresses that holds a function's parameters, locals, temporaries and result (sections 5.4.2.2, 5.7.2). |
 | **freestanding** | A C implementation for a program that runs with no operating system, which starts at `main` and has a reduced standard library (C99 4p6; section 2.2). |
@@ -36,6 +37,7 @@ where XC8's guide uses another name for the same thing, that name is given too.
 | **map file** | The file in which the linker lists where each section and symbol was placed (section 7.4). |
 | **overlay** | Giving the frames of two functions the same RAM because they are never active at once (section 5.4.2.2). |
 | **pic-as** | The assembler and linker of MPLAB XC8, which `cpic` runs to make the hex file of a PIC18 or PIC16 program (chapter 7). |
+| **powerup routine** | An assembly routine that reset runs before the start-up code (section 5.10.3). |
 | **program memory** | The non-volatile memory that holds the instructions and the constant data (section 2.1.2). |
 | **psect** | A program section of `pic-as`: a block of code or data that the linker places as a unit (section 7.2). |
 | **scratch bytes** | The bytes `__A` to `__D` that the compiler's code uses for the operands and results of wide operations: in the Access Bank on the PIC18, in common RAM on the PIC16 (section 5.6). |

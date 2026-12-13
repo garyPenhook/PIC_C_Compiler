@@ -51,7 +51,7 @@ compiled as something else.
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |
 | `<time.h>`, `<setjmp.h>`, `<signal.h>`, `<complex.h>` | chapter 9 |
-| XC8's `__eeprom`, `__rom`, `__ram`, `__reentrant`, `__nonreentrant`, `__attribute__` | section 5.3.14 |
+| XC8's `__reentrant`, `__nonreentrant`, and `__attribute__` other than `interrupt` | section 5.3.14 |
 
 <!-- check: error E-UNSUPPORTED -->
 ```c
@@ -87,7 +87,7 @@ addresses below 60h, which the compiler's code uses, so `#pragma config XINST = 
 * the macros of Microchip's header: `_T0CON1_T0CKPS_POSN`, `_T0CON1_T0CKPS_MASK`, `_T0CON1_T0CKPS_SIZE`,
   `_T0CON1_T0CKPS_LENGTH`, `IDLOC0_ADDRESS`, `BANKMASK`, the `IRQ_` interrupt numbers of the PIC18-Q41;
 * each bit whose name is unique in the part as a `__bit` object (section 5.3.4): `RB0`, `TMR0IF`;
-* the macros of section 5.2.8 (`NOP()`, `ei()`, ...) and of section 5.2.9 (`__delay_ms`).
+* the macros of section 5.2.8 (`NOP()`, `ei()`, ...) and of section 5.2.9 (`__delay_ms`, `_delay`).
 
 The compiler writes these declarations from its description of the part, with the names, addresses and types of Microchip's
 device header for the part (`<pic18f27q10.h>` in the device pack); the test `tests/device_header.rs` compares the two for every
@@ -299,7 +299,8 @@ makes it longer by the interrupt's time.
   unit is a whole number of cycles (at 64 MHz, 16 cycles per microsecond: any whole number of MHz divisible by 4 works).
 * `_XTAL_FREQ` is what you tell the compiler; it is not checked against the oscillator configuration. A floating-point value
   is refused: write `64000000`, not `64e6`.
-* A delay with no `_XTAL_FREQ` defined, or with a value out of range, is `E-DELAY`. XC8's `_delay(cycles)` is not provided.
+* A delay with no `_XTAL_FREQ` defined, or with a value out of range, is `E-DELAY`. XC8's `_delay(n)` waits exactly `n`
+  instruction cycles, a constant from 0 to 50463240; it needs no `_XTAL_FREQ`.
 
 <!-- check: error E-DELAY -->
 ```c
@@ -325,7 +326,7 @@ void wait(void) { __delay_ms(1); }
 | `unsigned long` | 32 | 0 to 4294967295 | same |
 | `long long` | 64 | −9223372036854775808 to 9223372036854775807 | same |
 | `unsigned long long` | 64 | 0 to 18446744073709551615 | same |
-| `__bit` | 1 | 0, 1 | wider use (section 5.3.4) |
+| `__bit` | 1 | 0, 1 | same (section 5.3.4) |
 
 Signed types are two's complement. Multi-byte values are stored with the least significant byte at the lowest address
 (little-endian), in RAM and in program memory alike. `<stdint.h>` names the types of 8, 16, 32 and 64 bits (`int8_t` to
@@ -429,9 +430,38 @@ int main(void)
 
 ### 5.3.4 Bit data types and variables
 
-`__bit` is XC8's one-bit type. In `cpic` it names one bit of a byte in RAM or of a register, at a *bit address*, so it is used
-only as the type of a file-scope object placed with `__at`, where the number is a bit address: the byte's address times 8,
-plus the bit's number (0 for the least significant):
+`__bit` is XC8's one-bit type: an object that holds 0 or 1. It is the type of a file-scope or `static` object, or what a function
+returns. The compiler keeps eight such objects to a byte, clears them at start-up, and reads and writes them with the
+single-bit instructions, so an interrupt routine and the main line may each use their own flags of one byte.
+
+<!-- check: results r:1 done:1; expect r=2 done=1 -->
+```c
+volatile unsigned char r, done;
+static __bit ready, busy;
+
+static __bit odd(unsigned char n)
+{
+    return n;                   /* the lowest bit of n */
+}
+
+int main(void)
+{
+    ready = 1;                  /* bsf */
+    busy = 6;                   /* the lowest bit of 6 is 0 */
+    r = ready + busy + odd(7);  /* 1 + 0 + 1 */
+    done = 1;
+    return 0;
+}
+```
+
+* A value assigned to a `__bit`, or returned as one, keeps its lowest bit: `busy = 6` clears it. A constant other than 0 and
+  1 is warned about (`W-OVERFLOW`). (A `_Bool`, by contrast, is 1 for any value other than 0.)
+* A `__bit` reads as an `unsigned char` of 0 or 1.
+* As in XC8, it cannot be a parameter, an automatic variable, an array, a member or what a pointer points to, and it cannot
+  be initialised: code sets it. A `__persistent __bit` keeps its value over a reset.
+
+With `__at` a `__bit` names one bit of a byte in RAM or of a register, at a *bit address*: the byte's address times 8, plus
+the bit's number (0 for the least significant):
 
 <!-- check: results r:1 done:1; expect r=10 done=1 -->
 ```c
@@ -444,30 +474,16 @@ int main(void)
     flags = 0;
     ready = 1;                  /* bsf 0x50, 3 */
     r = flags;                  /* 8 */
-    ready = 6;                  /* the lowest bit of 6 is 0 */
+    ready = 6;
     r += ready + 2;             /* 8 + 0 + 2 */
     done = 1;
     return 0;
 }
 ```
 
-* A value assigned to a `__bit` keeps its lowest bit, as in XC8: `ready = 6` clears it. A constant other than 0 and 1 is
-  warned about (`W-OVERFLOW`). (A `_Bool`, by contrast, is 1 for any value other than 0.)
-* A `__bit` reads as an `unsigned char` of 0 or 1.
-* The `extern` is optional; with or without it, the object takes no storage of its own: it is the bit at that address. RAM
-  given to a `__bit` this way is kept from other objects (section 5.4.5).
-* `<cpic.h>` declares the uniquely named bits of the part's registers this way: `RB0`, `TMR0IF`, `GIE`.
-
-XC8 also lets `__bit` be the type of an ordinary variable that the compiler packs with others; `cpic` does not. Any other use
-is refused, with a hint:
-
-<!-- check: error E-UNSUPPORTED -->
-```c
-static __bit busy;              /* XC8 packs this into a bit of RAM; cpic refuses it */
-```
-
-For a flag of your own, use `unsigned char`, `_Bool`, or a one-bit field (section 5.3.7), which the compiler also sets,
-clears and tests with single-bit instructions.
+The `extern` is optional; with or without it, the object takes no storage of its own: it is the bit at that address. RAM given
+to a `__bit` this way is kept from other objects (section 5.4.5). `<cpic.h>` declares the uniquely named bits of the part's
+registers this way: `RB0`, `TMR0IF`, `GIE`.
 
 ### 5.3.5 Boolean type
 
@@ -933,8 +949,8 @@ XC8 has qualifiers that say where an object goes:
 | `__bank(n)` | put an object in a bank | accepted and ignored; the compiler chooses banks |
 | `__far` | external memory | accepted and ignored |
 | `__section("name")` | an object or function in a named section | ignored, with a warning (`W-SECTION`); use `__at` for a fixed address |
-| `__eeprom` | an object in data EEPROM | refused (XC8 has it for Baseline and Mid-range parts only); use the registers (section 3.4.14) |
-| `__rom`, `__ram` | where a pointer may point | refused; a `const T *` points to both |
+| `__eeprom` | an object in data EEPROM | supported on the mid-range parts that have EEPROM, as in XC8 (section 5.4.6) |
+| `__rom`, `__ram` | where a pointer may point | checked (below) |
 | `__reentrant`, `__nonreentrant` | the stack model of a function | refused; recursion is detected (section 5.7) |
 
 A `__persistent` object keeps what it holds over a reset that does not remove power. After power-on it holds whatever the RAM
@@ -964,9 +980,21 @@ int main(void)
 }
 ```
 
-<!-- check: error E-UNSUPPORTED -->
+`__rom` and `__ram` say which memory a pointer's target is in, and giving such a pointer an address that is not known to be
+there is an error, as in XC8. `__rom` implies `const`. They go with the pointed-to type (`const char __rom *p`), and do not
+change the pointer's size: a `const T *` still takes 3 bytes. An address from a `const T *` that says neither is taken at its
+word.
+
+<!-- check: error E-TYPE -->
 ```c
-__eeprom unsigned char saved[4];
+int in_ram;
+const int __rom *p;
+
+int main(void)
+{
+    p = &in_ram;                /* not in program memory */
+    return 0;
+}
 ```
 
 ### 5.3.15 Storage classes and definitions
@@ -1073,16 +1101,22 @@ register at that data address. Declare a register `volatile`, without `const`, a
 
 Its address is a constant, so it may initialise a static pointer: `static const unsigned char *p = &cfg;`.
 
-It cannot be given an initial value (`E-DECL`), in its own declaration or in a later one: XC8 places a table of constants at an address given this way (DS-50002737L
-5.4.4.2), and `cpic` does not, because the compiler places the code itself and does not keep a range of program memory free
-for data. Put such a table where the compiler chooses, and find its address in the map; or, for data that must be at a fixed
-address (a calibration table read by a bootloader), write it into the hex file with a separate tool, at an address above the
-end of the program (the summary gives the program's size; code starts at 0), and name it here with an uninitialised `const`
-declaration.
+With an initial value the object is put there (XC8 DS-50002737L 5.4.4.2): the compiler writes its bytes into the hex file at
+that address. On the PIC16 the address is a word address, and each byte takes a word. The address must lie past the program's
+code, which starts at 0 (the summary gives its size), and two such objects must not overlap; both are errors. A table of
+addresses of other constants cannot be placed, and the dsPIC33 has no initialised form.
 
-<!-- check: error E-DECL -->
+<!-- check: results r:1 done:1; expect r=15 done=1 -->
 ```c
-const unsigned char settings[3] __at(0x200) = { 1, 5, 10 };
+const unsigned char settings[] __at(0x800) = { 1, 5, 9 };
+volatile unsigned char r, done;
+
+int main(void)
+{
+    r = settings[0] + settings[1] + settings[2];
+    done = 1;
+    return 0;
+}
 ```
 
 <!-- check: results id:2 done:1; expect id=4660 done=1 -->
@@ -1153,9 +1187,44 @@ int main(void)
 
 ### 5.4.6 Variables in EEPROM
 
-Data EEPROM is not part of the C memory model in `cpic`: there is no `__eeprom` qualifier and no `eeprom_read()` function. Read
-and write it through the device's registers, as section 3.4.14 shows. Initial EEPROM contents in the hex file are not
-supported.
+On the mid-range parts that have data EEPROM, `__eeprom` puts an object with static storage duration there, as XC8 does
+(DS-50002737L 5.4.5.1). The objects take the EEPROM from byte 0 in the order declared. Their initial values, zeros without an
+initialiser, are written into the hex file, so they are set when the part is programmed, not at each start.
+
+<!-- check: results r:1 done:1; device 16F18076; expect r=14 done=1 -->
+```c
+#include <xc.h>
+
+__eeprom unsigned char count = 3;
+__eeprom unsigned int limit[2] = { 10, 20 };
+volatile unsigned char r, done;
+
+int main(void)
+{
+    count++;                    /* a read, then a write */
+    r = count + limit[0];       /* 4 + 10 */
+    done = 1;
+    return 0;
+}
+```
+
+* An object is read and written a number at a time: scalars, array elements and structure members, with `=`, the compound
+  assignments, `++` and `--`. A whole structure, a bit-field, `&` and a pointer to EEPROM are refused (`E-UNSUPPORTED`).
+* Each access calls `eeprom_read` or `eeprom_write` (below) for every byte, and keeps a copy of the object in RAM while it
+  does. Copy a value used often into a variable. A write takes milliseconds, and the EEPROM wears out with writing.
+* `<xc.h>` or `<cpic.h>` must be included.
+* An initial value may hold integers up to 32 bits and `float`, not `long long` or addresses. An `extern __eeprom` array needs
+  its length.
+
+`eeprom_read(address)` and `eeprom_write(address, value)` come with `<xc.h>` on these parts, with the macros
+`EEPROM_READ` and `EEPROM_WRITE` (a program with functions of its own by those names defines `_CPIC_NO_EEPROM_FUNCTIONS`
+first). A write returns once it has started; the next read or write waits for it. Interrupts are off
+for the unlock sequence only. An interrupt routine and the main line share the registers that address the EEPROM, so do not
+use it from both without masking.
+
+`__EEPROM_DATA(a, b, c, d, e, f, g, h)`, at file scope, puts eight bytes of initial data in the hex file, after those already
+there, on any part with data EEPROM. `_EEPROMSIZE` is the number of bytes the part has. On the PIC18 there is no `__eeprom`
+or `eeprom_read()`, as in XC8: read and write through the registers (section 3.4.14).
 
 ### 5.4.7 Variables in registers
 
@@ -1970,8 +2039,23 @@ __reset:
 
 ### 5.10.3 The powerup routine
 
-XC8 calls a routine `powerup` before the start-up code, when the program defines one. `cpic` has no such hook; the start-up code
-is short and does not touch the device, so code that must run first goes at the start of `main` (section 3.4.5).
+Code that must run straight after reset, before the start-up code clears and initialises objects, goes in a `powerup` routine,
+written in assembly as for XC8 (DS-50002737L 5.10.3; XC8's `pic/sources` folder has a template, `powerup.S`). It is an
+assembly module (section 5.12.4) that defines the global label `powerup` in a section of its own and ends by `goto start`:
+
+```asm
+#include <xc.inc>
+    GLOBAL powerup, start
+    PSECT powerup,class=CODE,delta=1,reloc=2    ; on the PIC16: delta=2
+powerup:
+    nop
+    goto start                                  ; on the PIC16, set PCLATH first (movlp start>>8)
+    END
+```
+
+Reset goes to `powerup` when a module defines it; the interrupt vectors are where they were. Nothing is initialised yet, so
+the routine must not rely on any object's value. There is no C form. Code that can wait for the start-up code goes at the
+start of `main` (section 3.4.5).
 
 ### 5.10.4 When `main` returns
 

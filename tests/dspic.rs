@@ -60,6 +60,10 @@ fn run(names: Vec<String>, device: &str) -> Vec<String> {
 const NOT_FOR_THIS_PART: &[&str] = &[
     "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "eidi", "isr1",
     "isr_calls", "isr_shared", "isr_shared2", "priorities", "snprintf_isr",
+    // XC8's `powerup` in PIC18 assembly
+    "xc8_powerup",
+    // initialised `__at` tables, which the dsPIC33 refuses
+    "xc8_const_at",
 ];
 
 /// Programs whose results XC-DSC does not give, because cpic follows XC8 where the two differ (the size of an enumeration,
@@ -73,6 +77,8 @@ const WITHOUT_ORACLE: &[&str] = &[
     // XC-DSC (-O1) answers `(int8_t)(x / 2 + 1) < 0`, `<= 0`, `> 0` and `>= 0` inconsistently (for x = -128 the first and
     // the last two all hold); the values a host compiler gives are checked
     "signed_const_cmp",
+    // XC8's `__bit`, `__rom` and `__ram`, and `__at` tables
+    "xc8_bits",
 ];
 
 fn run_set(names: Vec<String>) {

@@ -491,6 +491,7 @@ These macros are defined in every source file:
 | `_18F27Q10`, `__18F27Q10` | `1`: the part, without `PIC` (one pair, for the part given: `_16F18345` and `__16F18345` for the PIC16F18345, `_DSPIC33CK64MC105` and `__DSPIC33CK64MC105` for the dsPIC33CK64MC105) |
 | `__SIZEOF_SHORT__`, `__SIZEOF_INT__`, `__SIZEOF_LONG__` | `2`, `2`, `4` |
 | `__CHAR_UNSIGNED__` | `1` unless `-fsigned-char` |
+| `_EEPROMSIZE` | the bytes of data EEPROM of the part, 0 if it has none; PIC18 and PIC16 only |
 
 `<xc.h>` adds `__XC`, `__XC8` and `__XC8_VERSION` (`40000`), and `__PICC18__` on a PIC18 or `__PICC__` and `__PICCPRO__` on a PIC16,
 for source that tests them (section 9.7.10). On the dsPIC33 it adds nothing to `<cpic.h>`.

@@ -3,7 +3,7 @@
 Part of the [cpic C Compiler User's Guide](../MANUAL.md).
 
 `cpic` compiles much of the C written for MPLAB XC8 for PIC18 unchanged: it has XC8's `__interrupt`, `__at`, `__bit`,
-`__int24`, `#pragma config`, `__delay_ms`, `ei()`, `di()`, `<xc.h>` and its register names, and its sizes of types. This chapter
+`__int24`, `__eeprom`, `__rom`, `__ram`, `#pragma config`, `__delay_ms`, `_delay`, `ei()`, `di()`, `<xc.h>` and its register names, and its sizes of types. This chapter
 lists where the two differ, so that code can be moved from one to the other. Each XC8 behaviour is cited from the *MPLAB XC8 C
 Compiler User's Guide for PIC MCU* (DS-50002737L, installed with XC8 v4.00 as
 `docs/MPLAB_XC8_C_Compiler_User_Guide_for_PIC.pdf`) or the *Microchip Unified Standard Library Reference Guide*, also
@@ -18,7 +18,10 @@ installed.
 | `float`, `double`, `long double` | IEEE 754 single precision; subnormal numbers are zero (5.3.4) | 5.3.2 |
 | byte order | little endian (5.3.2, 5.3.4) | 11.13 |
 | enumerations | the smallest type of `unsigned char`, `signed char`, `unsigned int`, `int` that fits (11) | 5.3.10 |
-| `__bit` | a value assigned keeps its lowest bit; no pointer to it (5.3.2.1) | 5.3.4 |
+| `__bit` | file-scope and `static` objects and function results; a value assigned keeps its lowest bit; no pointer to it (5.3.2.1) | 5.3.4 |
+| delays | `__delay_ms`, `__delay_us` and `_delay(cycles)` (9.2.9); `cpic` also takes an 8- or 16-bit variable count | 5.2.9 |
+| `powerup` | an assembly routine run after reset, before the start-up code (5.10.3) | 5.10.3 |
+| `eeprom_read`, `eeprom_write`, `__EEPROM_DATA` | on the mid-range parts with EEPROM; `__EEPROM_DATA` on the PIC18 too | 5.4.6 |
 | bit-fields | from the least significant bit; a field of up to 8 bits does not cross a byte (5.3.5.2) | 5.3.7 |
 | `__interrupt()` | the routine at 0008h, or `high_priority` at 0008h and `low_priority` at 0018h (5.9.1.1, 5.9.1.2) | 5.9 |
 | `#pragma config` | setting = value, register = value (5.2.4) | 5.2.4 |
@@ -29,17 +32,16 @@ installed.
 | Topic | XC8 | `cpic` | This guide |
 |---|---|---|---|
 | standards | C90 and C99 (`-std=c90`, `-std=c99`; 4.6) | C99 and C11, C11 the default; no C90 mode | 4.6.2, 5.1 |
-| `__bit` objects | ordinary variables: global, `static` local, a function result (5.3.2.1) | only a file-scope object placed with `__at` at a bit address | 5.3.4 |
 | bit-fields | unsigned only, at most 8 bits (5.3.5.2) | any integer type, signed or unsigned, as wide as its type | 5.3.7 |
 | `const` objects | in program memory, whatever their type (5.3.8.1) | in program memory when they are integers, `float`s, arrays, structures or unions of these, or (PIC18, PIC16) structures of pointers to program memory and functions; other pointers and `long long` are in RAM | 5.3.13 |
 | data pointers | 8, 16 or 24 bits, chosen for each pointer from what it is seen to point to (5.3.6.3) | 2 bytes for a pointer to a non-`const` object (RAM), 3 bytes for a pointer to `const` (either memory) | 5.3.8 |
 | function pointers | 16 or 24 bits, the address of the function (5.3.6.4) | 1 byte, the number of the function, called through a dispatcher; at most 255 functions have their address taken; no conversion to an integer | 5.3.8.4 |
-| `const` table at a fixed address | `const int t[] __at(0x200) = {...};` places the table there (5.4.4.2) | refused (`E-DECL`): only an uninitialised `const` object may be placed with `__at` | 5.4.4 |
-| qualifiers `__eeprom`, `__rom`, `__ram` (5.3.9) | accepted | refused (`E-UNSUPPORTED`) | 5.3.14 |
+| `const` table at a fixed address | the linker places the program around it (5.4.4.2) | the address must be past the program's code, which starts at 0; not on the dsPIC33 | 5.4.4 |
+| `__rom`, `__ram` (5.3.9.6) | binding or ignored, as `-maddrqual` says | always checked | 5.3.14 |
+| `__eeprom` (5.4.5.1) | objects in data EEPROM, Baseline and Mid-range | mid-range: elements and members, one access at a time; no whole structures or pointers to EEPROM | 5.4.6 |
 | `__section` (5.3.9.7) | places an object or function in a section the linker positions | ignored (`W-SECTION`) | 5.3.14 |
 | C11 forms (`_Generic`, `_Static_assert`, `_Alignof`, ...) | not provided: XC8 v4.00 stops with "unknown expression type" on a `_Generic` | accepted | 5.1 |
 | variable length arrays | not supported (5.1.3.6) | one run-time dimension, from a pool | 5.3.9 |
-| delays | `__delay_ms`, `__delay_us` with a constant count, and `_delay(cycles)` (3.4.11, 9.2.9) | `__delay_ms` and `__delay_us`, with a constant count or an 8- or 16-bit variable one; no `_delay` | 5.2.9 |
 
 ## 12.3 Functions, Stacks and Interrupts
 
@@ -49,7 +51,6 @@ installed.
 | a function called from an interrupt routine and the main line | the compiler makes a second copy, also of library routines and of the routines for `/` and `float` arithmetic (5.9.7) | the same: a copy for each interrupt routine; the integer arithmetic routines are shared. A shared function with a label in its inline assembly is refused | 5.9.4 |
 | context saving | the hardware saves `WREG`, `STATUS` and `BSR` to shadow registers for the high-priority interrupt, and the Q41's vectored controller saves more registers, for both priorities; the compiler saves the rest (5.9.4.1) | `WREG`, `STATUS` and `BSR` go to the shadow registers and back with `retfie f` (a low-priority routine saves them in RAM when the program also has a high-priority one); the routine saves the rest in RAM | 5.9.5 |
 | the PIC18-Q41's vector table | `__interrupt(irq(...), base(...))` routines in the table, `MVECEN` on (5.9.1.3, 5.9.1.4) | the same, with a `goto` between table entry and routine; unnamed vectors are left erased (no `-mundefints` or `-mivt`); `base()` needs `irq()`; `__flags()` is refused | 5.9.3 |
-| `powerup` routine | called before the start-up code (5.10.3) | none | 5.10.3 |
 | start-up | clears and initialises objects, keeping `__persistent` ones (5.10.2) | the same; objects placed with `__at` are left untouched too | 5.10.2 |
 | in-line assembly | `__asm("...")` and `asm("...")`, with `\n` between instructions (5.12.2) | the same | 5.12.1 |
 | assembly modules | `.s` and `.S` files are assembled and linked with the C code, and take and return values (5.12.1) | linked with the C code; their routines are `void name(void)`, they name C objects `C_name`, and cannot call C or be reached from an interrupt | 5.12.4 |
@@ -71,7 +72,6 @@ and has fewer functions in the headers both have:
 | `<string.h>` search results | `char *`, `void *`, as in C | `const char *`, `const void *` | 9.4.3 |
 | `strerror` | `char *` | `const char *`, naming the values of `<errno.h>` | 9.4.5 |
 | `rand` | a sequence of its own | the example generator of C99 7.20.2.2 (16838, 5758, 10113, ...): a program that depends on the sequence gives other numbers | 9.5.4 |
-| EEPROM | `eeprom_read` and `eeprom_write` for Mid-range parts only, not PIC18 (5.4.5.3) | none; on a PIC18, with either compiler, the program uses the registers | 3.4.14 |
 
 ## 12.5 The Tools
 
@@ -100,6 +100,8 @@ These limits of `cpic` are refused with a message when a program reaches them:
 | the nesting of `#include` | 100 files | `E-PP` |
 | the nesting of an expression | 2000 levels; about 200 of parentheses or blocks | `E-DEPTH`, `E-SYNTAX` |
 | the count of a variable delay | 16 bits | `E-UNSUPPORTED` |
+| the count of `_delay` | a constant up to 50463240 | `E-DELAY` |
+| `__eeprom` objects and `__EEPROM_DATA` | the part's data EEPROM | `E-CONST` |
 | the program, RAM, and the return stack | those of the part | the messages of section 10.2 |
 
 The compiler does not claim to produce the same code as XC8: the test suite checks that a program computes the same results
@@ -109,8 +111,8 @@ when built by each, for the programs both accept.
 
 Most of the work is in what `cpic` refuses:
 
-1. Remove `__rom`/`__ram`. Replace a `__section` that mattered with `__at`: the compiler places everything.
-2. Replace `__eeprom` objects with reads and writes of the EEPROM registers.
+1. Replace a `__section` that mattered with `__at`: the compiler places everything.
+2. On a PIC16, replace copies of whole `__eeprom` structures with member by member accesses.
 3. Take the labels out of the inline assembly of functions an interrupt routine shares with the main line.
 4. In assembly modules, name C objects `C_name`, and pass parameters and results in objects (section 5.12.4).
 5. Give `<string.h>` search results a `const` pointer.

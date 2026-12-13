@@ -76,7 +76,7 @@ const WIDE: &[&str] = &[
     "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
     "generic", "globals", "goto_dead", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
     "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide",
-    "xcmacros", "flash_ptr_table", "const_agg", "const_copy", "ptr_narrow", "flash_reread", "ptr_index", "div_pair_gap",
+    "xcmacros", "flash_ptr_table", "const_agg", "const_copy", "xc8_bits", "xc8_const_at", "xc8_powerup", "ptr_narrow", "flash_reread", "ptr_index", "div_pair_gap",
 ];
 
 /// The part named first in each data sheet's list, and an LF part of a family that has them.
@@ -132,4 +132,11 @@ fn configuration_words_are_written_as_the_data_sheet_has_them() {
     let hex = common::cpic_build_for("16F15313", &src, &dir, &[]).unwrap();
     let text = std::fs::read_to_string(hex).unwrap();
     assert!(text.contains(":0A000E00EC3FFF3F9F3FFF3FFF3F25"), "{text}");
+}
+
+/// `eeprom_read`, `eeprom_write`, `__EEPROM_DATA` and `__eeprom`, on a part of each generation of mid-range EEPROM.
+#[test]
+fn data_eeprom() {
+    let devices = ["16F18076".to_string(), "16F18326".to_string()];
+    run(cross(&["eeprom_fn", "eeprom_obj", "eeprom_flow"], &devices), true);
 }

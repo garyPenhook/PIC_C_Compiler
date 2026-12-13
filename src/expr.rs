@@ -740,6 +740,19 @@ impl Lower<'_> {
                         ),
                     );
                 }
+                // `__rom` and `__ram`: refuse a target that is certainly in the other memory (a `const T *` that says nothing
+                // may hold either, and is taken at the programmer's word)
+                if implicit && v.k != Some(0) && bq.space != Space::Any {
+                    let wrong = match bq.space {
+                        Space::Rom => aq.space == Space::Ram || !v.ty.is_generic(),
+                        _ => aq.space == Space::Rom || is_flash_address(&v.ex) || self.literal_of(&v.ex).is_some(),
+                    };
+                    if wrong {
+                        let (word, memory) = if bq.space == Space::Rom { ("__rom", "program") } else { ("__ram", "data") };
+                        self.err("E-TYPE", span, format!("'{word}': the pointer may only point into {memory} memory, and this address is not known to be there"));
+                        return None;
+                    }
+                }
                 let ex = match (v.ty.is_generic(), to.is_generic()) {
                     _ if v.k == Some(0) => konst(0, to.width(), false),
                     (false, true) => {
@@ -1226,6 +1239,11 @@ impl Lower<'_> {
                 unreachable!("a place through a generic pointer is only read, by `read`")
             }
             Loc::Rom(_) => unreachable!("a use of an object in program memory is a place through a generic pointer"),
+            // reads and writes of these go through `read`, `assign` and `incdec`: anything else is not supported
+            Loc::Eeprom(_) => {
+                self.ee_misuse.set(Some(self.span));
+                Base::Abs { addr: 0, name: "__eeprom".into() }
+            }
         };
         Place {
             base,
@@ -1238,6 +1256,10 @@ impl Lower<'_> {
     }
 
     pub(crate) fn read(&mut self, lv: &LVal, span: Span) -> Option<Val> {
+        if matches!(lv.loc, Loc::Eeprom(_)) && !matches!(lv.ty, CTy::Array(..)) {
+            let (ram, _) = self.ee_begin(lv, true, span)?;
+            return self.read(&ram, span);
+        }
         if let CTy::Array(el, _) = &lv.ty {
             // C99 6.3.2.1p3: an array used as a value is the address of its first element
             let ex = self.addr_of(lv, span)?;
@@ -1540,7 +1562,7 @@ impl Lower<'_> {
             ExprK::Unary(UnOp::Deref, p) if literal(p) => pointer(self, p),
             // a `const` object placed with `__at` in program memory: its address is already a generic one (bit 23 clear)
             ExprK::Ident(n) => match self.lookup(n) {
-                Some(Sym::Obj(Obj { loc: Loc::Rom(a), ty, q, .. })) => Some((i128::from(*a), ty.clone(), *q, true)),
+                Some(Sym::Obj(Obj { loc: Loc::Rom(a), ty, q, .. })) => Some((i128::from(self.rom_address(*a)), ty.clone(), *q, true)),
                 _ => None,
             },
             _ => None,
@@ -1551,6 +1573,10 @@ impl Lower<'_> {
     /// from now on, so no value of it can be kept in a register or a copy (the conservative answer to the aliasing
     /// problem).
     pub(crate) fn addr_of(&mut self, lv: &LVal, span: Span) -> Option<Ex> {
+        if matches!(lv.loc, Loc::Eeprom(_)) {
+            self.err("E-UNSUPPORTED", span, format!("'{}' is in EEPROM: its address cannot be taken, and an array of it is used an element at a time", lv.name));
+            return None;
+        }
         if lv.bits.is_some() {
             self.err(
                 "E-LVALUE",
@@ -1568,6 +1594,7 @@ impl Lower<'_> {
             Ex::new(ExK::Bin(BinKind::Add, Box::new(a), Box::new(b)), w, false)
         };
         let base = match &lv.loc {
+            Loc::Eeprom(_) => unreachable!("refused above"),
             Loc::Var(v) => {
                 self.vars[*v].volatile = true;
                 let place = Place {
@@ -1704,6 +1731,12 @@ impl Lower<'_> {
         })
     }
 
+    /// The generic pointer value of program memory address `a`. The PIC16 reads program memory through its FSRs at the
+    /// word address with bit 15 set.
+    fn rom_address(&self, a: u32) -> u32 {
+        if self.dev.device.family == "pic16e" { a | 0x8000 } else { a }
+    }
+
     fn ident_lval(&mut self, name: &str, span: Span) -> Option<LVal> {
         match self.lookup(name).cloned() {
             Some(Sym::Obj(Obj { loc: Loc::Rom(a), ty, q, .. })) => {
@@ -1711,7 +1744,7 @@ impl Lower<'_> {
                 let t = self.temp(24, false);
                 let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(24, false) };
                 self.span = span;
-                self.emit(St::Assign(place, konst(i128::from(a), 24, false)));
+                self.emit(St::Assign(place, konst(i128::from(self.rom_address(a)), 24, false)));
                 self.rom_ptrs.insert(t);
                 Some(LVal { loc: Loc::DerefGen(t), off: 0, idx: None, ty, q, name: name.to_string(), bits: None })
             }
@@ -2128,6 +2161,7 @@ impl Lower<'_> {
                     is_const: lv.q.is_const || mq.is_const,
                     is_volatile: lv.q.is_volatile || mq.is_volatile,
                     is_restrict: false,
+                    space: Space::Any,
                 };
                 lv.off += off;
                 lv.ty = mty;
@@ -2260,8 +2294,8 @@ impl Lower<'_> {
                 };
                 Some(Val {
                     ty: CTy::Ptr(el, Quals { is_restrict: false, ..q }),
-                    ex: konst(i128::from(a), 24, false),
-                    k: Some(i128::from(a)),
+                    ex: konst(i128::from(self.rom_address(a)), 24, false),
+                    k: Some(i128::from(self.rom_address(a))),
                     boolean: false,
                 })
             }
@@ -3240,6 +3274,7 @@ impl Lower<'_> {
                         is_const: xq.is_const || yq.is_const,
                         is_volatile: xq.is_volatile || yq.is_volatile,
                         is_restrict: false,
+                        space: Space::Any,
                     };
                     CTy::Ptr(
                         if **x == CTy::Void {
@@ -3554,7 +3589,18 @@ impl Lower<'_> {
         r: &Expr,
         want: bool,
     ) -> Option<Val> {
-        let mut lv = self.assign_target(l)?;
+        let lv = self.assign_target(l)?;
+        if matches!(lv.loc, Loc::Eeprom(_)) {
+            // the new value is made in RAM, then written
+            let (ram, at) = self.ee_begin(&lv, op.is_some(), span)?;
+            let v = self.assign_lv(span, op, ram.clone(), l, r, want)?;
+            self.ee_end(&ram, at, span)?;
+            return Some(v);
+        }
+        self.assign_lv(span, op, lv, l, r, want)
+    }
+
+    fn assign_lv(&mut self, span: Span, op: Option<BinOp>, mut lv: LVal, l: &Expr, r: &Expr, want: bool) -> Option<Val> {
         if lv.ty.is_ll() && lv.bits.is_none() {
             return self.assign_ll(span, op, lv, l, r, want);
         }
@@ -3783,6 +3829,16 @@ impl Lower<'_> {
         want: bool,
     ) -> Option<Val> {
         let lv = self.lval(x)?;
+        if matches!(lv.loc, Loc::Eeprom(_)) {
+            let (ram, at) = self.ee_begin(&lv, true, span)?;
+            let v = self.incdec_lv(span, x, ram.clone(), delta, post, want)?;
+            self.ee_end(&ram, at, span)?;
+            return Some(v);
+        }
+        self.incdec_lv(span, x, lv, delta, post, want)
+    }
+
+    fn incdec_lv(&mut self, span: Span, x: &Expr, lv: LVal, delta: i32, post: bool, want: bool) -> Option<Val> {
         if !self.modifiable(&lv, x.span) {
             return None;
         }
@@ -3870,6 +3926,12 @@ impl Lower<'_> {
             && self.lookup(n).is_none()
         {
             return self.call_delay(n == "__builtin_delay_ms", args, span);
+        }
+        if let ExprK::Ident(n) = &f.k
+            && n == "__builtin_delay_cycles"
+            && self.lookup(n).is_none()
+        {
+            return self.call_delay_cycles(args, span);
         }
         if let ExprK::Ident(n) = &f.k
             && (n == "__builtin_va_start" || n == "__builtin_va_arg")
@@ -4237,7 +4299,7 @@ impl Lower<'_> {
             self.err(
                 "E-DECL",
                 span,
-                format!("'{name}' is missing: include <stdio.h>"),
+                format!("'{name}' is missing: include {}", if name.starts_with("__cpic_eeprom") { "<xc.h>" } else { "<stdio.h>" }),
             );
             return None;
         };
@@ -4271,6 +4333,64 @@ impl Lower<'_> {
                 fty.ret.signed(),
             )))
         }
+    }
+
+    /// A RAM object that stands for the `__eeprom` object `lv` while it is used, filled from EEPROM when `load`, and the
+    /// EEPROM address of its first byte (with the variable part of the address evaluated once, here).
+    fn ee_begin(&mut self, lv: &LVal, load: bool, span: Span) -> Option<(LVal, Ex)> {
+        let Loc::Eeprom(start) = lv.loc else { return None };
+        self.ee_used.insert(start);
+        if lv.bits.is_some() || !(lv.ty.is_scalar() || lv.ty.is_ll()) {
+            self.err("E-UNSUPPORTED", span, format!("'{}' is in EEPROM: it is read and written a number at a time, not a bit-field or a whole structure", lv.name));
+            return None;
+        }
+        let base = konst(i128::from(start + lv.off), 8, false);
+        let at = match lv.idx.clone() {
+            None => base,
+            Some(i) => {
+                let t = self.temp(8, false);
+                let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+                self.span = span;
+                let sum = Ex::new(ExK::Bin(BinKind::Add, Box::new(conv(i, 8, false)), Box::new(base)), 8, false);
+                self.emit(St::Assign(place.clone(), sum));
+                Ex::new(ExK::Load(place), 8, false)
+            }
+        };
+        let asm = format!("{}__EE{}", self.fasm(), self.vars.len());
+        let t = self.new_var(asm, "(temporary)", &lv.ty, VarKind::Hidden, self.fid, false);
+        let ram = LVal { loc: Loc::Var(t), off: 0, idx: None, ty: lv.ty.clone(), q: lv.q, name: lv.name.clone(), bits: None };
+        if load {
+            for k in 0..lv.ty.size()? {
+                let address = Self::ee_byte(&at, k);
+                let value = self.pf_call("__cpic_eeprom_read", vec![address], span)??;
+                let place = Place { base: Base::Var(t), off: k, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+                self.span = span;
+                self.emit(St::Assign(place, value));
+            }
+        }
+        Some((ram, at))
+    }
+
+    /// The address of byte `k` of the object that starts at `at`, as an argument.
+    fn ee_byte(at: &Ex, k: u32) -> Val {
+        let ex = Ex::new(ExK::Bin(BinKind::Add, Box::new(at.clone()), Box::new(konst(i128::from(k), 8, false))), 8, false);
+        let ex = match at.as_const() {
+            Some(a) => konst(i128::from(a) + i128::from(k), 8, false),
+            None => ex,
+        };
+        Val { ty: CTy::Int(8, false), k: None, ex, boolean: false }
+    }
+
+    /// Writes the RAM object `ram` back to EEPROM at `at`.
+    fn ee_end(&mut self, ram: &LVal, at: Ex, span: Span) -> Option<()> {
+        let Loc::Var(t) = ram.loc else { return None };
+        for k in 0..ram.ty.size()? {
+            let place = Place { base: Base::Var(t), off: k, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+            let byte = Val { ty: CTy::Int(8, false), k: None, ex: Ex::new(ExK::Load(place), 8, false), boolean: false };
+            let address = Self::ee_byte(&at, k);
+            self.pf_call("__cpic_eeprom_write", vec![address, byte], span)?;
+        }
+        Some(())
     }
 
     /// `__delay_ms(x)` and `__delay_us(x)` (`<cpic.h>` makes them `__builtin_delay_*(x, _XTAL_FREQ)`): the back end counts the
@@ -4509,6 +4629,22 @@ impl Lower<'_> {
         } else {
             St::DelayUs(v.ex)
         });
+        Some(self.void_val())
+    }
+
+    /// XC8's `_delay(n)` (DS-50002737L 9.2.9): a constant number of instruction cycles.
+    fn call_delay_cycles(&mut self, args: &[Expr], span: Span) -> Option<Val> {
+        let [x] = args else {
+            self.err("E-ARGS", span, "a delay takes one argument");
+            return None;
+        };
+        let k = self.const_expr(x)?.k;
+        let Some(n) = k.and_then(|k| u64::try_from(k).ok()).filter(|&n| n <= 50_463_240) else {
+            self.err("E-DELAY", x.span, "'_delay' needs a constant number of instruction cycles from 0 to 50463240");
+            return None;
+        };
+        self.span = span;
+        self.emit(St::DelayCycles(n));
         Some(self.void_val())
     }
 

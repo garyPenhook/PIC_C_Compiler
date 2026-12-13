@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+XC8 language extensions.
+
+* `__bit` objects at file scope and `static`, packed eight to a byte, and functions that return `__bit`.
+* `__rom` and `__ram` pointer-target qualifiers, checked as XC8 checks them.
+* A `const` object with an initialiser may be placed with `__at` in program memory (PIC18, PIC16).
+* `_delay(cycles)`.
+* `__EEPROM_DATA` (PIC18, PIC16 with data EEPROM); `eeprom_read`, `eeprom_write` and `__eeprom` objects (PIC16 with data
+  EEPROM).
+* A `powerup` routine in an assembly module runs after reset, before the start-up code, as with XC8.
+* `_EEPROMSIZE` is defined.
+* The user's guide (revision Q) describes all of these, with reference entries for `_delay`, `eeprom_read`,
+  `eeprom_write` and `__EEPROM_DATA` in chapter 9.
+* Fixed: on the PIC16 a `const` object placed with `__at` read data memory instead of program memory.
+
 ## 0.6.0
 * A structure or union read through a pointer to `const` can be assigned, passed, returned, given to `?:` and used in an
   initialiser (`*d = *s;` with `const struct p *s`). It was refused (`E-UNSUPPORTED`).

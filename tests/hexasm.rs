@@ -94,7 +94,13 @@ fn compare(source: &Path, device: &str, dir: &Path) -> Result<bool, String> {
         return Err(format!("{} and {} differ", reference.display(), own.display()));
     }
     let (theirs, ours) = (symbol_file(&reference), symbol_file(&own));
-    if theirs.1 != ours.1 {
+    // a table placed with `__at` has the assembly file named ahead of it: each build's own, and `pic-as` repeats it
+    let normal = |lines: &[String]| {
+        let mut file = String::new();
+        let names = |l: &String| if l.starts_with(|c: char| c.is_ascii_digit()) { l.clone() } else { l.rsplit('/').next().unwrap().to_string() };
+        lines.iter().map(names).filter(|l| l.starts_with(|c: char| c.is_ascii_digit()) || std::mem::replace(&mut file, l.clone()) != *l).collect::<Vec<_>>()
+    };
+    if normal(&theirs.1) != normal(&ours.1) {
         return Err(format!("the line addresses of {} and {} differ", reference.display(), own.display()));
     }
     if let Some(s) = theirs.0.iter().find(|s| !ours.0.contains(s)) {

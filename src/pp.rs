@@ -60,6 +60,7 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("locale.h", include_str!("../include/locale.h")),
     ("tgmath.h", include_str!("../include/tgmath.h")),
     ("__strtoll.h", include_str!("../include/__strtoll.h")),
+    ("__eeprom.h", include_str!("../include/__eeprom.h")),
     ("stdbool.h", include_str!("../include/stdbool.h")),
     ("stddef.h", include_str!("../include/stddef.h")),
     ("limits.h", include_str!("../include/limits.h")),

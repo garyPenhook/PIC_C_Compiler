@@ -556,7 +556,8 @@ some memory of its own on many parts; the compiler does not know of it, so leave
 ### 3.4.5 How can I have code executed straight after reset?
 
 The start-up code (section 5.10) runs before `main` and only clears RAM and gives variables their initial values; it does
-not touch the device. Put code that must run first at the start of `main`.
+not touch the device. Put code that can wait for it at the start of `main`. Code that cannot, such as setting a pin before a
+long initialisation, goes in a `powerup` routine written in assembly, which reset reaches first (section 5.10.3).
 
 ### 3.4.6 How do I share data between interrupt and main-line code?
 
@@ -632,7 +633,8 @@ The PIC18 parts `cpic` supports have no external memory bus.
 ### 3.4.11 How can I implement a delay in my code?
 
 With `__delay_ms(n)` and `__delay_us(n)` of `<cpic.h>`, after defining `_XTAL_FREQ` (section 5.2.9). A constant delay is
-exact to the instruction cycle; an interrupt during it makes it longer.
+exact to the instruction cycle; an interrupt during it makes it longer. `_delay(n)` waits `n` instruction cycles, with no
+`_XTAL_FREQ` (section 9.7.11).
 
 ```c
 #include <cpic.h>
@@ -672,7 +674,26 @@ Its value after power-on is whatever the RAM holds: check it, for example togeth
 
 ### 3.4.14 How do I use data EEPROM?
 
-There are no library functions for it; use the registers. On the PIC18F27Q10 the data EEPROM (the data flash memory, DFM)
+On a mid-range part, declare the objects `__eeprom` (section 5.4.6), or read and write bytes with `eeprom_read` and
+`eeprom_write` (section 9.7.12):
+
+<!-- check: results r:1 done:1; device 16F18076; expect r=6 done=1 -->
+```c
+#include <xc.h>
+__EEPROM_DATA(5, 0, 0, 0, 0, 0, 0, 0);     /* programmed into EEPROM with the program */
+volatile unsigned char r, done;
+
+int main(void)
+{
+    eeprom_write(1, eeprom_read(0) + 1);
+    r = eeprom_read(1);
+    done = 1;
+    return 0;
+}
+```
+
+On the PIC18 there are no library functions, as in XC8; use the registers. `__EEPROM_DATA` gives the initial contents there
+too. On the PIC18F27Q10 the data EEPROM (the data flash memory, DFM)
 is at 310000h and is read by putting the address in `NVMADR` and setting `RD`; the byte is in `NVMDAT` at the next
 instruction (DS40002043F 12.3.1):
 

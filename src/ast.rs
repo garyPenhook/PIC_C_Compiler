@@ -12,12 +12,30 @@ pub enum Storage {
     Register,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Quals {
     pub is_const: bool,
     pub is_volatile: bool,
     pub is_restrict: bool,
+    pub space: Space,
 }
+
+/// XC8's pointer-target qualifiers `__rom` and `__ram` (DS-50002737L 5.3.6.2): where a pointer's target may be.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Space {
+    #[default]
+    Any,
+    Rom,
+    Ram,
+}
+
+/// The space is checked where a pointer is given a value; it does not make a different type.
+impl PartialEq for Quals {
+    fn eq(&self, o: &Self) -> bool {
+        (self.is_const, self.is_volatile, self.is_restrict) == (o.is_const, o.is_volatile, o.is_restrict)
+    }
+}
+impl Eq for Quals {}
 
 /// The type specifiers of a declaration, already combined (`unsigned long int`).
 #[derive(Clone, Debug, PartialEq)]
@@ -119,6 +137,8 @@ pub struct DeclSpec {
     pub signed_kw: bool,
     /// XC8 `__persistent`, where it is written: the objects are not cleared at start-up.
     pub persistent: Option<Span>,
+    /// XC8 `__eeprom`: the objects are in data EEPROM.
+    pub eeprom: Option<Span>,
     pub span: Span,
 }
 

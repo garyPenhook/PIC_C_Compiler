@@ -36,7 +36,7 @@ pub struct Parser<'a> {
 const MAX_DEPTH: u32 = 400;
 
 /// Words of XC8 and of C11 that are not read.
-const NOT_PROVIDED: &[&str] = &["__eeprom", "__attribute__", "_Atomic", "_Imaginary"];
+const NOT_PROVIDED: &[&str] = &["__attribute__", "_Atomic", "_Imaginary"];
 
 /// XC8's qualifiers that say where an object goes (DS-50002737L 5.3.9).
 const PLACE_KW: &[&str] = &["__persistent", "__near", "__far", "__bank", "__section"];
@@ -45,7 +45,7 @@ const TYPE_KW: &[&str] = &[
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
     "_Complex", "_Atomic", "_Imaginary", "struct", "union", "enum", "__bit", "__int24", "__uint24",
 ];
-const QUAL_KW: &[&str] = &["const", "volatile", "restrict", "__restrict"];
+const QUAL_KW: &[&str] = &["const", "volatile", "restrict", "__restrict", "__rom", "__ram"];
 const STORAGE_KW: &[&str] = &[
     "typedef",
     "extern",
@@ -200,6 +200,7 @@ impl Parser<'_> {
             || s == "__attribute__"
             || s == "__interrupt"
             || PLACE_KW.contains(&s)
+            || s == "__eeprom"
             || (self.is_typedef_name(s) && !self.peek_at(n + 1).is(":"))
     }
 
@@ -475,6 +476,7 @@ impl Parser<'_> {
         let mut vectors: Option<Box<IsrVectors>> = None;
         let mut align: Vec<AlignAs> = Vec::new();
         let mut persistent: Option<Span> = None;
+        let mut eeprom: Option<Span> = None;
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
         let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
             (false, false, false, false, false, false);
@@ -498,6 +500,7 @@ impl Parser<'_> {
             }
             match s {
                 "__persistent" => persistent = Some(t.span),
+                "__eeprom" => eeprom = Some(t.span),
                 "typedef" | "extern" | "static" | "auto" | "register" => {
                     if storage != Storage::None {
                         return self.err(t.span, "more than one storage class in a declaration");
@@ -519,6 +522,11 @@ impl Parser<'_> {
                 "const" => quals.is_const = true,
                 "volatile" => quals.is_volatile = true,
                 "restrict" | "__restrict" => quals.is_restrict = true,
+                "__rom" | "__ram" => {
+                    if self.add_space(&mut quals, &t) {
+                        return Err(());
+                    }
+                }
                 "inline" | "__inline" | "__inline__" => inline = true,
                 "_Noreturn" => noreturn = true,
                 "__interrupt" => {
@@ -696,8 +704,21 @@ impl Parser<'_> {
             align,
             signed_kw: signed,
             persistent,
+            eeprom,
             span,
         })
+    }
+
+    /// `__rom` or `__ram`, at `t`; `__rom` implies `const`. True when it contradicts the other, which is reported.
+    fn add_space(&mut self, q: &mut Quals, t: &Token) -> bool {
+        let space = if t.text == "__rom" { Space::Rom } else { Space::Ram };
+        if q.space != Space::Any && q.space != space {
+            let _: R<()> = self.err(t.span, "'__rom' and '__ram' cannot both qualify one declaration");
+            return true;
+        }
+        q.space = space;
+        q.is_const |= space == Space::Rom;
+        false
     }
 
     /// XC8's `__near`, `__far`, `__bank(n)` and `__section("name")`, when one comes next: read and dropped. XC8 itself
@@ -850,6 +871,12 @@ impl Parser<'_> {
                     "const" => q.is_const = true,
                     "volatile" => q.is_volatile = true,
                     "restrict" | "__restrict" => q.is_restrict = true,
+                    "__rom" | "__ram" => {
+                        let t = self.peek().clone();
+                        if self.add_space(&mut q, &t) {
+                            return Err(());
+                        }
+                    }
                     "__persistent" => {
                         let s = self.peek().span;
                         return self.unsupported(s, "'__persistent' after '*' (write it before the type)");
@@ -1015,6 +1042,9 @@ impl Parser<'_> {
         }
         if let Some(sp) = spec.persistent {
             return self.err(sp, "'__persistent' is not allowed in a type name");
+        }
+        if let Some(sp) = spec.eeprom {
+            return self.err(sp, "'__eeprom' is not allowed in a type name: pointers to EEPROM are not supported");
         }
         let decl = self.declarator(true)?;
         if let Some((n, sp)) = decl.name {
@@ -1757,6 +1787,7 @@ pub fn is_keyword(s: &str) -> bool {
             | "_Static_assert"
             | "_Thread_local"
             | "__bit"
+            | "__eeprom"
             | "__int24"
             | "__uint24"
     )

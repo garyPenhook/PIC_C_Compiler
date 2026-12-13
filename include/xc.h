@@ -18,4 +18,13 @@
 
 #include <cpic.h>
 
+/* XC8's EEPROM functions, on the mid-range parts that have data EEPROM. A program with functions of its own by these names
+   defines _CPIC_NO_EEPROM_FUNCTIONS before including <xc.h>. */
+#if defined(__PIC16__) && _EEPROMSIZE && !defined(_CPIC_NO_EEPROM_FUNCTIONS)
+#define eeprom_read __cpic_eeprom_read
+#define eeprom_write __cpic_eeprom_write
+#define EEPROM_READ(address) __cpic_eeprom_read(address)
+#define EEPROM_WRITE(address, value) __cpic_eeprom_write((address), (value))
+#endif
+
 #endif

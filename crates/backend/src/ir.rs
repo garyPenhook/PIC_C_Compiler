@@ -356,6 +356,8 @@ pub enum St {
     Asm(Vec<String>),
     DelayUs(Ex),
     DelayMs(Ex),
+    /// XC8's `_delay(n)`: wait exactly `n` instruction cycles.
+    DelayCycles(u64),
     /// `Terminate`: stop forever.
     Halt,
     /// `Enable`/`Disable` of the interrupt handler that serves `level`.
@@ -417,6 +419,29 @@ pub struct Func {
 }
 
 impl Program {
+    /// The `fixed` objects as assembly, one absolute section each. `end` is the first address past the code, in the units
+    /// of the addresses; an object that lies in the code, or in another object, is an error.
+    pub fn fixed_asm(&self, delta: u32, end: u32) -> Result<String, String> {
+        let mut t = String::new();
+        let mut used: Vec<(u32, u32, &str)> = Vec::new();
+        for (i, (name, at, bytes)) in self.fixed.iter().enumerate() {
+            let last = at + bytes.len() as u32;
+            if *at < end {
+                return Err(format!("'{name}' is placed at 0x{at:X} by '__at', inside the program's code, which ends at 0x{end:X}"));
+            }
+            if let Some(o) = used.iter().find(|o| *at < o.1 && o.0 < last) {
+                return Err(format!("'{name}' and '{}' are placed by '__at' over one another", o.2));
+            }
+            used.push((*at, last, name));
+            t.push_str(&format!("PSECT fixed{i},class=CODE,abs,delta={delta}\n    ORG 0x{at:X}\n"));
+            for row in bytes.chunks(16) {
+                let v: Vec<String> = row.iter().map(|b| format!("0x{b:02X}")).collect();
+                t.push_str(&format!("    DB {}\n", v.join(",")));
+            }
+        }
+        Ok(t)
+    }
+
     /// The `EData` runs as assembly: one absolute section per run at the part's EEPROM address (`delta` is the
     /// address unit, 1 on the PIC18 and 2 on the PIC16, whose EEPROM is addressed in words).
     pub fn edata_asm(&self, delta: u32) -> String {
@@ -450,6 +475,12 @@ pub struct Program {
     pub funcs: Vec<Func>,
     /// Constant tables kept in program memory.
     pub flash: Vec<FlashObj>,
+    /// An assembly module defines XC8's `powerup` routine: reset goes to it, and it returns to the start-up code by
+    /// `goto start` (DS-50002737L 5.10.3).
+    pub powerup: bool,
+    /// `const` objects with an initialiser placed by `__at`: (name, program memory address, bytes). The address is a byte's
+    /// on the PIC18 and a word's (one byte to a word) on the PIC16.
+    pub fixed: Vec<(String, u32, Vec<u8>)>,
     /// Module initialisation followed by the program body; runs once after reset.
     pub main: Func,
     pub label_names: Vec<String>,
@@ -558,6 +589,7 @@ pub fn blocks_count_loop(body: &[S], var: VarId, calls: bool, reads: bool) -> bo
         St::Asm(_) => true,
         St::Save { items, body, .. } => items.contains(&SaveIt::Var(var)) || sub(body),
         // A jump out leaves `var` unset when it is only assigned after the loop.
+        St::DelayCycles(_) => false,
         St::Break | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Halt => reads,
         St::Continue | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
@@ -593,7 +625,7 @@ pub fn mentions(body: &[S], var: VarId) -> bool {
         St::Asm(_) => true,
         St::Save { items, body, .. } => items.contains(&SaveIt::Var(var)) || mentions(body, var),
         St::DelayUs(e) | St::DelayMs(e) => ex(e),
-        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Halt | St::Int { .. } => false,
+        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
         St::FlashSeekAt(e) => ex(e),
     })
@@ -805,7 +837,7 @@ impl Effects {
                     self.block(body)?;
                 }
                 St::DelayUs(e) | St::DelayMs(e) => self.ex(e)?,
-                St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Halt | St::Int { .. } => {}
+                St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
             }
         }
         Some(())
@@ -1065,7 +1097,7 @@ fn rbw_block(body: &[S], var: VarId, bytes: u32, after_exit: bool, set: &mut boo
                 }
             }
             St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) => return true,
-            St::Break | St::Continue | St::Halt | St::Int { .. } => {}
+            St::Break | St::Continue | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
         }
     }
     false

@@ -67,13 +67,15 @@ C_tab:
 4. **`GLOBAL` lines** naming the program's functions, tables and RAM objects, so that `pic-as` puts them in the map and the
    ELF file's symbol table (section 7.5).
 5. **One absolute code section**, `PSECT code,class=CODE,abs,delta=1`, starting with `ORG 0x0000`:
-   * the reset vector: the start-up code at `__reset` itself, or, in a program with interrupts, `bra __reset`;
+   * the reset vector: the start-up code at `__reset` itself, or, in a program with interrupts, `bra __reset`; with a
+     `powerup` routine (section 5.10.3), `goto powerup` and then the label `start`, to which the routine returns;
    * in a program with interrupts, `ORG 0x0008` and the routine itself; or, with two priorities, `ORG 0x0008` and a branch to
      `__ISR_H`, and `ORG 0x0018` and a branch to `__ISR_L` (section 5.9);
    * the start-up code (section 5.10.2), then `main` (inlined there, or called), then `__halt: bra __halt`;
    * each function, introduced by the comment `; Sub/Function name`, at the label `C_name`;
    * the routines the compiler adds for arithmetic (`; helper mul2`, `__mul2`, `__div2`, ...) and the dispatchers of
      function pointers;
+   * after the section, one `PSECT fixedN` with `ORG` and `DB` for each initialised `const` object placed with `__at`;
    * the constant tables: each `const` table at its label (`C_tab`) and the string literals (`C_STR`, `C_STR_2`, ...), as `db`
      lines.
 6. **`;SYM` comments**: the address of every label, as the compiler computed it (`;SYM C_get 0x0016`). `pic-as` places the
@@ -190,7 +192,8 @@ What differs from the PIC18 file:
   map file does not list the program's symbols: the `;SYM` comments give the address of each function and table, and `--report` every
   object in RAM (chapter 8).
 * **The vectors.** Without an interrupt routine the start-up code begins at 0000h. With one, 0000h holds `bra __reset` and
-  the routine itself starts at the interrupt vector, 0004h (section 5.9.8).
+  the routine itself starts at the interrupt vector, 0004h (section 5.9.8). With a `powerup` routine, 0000h holds `pagesel
+  powerup` and `goto powerup`, and the label `start` is at `__reset`.
 * **Constant tables** are `retlw` instructions, one byte in each, which the code reads through an FSR: an FSR address with
   bit 15 set reads program memory, so `(high (C_tab)) | 0x80` puts the table's address into `FSR0H` with that bit set
   (DS40001795K 4.1.1.2). The same tables serve generic pointers (section 5.3.8.2).

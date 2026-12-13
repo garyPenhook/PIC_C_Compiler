@@ -324,6 +324,7 @@ impl Lower<'_> {
                 Linked::Obj(o, _) if !o.defined && !self.rejected.contains(name) => match o.loc {
                     Loc::Var(v) if vars.contains(&v) => Some((o.span, name.clone())),
                     Loc::Flash(t) if tables.contains(&t) => Some((o.span, name.clone())),
+                    Loc::Eeprom(a) if self.ee_used.contains(&a) => Some((o.span, name.clone())),
                     _ => None,
                 },
                 _ => None,

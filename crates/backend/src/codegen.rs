@@ -794,7 +794,7 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
             }
             St::DelayUs(e) | St::DelayMs(e) => ex_calls(e, out),
             St::Save { body, .. } => stmt_calls(body, out),
-            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Halt | St::Int { .. } => {}
+            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
             St::FlashSeek(_, _, e) => {
                 if let Some(e) = e {
                     ex_calls(e, out);
@@ -5827,6 +5827,11 @@ impl<'p> Gen<'p> {
             }
             St::DelayUs(e) => self.delay(e, false),
             St::DelayMs(e) => self.delay(e, true),
+            St::DelayCycles(n) => {
+                self.items.push(Item::Keep(true));
+                self.emit_cycles(*n, 0);
+                self.items.push(Item::Keep(false));
+            }
             St::Halt => {
                 let l = self.fresh();
                 self.label(&l);
@@ -7398,6 +7403,12 @@ pub(crate) fn occupied_ram(g: &Generated, pic16: bool) -> usize {
 fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, facts: Option<&'p Facts>) -> (Gen<'p>, Vec<Item>) {
     // Safety: the generator borrows `p`, `tgt` and `layout` for the same lifetime.
     let mut g = Gen::new(p, tgt, layout, facts);
+    if p.powerup {
+        g.items.push(Item::Keep(true));
+        g.ins("goto powerup");
+        g.label("start");
+        g.items.push(Item::Keep(false));
+    }
     // Vectors. Reset jumps over them; with one handler (IPEN = 0) it sits right at 0x08, with two
     // priorities each vector jumps to its handler, and an unserved vector spins.
     //
@@ -8323,10 +8334,17 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     let mut text = String::new();
     text.push_str(&format!("; cpic output for {}\n", p.device));
     text.push_str("#include <xc.inc>\n\n");
+    if p.powerup {
+        text.push_str("GLOBAL powerup, start\n");
+    }
     for (name, _, v) in &p.config {
         text.push_str(&format!("CONFIG {name} = 0x{v:02X}\n"));
     }
     text.push_str(&p.edata_asm(1));
+    match p.fixed_asm(1, asmd.words * 2) {
+        Ok(t) => text.push_str(&t),
+        Err(e) => errors.push((Span::default(), e)),
+    }
     text.push_str("\n; ---- data (addresses chosen by the compiler)\n");
     for (i, o) in objs.iter().enumerate() {
         if let Some(a) = layout.addr[i] {
@@ -8523,7 +8541,7 @@ mod tests {
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
         let p = Program { reserved: Vec::new(), has_int24: false, odd_elems: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
-            funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
+            funcs: vec![], flash: vec![], fixed: vec![], powerup: false, main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
         for opt in [false, true] {
             let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,
@@ -8559,7 +8577,7 @@ mod tests {
         let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
         let p = Program { reserved: Vec::new(), has_int24: false, odd_elems: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
-            funcs: vec![], flash: vec![], main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
+            funcs: vec![], flash: vec![], fixed: vec![], powerup: false, main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
             isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
         for debug in [false, true] {
             let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,

@@ -38,6 +38,8 @@ pub(crate) enum Loc {
     /// A `const` object placed with `__at`: at that address of program memory (XC8 DS-50002737L 5.4.4.2), read with table
     /// reads. A use of it is `*(const T *)address` (`ident_lval`).
     Rom(u32),
+    /// An `__eeprom` object: at that byte of data EEPROM, read and written by `eeprom_read` and `eeprom_write`.
+    Eeprom(u32),
 }
 
 /// A pointer among variable arguments (`Lowerer::va_ptrs`).
@@ -288,6 +290,22 @@ pub struct Lower<'a> {
     pub(crate) vla_allowed: bool,
     /// The declarator being resolved may have the type `__bit`: a file-scope object placed with `__at`.
     pub(crate) bit_allowed: bool,
+    /// The bytes that hold `__bit` objects, eight to each, by (volatile, persistent): the byte in use and its next free bit.
+    bit_bytes: HashMap<(bool, bool), (VarId, u8)>,
+    /// The `__eeprom` objects: (name, first byte, bytes, whether an initialiser gave them).
+    ee: Vec<(String, u32, Vec<u8>, bool)>,
+    /// Where in EEPROM the objects the program reads or writes start.
+    pub(crate) ee_used: HashSet<u32>,
+    /// The declaration being resolved may be `__eeprom`.
+    ee_allowed: bool,
+    /// An `__eeprom` object was used where only an object in memory can be (`place_of`).
+    pub(crate) ee_misuse: std::cell::Cell<Option<Span>>,
+    /// The names of those objects, with the file of a `static` one.
+    fixed_names: HashSet<(String, Option<usize>)>,
+    /// The initialised `const` objects placed with `__at`: (name, address, bytes).
+    fixed: Vec<(String, u32, Vec<u8>)>,
+    /// The function being lowered returns `__bit`: only the lowest bit of its value is returned.
+    ret_bit: bool,
     /// General-purpose RAM that objects placed with `__at` occupy (`Program::reserved`).
     pub(crate) at_ranges: Vec<(u32, u32)>,
     /// Objects declared `__persistent`, and objects given an initialiser, which are never persistent.
@@ -392,6 +410,14 @@ impl<'a> Lower<'a> {
             vla_dim: None,
             vla_allowed: false,
             bit_allowed: false,
+            bit_bytes: HashMap::new(),
+            ret_bit: false,
+            fixed: Vec::new(),
+            fixed_names: HashSet::new(),
+            ee: Vec::new(),
+            ee_allowed: false,
+            ee_used: HashSet::new(),
+            ee_misuse: Default::default(),
             rom_ptrs: HashSet::new(),
             at_ranges: Vec::new(),
             asm_modules: Vec::new(),
@@ -571,6 +597,9 @@ impl<'a> Lower<'a> {
         // a refused alignment is an error, but the declaration still stands, so that its names are known further on
         self.check_align(spec);
         let sp = spec.span;
+        if let Some(at) = spec.eeprom.filter(|_| !std::mem::take(&mut self.ee_allowed)) {
+            self.err("E-UNSUPPORTED", at, "'__eeprom' qualifies only a file-scope or 'static' object, not a parameter, a member, a type name, a pointer or a function");
+        }
         let ty = match &spec.base {
             BaseTy::Void => CTy::Void,
             BaseTy::Bool => CTy::Bool,
@@ -587,13 +616,13 @@ impl<'a> Lower<'a> {
             // a `__bit` object is a one-bit unsigned field of the byte `__at` names: it reads as 0 or 1, and a value stored in
             // it keeps its lowest bit (XC8 DS-50002737L 5.3.2.1), where a `_Bool` would keep whether it is zero
             BaseTy::Bit => {
-                if !self.bit_allowed {
+                if !std::mem::take(&mut self.bit_allowed) {
                     let d = self.diags.error_with(
                         "E-UNSUPPORTED",
                         sp,
-                        "'__bit' is supported only as the type of a file-scope object placed with __at(bit address)",
+                        "'__bit' is the type of a file-scope or 'static' object, or what a function returns",
                     );
-                    d.help("for a flag of your own use 'unsigned char' or a one-bit field 'unsigned f : 1'");
+                    d.help("it cannot be a parameter, an automatic variable, an array, a member or what a pointer points to; 'unsigned char' can");
                     self.failed = true;
                     return None;
                 }
@@ -610,6 +639,7 @@ impl<'a> Lower<'a> {
                             is_const: q.is_const || spec.quals.is_const,
                             is_volatile: q.is_volatile || spec.quals.is_volatile,
                             is_restrict: false,
+                            space: if q.space == Space::Any { spec.quals.space } else { q.space },
                         },
                     ));
                 }
@@ -1532,7 +1562,11 @@ impl<'a> Lower<'a> {
     }
 
     fn function(&mut self, f: &FuncDef) {
-        let Some((CTy::Func(fty), _)) = self.resolve(&f.spec, &f.decl) else {
+        self.ret_bit = f.spec.base == BaseTy::Bit;
+        self.bit_allowed = self.ret_bit && matches!(f.decl.derive[..], [Derive::Func { .. }]);
+        let resolved = self.resolve(&f.spec, &f.decl);
+        self.bit_allowed = false;
+        let Some((CTy::Func(fty), _)) = resolved else {
             if let Some((name, _)) = &f.decl.name {
                 self.refuse(name);
             }
@@ -1886,6 +1920,17 @@ impl<'a> Lower<'a> {
                 span,
                 format!("'{name}' redeclared as a different kind of symbol"),
             );
+            return;
+        }
+        // (an `extern` without `__eeprom` names the EEPROM object; anything else would be another object under its name)
+        let repeats = storage == Storage::Extern && init.is_none();
+        if let Some(Sym::Obj(o)) = clash
+            && (matches!(o.loc, Loc::Var(_)) && o.bits.is_some() || matches!(o.loc, Loc::Eeprom(_)) && !repeats)
+        {
+            let kind = if o.bits.is_some() { "__bit" } else { "__eeprom" };
+            let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is declared '{kind}' and also without it"));
+            d.note(o.span, "previous declaration is here");
+            self.failed = true;
             return;
         }
         if storage == Storage::Extern
@@ -3416,12 +3461,18 @@ impl<'a> Lower<'a> {
                 && matches!(d.spec.storage, Storage::None | Storage::Auto)
                 && d.spec.base != BaseTy::Bit;
             self.vla_dim = None;
-            self.bit_allowed = self.fid.is_none()
-                && it.decl.at.is_some()
-                && it.decl.derive.is_empty()
-                && d.spec.storage != Storage::Typedef;
+            let returns = matches!(it.decl.derive[..], [Derive::Func { .. }]);
+            let static_duration = self.fid.is_none() || matches!(d.spec.storage, Storage::Static | Storage::Extern);
+            self.bit_allowed = d.spec.base == BaseTy::Bit
+                && d.spec.storage != Storage::Typedef
+                && (returns || it.decl.derive.is_empty() && static_duration && (it.decl.at.is_none() || self.fid.is_none()));
+            self.ee_allowed = d.spec.eeprom.is_some()
+                && d.spec.storage != Storage::Typedef
+                && static_duration
+                && !it.decl.derive.iter().any(|x| !matches!(x, Derive::Array(..)));
             let errors = self.diags.error_count();
             let resolved = self.resolve(&d.spec, &it.decl);
+            self.ee_allowed = false;
             self.bit_allowed = false;
             let align_refused = self.diags.error_count() > errors;
             self.vla_allowed = false;
@@ -3445,6 +3496,9 @@ impl<'a> Lower<'a> {
                     d.spec.span,
                     "_Alignas cannot be used on a typedef, a register object or a function",
                 );
+            }
+            if q.space != Space::Any && d.spec.storage != Storage::Typedef {
+                self.err("E-DECL", nspan, "'__rom' and '__ram' say where a pointer may point: they cannot qualify an object that is not a pointer");
             }
             if d.spec.storage == Storage::Typedef {
                 self.refuse_persistent(&d.spec, "a typedef");
@@ -3475,6 +3529,16 @@ impl<'a> Lower<'a> {
                 }
                 continue;
             }
+            if let Some(sp) = d.spec.eeprom {
+                if self.diags.error_count() > errors {
+                    self.refuse(&name);
+                } else if it.decl.at.is_some() || d.spec.base == BaseTy::Bit || d.spec.persistent.is_some() || q.space != Space::Any {
+                    self.err("E-DECL", sp, format!("'{name}': '__eeprom' cannot be combined with '__at', '__bit' or '__persistent'"));
+                } else {
+                    self.declare_eeprom(&name, nspan, sp, ty, q, d.spec.storage, it.init.as_ref());
+                }
+                continue;
+            }
             if let Some(at) = &it.decl.at {
                 self.declare_at(
                     &name,
@@ -3484,8 +3548,12 @@ impl<'a> Lower<'a> {
                     d.spec.storage,
                     d.spec.base == BaseTy::Bit,
                     at,
-                    it.init.is_some(),
+                    it.init.as_ref(),
                 );
+                continue;
+            }
+            if d.spec.base == BaseTy::Bit {
+                self.declare_bit(&name, nspan, q, d.spec.storage, d.spec.persistent.is_some(), it.init.is_some());
                 continue;
             }
             if let Some(dim) = vla {
@@ -3513,6 +3581,169 @@ impl<'a> Lower<'a> {
             let init = it.init.as_ref().filter(|_| !broken);
             self.declare_object(&name, nspan, ty, q, d.spec.storage, init);
             self.note_persistent(&name, nspan, &d.spec, it.init.is_some());
+        }
+    }
+
+    /// `__eeprom T name;` (XC8 DS-50002737L 5.4.5.1): an object in data EEPROM, one after another from byte 0 in the order
+    /// declared. Its initial value, zeros without an initialiser, is in the hex file; start-up code leaves it alone.
+    #[allow(clippy::too_many_arguments)]
+    fn declare_eeprom(&mut self, name: &str, span: Span, at: Span, ty: CTy, q: Quals, storage: Storage, init: Option<&Init>) {
+        // `__EEPROM_DATA` makes objects of this kind that nothing names: any part with data EEPROM takes their bytes
+        let data_only = name.starts_with("__eeprom_data");
+        let size = self.dev.memory.eeprom.size;
+        if size == 0 || self.dev.device.family == "dspic33" || !data_only && self.dev.device.family != "pic16e" {
+            self.err("E-UNSUPPORTED", at, "'__eeprom' is for the mid-range parts that have data EEPROM, as in XC8");
+            self.refuse(name);
+            return;
+        }
+        let global = self.fid.is_none();
+        let linked = global || storage == Storage::Extern;
+        let link = if linked { self.object_linkage(name, storage, span) } else { Linkage::Internal };
+        if global && storage == Storage::Static && link == Linkage::Internal {
+            self.internal.insert(name.to_string());
+        }
+        let defines = !(storage == Storage::Extern && init.is_none());
+        if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
+            return;
+        }
+        let scope = if linked { 0 } else { self.scopes.len() - 1 };
+        let prior = match self.scopes[scope].remove(name) {
+            None => None,
+            Some(Sym::Obj(o)) if linked && matches!(o.loc, Loc::Eeprom(_)) && redeclares(&o.ty, &ty) && same_quals(o.q, q) => Some(o),
+            Some(other) => {
+                self.scopes[scope].insert(name.to_string(), other);
+                self.err("E-REDECL", span, format!("'{name}' is redeclared"));
+                return;
+            }
+        };
+        let (ty, bytes) = match init {
+            Some(_) if ty.base_elem().is_ll() => {
+                self.err("E-UNSUPPORTED", span, format!("'{name}': an initial value for a 'long long' in EEPROM is not supported; write it from the program"));
+                return;
+            }
+            Some(init) => {
+                // the bytes are built as those of a constant table, then taken from it
+                let errors = self.diags.error_count();
+                let constant = Quals { is_const: true, is_volatile: false, ..q };
+                self.declare_object_here(name, span, ty, constant, if global { Storage::None } else { Storage::Static }, Some(init));
+                let made = self.scopes.last().unwrap().get(name).cloned();
+                self.scopes.last_mut().unwrap().remove(name);
+                if self.diags.error_count() > errors {
+                    return;
+                }
+                match made {
+                    Some(Sym::Obj(Obj { ty, loc: Loc::Flash(i), .. })) if self.flash[i].relocs.is_empty() => {
+                        (ty, std::mem::take(&mut self.flash[i].bytes))
+                    }
+                    _ => {
+                        self.err("E-CONST", span, format!("the initial value of '{name}' cannot be put in EEPROM (it must be constants: integers up to 32 bits and 'float', alone, in arrays or in structures, with no addresses)"));
+                        return;
+                    }
+                }
+            }
+            None => {
+                let Some(n) = ty.size() else {
+                    self.err("E-TYPE", span, format!("'{name}' has incomplete type '{}': an '__eeprom' array needs its length or its initialiser here", ty.name()));
+                    return;
+                };
+                (ty, vec![0; n as usize])
+            }
+        };
+        let start = match &prior {
+            Some(Obj { loc: Loc::Eeprom(a), .. }) => {
+                let slot = self.ee.iter_mut().find(|e| e.1 == *a && e.0 == name);
+                if let Some(e) = slot.filter(|_| init.is_some()) {
+                    if e.3 {
+                        self.err("E-REDECL", span, format!("'{name}' is defined twice"));
+                        return;
+                    }
+                    e.2 = bytes;
+                    e.3 = true;
+                }
+                *a
+            }
+            _ => {
+                let start = self.ee.last().map_or(0, |e| e.1 + e.2.len() as u32);
+                if u64::from(start) + bytes.len() as u64 > u64::from(size) {
+                    self.err("E-CONST", span, format!("'{name}' does not fit in data EEPROM, which has {size} bytes on this part"));
+                    return;
+                }
+                self.ee.push((name.to_string(), start, bytes, init.is_some()));
+                start
+            }
+        };
+        let ob = Obj { ty, q, loc: Loc::Eeprom(start), defined: defines, has_init: false, bits: None, span };
+        self.scopes[scope].insert(name.to_string(), Sym::Obj(ob.clone()));
+        if linked && !global {
+            self.define(name, Sym::Obj(ob));
+        }
+        if link != Linkage::Internal {
+            self.publish_object(name, span, link);
+        }
+    }
+
+    /// `__bit name;` without `__at` (XC8 DS-50002737L 5.3.2.1): a bit of a byte the compiler allocates, eight bits to a byte,
+    /// cleared at start-up unless `__persistent`. It is held as a one-bit unsigned field. A declaration takes the bit, so
+    /// that code before the definition, in this file or another, refers to the same one.
+    fn declare_bit(&mut self, name: &str, span: Span, q: Quals, storage: Storage, persistent: bool, has_init: bool) {
+        if has_init {
+            self.err("E-DECL", span, format!("'{name}' is a '__bit' object and cannot have an initialiser: it is 0 at start-up, and code must set it"));
+            return;
+        }
+        let global = self.fid.is_none();
+        let linked = global || storage == Storage::Extern;
+        let link = if linked { self.object_linkage(name, storage, span) } else { Linkage::Internal };
+        if global && storage == Storage::Static && link == Linkage::Internal {
+            self.internal.insert(name.to_string());
+        }
+        let defines = storage != Storage::Extern;
+        let ty = CTy::Int(8, false);
+        if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
+            return;
+        }
+        let found = if linked { self.scopes[0].get(name) } else { self.scopes.last().unwrap().get(name) };
+        let ob = match found.cloned() {
+            None => {
+                let key = (q.is_volatile, persistent);
+                let (v, bit) = match self.bit_bytes.get(&key) {
+                    Some(&(v, bit)) if bit < 8 => (v, bit),
+                    _ => {
+                        let v = self.new_var("C___BITS".into(), "__bits", &ty, VarKind::Global, None, q.is_volatile);
+                        if persistent {
+                            self.persistent.insert(v);
+                        }
+                        (v, 0)
+                    }
+                };
+                self.bit_bytes.insert(key, (v, bit + 1));
+                Obj { ty, q, loc: Loc::Var(v), defined: defines, has_init: false, bits: Some((bit, 1)), span }
+            }
+            // the byte was chosen at the first declaration: one that says otherwise about start-up cannot be honoured
+            Some(Sym::Obj(Obj { loc: Loc::Var(v), bits: Some(_), .. })) if linked && persistent != self.persistent.contains(&v) && (persistent || defines) => {
+                self.err("E-REDECL", span, format!("'{name}' is '__persistent' in one declaration and not in another: write it on every declaration"));
+                self.refuse(name);
+                return;
+            }
+            // a second declaration of the same object
+            Some(Sym::Obj(mut o)) if linked && o.bits.is_some() && matches!(o.loc, Loc::Var(_)) && same_quals(o.q, q) => {
+                o.defined |= defines;
+                o
+            }
+            Some(_) => {
+                self.err("E-REDECL", span, format!("'{name}' is redeclared"));
+                return;
+            }
+        };
+        if linked {
+            self.scopes[0].insert(name.to_string(), Sym::Obj(ob.clone()));
+            if !global {
+                self.define(name, Sym::Obj(ob));
+            }
+        } else {
+            self.define(name, Sym::Obj(ob));
+        }
+        if link != Linkage::Internal {
+            self.publish_object(name, span, link);
         }
     }
 
@@ -3563,7 +3794,7 @@ impl<'a> Lower<'a> {
         storage: Storage,
         is_bit: bool,
         at: &Expr,
-        has_init: bool,
+        init: Option<&Init>,
     ) {
         let link = if self.fid.is_none() {
             self.object_linkage(name, storage, span)
@@ -3574,10 +3805,59 @@ impl<'a> Lower<'a> {
         if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, false) {
             return;
         }
-        self.declare_at_here(name, span, ty, q, storage, is_bit, at, has_init);
+        self.declare_at_here(name, span, ty, q, storage, is_bit, at, init);
         if link != Linkage::Internal {
             self.publish_object(name, span, link);
         }
+    }
+
+    /// `const T name __at(a) = ...;`: the object's bytes are built as those of any constant table, then taken from it
+    /// and placed at `a`. Uses of the name read that address, as they do those of an `extern` one.
+    #[allow(clippy::too_many_arguments)]
+    fn place_const(&mut self, name: &str, span: Span, ty: CTy, q: Quals, a: u32, at_span: Span, storage: Storage, init: &Init) {
+        // each file may have its own `static` of one name
+        let owner = (storage == Storage::Static).then_some(self.unit);
+        if !self.fixed_names.insert((name.to_string(), owner)) {
+            self.err("E-REDECL", span, format!("'{name}' is defined twice"));
+            return;
+        }
+        if self.dev.device.family == "dspic33" {
+            self.unsupported(span, "an initialised object placed with '__at' on the dsPIC33");
+            return;
+        }
+        let prior = self.scopes[0].remove(name);
+        if let Some(Sym::Obj(o)) = &prior {
+            if !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty) && same_quals(o.q, q)) {
+                let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is redeclared with a different type or address"));
+                d.note(o.span, "previous declaration is here");
+                d.help("write '__at' on the earlier declaration too");
+                self.failed = true;
+                return;
+            }
+        }
+        let errors = self.diags.error_count();
+        self.declare_object_here(name, span, ty, q, Storage::None, Some(init));
+        if self.diags.error_count() > errors {
+            return;
+        }
+        let Some(Sym::Obj(mut o)) = self.scopes[0].get(name).cloned() else { return };
+        let Loc::Flash(i) = o.loc else {
+            self.err("E-CONST", span, format!("'{name}' cannot be kept in program memory, so it cannot be placed with '__at'"));
+            return;
+        };
+        if !self.flash[i].relocs.is_empty() {
+            self.err("E-CONST", span, format!("'{name}' holds addresses of other constants, which is not supported with '__at'"));
+            return;
+        }
+        let bytes = std::mem::take(&mut self.flash[i].bytes);
+        let size = self.dev.memory.program.size;
+        if u64::from(a) + bytes.len() as u64 > u64::from(size) {
+            self.err("E-CONST", at_span, format!("'{name}' would end past program memory, whose size on this part is 0x{size:X}"));
+            return;
+        }
+        self.fixed.push((name.to_string(), a, bytes));
+        o.loc = Loc::Rom(a);
+        self.scopes[0].insert(name.to_string(), Sym::Obj(o));
     }
 
     /// The last address of data memory: the highest special function register or general-purpose byte of the part.
@@ -3597,23 +3877,24 @@ impl<'a> Lower<'a> {
         storage: Storage,
         is_bit: bool,
         at: &Expr,
-        has_init: bool,
+        init: Option<&Init>,
     ) {
         if self.fid.is_some() {
             self.unsupported(span, "'__at' on an object inside a function");
             self.refuse(name);
             return;
         }
-        if has_init {
+        // a `const` object with an initialiser is put in program memory at that address (XC8 DS-50002737L 5.4.4.2)
+        if init.is_some() && !(q.is_const && !q.is_volatile && !is_bit) {
             self.err(
                 "E-DECL",
                 span,
-                format!("'{name}' is placed with __at and cannot be initialised"),
+                format!("'{name}' is placed with __at: only a 'const' object in program memory can also be initialised"),
             );
             self.refuse(name);
             return;
         }
-        if !matches!(storage, Storage::None | Storage::Extern) {
+        if !matches!(storage, Storage::None | Storage::Extern) && !(storage == Storage::Static && init.is_some()) {
             self.err(
                 "E-DECL",
                 span,
@@ -3622,7 +3903,9 @@ impl<'a> Lower<'a> {
             self.refuse(name);
             return;
         }
-        if ty.size().is_none() || matches!(ty, CTy::Void | CTy::Func(_)) {
+        // an array may take its length from its initialiser, and an `extern` declaration of one may leave it to the definition
+        let sized_later = matches!(ty, CTy::Array(_, None)) && q.is_const && !is_bit && (init.is_some() || storage == Storage::Extern);
+        if ty.size().is_none() && !sized_later || matches!(ty, CTy::Void | CTy::Func(_)) {
             self.err(
                 "E-TYPE",
                 span,
@@ -3663,8 +3946,12 @@ impl<'a> Lower<'a> {
                 self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
                 return;
             }
+            if let Some(init) = init {
+                self.place_const(name, span, ty, q, a, at.span, storage, init);
+                return;
+            }
             if let Some(Sym::Obj(o)) = self.scopes[0].get(name) {
-                if !(matches!(o.loc, Loc::Rom(p) if p == a) && o.ty == ty) {
+                if !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty)) {
                     let d = self.diags.error_with(
                         "E-REDECL",
                         span,
@@ -4621,6 +4908,12 @@ impl<'a> Lower<'a> {
             reg: false,
             no_inline: false,
         };
+        if let Some(span) = self.ee_misuse.get() {
+            self.diags.error_with("E-UNSUPPORTED", span, "an '__eeprom' object is used here in a way that is not supported: read or write it a number at a time");
+            return None;
+        }
+        let start = self.dev.memory.eeprom.start;
+        let edata = self.ee.iter().map(|(_, at, bytes, _)| (start + at, bytes.clone())).collect();
         let mut program = Program {
             reserved: self.at_ranges,
             has_int24: self.has_int24,
@@ -4630,12 +4923,14 @@ impl<'a> Lower<'a> {
             vars: self.vars,
             funcs,
             flash: self.flash,
+            fixed: self.fixed,
+            powerup: self.module_labels.contains("powerup") && self.dev.device.family != "dspic33",
             main,
             label_names: self.label_names,
             device: device.to_string(),
             clock_mhz: self.clock_hz.map_or(0.0, |h| h as f64 / 1e6),
             config,
-            edata: vec![],
+            edata,
             isrs,
             ivt,
             n_saves: 0,
@@ -4872,7 +5167,10 @@ impl<'a> Lower<'a> {
                         self.diags.warn("W-RETURN-LOCAL", e.span, format!("returning the address of the local '{n}', which no longer exists when the function returns"));
                     }
                 }
-                let ex = self.full(&v);
+                let mut ex = self.full(&v);
+                if self.ret_bit {
+                    ex = Ex::new(ExK::Bin(BinKind::And, Box::new(ex), Box::new(Ex::konst(1, 8, false))), 8, false);
+                }
                 let Some(r) = self.result else { return };
                 let place = Place {
                     base: Base::Var(r),
@@ -5409,6 +5707,7 @@ fn obj_quals(derive: &[Derive], base: Quals) -> Quals {
                     is_const: pq.is_const,
                     is_volatile: pq.is_volatile,
                     is_restrict: false,
+                    space: pq.space,
                 };
             }
             Derive::Func { .. } => return Quals::default(),

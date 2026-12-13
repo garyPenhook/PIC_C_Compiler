@@ -940,7 +940,7 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
                 sections.insert(section, here);
                 section = rest.split(',').next().unwrap_or("").trim();
                 // the sections the code generator writes, both absolute: others would need a linker to place them
-                if section != "code" && !section.starts_with("eedata") {
+                if section != "code" && !section.starts_with("eedata") && !section.starts_with("fixed") {
                     errors.push(format!("line {no}: the built-in assembler cannot place the section '{section}'"));
                 }
                 here = sections.get(section).copied().unwrap_or(0);
@@ -952,7 +952,8 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
             "db" => {
                 let operands = split_operands(rest);
                 let n = operands.len() as u32;
-                lines.push(Line { no, addr: here, mnemonic: lower, operands });
+                let mnemonic = if section.starts_with("fixed") { "dbx".to_string() } else { lower };
+                lines.push(Line { no, addr: here, mnemonic, operands });
                 // one word per value on the PIC16; on the PIC18 one byte, and in the code section instructions follow
                 // on a word boundary, as the code generator counts
                 here += if !pic16 && section == "code" { n.div_ceil(2) * 2 } else { n };
@@ -976,11 +977,14 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
     let unit = if pic16 { 2 } else { 1 };
     let mut image = Image::default();
     let mut placed = Vec::new();
+    // the lines of the data of objects placed with `__at`, which `pic-as` lists after the code's
+    let mut tables = Vec::new();
     for l in &lines {
         let words = |w: Vec<u16>| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
         let data = || l.operands.iter().map(|t| asm.byte(t, l.addr)).collect::<Result<Vec<u8>, _>>();
         let bytes = match (pic16, l.mnemonic.as_str()) {
-            (true, "db") => data().map(|d| words(d.into_iter().map(u16::from).collect())),
+            (true, "db" | "dbx") => data().map(|d| words(d.into_iter().map(u16::from).collect())),
+            (false, "dbx") => data(),
             (false, "db") => data().map(|mut d| {
                 // a lone byte in the code section is padded to its word
                 if d.len() % 2 == 1 && l.addr < dev.memory.program.size {
@@ -996,9 +1000,10 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
             let (file, line) = origin.get(l.no - 1).copied().unwrap_or((0, l.no as u32));
             // as `pic-as`, one entry for the instructions of one source line that follow one another
             let size = bytes.len() as u32 / unit;
-            match placed.last_mut() {
+            let lines = if l.mnemonic == "dbx" { &mut tables } else { &mut placed };
+            match lines.last_mut() {
                 Some((f, n, at, length)) if *f == file && *n == line && *at + *length == l.addr => *length += size,
-                _ => placed.push((file, line, l.addr, size)),
+                _ => lines.push((file, line, l.addr, size)),
             }
             bytes.iter().enumerate().try_for_each(|(k, &b)| image.put(l.addr * unit + k as u32, b))
         });
@@ -1052,6 +1057,7 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
         Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })
     }));
     symbols.sort_by(|a, b| (a.value, &a.name).cmp(&(b.value, &b.name)));
+    placed.append(&mut tables);
     Ok(Assembled { image, symbols, lines: placed, files })
 }
 

@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| Q | December 2026 | For the sources after `cpic` 0.6.0: XC8's `__bit` objects (section 5.3.4), `__rom` and `__ram` (section 5.3.14), initialised tables at a fixed address (section 5.4.4), `__eeprom`, `eeprom_read`, `eeprom_write`, `__EEPROM_DATA` and `_delay` (sections 5.4.6 and 9.7.11 to 9.7.13), and the `powerup` routine (section 5.10.3). |
 | P | December 2026 | For `cpic` 0.6.0: the remaining functions of `<string.h>` (section 9.4.5), the `long long` and floating-point conversions of `<stdlib.h>` (section 9.5.2), the heap (section 9.5.7), `<inttypes.h>`, `<locale.h>` and `<tgmath.h>` (section 9.2); structures are copied through pointers to `const`. |
 | O | December 2026 | For `cpic` 0.5.1: on the dsPIC33, words of arrays with 3-byte elements are moved byte by byte where the address may be odd (section 2.1.8); the statements about alignment and padding now say where the dsPIC33 differs. |
 | N | December 2026 | For `cpic` 0.5.0: `const` structures and `float`s in program memory (section 5.3.13.1); `snprintf`, `vsnprintf`, `vsprintf`, `vprintf` and the `j`, `z`, `t` lengths (section 9.6); `di_save` and `ei_restore` (section 9.7.5; `ei` and what follows it are renumbered); `#elifdef` and `#elifndef`. |

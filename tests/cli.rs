@@ -647,3 +647,43 @@ fn printf_does_not_write_to_another_files_static_putch() {
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
     assert!(asm.contains("movwf TX1REG"), "{asm}");
 }
+
+/// Cases of XC8's `__eeprom`, `__at` tables and `powerup` that need a mid-range part, several files or many pages of code.
+#[test]
+fn xc8_extensions_across_parts_and_files() {
+    let d = scratch("xc8-ext");
+    let build = |name: &str, device: &str, files: &[(&str, String)]| {
+        let mut args: Vec<String> = files
+            .iter()
+            .map(|(f, text)| {
+                let p = d.join(format!("{name}-{f}"));
+                std::fs::write(&p, text).unwrap();
+                p.display().to_string()
+            })
+            .collect();
+        args.extend(["--device".into(), device.into(), "-S".into(), "-o".into(), d.join(format!("{name}.hex")).display().to_string()]);
+        cpic(&args.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let one = |name: &str, device: &str, text: &str| build(name, device, &[("a.c", text.to_string())]);
+    for (name, code, text) in [
+        ("undefined", "E-UNDEF", "extern __eeprom int n; volatile int r; int main(void){r = n; return 0;}"),
+        ("twice", "E-REDECL", "__eeprom int c = 3; int c = 7; int main(void){return c;}"),
+        ("wide", "E-UNSUPPORTED", "__eeprom long long x = 5; int main(void){return 0;}"),
+    ] {
+        let (ok, err) = one(name, "16F18076", &format!("#include <xc.h>\n{text}"));
+        assert!(!ok && err.contains(code), "{name}: {err}");
+    }
+    // a program's own `eeprom_read` beside <cpic.h>
+    let (ok, err) = one("own", "16F18076", "#include <cpic.h>\nunsigned char eeprom_read(unsigned char a){return a;}\nint main(void){return eeprom_read(1);}");
+    assert!(ok, "{err}");
+    // two files, each with a `static` table of one name
+    let table = |at: &str, rest: &str| format!("static const char t[] __at({at}) = \"a\";\n{rest}");
+    let (ok, err) = build("tables", "18F27Q10", &[("a.c", table("0x600", "char f(void){return t[0];}")), ("b.c", table("0x700", "char f(void); int main(void){return f() + t[0];}"))]);
+    assert!(ok, "{err}");
+    // `powerup` with the fetch NOP, an interrupt and more than a page of code still fits below the vector
+    let sums: String = (1..=90).map(|i| format!("a = b * {i} + c / {};\n", i + 1)).collect();
+    let big = format!("#include <xc.h>\n#define _XTAL_FREQ 32000000\nvolatile long a, b, c; volatile char n;\nvoid __interrupt() isr(void){{ n++; }}\nint main(void){{ __delay_us(1);\n{sums}return n; }}");
+    let module = std::fs::read_to_string(root().join("tests/c16/xc8_powerup_boot.S")).unwrap();
+    let (ok, err) = build("big", "16F13145", &[("a.c", big), ("boot.S", module)]);
+    assert!(ok, "{err}");
+}

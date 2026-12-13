@@ -224,7 +224,7 @@ cpic: 1 error; nothing was written
 
 ### E-REDECL
 
-**Conflicting redeclaration.** A name is declared twice with different types (in one file or in two), a function or object is defined twice (also once in each of two files), a name is declared in the same scope twice, a name is declared `static` after a declaration without it, or a name is redeclared as a different kind of symbol. The message gives the position of the first declaration as a note.
+**Conflicting redeclaration.** A name is declared twice with different types (in one file or in two), a function or object is defined twice (also once in each of two files), a name is declared in the same scope twice, a name is declared `static` after a declaration without it, or a name is redeclared as a different kind of symbol; also a name declared `__bit` or `__eeprom` and also without it, or `__persistent` in one declaration of a `__bit` and not in another, or two initialised objects of one name placed with `__at`. The message gives the position of the first declaration as a note.
 
 Example:
 
@@ -623,7 +623,7 @@ cpic: 1 error; nothing was written
 
 ### E-DELAY
 
-**Delay error.** `__delay_ms` or `__delay_us` was used with no `_XTAL_FREQ` defined, with one that is not a whole number of hertz from 1 MHz to 100 MHz, or `_XTAL_FREQ` changes within the program, or the delay count is negative. (A delay with a count wider than 16 bits that is not constant is `E-UNSUPPORTED`; a wrong number of arguments is `E-ARGS`.)
+**Delay error.** `__delay_ms` or `__delay_us` was used with no `_XTAL_FREQ` defined, with one that is not a whole number of hertz from 1 MHz to 100 MHz, or `_XTAL_FREQ` changes within the program, or the delay count is negative; or the count of `_delay` is not a constant from 0 to 50463240. (A delay with a count wider than 16 bits that is not constant is `E-UNSUPPORTED`; a wrong number of arguments is `E-ARGS`.)
 
 Example:
 
