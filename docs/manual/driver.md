@@ -438,16 +438,8 @@ names the same symbols at the same addresses and gives each instruction the same
 makes; the test suite compares these for every part. Its DWARF information is version 2 and describes `NAME.S` alone,
 and the map is `cpic`'s own: the address ranges the program takes and its symbols.
 
-It differs from `pic-as` in what it does not do:
-
-- It writes no `.cmf` or `.hxl`, which are XC8's own working files. Such files left by an earlier build are not touched.
-- It does not link assembly modules (section 5.12.2), and it is not used by itself for a program that has them.
-- Inline assembly (section 5.12.1) may use instructions, labels, `$`, `equ`, `db`, constant expressions (evaluated as
-  `pic-as` evaluates them, which is not as C does: write parentheses), `BANKMASK` and
-  `PAGEMASK`, and the names of registers and their `_POSN`, `_POSITION`, `_SIZE`, `_LENGTH` and `_MASK` values. The other
-  directives and macros of `pic-as` (`banksel`, `pagesel`, `fcall`, other sections, conditional assembly) and the
-  one-bit names of `<xc.inc>` are errors that name the line, as are temporary labels (`1:`, `1b`) and a `set` that
-  gives a name a second value.
+It assembles and links inline assembly and assembly modules. [Appendix E](assembler.md) describes it completely: what it
+writes, the language it accepts, how it places sections, its messages, and where it differs from `pic-as`.
 
 It is not used by itself when `CPIC_PICAS` or the settings file names a `pic-as` that is not there: that is an error, as
 in section 4.7.1.
@@ -464,7 +456,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.10.3`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.11.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have

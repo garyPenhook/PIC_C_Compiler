@@ -149,6 +149,10 @@ pub struct Pp {
     include_dirs: Vec<PathBuf>,
     /// The text of `<cpic_device.h>`, written for the part being compiled for.
     pub device_header: String,
+    /// The files are assembly: `;` starts a comment.
+    asm: bool,
+    /// Headers given as text, found by name before any on disk.
+    pub given_headers: Vec<(&'static str, String)>,
     once: HashSet<PathBuf>,
     /// For each file, its `#line` directives: from which line of the text they count, what is added to the line number, and
     /// the name given, if one was.
@@ -181,6 +185,8 @@ impl Pp {
             sub: 0,
             include_dirs,
             device_header: String::new(),
+            given_headers: Vec::new(),
+            asm: false,
             once: HashSet::new(),
             presumed: HashMap::new(),
             counter: 0,
@@ -241,6 +247,13 @@ impl Pp {
             pp.define_text(n, v);
         }
         pp
+    }
+
+    /// Reads what follows as the preprocessor of an assembler does: comments are taken out of each included file before
+    /// it is read, and `__CPIC__` is not defined.
+    pub fn assembly(&mut self) {
+        self.asm = true;
+        self.macros.remove("__CPIC__");
     }
 
     /// `#define name text` as if written in the source.
@@ -698,7 +711,10 @@ impl Pp {
             candidates.push(f.dir.join(&name));
         }
         candidates.extend(self.include_dirs.iter().map(|d| d.join(&name)));
-        let mut found = None;
+        let mut found = self.given_headers.iter().find(|(n, _)| *n == name).map(|(_, text)| (PathBuf::from(format!("<{name}>")), text.clone()));
+        if found.is_some() {
+            candidates.clear();
+        }
         for c in &candidates {
             if let Ok(text) = std::fs::read_to_string(c) {
                 found = Some((c.clone(), text));
@@ -727,6 +743,7 @@ impl Pp {
         {
             return;
         }
+        let text = if self.asm { backend::hexasm::strip_comments(&text) } else { text };
         let file = self.sm.add(path.display().to_string(), text.clone());
         let toks = lex(&text, file, &mut self.diags);
         let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();

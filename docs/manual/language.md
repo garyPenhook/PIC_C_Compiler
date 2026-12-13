@@ -2121,8 +2121,9 @@ C names have the prefix `C_` in the assembly (section 6.3):
 
 ### 5.12.4 Assembly modules
 
-Files ending in `.s`, `.S`, `.asm` or `.as` named on the command line are assembled by `pic-as` and linked with the program
-(`.S` files are preprocessed, with the `-I` and `-D` options given to `cpic`):
+Files ending in `.s`, `.S`, `.asm` or `.as` named on the command line are assembled by `pic-as`, or by the built-in assembler
+([Appendix E](assembler.md)), and linked with the program (`.S` files are preprocessed, with the `-I` and `-D` options given to
+`cpic`):
 
 ```
 cpic main.c fast.S --device 18F27Q10 -o main.hex

@@ -35,6 +35,7 @@ PARTS = [
     ("adr", DOCS / "manual/adr-index.md", 0),
     ("glossary", DOCS / "manual/glossary.md", 0),
     ("agent", DOCS / "manual/agent-tools.md", 0),
+    ("assembler", DOCS / "manual/assembler.md", 0),
 ]
 
 

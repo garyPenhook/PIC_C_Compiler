@@ -42,6 +42,10 @@ const INLINE18: &[&str] = &[
     "movlw (1 shl 4) and 0xF0", "bz $+4", "nop", "goto $+4", "tblrd *+", "tblwt+*", "movlw 0FFh", "movlw 'A'",
     "lfsr 2, 0x123", "movlw LATC", "movlw 300", "movf LATC, W, A", "movf 0x20, F, b", "return f", "nop // c", "nop /* c */",
     "movlw 6 ^ 3 & 1", "movlw 1 shl 2 + 1", "movlw 2+3*4", "movlw 17q", "movlb 5", "retlw 5", "tstfsz LATC", "btg LATC, 7", "daw", "sleep", "here_: bra here_",
+    "banksel LATC", "banksel(TRISC)", "banksel 0x320", "pagesel $", "pagesel(there_)", "fcall there_", "ljmp there_", "there_: nop",
+    "dw 0x1234, there_", "db 'a', 2", 
+    "bsf LATC3", "bcf RC3", "btfss GIE", "btg LATC0",
+    "K_ equ 0x30", "movwf K_", "movwf there_", "movwf later_", "later_ equ 0x20", "movwf 0x20", "movwf PORTA+1", "movwf low $",
 ];
 
 const INLINE16: &[&str] = &[
@@ -50,6 +54,21 @@ const INLINE16: &[&str] = &[
     "movwi 31[FSR1]", "addfsr FSR0, -32", "addfsr FSR1, 31", "movlb 1", "movlp 0x7F", "movlw low 0x1234", "movlw -1", "movlw 300", "movf LATC, W", "addwf 0x20, F", "db -1", "db 0x123", "nop // c", "nop /* c */",
     "movlw 6 ^ 3 & 1", "movlw 1 shl 2 + 1", "movlw 2+3*4", "movlw 17q",
     "lslf LATC, f", "asrf LATC, w", "brw", "callw", "sleep", "clrwdt", "clrw", "bra $+1", "goto $+1", "here_: bra here_",
+    "banksel LATC", "banksel(TRISC)", "banksel 0x320", "pagesel $", "pagesel(there_)", "fcall there_", "ljmp there_", "there_: nop",
+    "dw 0x1234, there_", "db 'a', 2", 
+    "bsf LATC3", "bcf RC3", "btfsc GIE",
+];
+
+/// Macros, repeats and conditionals in `asm()`. Compared by their hex: the line `pic-as` gives an instruction of an
+/// expansion is that of the call or of an `ENDM` (the built-in assembler's is that of the body's line), and on the PIC16
+/// it gives directives that make no code lines of their own.
+const INLINE_MACROS: &[&str] = &[
+    "n_ SET 3", "REPT n_", "incf WREG, f", "ENDM", "twice_ MACRO val", "LOCAL over_", "movlw val", "over_: nop", "goto over_", "ENDM",
+    "twice_ 1", "twice_ <2+3>", "IRP v_, 4, 5", "movlw v_", "ENDM", "IRPC ch_, 67", "movlw ch_", "ENDM", "REPT 2", "REPT 2", "nop", "ENDM", "ENDM",
+    "v_ SET 2", "movlw v_", "v_ SET v_ + 3", "movlw v_", "IF v_ eq 5", "movlw 1", "ELSIF v_ > 9", "movlw 2", "ELSE", "movlw 3", "ENDIF", "ENDIF",
+    "IF 0", "movlw 4", "IF 1", "movlw 5", "ENDIF", "ENDIF", "IF v_ <> 5", "movlw 6", "ENDIF", "movlw 1+1 >= 2+1", "movlw v_ lt 6 and 3",
+    "IF 1", "l1_: ENDIF", "goto l1_", "IF 0", " IF 1", "l2_: ENDIF", "ENDIF", "goto l2_", "l3_: IF 0", "l4_: ELSE", "ENDIF", "goto l3_", "goto l4_",
+    "h_ set $", "nop", "goto h_", "x_ set l1_", "goto x_",
 ];
 
 fn inline_program(lines: &[&str]) -> String {
@@ -231,6 +250,226 @@ fn elf_image(hex: &Path) -> (Vec<u8>, std::collections::BTreeMap<(u32, usize), u
     (header, loaded)
 }
 
+/// The hex of `program` linked with `modules` for `device`, from both assemblers: `Err` when they differ or either fails.
+fn compare_modules(device: &str, program: &Path, modules: &[PathBuf], extra: &[String], dir: &Path) -> Result<(), String> {
+    let build = |name: &str, own: &[&str]| {
+        let hex = dir.join(name).join("p.hex");
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+            .arg(program)
+            .args(modules)
+            .args(["--device", device, "-o"])
+            .arg(&hex)
+            .args(extra)
+            .args(own)
+            .output()
+            .unwrap();
+        match out.status.success() {
+            true => Ok(std::fs::read_to_string(&hex).unwrap()),
+            false => Err(format!("{name}: {}", String::from_utf8_lossy(&out.stderr))),
+        }
+    };
+    let (theirs, ours) = (build("pic-as", &[])?, build("builtin", &["--builtin-assembler"])?);
+    if theirs == ours { Ok(()) } else { Err(format!("the hex files under {} differ", dir.display())) }
+}
+
+#[test]
+fn assembly_modules_match_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-modules");
+    let program = dir.join("main.c");
+    std::fs::write(
+        &program,
+        "#include <xc.h>\n#define _XTAL_FREQ 32000000\nvolatile char n; volatile unsigned char shared[4];\nvoid go(void); void other(void);\n\
+         void __interrupt() isr(void){ n++; }\nint main(void){ go(); other(); __delay_us(1); return n; }\n",
+    )
+    .unwrap();
+    let macros = dir.join("macros.c");
+    std::fs::write(&macros, inline_program(INLINE_MACROS)).unwrap();
+    let entries = dir.join("entries.S");
+    std::fs::write(&entries, "#include <xc.inc>\nGLOBAL _go, _other\nPSECT text,class=CODE,reloc=2,delta=DELTA\n_go:\n_other:\n return\n END\n").unwrap();
+    let root = common::root();
+    let tests = |p: &str| root.join("tests").join(p);
+    let include = |p: &str| format!("-I{}", tests(p).display());
+    let mut failures = Vec::new();
+    for (k, device) in ["18F27Q10", "18F46K22", "18F16Q41", "16F18345", "16F18056", "16F13145"].into_iter().enumerate() {
+        let pic16 = device.starts_with("16");
+        let family = if pic16 { "c16" } else { "c" };
+        let delta = vec![format!("-DDELTA={}", if pic16 { 2 } else { 1 })];
+        let mut check = |what: &str, program: &Path, modules: &[PathBuf], extra: &[String]| {
+            if let Err(e) = compare_modules(device, program, modules, extra, &dir.join(format!("{what}{k}"))) {
+                failures.push(format!("{what} on {device}: {e}"));
+            }
+        };
+        check("macros", &macros, &[], &[]);
+        check("directives", &program, &[tests("hexasm/directives.S")], &delta);
+        check("powerup", &program, &[entries.clone(), tests(&format!("{family}/xc8_powerup_boot.S"))], &delta);
+        // the PIC18 module of this test uses bank 0, which the Q41 does not have
+        if device != "18F16Q41" {
+            check("swap", &tests("c/asm_module.c"), &[tests(&format!("{family}/asm_module_swap.S"))], &[include(family)]);
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every one-bit name the device pack's include file gives a part is taken, and gives the same word.
+#[test]
+fn one_bit_names_match_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-bits");
+    let mut failures = Vec::new();
+    for device in ["18F27Q10", "18F46K22", "18F16Q41", "16F18345", "16F18056"] {
+        let dev = devdesc::Device::load(&common::root().join(format!("devices/{device}.toml"))).unwrap();
+        let mut names: Vec<&str> = dev
+            .sfr
+            .iter()
+            .flat_map(|s| s.fields.iter().chain(s.legacy.iter()).chain(s.views.iter().flat_map(|v| v.fields.iter())))
+            .filter(|f| f.width == 1)
+            .map(|f| f.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        // a module with a line for each name the built-in assembler takes: `pic-as` rejects one it does not give
+        let taken: Vec<&str> = names
+            .into_iter()
+            .filter(|n| backend::hexasm::assemble(&format!("PSECT c,class=CODE,abs,delta=2\n bsf {n}\n"), &dev).is_ok())
+            .collect();
+        assert!(taken.len() > 500, "{device}: {} names", taken.len());
+        let lines: String = taken.iter().map(|n| format!(" bsf {n}\n")).collect();
+        let delta = if device.starts_with("16") { 2 } else { 1 };
+        let module = dir.join(format!("m{device}.S"));
+        std::fs::write(&module, format!("#include <xc.inc>\nPSECT bits,class=CODE,reloc=2,delta={delta}\n{lines} return\n END\n")).unwrap();
+        let program = dir.join("main.c");
+        std::fs::write(&program, "int main(void) { return 0; }\n").unwrap();
+        if let Err(e) = compare_modules(device, &program, &[module], &[], &dir.join(device)) {
+            failures.push(format!("{device}: {e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `CONFIG setting = value` in a module, with a setting of every field, gives the words `pic-as` writes.
+#[test]
+fn config_settings_match_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-config");
+    let mut failures = Vec::new();
+    for (k, device) in ["18F27Q10", "18F46K22", "18F16Q41", "16F18345", "16F18056", "16F13145"].into_iter().enumerate() {
+        let dev = devdesc::Device::load(&common::root().join(format!("devices/{device}.toml"))).unwrap();
+        let bits = backend::hexasm::one_bit_names(&dev);
+        for round in 0..3 {
+            let lines: String = dev
+                .config
+                .iter()
+                .flat_map(|c| &c.fields)
+                // `pic-as` keeps this one for itself
+                .filter(|f| f.name != "DEBUG")
+                .enumerate()
+                .filter_map(|(n, f)| {
+                    // a different setting of each field in each round
+                    // not the placeholders, nor a value that is also a bit's name (`SWDTEN`), which the preprocessor
+                    // `pic-as` runs replaces
+                    let named: Vec<&str> = f
+                        .settings
+                        .iter()
+                        .map(|s| s.name.as_str())
+                        .filter(|s| !s.to_ascii_uppercase().starts_with("RESERVED") && *s != "Unimplemented" && !bits.contains_key(*s))
+                        .collect();
+                    let value = named.get((n + round * 7 + k) % named.len().max(1))?;
+                    Some(format!(" CONFIG {} = {value}\n", f.name))
+                })
+                .collect();
+            let module = dir.join(format!("m{device}-{round}.S"));
+            std::fs::write(&module, format!("#include <xc.inc>\n{lines} END\n")).unwrap();
+            let program = dir.join("main.c");
+            std::fs::write(&program, "int main(void) { return 0; }\n").unwrap();
+            if let Err(e) = compare_modules(device, &program, &[module], &[], &dir.join(format!("{device}-{round}"))) {
+                failures.push(format!("{device} round {round}: {e}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The worked example of the manual's appendix on the assembler builds, and as `pic-as` builds it.
+#[test]
+fn the_manual_example_matches_pic_as() {
+    let text = std::fs::read_to_string(common::root().join("docs/manual/assembler.md")).unwrap();
+    let example = &text[text.find("## E.3").unwrap()..];
+    let block = |mark: &str| {
+        let from = example.find(mark).unwrap() + mark.len();
+        example[from..from + example[from..].find("\n```").unwrap() + 1].to_string()
+    };
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-manual");
+    let (program, module) = (dir.join("main.c"), dir.join("sum.S"));
+    std::fs::write(&program, block("```c\n")).unwrap();
+    std::fs::write(&module, block("```asm\n")).unwrap();
+    compare_modules("18F27Q10", &program, &[module], &[], &dir.join("out")).unwrap();
+}
+
+/// Sections of random sizes in several modules: the linker's choice of addresses.
+#[test]
+fn random_sections_are_placed_as_by_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-sections");
+    let program = dir.join("main.c");
+    std::fs::write(&program, "#include <xc.h>\nvoid s0(void);\nvolatile unsigned char big[20], small;\nint main(void){ s0(); big[small] = 1; return 0; }\n").unwrap();
+    let mut failures = Vec::new();
+    for seed in 0..48u64 {
+        let device = ["18F27Q10", "18F46K22", "16F18345", "16F18056"][seed as usize % 4];
+        let pic16 = device.starts_with("16");
+        let mut r = Random(seed + 100);
+        // not ABS1 on the PIC16: `-mreserve` does not take the program's RAM out of it, so `pic-as` puts such a section
+        // over the program's objects, which the built-in assembler does not
+        let classes: &[&str] = if pic16 { &["COMMON", "BANK0", "BANK1", "BANK2", "RAM"] } else { &["COMRAM", "BANK0", "BANK1", "BANK2", "RAM", "ABS1", "BIGRAM"] };
+        let modules: Vec<PathBuf> = (0..1 + r.below(3))
+            .map(|m| {
+                let mut text = String::from("#include <xc.inc>\n");
+                if m == 0 {
+                    text.push_str("GLOBAL _s0\nPSECT first,class=CODE,reloc=2,delta=DELTA\n_s0:\n return\n");
+                }
+                // every section's address is in an instruction or a byte of the hex file
+                let mut refer = String::from("PSECT refs,class=CODE,reloc=2,delta=DELTA\n");
+                for k in 0..1 + r.below(6) {
+                    let name = format!("s{m}x{k}");
+                    let code = r.below(2) == 0;
+                    if code {
+                        let most = if r.below(4) == 0 { 600 } else { 12 };
+                        let words = 1 + r.below(most);
+                        let reloc = [1, 2, 2, 8, 16][r.below(5) as usize];
+                        let reloc = if pic16 { reloc } else { reloc.max(2) };
+                        text.push_str(&format!("PSECT {name},class=CODE,reloc={reloc},delta=DELTA\n{name}l:\n REPT {words}\n nop\n ENDM\n"));
+                        refer.push_str(&format!(" movlw low {name}l\n movlw high {name}l\n"));
+                    } else {
+                        let class = classes[{ let n = classes.len() as u64; r.below(n) as usize }];
+                        let most = if class == "COMRAM" || class == "COMMON" { 3 } else { 30 };
+                        text.push_str(&format!("PSECT {name},class={class},space=1\n{name}l: DS {}\n", 1 + r.below(most)));
+                        refer.push_str(&format!(" movlw low {name}l\n movlw high {name}l\n"));
+                    }
+                }
+                let path = dir.join(format!("m{seed}x{m}.S"));
+                std::fs::write(&path, format!("{text}{refer} END\n")).unwrap();
+                path
+            })
+            .collect();
+        let extra = vec![format!("-DDELTA={}", if pic16 { 2 } else { 1 })];
+        if let Err(e) = compare_modules(device, &program, &modules, &extra, &dir.join(seed.to_string())) {
+            failures.push(format!("seed {seed} on {device}: {e}"));
+        }
+    }
+    assert!(failures.is_empty(), "{} of 48 failed:\n{}", failures.len(), failures.join("\n"));
+}
+
 /// Compares every `(source, device)` pair on several threads; returns how many builds were compared.
 fn compare_all(jobs: &[(PathBuf, String)], dir: &Path) -> usize {
     let (next, compared, failures) = (AtomicUsize::new(0), AtomicUsize::new(0), Mutex::new(Vec::new()));
@@ -283,7 +522,8 @@ fn expression(r: &mut Random, depth: u32) -> String {
     };
     let mut text = atom(r);
     for _ in 0..r.below(5) {
-        let op = ["+", "-", "*", "/", "mod", "shl", "<<", "shr", ">>", "and", "&", "|", "^"][r.below(13) as usize];
+        let op = ["+", "-", "*", "/", "mod", "shl", "<<", "shr", ">>", "and", "&", "|", "^", "eq", "=", "ne", "<>", "lt", "<", "le", "<=", "gt", ">", "ge", ">="]
+            [r.below(25) as usize];
         let right = match op {
             "/" | "mod" => (1 + r.below(9)).to_string(),
             "shl" | "<<" | "shr" | ">>" => r.below(8).to_string(),

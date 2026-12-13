@@ -9,7 +9,7 @@ someone who knows that compiler finds each topic where they expect it. Where `cp
 so, and chapter 12 collects the differences. Chapter 1 explains the conventions, and chapter 3 answers the common questions
 with an example each. Appendix C defines the terms, and chapter 13 lists the revisions of the guide.
 
-*Document CPIC-UG, revision W, December 2026; for `cpic` 0.10.3. See the [Notice to Readers](manual/notice.md)
+*Document CPIC-UG, revision X, December 2026; for `cpic` 0.11.0. See the [Notice to Readers](manual/notice.md)
 for the licence, warranty and trademarks.*
 
 Every C example in the guide is compiled, and most are run in a simulator, by the test suite, so the guide describes the
@@ -50,6 +50,8 @@ compiler as it is (section 1.1.3).
 * **[Appendix C. Glossary](manual/glossary.md)**
 * **[Appendix D. Tools for AI Coding Assistants](manual/agent-tools.md)**
   [D.1 What it contains](manual/agent-tools.md#d1-what-it-contains) · [D.2 What you need](manual/agent-tools.md#d2-what-you-need) · [D.3 Installing it into a project](manual/agent-tools.md#d3-installing-it-into-a-project) · [D.4 Using it](manual/agent-tools.md#d4-using-it) · [D.5 The tools](manual/agent-tools.md#d5-the-tools) · [D.6 Simulating](manual/agent-tools.md#d6-simulating) · [D.7 Programming a board with a PICkit 4](manual/agent-tools.md#d7-programming-a-board-with-a-pickit-4) · [D.8 The skills](manual/agent-tools.md#d8-the-skills) · [D.9 The examples](manual/agent-tools.md#d9-the-examples) · [D.10 When something does not work](manual/agent-tools.md#d10-when-something-does-not-work)
+* **[Appendix E. The Built-in Assembler](manual/assembler.md)**
+  [E.1 When it is used](manual/assembler.md#e1-when-it-is-used) · [E.2 What it writes](manual/assembler.md#e2-what-it-writes) · [E.3 A worked example](manual/assembler.md#e3-a-worked-example) · [E.4 Source lines](manual/assembler.md#e4-source-lines) · [E.5 Numbers and expressions](manual/assembler.md#e5-numbers-and-expressions) · [E.6 Symbols](manual/assembler.md#e6-symbols) · [E.7 PIC18 instructions](manual/assembler.md#e7-pic18-instructions) · [E.8 PIC16 instructions](manual/assembler.md#e8-pic16-enhanced-mid-range-instructions) · [E.9 Banks, pages and far calls](manual/assembler.md#e9-banks-pages-and-far-calls) · [E.10 Sections](manual/assembler.md#e10-sections) · [E.11 Data and position](manual/assembler.md#e11-data-and-position) · [E.12 Conditions, macros and repeats](manual/assembler.md#e12-conditions-macros-and-repeats) · [E.13 The preprocessor and the other directives](manual/assembler.md#e13-the-preprocessor-and-the-other-directives) · [E.14 Linking](manual/assembler.md#e14-linking) · [E.15 Differences from `pic-as`](manual/assembler.md#e15-differences-from-pic-as) · [E.16 Messages](manual/assembler.md#e16-messages) · [E.17 How it is checked](manual/assembler.md#e17-how-it-is-checked)
 
 ## Other documents
 

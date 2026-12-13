@@ -1,0 +1,410 @@
+# Appendix E. The Built-in Assembler
+
+`cpic` has an assembler and linker of its own for the PIC18 and the enhanced mid-range PIC16. With it a program, its inline
+assembly and its assembly modules are built without MPLAB XC8 and without a device pack. This appendix describes all of it.
+The dsPIC33 is not covered: it is always assembled and linked by XC-DSC (section 7.8).
+
+Its model is XC8's `pic-as` (release 4.00): for the source it accepts, the hex file it writes is meant to be byte for byte
+the one `pic-as` writes, and the test suite compares the two. The *MPLAB XC8 PIC Assembler User's Guide* (DS50002974)
+describes the language in general; this appendix says which of it the built-in assembler has, and where the two differ
+(section E.15).
+
+## E.1 When it is used
+
+| Command line | Assembler |
+|---|---|
+| `--builtin-assembler` | the built-in one |
+| `--pic-as PATH` | that `pic-as` |
+| neither, and a `pic-as` is found (section 4.7.1) | `pic-as` |
+| neither, and no `pic-as` is found | the built-in one, with a note saying so |
+
+```
+cpic main.c fast.S --device 18F27Q10 --builtin-assembler
+```
+
+`--builtin-assembler` with `--pic-as` is an error, as is `--builtin-assembler` for a dsPIC33. When `CPIC_PICAS` or the
+settings file names a `pic-as` that is not there, that is an error too: the built-in assembler does not quietly take its
+place.
+
+## E.2 What it writes
+
+| File | Contents |
+|---|---|
+| `NAME.hex` | Intel hex, with the configuration words and ID locations when any are given |
+| `NAME.elf` | the program in ELF, with DWARF line information, the C variables and the global symbols, for a debugger or PicSim |
+| `NAME.map` | the address ranges the program takes and its symbols |
+| `NAME.lst` | each C line above its instructions and their addresses (the program's own code, not the modules') |
+| `NAME.sym` | with `--save-temps`, the symbol file |
+| `NAME.S` | with `--save-temps`, or when the assembler reports an error: the program's assembly |
+
+It writes no `.cmf` or `.hxl`, which are XC8's own working files. The DWARF information is version 2. The memory summary
+`cpic` prints after a build counts the compiled C program, not the code and data of assembly modules (nor does it with
+`pic-as`); the map lists the ranges everything takes.
+
+## E.3 A worked example
+
+A C program calls a routine in an assembly module, which adds up an array of the program's.
+
+<!-- check: skip -->
+```c
+#include <xc.h>
+#include <stdint.h>
+
+extern void add_bytes(void);
+
+volatile uint8_t total;
+volatile uint8_t values[4] = {1, 2, 3, 4};
+
+int main(void)
+{
+    add_bytes();
+    LATB = total;
+    for (;;) {
+    }
+}
+```
+
+The module, `sum.S`:
+
+```asm
+#include <xc.inc>
+#define COUNT 4
+
+GLOBAL _add_bytes, C_values, C_total
+
+add MACRO from
+    addwf   BANKMASK(from), w, b
+ENDM
+
+PSECT udata_bank1
+index:  DS 1
+
+PSECT sum_code, class=CODE, reloc=2
+_add_bytes:
+    banksel C_values
+    movlw   0
+n SET 0
+    REPT COUNT
+    add     C_values+n
+n SET n+1
+    ENDM
+    banksel C_total
+    movwf   BANKMASK(C_total), b
+    bsf     LATC0
+    return
+    END
+```
+
+```
+cpic main.c sum.S --device 18F27Q10 --builtin-assembler
+```
+
+The C name `values` is `C_values` in assembly, and a C function declared `void add_bytes(void)` is the label `_add_bytes`
+(section 5.12.4).
+
+## E.4 Source lines
+
+A line is an optional label, then an instruction or directive with its operands:
+
+```
+loop:   decfsz  count, f        ; a comment
+```
+
+* **Comments** are `;` to the end of the line, `//` to the end of the line, and `/* */`, which may span lines.
+* **Labels** need their colon. A name is letters, digits, `_` and `?`, and does not start with a digit. Temporary
+  labels (`1:`, `1b`, `1f`) are not supported.
+* **Case.** Mnemonics, directives and operators are taken in either case. Names (labels, symbols, registers, `PSECT`
+  names, macros, configuration settings) are case-sensitive.
+* **Names across files.** A label or `equ` is known in its own file. `GLOBAL name` in the file that defines it and in the
+  file that uses it shares it. Two files may not both share one name.
+
+## E.5 Numbers and expressions
+
+| Number | Written |
+|---|---|
+| decimal | `10` |
+| hexadecimal | `0x0A`, `0Ah` |
+| octal | `12q`, `12o` |
+| binary | `0b1010`, `1010B` (upper case `B`: `1b` is a temporary label to `pic-as`) |
+| character | `'A'` |
+
+An expression may be used wherever a number may.
+
+| Operators | Meaning |
+|---|---|
+| `-x`, `+x`, `~x`, `not x` | unary |
+| `low x`, `high x`, `highword x` | bits 0 to 7, 8 to 15, 16 to 31 |
+| `+`, `-`, `*`, `/`, `mod` | arithmetic |
+| `<<`, `shl`, `>>`, `shr` | shifts |
+| `&`, `and`, `\|`, `^` | bitwise |
+| `=`, `eq`, `<>`, `ne`, `<`, `lt`, `<=`, `le`, `>`, `gt`, `>=`, `ge` | comparisons: 1 when true, 0 when not |
+| `( )` | grouping |
+| `$` | the address of the current statement |
+
+**The ranking is not C's.** Unary operators bind tightest. After that, on the PIC18 every binary operator has the same
+rank and they are applied left to right: `2+3*4` is 20. On the PIC16 it is the same except that the right operand of `+`
+or `-` takes its `*`, `/` and `mod` with it: `10-2*3` is 4 there and 24 on the PIC18. This is what `pic-as` does. Write
+parentheses.
+
+`BANKMASK(x)` keeps the part of a data address an instruction holds (`x` and `0xFF` on the PIC18, `x` and `0x7F` on the
+PIC16). `PAGEMASK(x)` does the same for a program address (`0xFFFFF` on the PIC18, `0x7FF` on the PIC16).
+
+A literal or data byte keeps the low eight bits of its value. An operand with a range, such as a bit number, is an error
+outside it.
+
+## E.6 Symbols
+
+```
+limit   equ 4           ; a name for an expression, worked out where it is used
+count   set 2           ; a value that may be changed by a later set
+count   set count+1
+```
+
+A name given by `equ` may be defined once. `set` of a constant expression gives the value at that line, so it can count in
+a `REPT`; `set` of an expression with a label or `$` in it is taken as `equ` is, and so only once.
+
+`<xc.inc>`, and `<pic.inc>` and `<pic18.inc>`, are the assembler's own. They give:
+
+* the name of every special function register of the part (`LATB`, `INTCON`), with its full address;
+* every one-bit name, usable in place of the register and bit of `bsf`, `bcf`, `btfss`, `btfsc` and `btg`: `bsf LATB0` is
+  `bsf BANKMASK(LATB), 0, a`;
+* for each bit field, `REGISTER_FIELD_POSN`, `_POSITION`, `_SIZE`, `_LENGTH` and `_MASK`;
+* `BANKMASK` and `PAGEMASK`;
+* the sections of section E.10.
+
+The names come from the device description built into `cpic`, not from a device pack. A name that the pack's include file
+has and the description has not is unknown to the built-in assembler.
+
+## E.7 PIC18 instructions
+
+| Operands | Instructions |
+|---|---|
+| none | `nop sleep clrwdt push pop daw reset callw` |
+| none (table) | `tblrd* tblrd*+ tblrd*- tblrd+* tblwt* tblwt*+ tblwt*- tblwt+*` |
+| `f [, d [, a]]` | `addwf addwfc andwf comf decf decfsz dcfsnz incf incfsz infsnz iorwf movf rlcf rlncf rrcf rrncf subfwb subwf subwfb swapf xorwf` |
+| `f [, a]` | `clrf cpfseq cpfsgt cpfslt movwf mulwf negf setf tstfsz` |
+| `f, b [, a]` | `bcf bsf btfsc btfss btg` |
+| `k` | `addlw andlw iorlw movlw mullw retlw sublw xorlw` |
+| `n` | `bra rcall` (11-bit reach), `bc bn bnc bnn bnov bnz bov bz` (8-bit reach) |
+| `k [, s]` | `call` |
+| `k` | `goto` |
+| `[s]` | `return retfie` |
+| `k` | `movlb` |
+| `fsr, k` | `lfsr`: `fsr` is 0, 1 or 2 |
+| `fs, fd` | `movff`; `movffl` on the parts that have it |
+| `fsr, k` | `addfsr subfsr`, on the parts with the vectored interrupt controller |
+
+The destination `d` is `w`, `f`, 0 or 1, and is `f` when left out. The access bit `a` is `a`, `c` or 0 (access bank) or `b`
+or 1 (banked). `s` is `f`, 0 or 1.
+
+**When the access bit is left out**, it is 0 only if the address is known as the line is read to be in the access bank: a
+number, a register, or an `equ` or `set` defined above. An address that involves a label, `$`, another file's name or a
+name defined further on is banked, as `pic-as` has it. Write the access bit.
+
+## E.8 PIC16 (enhanced mid-range) instructions
+
+| Operands | Instructions |
+|---|---|
+| none | `nop reset return retfie callw brw sleep clrwdt clrw` |
+| `f [, d]` | `addwf addwfc andwf asrf comf decf decfsz incf incfsz iorwf lslf lsrf movf rlf rrf subwf subwfb swapf xorwf` |
+| `f` | `movwf clrf` |
+| `f, b` | `bcf bsf btfsc btfss` |
+| `k` | `addlw andlw iorlw movlw retlw sublw xorlw` |
+| `k` | `movlb movlp` |
+| `n` | `call goto bra` |
+| `f` | `tris` (5 to 7) |
+| `FSRn, k` | `addfsr` |
+| `++FSRn` `--FSRn` `FSRn++` `FSRn--` `k[FSRn]` | `moviw movwi` |
+
+Only the offset into the bank of a file operand is encoded, and only the offset into the page of a `call` or `goto`: select
+the bank and the page first (section E.9). `FSRn` is `FSR0`, `FSR1`, 0 or 1. `movfw` is not an instruction of these parts.
+
+## E.9 Banks, pages and far calls
+
+| Written | PIC18 | PIC16 |
+|---|---|---|
+| `banksel x` | `movlb` with the bank of `x` | `movlb` with the bank of `x` |
+| `pagesel x` | nothing | `movlp` with the page of `x` |
+| `fcall x` | `call x` | `movlp` for `x`, `call x`, `movlp` for the start of this section |
+| `ljmp x` | `goto x` | as `fcall` with `goto`; on a part with one page, `goto x` alone |
+
+`banksel` and `pagesel` may be written with parentheses, `banksel(x)`.
+
+## E.10 Sections
+
+Code and data go in sections, named by `PSECT`. A line before the first `PSECT` that produces anything is an error.
+
+```
+PSECT name, class=CODE, reloc=2, delta=1
+```
+
+Writing `PSECT name` again continues that section of the file.
+
+| Flag | Meaning |
+|---|---|
+| `class=` | the linker class, which says where the section may go |
+| `abs` | absolute: `org` gives addresses, and the section is not moved |
+| `space=` | 1 (or `SPACE_DATA`) for data memory, 0 for program memory |
+| `reloc=` | the boundary the section starts on |
+| `delta=` | bytes to an address: 2 for program memory on the PIC16 |
+| `global local noexec merge keep pure note optim inline split with lowdata size` | accepted; they change nothing here |
+
+Any other flag is an error. A relocatable section needs a class, from its own `PSECT` line or because it is one of these,
+which `<xc.inc>` declares:
+
+| Section | Class | Holds |
+|---|---|---|
+| `udata_acs` (PIC18), `udata_shr` (PIC16) | `COMRAM`, `COMMON` | RAM every bank sees |
+| `udata_bankN` | `BANKn` | RAM of bank N, for each bank the part has RAM of its own in |
+| `udata` | `RAM` | banked RAM, any bank |
+| `code` | `CODE` | code |
+| `data` | `CONST` (PIC18), `STRCODE` (PIC16) | constants in program memory |
+| `edata` | `EEDATA` | EEPROM, on the parts that have it |
+
+The classes:
+
+| Class | Where a section of it goes |
+|---|---|
+| `CODE` | program memory; on the PIC16 within one page |
+| `CONST` | program memory; on the PIC16 within a 256-word block, as do `STRING` and `ENTRY` |
+| `STRCODE` (PIC16) | anywhere in program memory |
+| `COMRAM` (PIC18), `COMMON` (PIC16) | the RAM every bank sees |
+| `RAM` | banked RAM, one bank |
+| `BANKn` | bank N |
+| `ABS1` | any general purpose RAM |
+| `BIGRAM` (PIC18) | any general purpose RAM, across banks |
+| `EEDATA` | EEPROM |
+
+The PIC16's linear-memory class `BIGRAM` is not supported.
+
+## E.11 Data and position
+
+| Directive | Effect |
+|---|---|
+| `db x, ...` | one byte for each value and for each character of a string. On the PIC16, one program word each |
+| `dw x, ...` | one word for each value and character: two bytes on the PIC18, one program word on the PIC16 |
+| `ds n` | reserves `n` addresses without filling them: the way to reserve RAM |
+| `org n` | sets the position, from the start of the section |
+| `align n` | moves on to the next multiple of `n`; in program memory the gap is filled with zeros, which execute as `nop` |
+
+`db` and `dw` in data memory are errors. In a PIC18 code section, an odd number of `db` bytes is not padded: end with
+`align 2` before an instruction.
+
+## E.12 Conditions, macros and repeats
+
+```
+    IF mode eq 1                    name MACRO first, second
+        movlw 1                         LOCAL again
+    ELSIF mode eq 2                 again:
+        movlw 2                         movlw first
+    ELSE                                ...
+        movlw 3                         ENDM
+    ENDIF
+    ENDIF                               name 1, <2, 3>
+```
+
+* `IF expression`, `ELSIF`, `ELSE`, `ENDIF`. **`ELSIF` is an `ELSE` followed by an `IF`, and needs its own `ENDIF`**, as
+  with `pic-as`. A chain with one `ELSIF` ends with two.
+* The expression of `IF` or `REPT` uses numbers, registers, and names given by `set` or by a constant `equ` above it. It
+  cannot use labels or `$`.
+* `name MACRO params` to `ENDM`; the macro is then used as `name arguments`. `<...>` makes one argument of text with
+  commas. A macro may use macros.
+* `LOCAL a, b` in a macro or repeat makes those names unique in each expansion.
+* `&` joins a parameter to the text beside it: `value&_low`.
+* `REPT n` ... `ENDM` repeats the lines `n` times.
+* `IRP p, a, b, c` ... `ENDM` repeats them once for each argument, `IRPC p, abc` once for each character.
+
+Expansion stops with an error at 64 levels of nesting or about a million lines.
+
+## E.13 The preprocessor and the other directives
+
+A module is run through the preprocessor first, so `#include`, `#define`, `#if`, `#ifdef`, `#error`, `#warning` and the
+rest work in it. `-I` and `-D` apply, and these are defined: `_18F27Q10` and `__18F27Q10` (for that part), `_PIC18` or
+`_PIC14E`, `__ASSEMBLER__` and `__PICAS`. Register and one-bit names are macros for themselves, so `#ifdef LATB0` tells
+whether the part has the bit. Inline assembly is part of the C file's output and is not preprocessed again.
+
+| Directive | Effect |
+|---|---|
+| `global`, `extrn`, `public` | share names between files (section E.4) |
+| `config` | configuration words and ID locations, below |
+| `error text` | stops with that message |
+| `end` | accepted |
+| `processor`, `list`, `nolist`, `title`, `subtitle`, `page`, `pagelen`, `pagewidth`, `expand`, `noexpand`, `cond`, `nocond`, `opt`, `asmopt`, `errorlevel`, `messg`, `signat`, `callstack` | accepted and ignored |
+
+`config` takes a setting, a whole register, or an ID location:
+
+```
+    config WDTE = OFF
+    config CONFIG3L = 0x9F
+    config IDLOC0 = 0x1234
+```
+
+The names of settings and values are those of `#pragma config` (section 5.2.4), in the case of the device description; a
+value may also be a number. Registers not named keep their unprogrammed values. A later line may repeat what an earlier one
+set but not change it. **Give the configuration in one file**: either the C program's `#pragma config` or the `config`
+lines of one module. `pic-as` cannot merge two, and the built-in assembler refuses them too.
+
+## E.14 Linking
+
+The compiled program chooses its own addresses. The absolute sections of modules are where they say, and the linker places
+the others clear of them and of the program's code and objects.
+
+Each file's part of a section is placed by itself. Sections are taken in this order:
+
+1. by the size of their class, the smaller first, so that a bank's own sections come before those that may go anywhere;
+2. then by their own size, the larger first;
+3. then the later file on the command line first;
+4. then in the order declared.
+
+A section goes in the first range of its class that has room, on its `reloc` boundary. In a bank, common or access RAM it
+goes as low as it can. In program memory and in `ABS1` and `BIGRAM` it goes as high as it can, except that room left above
+a section already placed is filled from its bottom. When a section does not fit, the build fails with `no room for the
+section`. These are the rules `pic-as`'s linker was measured to follow.
+
+## E.15 Differences from `pic-as`
+
+* The listing has the C program's code only, and the line table for the lines a macro or repeat expands to may not be the
+  one `pic-as` writes. The DWARF information is version 2.
+* Temporary labels, the PIC16's `BIGRAM`, `PSECT` flags other than those of section E.10, and any directive or class not in
+  this appendix are errors.
+* On the PIC16, a section of class `ABS1` is kept clear of the program's own objects; `pic-as` may put it over them.
+* On a part with no RAM of its own in bank 0, a `BANK0` section is an error; `pic-as` puts it at address 0 of program
+  memory.
+* A value too wide for a configuration setting is an error; `pic-as` cuts it down.
+* In a module, a setting's value that is also a bit's name (`config WDTE = SWDTEN`) is taken; `pic-as` rejects it.
+* Names that only the device pack's include files define may be unknown (section E.6).
+
+## E.16 Messages
+
+A message names the file and line: a module by its name, inline assembly by the line of `NAME.S`, which is then written so
+that it can be looked at.
+
+```text
+cpic: error: sum.S: line 3: unknown symbol 'nowhere'
+cpic: the built-in assembler failed
+```
+
+| Message | Cause |
+|---|---|
+| `the built-in assembler does not know '...'` | not an instruction or directive of this appendix |
+| `unknown symbol 'x'` | not defined here, or defined elsewhere without `GLOBAL` |
+| `'x' is defined twice`, `'x' is defined in two files` | two labels or `equ` of one name |
+| `'...' is v, outside lo to hi` | an operand out of its field's range |
+| `'bra' cannot reach 'x'` | a branch target too far for the instruction |
+| `two values at address 0x...` | two sections, or an `org`, put bytes in one place |
+| `the section 'x' has no class to place it by` | a relocatable `PSECT` without `class=` |
+| `the built-in assembler does not have the class 'x'` | a class not of section E.10 for this part |
+| `the section 'x' is in program memory: it needs 'delta=2'` | PIC16 |
+| `no room for the section 'x'` | the class is full |
+| `no 'ENDIF' for an 'IF'`, `no 'ENDM' for this` | a block left open |
+| `macros nest too deeply`, `too many lines after macros and repeats are expanded` | a runaway macro or repeat |
+| `'x' puts bytes in data memory` | `db`, `dw` or an instruction in a data section |
+| `the device has no configuration register or setting 'x'` | a `config` name the part has not |
+| `CONFIG lines in two files` | see section E.13 |
+
+## E.17 How it is checked
+
+The test suite (`tests/hexasm.rs`) compares the built-in assembler's output with `pic-as`'s: every compiled test program,
+a program for every part, random expressions, modules using each directive, every one-bit name and configuration setting on
+a set of parts, random collections of sections, and the example of section E.3. The comparisons run where MPLAB XC8 is
+installed.

@@ -291,11 +291,12 @@ impl Lower<'_> {
             return;
         };
         let mask = (1u32 << f.width) - 1;
-        // a name of the device description wins over a number: `WDTPS = 32` may be a name
+        // a name of the device description wins over a number: `WDTPS = 32` may be a name. Of two settings with one name
+        // XC8 takes the later (the PIC18F46K22 has two `FOSC = RC`)
         let v = match f
             .settings
             .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(value))
+            .rfind(|s| s.name.eq_ignore_ascii_case(value))
         {
             Some(s) => s.value,
             None => match number(value) {

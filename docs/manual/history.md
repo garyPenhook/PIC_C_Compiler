@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| X | December 2026 | For `cpic` 0.11.0: Appendix E, new, describes the built-in assembler, which now takes assembly modules (sections 4.6.14 and 5.12.4). |
 | W | December 2026 | For `cpic` 0.10.3: no change to the text; a block-scope `extern` for the name of a file-scope enumeration constant or `typedef` is accepted. |
 | V | December 2026 | For `cpic` 0.10.2: no change to the text; a block-scope `extern` or function declaration that clashes with a name the block declares is refused. |
 | U | December 2026 | For `cpic` 0.10.1: no change to the text; more names declared twice in one scope are refused. |

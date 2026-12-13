@@ -12,8 +12,14 @@
 //! hex records, the default access bit and destination, an operand too wide for its field) it does as `pic-as` does;
 //! `tests/hexasm.rs` compares the two byte for byte.
 
+mod place;
+mod source;
+
 use devdesc::Device;
-use std::collections::{BTreeMap, HashMap};
+use place::{Piece, Space, Taken};
+use source::{Expander, Origin, Source};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Core {
@@ -31,6 +37,10 @@ struct Part {
     access: [(u32, u32); 2],
     /// Value of each configuration register left out by the program.
     config: Vec<(u32, u32)>,
+    /// A PIC16 with more than one page of program memory.
+    paged: bool,
+    /// The one-bit names of `<xc.inc>` (`bsf LATA0`), with the register's address and the bit.
+    bits: HashMap<String, (u32, u8)>,
 }
 
 impl Part {
@@ -45,6 +55,8 @@ impl Part {
             core,
             access: [(d.access_ram.start, d.access_ram.end), (d.access_sfr.start, d.access_sfr.end)],
             config: dev.config.iter().map(|c| (c.addr, c.default)).collect(),
+            paged: dev.memory.program.size > 0x800,
+            bits: one_bit_names(dev),
         }
     }
     fn pic16(&self) -> bool {
@@ -60,21 +72,64 @@ impl Part {
 
 /// One line that produces bytes.
 struct Line<'a> {
-    no: usize,
-    /// Location counter: a byte address on the PIC18, a word address on the PIC16.
+    origin: Origin,
+    unit: usize,
+    section: usize,
+    /// Location counter: a byte address on the PIC18, a word address on the PIC16. Counted from the start of the section
+    /// until the section is placed.
     addr: u32,
+    /// Its place among the statements of its file.
+    statement: usize,
     mnemonic: String,
     operands: Vec<&'a str>,
 }
 
-struct Asm<'a> {
-    part: Part,
+/// The names of one file.
+#[derive(Default)]
+struct Unit<'a> {
     /// `equ` names and their expressions, evaluated when used.
     equs: HashMap<&'a str, &'a str>,
     /// Location of each label, in the units of the location counter.
     labels: HashMap<&'a str, u32>,
+    /// Names `GLOBAL` or `EXTRN` shares with other files.
+    globals: HashSet<&'a str>,
+    /// The statement that gives each `equ` its value.
+    defined_at: HashMap<&'a str, usize>,
+}
+
+struct Asm<'a> {
+    part: Part,
+    units: Vec<Unit<'a>>,
+    /// The file that defines each shared name.
+    exports: HashMap<&'a str, usize>,
+    /// The file whose line is being read.
+    unit: Cell<usize>,
+    /// The statement being encoded.
+    statement: Cell<usize>,
+    /// Whether an expression read since this was last cleared names an address `pic-as` does not know as it assembles
+    /// the line: a label, `$`, another file's name or one defined further on.
+    floating: Cell<bool>,
     /// Register names of the device and the names made from their bit fields.
     device: HashMap<String, u32>,
+}
+
+/// A bit has a name of its own when one register alone has a bit of that name, apart from the names `<xc.inc>` leaves
+/// out: single letters, operators and a few others. (The same on every part here as in the device packs' includes.)
+pub fn one_bit_names(dev: &Device) -> HashMap<String, (u32, u8)> {
+    let mut found: HashMap<&str, Option<(u32, u8)>> = HashMap::new();
+    for s in &dev.sfr {
+        for f in s.fields.iter().chain(s.legacy.iter()).chain(s.views.iter().flat_map(|v| v.fields.iter())) {
+            if f.width == 1 {
+                let here = (s.addr, f.pos);
+                let at = found.entry(f.name.as_str()).or_insert(Some(here));
+                if *at != Some(here) {
+                    *at = None;
+                }
+            }
+        }
+    }
+    let left_out = |n: &str| n.len() < 2 || matches!(n, "GE" | "BIT" | "Reserved" | "CTMUFRZ") || dev.sfr.iter().any(|s| s.name == n);
+    found.into_iter().filter(|(n, _)| !left_out(n)).filter_map(|(n, at)| Some((n.to_string(), at?))).collect()
 }
 
 fn device_symbols(dev: &Device) -> HashMap<String, u32> {
@@ -130,6 +185,12 @@ fn uncomment(line: &str, block: &mut bool) -> String {
         out.push(c);
     }
     out
+}
+
+/// `text` without its comments, line for line.
+pub fn strip_comments(text: &str) -> String {
+    let mut block = false;
+    text.lines().map(|l| uncomment(l, &mut block) + "\n").collect()
 }
 
 /// Splits at the commas that are not inside parentheses or quotes.
@@ -189,7 +250,8 @@ struct Expr<'a, 'b> {
 }
 
 const PRODUCT: &[&str] = &["*", "/", "mod"];
-const OPERATORS: &[&str] = &["+", "-", "*", "/", "mod", "<<", ">>", "shl", "shr", "and", "&", "|", "^"];
+const OPERATORS: &[&str] =
+    &["+", "-", "*", "/", "mod", "<<", ">>", "<=", ">=", "<>", "=", "<", ">", "eq", "ne", "le", "ge", "lt", "gt", "shl", "shr", "and", "&", "|", "^"];
 
 impl<'a, 'b> Expr<'a, 'b> {
     /// Takes `op` when it comes next; a word operator or keyword in either case.
@@ -215,6 +277,12 @@ impl<'a, 'b> Expr<'a, 'b> {
             "&" | "and" => v & r,
             "<<" | "shl" => v.wrapping_shl(r as u32),
             ">>" | "shr" => v.wrapping_shr(r as u32),
+            "=" | "eq" => i64::from(v == r),
+            "<>" | "ne" => i64::from(v != r),
+            "<" | "lt" => i64::from(v < r),
+            "<=" | "le" => i64::from(v <= r),
+            ">" | "gt" => i64::from(v > r),
+            ">=" | "ge" => i64::from(v >= r),
             "+" => v.wrapping_add(r),
             "-" => v.wrapping_sub(r),
             "*" => v.wrapping_mul(r),
@@ -252,6 +320,7 @@ impl<'a, 'b> Expr<'a, 'b> {
             return if self.eat(")") { Ok(v) } else { Err("missing ')'".into()) };
         }
         if self.eat("$") {
+            self.asm.floating.set(true);
             return Ok(i64::from(self.here));
         }
         let mut chars = self.rest.chars();
@@ -275,12 +344,32 @@ impl<'a, 'b> Expr<'a, 'b> {
         self.symbol(word)
     }
 
-    fn symbol(&mut self, name: &str) -> Result<i64, String> {
-        if let Some(&a) = self.asm.labels.get(name) {
-            return Ok(i64::from(a));
+    /// The value of `name` as the file `unit` has it.
+    fn defined(&self, unit: usize, name: &str) -> Option<Result<i64, String>> {
+        let u = self.asm.units.get(unit)?;
+        if let Some(&a) = u.labels.get(name) {
+            self.asm.floating.set(true);
+            return Some(Ok(i64::from(a)));
         }
-        if let Some(text) = self.asm.equs.get(name) {
-            return self.asm.eval_nested(text, self.here, self.depth + 1);
+        let text = u.equs.get(name)?;
+        if unit != self.asm.unit.get() || u.defined_at.get(name).is_some_and(|&at| at > self.asm.statement.get()) {
+            self.asm.floating.set(true);
+        }
+        let reading = self.asm.unit.replace(unit);
+        let v = self.asm.eval_nested(text, self.here, self.depth + 1);
+        self.asm.unit.set(reading);
+        Some(v)
+    }
+
+    fn symbol(&mut self, name: &str) -> Result<i64, String> {
+        let unit = self.asm.unit.get();
+        if let Some(v) = self.defined(unit, name) {
+            return v;
+        }
+        if self.asm.units.get(unit).is_some_and(|u| u.globals.contains(name))
+            && let Some(v) = self.asm.exports.get(name).and_then(|&other| self.defined(other, name))
+        {
+            return v;
         }
         // the macros of `<xc.inc>`
         let mask = match (name, self.asm.part.pic16()) {
@@ -415,6 +504,23 @@ fn kind(m: &str) -> Option<Kind> {
         "movlb" => Movlb,
         "lfsr" => Lfsr,
         "goto" => Goto,
+        _ => return None,
+    })
+}
+
+/// The words or bytes a pseudo instruction comes to, or `None` when `m` is not one.
+/// `paged` is a PIC16 with more than one page of program memory.
+fn pseudo(m: &str, pic16: bool, paged: bool) -> Option<u32> {
+    Some(match (m, pic16) {
+        ("banksel", false) => 2,
+        ("banksel", true) => 1,
+        // every bank's code is one address space on the PIC18
+        ("pagesel", false) => 0,
+        ("pagesel", true) => 1,
+        ("fcall" | "ljmp", false) => 4,
+        ("fcall", true) => 3,
+        // with one page there is none to select
+        ("ljmp", true) => 1 + 2 * u32::from(paged),
         _ => return None,
     })
 }
@@ -641,12 +747,57 @@ impl<'a> Asm<'a> {
         }
     }
 
-    /// The access bit: as written, otherwise 0 when the address is in the access bank (as `pic-as` chooses).
+    /// The access bit: as written, otherwise 0 when the address is a constant in the access bank (as `pic-as`
+    /// chooses). Called after the address has been read.
     fn access_bit(&self, op: Option<&str>, addr: u32, here: u32) -> Result<u16, String> {
         match op {
             Some(t) => self.flag(t, here, &[("a", 0), ("c", 0), ("b", 1)]),
-            None => Ok(u16::from(!self.part.in_access(addr))),
+            None => Ok(u16::from(self.floating.get() || !self.part.in_access(addr))),
         }
+    }
+
+    /// The words of the instruction or pseudo instruction `m`. `base` is where its section starts.
+    fn instruction(&self, l: &Line, m: &str, base: u32) -> Result<Vec<u16>, String> {
+        let pic16 = self.part.pic16();
+        // `bsf LATA0` is `bsf BANKMASK(LATA), 0, a`
+        let bit = matches!(if pic16 { mid(m) } else { None }, Some(Mid::Fb(_))) || matches!(if pic16 { None } else { kind(m) }, Some(Kind::Fba(_)));
+        if bit && l.operands.len() == 1 && let Some(&(addr, pos)) = self.part.bits.get(l.operands[0]) {
+            let (file, pos) = (addr.to_string(), pos.to_string());
+            let mut operands = vec![file.as_str(), pos.as_str()];
+            if !pic16 {
+                operands.push(if self.part.in_access(addr) { "a" } else { "b" });
+            }
+            let full = Line { origin: l.origin, unit: l.unit, section: l.section, addr: l.addr, statement: l.statement, mnemonic: m.to_string(), operands };
+            return self.instruction(&full, m, base);
+        }
+        if pseudo(m, pic16, self.part.paged).is_none() {
+            // `lines` holds only mnemonics the tables know
+            return if pic16 {
+                self.encode16(l, mid(m).expect("known mnemonic")).map(|w| vec![w])
+            } else {
+                self.encode(l, kind(m).expect("known mnemonic"))
+            };
+        }
+        if l.operands.len() != 1 {
+            return Err(format!("'{m}' takes one operand"));
+        }
+        let v = self.within(l.operands[0], l.addr, 0, 0x1F_FFFF)?;
+        // `movlp` with the high byte of a program address
+        let page = |a: u32| 0x3180 | ((a >> 8) & 0x7F) as u16;
+        Ok(match (m, pic16) {
+            ("banksel", false) => vec![0x0100 | ((v >> 8) as u16 & if self.part.wide() { 0x3F } else { 0x0F })],
+            ("banksel", true) => {
+                let (movlb, mask) = if self.part.core == (Core::Pic16 { banks64: true }) { (0x0140, 63) } else { (0x0020, 31) };
+                vec![movlb | ((v >> 7) as u16 & mask)]
+            }
+            ("pagesel", false) => vec![],
+            ("pagesel", true) => vec![page(v)],
+            // `call`, `goto`
+            (_, false) => self.encode(l, if m == "fcall" { Kind::Call } else { Kind::Goto })?,
+            ("ljmp", true) if !self.part.paged => vec![0x2800 | (v as u16 & 0x7FF)],
+            // the page of the section is selected again after
+            (_, true) => vec![page(v), if m == "fcall" { 0x2000 } else { 0x2800 } | (v as u16 & 0x7FF), page(base)],
+        })
     }
 
     fn encode(&self, l: &Line, k: Kind) -> Result<Vec<u16>, String> {
@@ -654,7 +805,10 @@ impl<'a> Asm<'a> {
         let count = |lo: usize, hi: usize| {
             if (lo..=hi).contains(&ops.len()) { Ok(()) } else { Err(format!("'{}' takes {lo} to {hi} operands", l.mnemonic)) }
         };
-        let file = |t: &str| self.within(t, here, 0, 0x3FFF);
+        let file = |t: &str| {
+            self.floating.set(false);
+            self.within(t, here, 0, 0x3FFF)
+        };
         let branch_to = |t: &str| -> Result<u32, String> {
             let v = self.within(t, here, 0, 0x1F_FFFF)?;
             if v % 2 != 0 {
@@ -861,6 +1015,12 @@ impl Image {
     }
 }
 
+/// An assembly module linked with the program: its name, and its text with the preprocessor's work done.
+pub struct Module {
+    pub name: String,
+    pub text: String,
+}
+
 /// Assembles `text`, the code generator's output for the PIC18 or PIC16 `dev`, into Intel hex. Each error names its line.
 pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
     assemble_program(text, dev).map(|p| p.hex())
@@ -868,16 +1028,18 @@ pub fn assemble(text: &str, dev: &Device) -> Result<String, Vec<String>> {
 
 /// As [`assemble`], with what the debugger files need.
 pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<String>> {
-    let mut asm = Asm { part: Part::of(dev), equs: HashMap::new(), labels: HashMap::new(), device: device_symbols(dev) };
-    let mut errors = Vec::new();
+    link(text, &[], &[], dev)
+}
+
+/// The lines of one file, with where each is from: what `#line` says, else its place in the text. Comments are taken out.
+fn read_lines(text: &str, own: u32, files: &mut Vec<String>) -> Vec<Source> {
+    let mut block = false;
+    let (mut file, mut number, mut at) = (own, 0u32, 0u32);
     let mut lines = Vec::new();
-    // the files `#line` names (number 0 is the assembly file) and, for each physical line, the file and line it counts as
-    let mut files: Vec<String> = vec![String::new()];
-    let mut origin: Vec<(u32, u32)> = Vec::new();
-    let (mut file, mut number) = (0u32, 0u32);
     for raw in text.lines() {
         number += 1;
-        origin.push((file, number));
+        at += 1;
+        let origin = Origin { file, line: number, at };
         // read here, not after `uncomment`: a path may hold `//` or `;`
         if let Some((n, name)) = raw.trim().strip_prefix("#line ").and_then(|r| r.split_once(' '))
             && let Ok(n) = n.parse::<u32>()
@@ -889,86 +1051,367 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
             }) as u32;
             number = n.saturating_sub(1);
         }
+        let text = uncomment(raw, &mut block);
+        if !text.trim().is_empty() {
+            lines.push(Source { origin, text });
+        }
     }
+    lines
+}
+
+/// A section of one file.
+struct Section<'a> {
+    name: &'a str,
+    unit: usize,
+    /// The linker class that says where it may go; empty for an absolute one without.
+    class: &'a str,
+    absolute: bool,
+    data: bool,
+    reloc: u32,
+    delta: u32,
+    /// The location counter.
+    here: u32,
+    /// One past the highest location used.
+    end: u32,
+    /// The locations used, as `(from, to)`.
+    used: Vec<(u32, u32)>,
+    /// Where the linker puts it: 0 for an absolute one.
+    base: u32,
+    /// `(location, size)` of what `align` fills.
+    pads: Vec<(u32, u32)>,
+}
+
+impl Section<'_> {
+    /// How much an `align` at the address `at` filled.
+    fn padding(&self, at: u32) -> u32 {
+        let at = at - self.base;
+        self.pads.iter().find(|p| p.0 == at).map_or(0, |p| p.1)
+    }
+
+    fn take(&mut self, size: u32) -> u32 {
+        let at = self.here;
+        self.here += size;
+        self.end = self.end.max(self.here);
+        match self.used.last_mut() {
+            Some(last) if last.1 == at => last.1 = self.here,
+            _ if size > 0 => self.used.push((at, self.here)),
+            _ => {}
+        }
+        at
+    }
+}
+
+/// The sections `<xc.inc>` declares, in its order, as `(name, class, data, reloc, delta)`.
+fn predefined<'a>(dev: &Device, names: &'a [String], pic16: bool) -> Vec<(&'a str, &'a str, bool, u32, u32)> {
+    let delta = if pic16 { 2 } else { 1 };
+    let mut out: Vec<(&str, &str, bool, u32, u32)> = vec![if pic16 { ("udata_shr", "COMMON", true, 1, 1) } else { ("udata_acs", "COMRAM", true, 1, 1) }];
+    let banks: Vec<(&str, &str, bool, u32, u32)> = names
+        .iter()
+        .enumerate()
+        .filter_map(|(k, n)| n.split_once(' ').map(|(psect, class)| (k, psect, class)))
+        .map(|(_, psect, class)| (psect, class, true, 1, 1))
+        .collect();
+    let any = ("udata", "RAM", true, 1, 1);
+    if pic16 {
+        out.push(any);
+        out.extend(banks);
+    } else {
+        out.extend(banks);
+        out.push(any);
+    }
+    let eeprom = dev.memory.eeprom.size > 0;
+    out.push(("code", "CODE", false, if pic16 { 1 } else { 2 }, delta));
+    out.push(("data", if pic16 { "STRCODE" } else { "CONST" }, false, if pic16 { 1 } else { 2 }, delta));
+    if eeprom {
+        out.push(("edata", "EEDATA", false, 1, delta));
+    }
+    out
+}
+
+/// `udata_bankN BANKN` for each bank with general purpose RAM of its own.
+fn bank_sections(dev: &Device) -> Vec<String> {
+    let mut banks: Vec<u8> = dev.memory.data.gpr.iter().map(|r| r.bank).collect();
+    banks.sort_unstable();
+    banks.dedup();
+    banks.into_iter().filter(|b| place::class(dev, &format!("BANK{b}")).is_some()).map(|b| format!("udata_bank{b} BANK{b}")).collect()
+}
+
+/// The names in a list such as `GLOBAL a, b`.
+fn name_list(rest: &str) -> impl Iterator<Item = &str> {
+    rest.split(',').map(str::trim).filter(|n| !n.is_empty())
+}
+
+/// The items of a `db` or `dw`: a string in double quotes is one item for each of its characters.
+fn items(operand: &str) -> Option<&str> {
+    operand.strip_prefix('"')?.strip_suffix('"')
+}
+
+/// Each error with its place: the line of the program's own text, or the module and its line.
+fn report(errors: Vec<(usize, Origin, String)>, modules: &[Module], files: &[String]) -> Vec<String> {
+    errors
+        .into_iter()
+        .map(|(unit, o, e)| match unit {
+            0 => format!("line {}: {e}", o.at),
+            _ if o.line == 0 => format!("{}: {e}", modules[unit - 1].name),
+            _ => format!("{}: line {}: {e}", files[o.file as usize], o.line),
+        })
+        .collect()
+}
+
+/// Assembles the program `text` with `modules` and links them for `dev`. `reserved` are the data addresses
+/// `(first, one past the last)` that the program's objects occupy and the modules' must stay clear of. An error in the
+/// program's own text names its line there; one in a module names the module and its line.
+pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], dev: &Device) -> Result<Assembled, Vec<String>> {
+    let part = Part::of(dev);
+    let pic16 = part.pic16();
+    let device = device_symbols(dev);
+    let mut errors: Vec<(usize, Origin, String)> = Vec::new();
+
+    // the files `#line` names (number 0 is the program's assembly file) and the modules
+    let mut files: Vec<String> = vec![String::new()];
+    let mut expanded: Vec<Vec<Source>> = Vec::new();
+    {
+        let constants = Asm { part: Part::of(dev), units: vec![], exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device: device.clone() };
+        let eval = |text: &str| {
+            constants.floating.set(false);
+            let v = constants.eval(text, 0)?;
+            // nothing here but `$` has a place
+            if constants.floating.get() { Err("'$' has no value here".to_string()) } else { Ok(v) }
+        };
+        for unit in 0..=modules.len() {
+            let (own, text) = match unit.checked_sub(1) {
+                None => (0, text),
+                Some(m) => {
+                    files.push(modules[m].name.clone());
+                    (files.len() as u32 - 1, modules[m].text.as_str())
+                }
+            };
+            let lines = read_lines(text, own, &mut files);
+            let mut x = Expander::new(&eval);
+            x.expand(&lines, 0);
+            errors.extend(x.errors.into_iter().map(|(o, e)| (unit, o, e)));
+            expanded.push(x.out);
+        }
+    }
+
+    let mut asm = Asm { part, units: expanded.iter().map(|_| Unit::default()).collect(), exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device };
+    let banks = bank_sections(dev);
+    let predefined = predefined(dev, &banks, pic16);
+    let mut sections: Vec<Section> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
+    // labels in sections the linker places: `(unit, section, location, name)`
+    let mut moving: Vec<(usize, usize, u32, &str)> = Vec::new();
     // `CONFIG name = value`: the register's address and value, once symbols are known
     let mut config = Vec::new();
-    // the location counter of each section
-    let mut sections: HashMap<&str, u32> = HashMap::new();
-    let mut section = "";
-    let mut here = 0u32;
-    let pic16 = asm.part.pic16();
-    let mut block = false;
-    let source: Vec<String> = text.lines().map(|l| uncomment(l, &mut block)).collect();
 
-    for (i, raw) in source.iter().enumerate() {
-        let no = i + 1;
-        let mut line = raw.trim();
-        // labels in front of what the line holds
-        while let Some((name, rest)) = line.split_once(':') {
-            if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '?') {
-                break;
+    for (unit, statements) in expanded.iter().enumerate() {
+        asm.unit.set(unit);
+        let first = sections.len();
+        sections.extend(predefined.iter().map(|&(name, class, data, reloc, delta)| Section {
+            name, unit, class, absolute: false, data, reloc, delta, here: 0, end: 0, used: vec![], base: 0, pads: vec![],
+        }));
+        let mut current: Option<usize> = None;
+        let mut defined: HashSet<&str> = HashSet::new();
+        for (statement, source) in statements.iter().enumerate() {
+            let origin = source.origin;
+            macro_rules! error {
+                ($($m:tt)*) => {
+                    errors.push((unit, origin, format!($($m)*)))
+                };
             }
-            if name.starts_with(|c: char| c.is_ascii_digit()) {
-                errors.push(format!("line {no}: the built-in assembler has no temporary labels ('{name}:')"));
-            }
-            if asm.labels.insert(name, here).is_some() || asm.equs.contains_key(name) {
-                errors.push(format!("line {no}: '{name}' is defined twice"));
-            }
-            line = rest.trim();
-        }
-        if line.is_empty() {
-            continue;
-        }
-        let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(w, r)| (w, r.trim()));
-        let lower = word.to_ascii_lowercase();
-        if let Some((second, value)) = rest.split_once(char::is_whitespace)
-            && (second.eq_ignore_ascii_case("equ") || second.eq_ignore_ascii_case("set"))
-        {
-            // one value for the whole file: a `set` that changes it part way through is not read
-            if asm.equs.insert(word, value.trim()).is_some() || asm.labels.contains_key(word) {
-                errors.push(format!("line {no}: '{word}' is defined twice"));
-            }
-            continue;
-        }
-        match lower.as_str() {
-            "#include" | "#line" | "global" | "signat" | "end" => {}
-            "config" => match rest.split_once('=') {
-                Some((name, value)) => config.push((no, name.trim(), value.trim())),
-                None => errors.push(format!("line {no}: CONFIG needs 'name = value'")),
-            },
-            "psect" => {
-                sections.insert(section, here);
-                section = rest.split(',').next().unwrap_or("").trim();
-                // the sections the code generator writes, both absolute: others would need a linker to place them
-                if section != "code" && !section.starts_with("eedata") && !section.starts_with("fixed") {
-                    errors.push(format!("line {no}: the built-in assembler cannot place the section '{section}'"));
+            let (labels, line) = source::split_labels(source.text.trim());
+            for name in labels {
+                if name.starts_with(|c: char| c.is_ascii_digit()) {
+                    error!("the built-in assembler has no temporary labels ('{name}:')");
                 }
-                here = sections.get(section).copied().unwrap_or(0);
-            }
-            "org" => match asm.eval(rest, here) {
-                Ok(v) => here = v as u32,
-                Err(e) => errors.push(format!("line {no}: {e}")),
-            },
-            "db" => {
-                let operands = split_operands(rest);
-                let n = operands.len() as u32;
-                let mnemonic = if section.starts_with("fixed") { "dbx".to_string() } else { lower };
-                lines.push(Line { no, addr: here, mnemonic, operands });
-                // one word per value on the PIC16; on the PIC18 one byte, and in the code section instructions follow
-                // on a word boundary, as the code generator counts
-                here += if !pic16 && section == "code" { n.div_ceil(2) * 2 } else { n };
-            }
-            _ => {
-                // `tblrd *+` is one mnemonic
-                let (mnemonic, rest) = if lower == "tblrd" || lower == "tblwt" { (lower + &rest.replace(' ', ""), "") } else { (lower, rest) };
-                let size = if pic16 { mid(&mnemonic).map(|_| 1) } else { kind(&mnemonic).map(size_of) };
-                match size {
-                    Some(size) => {
-                        lines.push(Line { no, addr: here, mnemonic, operands: split_operands(rest) });
-                        here += size;
+                if !defined.insert(name) || asm.units[unit].equs.contains_key(name) {
+                    error!("'{name}' is defined twice");
+                }
+                match current {
+                    Some(s) if sections[s].absolute => {
+                        let here = sections[s].here;
+                        asm.units[unit].labels.insert(name, here);
                     }
-                    None => errors.push(format!("line {no}: the built-in assembler does not know '{line}'")),
+                    Some(s) => moving.push((unit, s, sections[s].here, name)),
+                    None => error!("'{name}:' is before the first PSECT"),
                 }
+            }
+            if line.is_empty() {
+                continue;
+            }
+            let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(w, r)| (w, r.trim()));
+            let mut lower = word.to_ascii_lowercase();
+            let mut rest = rest;
+            // `banksel(x)`
+            if let Some((head, _)) = lower.split_once('(')
+                && (head == "banksel" || head == "pagesel")
+            {
+                rest = line[head.len()..].trim();
+                lower = head.to_string();
+            }
+            if let Some((second, value)) = rest.split_once(char::is_whitespace)
+                && second.eq_ignore_ascii_case("equ")
+            {
+                asm.units[unit].defined_at.insert(word, statement);
+                if asm.units[unit].equs.insert(word, value.trim()).is_some() || defined.contains(word) {
+                    error!("'{word}' is defined twice");
+                }
+                continue;
+            }
+            match lower.as_str() {
+                // the text a module is given has been preprocessed; the program's has only these
+                "#include" if rest.contains("xc.inc") => {}
+                "#line" => {}
+                "end" | "signat" | "callstack" | "list" | "nolist" | "title" | "subtitle" | "page" | "pagelen" | "pagewidth" | "asmopt" | "opt"
+                | "expand" | "noexpand" | "cond" | "nocond" | "processor" | "errorlevel" | "messg" => {}
+                "error" => error!("{rest}"),
+                "global" | "extrn" | "public" => asm.units[unit].globals.extend(name_list(rest)),
+                "config" => match rest.split_once('=') {
+                    Some((name, value)) => config.push((unit, origin, name.trim(), value.trim())),
+                    None => error!("CONFIG needs 'name = value'"),
+                },
+                "psect" => {
+                    let mut flags = rest.split(',').map(str::trim);
+                    let name = flags.next().unwrap_or("");
+                    let s = sections[first..].iter().position(|s| s.name == name).map_or_else(
+                        || {
+                            sections.push(Section { name, unit, class: "", absolute: false, data: false, reloc: 1, delta: 1, here: 0, end: 0, used: vec![], base: 0, pads: vec![] });
+                            sections.len() - 1
+                        },
+                        |k| first + k,
+                    );
+                    current = Some(s);
+                    for flag in flags {
+                        let (key, value) = flag.split_once('=').map_or((flag, ""), |(k, v)| (k.trim(), v.trim()));
+                        let number = || asm.eval(value, 0).ok().and_then(|v| u32::try_from(v).ok());
+                        match key.to_ascii_lowercase().as_str() {
+                            "class" => sections[s].class = value,
+                            "abs" => sections[s].absolute = true,
+                            "space" => sections[s].data = value == "1" || value.eq_ignore_ascii_case("SPACE_DATA"),
+                            "reloc" => sections[s].reloc = number().unwrap_or(1),
+                            "delta" => sections[s].delta = number().unwrap_or(1),
+                            "global" | "local" | "noexec" | "merge" | "keep" | "pure" | "note" | "optim" | "inline" | "split" | "with" | "lowdata" | "size" => {}
+                            _ => error!("the built-in assembler does not have the PSECT flag '{flag}'"),
+                        }
+                    }
+                }
+                _ => {
+                    let Some(s) = current else {
+                        error!("'{line}' is before the first PSECT");
+                        continue;
+                    };
+                    let data = sections[s].data;
+                    let mut push = |sections: &mut Vec<Section>, mnemonic: String, operands: Vec<_>, size: u32| {
+                        let addr = sections[s].take(size);
+                        lines.push(Line { origin, unit, section: s, addr, statement, mnemonic, operands });
+                    };
+                    match lower.as_str() {
+                        "org" => match asm.eval(rest, sections[s].here) {
+                            Ok(v) if (0..0x40_0000).contains(&v) => sections[s].here = v as u32,
+                            Ok(v) => error!("'ORG {v}' is not an address"),
+                            Err(e) => error!("{e}"),
+                        },
+                        "ds" => match asm.eval(rest, sections[s].here) {
+                            Ok(v) if (0..0x40_0000).contains(&v) => {
+                                sections[s].take(v as u32);
+                            }
+                            Ok(v) => error!("'DS {v}' is not a size"),
+                            Err(e) => error!("{e}"),
+                        },
+                        "align" => match asm.eval(rest, sections[s].here) {
+                            Ok(v) if v > 0 && v < 0x1_0000 => {
+                                let pad = sections[s].here.next_multiple_of(v as u32) - sections[s].here;
+                                // program memory is filled with `nop`
+                                if data {
+                                    sections[s].take(pad);
+                                } else {
+                                    let here = sections[s].here;
+                                    sections[s].pads.push((here, pad));
+                                    push(&mut sections, "zero".into(), vec![], pad);
+                                }
+                            }
+                            Ok(v) => error!("'ALIGN {v}' is not a boundary"),
+                            Err(e) => error!("{e}"),
+                        },
+                        _ if data => error!("'{line}' puts bytes in data memory: the built-in assembler reserves it with DS"),
+                        "db" | "dw" => {
+                            let operands = split_operands(rest);
+                            let count: usize = operands.iter().map(|t| items(t).map_or(1, |text| text.chars().count())).sum();
+                            // a word is two bytes on the PIC18, one address on the PIC16
+                            let size = count as u32 * if lower == "dw" && !pic16 { 2 } else { 1 };
+                            let mnemonic = if lower == "db" && sections[s].name.starts_with("fixed") { "dbx".to_string() } else { lower };
+                            push(&mut sections, mnemonic, operands, size);
+                        }
+                        _ => {
+                            // `tblrd *+` is one mnemonic
+                            let (mnemonic, rest) = if lower == "tblrd" || lower == "tblwt" { (lower + &rest.replace(' ', ""), "") } else { (lower, rest) };
+                            let size = pseudo(&mnemonic, pic16, asm.part.paged).or_else(|| if pic16 { mid(&mnemonic).map(|_| 1) } else { kind(&mnemonic).map(size_of) });
+                            match size {
+                                Some(size) => push(&mut sections, mnemonic, split_operands(rest), size),
+                                None => error!("the built-in assembler does not know '{line}'"),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // the sections the linker places, clear of the absolute ones and of what is reserved
+    let mut taken: [Taken; 3] = Default::default();
+    taken[Space::Data as usize].keep(reserved);
+    let mut pieces = Vec::new();
+    let mut placed_sections = Vec::new();
+    for (k, s) in sections.iter().enumerate() {
+        let class = place::class(dev, s.class);
+        if s.absolute {
+            let space = class.map_or(if s.data { Space::Data } else { Space::Program }, |c| c.space);
+            taken[space as usize].keep(&s.used);
+        } else if s.end > 0 || moving.iter().any(|m| m.1 == k) {
+            let at = lines.iter().find(|l| l.section == k).map_or(Origin { file: 0, line: 0, at: 0 }, |l| l.origin);
+            match class {
+                None if s.class.is_empty() => errors.push((s.unit, at, format!("the section '{}' has no class to place it by: it is not one `<xc.inc>` declares for this part", s.name))),
+                None => errors.push((s.unit, at, format!("the built-in assembler does not have the class '{}' of '{}'", s.class, s.name))),
+                Some(class) if class.space == Space::Program && pic16 && s.delta != 2 => {
+                    errors.push((s.unit, at, format!("the section '{}' is in program memory: it needs 'delta=2'", s.name)));
+                }
+                Some(class) => {
+                    placed_sections.push(k);
+                    pieces.push(Piece { class, size: s.end, align: s.reloc, unit: s.unit, declared: k });
+                }
+            }
+        }
+    }
+    match place::place(&pieces, &mut taken) {
+        Ok(bases) => {
+            for ((&k, base), piece) in placed_sections.iter().zip(bases).zip(&pieces) {
+                // EEPROM sections of the PIC16 are placed by their offsets
+                let eeprom = if piece.class.space == Space::Eeprom && pic16 { dev.memory.eeprom.start } else { 0 };
+                sections[k].base = base + eeprom;
+            }
+        }
+        Err(k) => {
+            let s = &sections[placed_sections[k]];
+            errors.push((s.unit, Origin { file: 0, line: 0, at: 0 }, format!("no room for the section '{}' ({} of class {})", s.name, s.end, s.class)));
+        }
+    }
+    // without addresses for the sections, nothing further would mean anything
+    if !errors.is_empty() {
+        return Err(report(errors, modules, &files));
+    }
+    for &(unit, s, at, name) in &moving {
+        asm.units[unit].labels.insert(name, sections[s].base + at);
+    }
+    for l in &mut lines {
+        l.addr += sections[l.section].base;
+    }
+    // the names each file shares
+    for unit in 0..asm.units.len() {
+        let u = &asm.units[unit];
+        let shared: Vec<&str> = u.globals.iter().copied().filter(|n| u.labels.contains_key(n) || u.equs.contains_key(n)).collect();
+        for name in shared {
+            if asm.exports.insert(name, unit).is_some() {
+                errors.push((unit, Origin { file: unit as u32, line: 0, at: 0 }, format!("'{name}' is defined in two files")));
             }
         }
     }
@@ -980,35 +1423,42 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
     // the lines of the data of objects placed with `__at`, which `pic-as` lists after the code's
     let mut tables = Vec::new();
     for l in &lines {
+        asm.unit.set(l.unit);
+        asm.statement.set(l.statement);
         let words = |w: Vec<u16>| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
-        let data = || l.operands.iter().map(|t| asm.byte(t, l.addr)).collect::<Result<Vec<u8>, _>>();
-        let bytes = match (pic16, l.mnemonic.as_str()) {
-            (true, "db" | "dbx") => data().map(|d| words(d.into_iter().map(u16::from).collect())),
-            (false, "dbx") => data(),
-            (false, "db") => data().map(|mut d| {
-                // a lone byte in the code section is padded to its word
-                if d.len() % 2 == 1 && l.addr < dev.memory.program.size {
-                    d.push(0);
+        // the values of a `db` or `dw`
+        let values = || {
+            let mut out = Vec::new();
+            for t in &l.operands {
+                match items(t) {
+                    Some(text) => out.extend(text.chars().map(|c| u32::from(c) as i64)),
+                    None => out.push(asm.eval(t, l.addr)?),
                 }
-                d
-            }),
-            // `lines` holds only mnemonics the tables know
-            (true, m) => asm.encode16(l, mid(m).expect("known mnemonic")).map(|w| words(vec![w])),
-            (false, m) => asm.encode(l, kind(m).expect("known mnemonic")).map(words),
+            }
+            Ok::<Vec<i64>, String>(out)
+        };
+        let bytes = match (pic16, l.mnemonic.as_str()) {
+            (true, "db" | "dbx") => values().map(|v| words(v.into_iter().map(|x| u16::from(x as u8)).collect())),
+            (true, "dw") => values().map(|v| words(v.into_iter().map(|x| x as u16 & 0x3FFF).collect())),
+            (false, "db" | "dbx") => values().map(|v| v.into_iter().map(|x| x as u8).collect()),
+            (false, "dw") => values().map(|v| words(v.into_iter().map(|x| x as u16).collect())),
+            (_, "zero") => Ok(vec![0; (sections[l.section].padding(l.addr) * unit) as usize]),
+            (_, m) => asm.instruction(l, m, sections[l.section].base).map(words),
         };
         let stored = bytes.and_then(|bytes| {
-            let (file, line) = origin.get(l.no - 1).copied().unwrap_or((0, l.no as u32));
+            let Origin { file, line, .. } = l.origin;
             // as `pic-as`, one entry for the instructions of one source line that follow one another
             let size = bytes.len() as u32 / unit;
             let lines = if l.mnemonic == "dbx" { &mut tables } else { &mut placed };
             match lines.last_mut() {
+                _ if size == 0 => {}
                 Some((f, n, at, length)) if *f == file && *n == line && *at + *length == l.addr => *length += size,
                 _ => lines.push((file, line, l.addr, size)),
             }
             bytes.iter().enumerate().try_for_each(|(k, &b)| image.put(l.addr * unit + k as u32, b))
         });
         if let Err(e) = stored {
-            errors.push(format!("line {}: {e}", l.no));
+            errors.push((l.unit, l.origin, e));
         }
     }
 
@@ -1019,43 +1469,79 @@ pub fn assemble_program(text: &str, dev: &Device) -> Result<Assembled, Vec<Strin
     let word = |image: &mut Image, at: u32, v: u32, bytes: u32| {
         v.to_le_bytes().iter().take(bytes as usize).enumerate().try_for_each(|(k, &b)| image.put(at * unit + k as u32, b))
     };
-    let mut words: BTreeMap<u32, u32> = BTreeMap::new();
-    let mut any = false;
-    for (no, name, value) in config {
-        let result = if let Some(c) = dev.config.iter().find(|c| c.name == name) {
-            any = true;
-            asm.within(value, 0, 0, field).map(|v| {
-                words.insert(c.addr, v);
-            })
+    // each register named, with its value and which of its bits a line has given
+    let mut words: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    // the file whose `CONFIG` lines these are
+    let mut configured = None;
+    for (from, origin, name, value) in config {
+        asm.unit.set(from);
+        // `register = number` or `setting = name or number`; names are as `pic-as` takes them, in their own case
+        let register = dev.config.iter().find(|c| c.name == name);
+        let setting = || dev.config.iter().find_map(|c| c.fields.iter().find(|f| f.name == name).map(|f| (c, f)));
+        // of two settings with one name `pic-as` takes the later (the PIC18F46K22 has two `FOSC = RC`)
+        let found = match register {
+            Some(c) => Some((c, asm.within(value, 0, 0, field).map(|v| (v, field as u32)))),
+            None => setting().map(|(c, f)| {
+                let mask = (1u32 << f.width) - 1;
+                let given = match f.settings.iter().rfind(|s| s.name == value) {
+                    Some(s) => Ok(s.value),
+                    None => asm.within(value, 0, 0, i64::from(mask)).map_err(|_| {
+                        let names: Vec<&str> = f.settings.iter().map(|s| s.name.as_str()).collect();
+                        format!("'{value}' is not a value of {name} (values: {})", names.join(", "))
+                    }),
+                };
+                (c, given.map(|v| (v << f.pos, mask << f.pos)))
+            }),
+        };
+        let result = if let Some((c, given)) = found {
+            // `pic-as` writes one set of configuration words and cannot merge two
+            if configured.replace(from).is_some_and(|other| other != from) {
+                Err("CONFIG lines in two files: give them in one (the program's #pragma config is one)".to_string())
+            } else {
+                given.and_then(|(v, bits)| {
+                    let (word, set) = words.entry(c.addr).or_insert((c.default, 0));
+                    if (*word ^ v) & *set & bits != 0 {
+                        return Err(format!("'{name} = {value}' changes what an earlier CONFIG line set"));
+                    }
+                    *word = (*word & !bits) | v;
+                    *set |= bits;
+                    Ok(())
+                })
+            }
         } else if let Some(n) = name.strip_prefix("IDLOC").and_then(|n| n.parse::<u32>().ok()).filter(|n| n * id_step < ids.size) {
             // `pic-as` keeps the bits an ID word has
             let mask = if pic16 { 0x3FFF } else { 0xFFFF };
             asm.within(value, 0, 0, 0xFFFF).and_then(|v| word(&mut image, ids.start + n * id_step, v & mask, 2))
         } else {
-            Err(format!("the device has no configuration register '{name}'"))
+            Err(format!("the device has no configuration register or setting '{name}'"))
         };
         if let Err(e) = result {
-            errors.push(format!("line {no}: {e}"));
+            errors.push((from, origin, e));
         }
     }
-    if any {
+    if configured.is_some() {
         for &(addr, default) in &asm.part.config {
-            let v = words.get(&addr).copied().unwrap_or(default);
+            let v = words.get(&addr).map_or(default, |w| w.0);
             if let Err(e) = word(&mut image, addr, v, unit) {
-                errors.push(e);
+                errors.push((0, Origin { file: 0, line: 0, at: 0 }, e));
             }
         }
     }
 
     if !errors.is_empty() {
-        return Err(errors);
+        return Err(report(errors, modules, &files));
     }
-    let mut symbols: Vec<Symbol> = asm.labels.iter().filter(|(n, _)| !temporary(n)).map(|(&n, &value)| Symbol { name: n.into(), value, code: true }).collect();
-    // the program's objects (`C_name equ address`), and their source names under `-g`
-    // (a `$` in one is the place it is used, so such a name has no one value)
-    symbols.extend(asm.equs.iter().filter(|(_, e)| !e.contains('$')).filter_map(|(&n, e)| {
-        Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })
-    }));
+    // the program's labels and objects (`C_name equ address`, and their source names under `-g`), and what modules share
+    let mut symbols: Vec<Symbol> = Vec::new();
+    for (k, u) in asm.units.iter().enumerate() {
+        asm.unit.set(k);
+        let shown = |n: &str| if k == 0 { !temporary(n) } else { u.globals.contains(n) };
+        symbols.extend(u.labels.iter().filter(|(n, _)| shown(n)).map(|(&n, &value)| Symbol { name: n.into(), value, code: true }));
+        // (a `$` in an `equ` is the place it is used, so such a name has no one value)
+        symbols.extend(u.equs.iter().filter(|(n, e)| (k == 0 || u.globals.contains(*n)) && !e.contains('$')).filter_map(|(&n, e)| {
+            Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })
+        }));
+    }
     symbols.sort_by(|a, b| (a.value, &a.name).cmp(&(b.value, &b.name)));
     placed.append(&mut tables);
     Ok(Assembled { image, symbols, lines: placed, files })
@@ -1130,8 +1616,12 @@ mod tests {
 
     #[test]
     fn what_it_cannot_assemble_is_an_error() {
-        for body in ["banksel PORTB", "movlw nowhere", "PSECT udata\n nop", "bz 0x400", "movlw f", "nop\n ORG 0\n nop", "movlw 1010b",
-            "1:\n bra 1b", "v set 1\n v set 2\n movlw v", "movlw 1 or 2"] {
+        for body in ["banksel", "movlw nowhere", "PSECT udata\n nop", "bz 0x400", "movlw f", "nop\n ORG 0\n nop", "movlw 1010b",
+            "1:\n bra 1b", "movlw 1 or 2", "PSECT s\n nop", "PSECT s,class=NOWHERE\n nop", "IF 1\n nop", "ENDIF", "REPT 2\n nop",
+            "m MACRO\n m\n ENDM\n m", "IF here\n ENDIF\n here: nop", "global x\n call x",
+            "CONFIG nothing = OFF", "CONFIG WDTE = NOPE", "CONFIG wdte = OFF", "CONFIG WDTE = 9",
+            "CONFIG WDTE = OFF\n CONFIG WDTE = ON", "CONFIG CONFIG3L = 0xFF\n CONFIG WDTE = OFF",
+            "IF $ > 0\n ENDIF", "REPT 8-($ and 7)\n ENDM", "ORG -2\n nop", "m MACRO\n m\n m\n ENDM\n m"] {
             assert!(run("18F27Q10", body).is_err(), "{body}");
         }
     }

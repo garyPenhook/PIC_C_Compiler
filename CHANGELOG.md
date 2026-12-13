@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+
+* The built-in assembler (`--builtin-assembler`, or when no `pic-as` is found) now builds programs with assembly modules,
+  and takes `banksel`, `pagesel`, `fcall`, `ljmp`, sections, macros, conditional assembly, the preprocessor in modules
+  the one-bit names of `<xc.inc>` (`bsf LATB0`) and `config setting = value`. The test suite compares its hex files with
+  `pic-as`'s. The manual's new Appendix E describes it completely.
+* Fixed: where a part has two settings of one name (`FOSC = RC` on the PIC18F46K22 and its family), `#pragma config`
+  took the first and XC8 takes the second, so the configuration byte differed.
+
 ## 0.10.3
 
 * Fixed: a block-scope `extern` (or function declaration) for a name that an earlier file-scope enumeration constant or

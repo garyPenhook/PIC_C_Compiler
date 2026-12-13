@@ -1,5 +1,6 @@
 //! `cpic`: a C compiler for PIC microcontrollers.
 
+pub mod asmpp;
 pub mod ast;
 pub mod config;
 pub mod ctype;

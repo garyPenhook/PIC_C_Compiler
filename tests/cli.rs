@@ -462,6 +462,20 @@ fn configuration_words_left_out_are_written_at_their_defaults() {
     assert!(!std::fs::read_to_string(d.join("x.S")).unwrap().contains("CONFIG "));
 }
 
+/// The PIC18F46K22 has two settings `FOSC = RC`: the one XC8 takes is the later, 6 (26h with the other fields'
+/// defaults), not the earlier, 14.
+#[test]
+fn the_later_of_two_settings_with_one_name_is_taken() {
+    let d = scratch("config-duplicate");
+    let src = d.join("x.c");
+    std::fs::write(&src, "#pragma config FOSC = RC\nint main(void) { return 0; }\n").unwrap();
+    let hex = d.join("x.hex");
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F46K22", "--save-temps", "-S", "-o", hex.to_str().unwrap()]);
+    assert!(ok, "{err}");
+    let asm = std::fs::read_to_string(d.join("x.S")).unwrap();
+    assert!(asm.contains("CONFIG CONFIG1H = 0x26"), "{asm}");
+}
+
 /// `--help` names every option the driver accepts (the list is that of `src/main.rs`), on standard output, and succeeds.
 #[test]
 fn help_lists_every_option() {
