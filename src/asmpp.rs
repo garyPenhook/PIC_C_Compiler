@@ -5,6 +5,7 @@ use crate::pp::Pp;
 use backend::diag::{Render, Severity};
 use backend::hexasm::{Module, one_bit_names, strip_comments};
 use devdesc::Device;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// The text of the module `path`, with its `#` directives done and with `#line` marks that say where each line is from.
@@ -54,7 +55,31 @@ pub fn preprocess(path: &Path, include_dirs: &[PathBuf], defines: &[(String, Str
     Ok(out)
 }
 
+/// The files the `INCLUDE "file"` lines of `text`, and of what they bring in, may name. The assembler reads them itself,
+/// unpreprocessed, as `pic-as` does, but looks beside the including file and in the `-I` folders (`pic-as` only in the
+/// folder it runs in).
+fn included(text: &str, from: &Path, dirs: &[PathBuf], found: &mut HashMap<String, (String, String)>) {
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        // a label may stand in front
+        let Some(_) = words.by_ref().take(2).find(|w| w.eq_ignore_ascii_case("include")) else { continue };
+        let Some(name) = line.split('"').nth(1) else { continue };
+        if found.contains_key(name) {
+            continue;
+        }
+        let beside = from.parent().unwrap_or(Path::new("")).to_path_buf();
+        let Some(path) = std::iter::once(&beside).chain(dirs).map(|d| d.join(name)).find(|p| p.is_file()) else { continue };
+        let Ok(text) = std::fs::read_to_string(&path) else { continue };
+        let text = strip_comments(&text);
+        found.insert(name.to_string(), (path.display().to_string(), text.clone()));
+        included(&text, &path, dirs, found);
+    }
+}
+
 /// A module for the built-in assembler.
 pub fn module(path: &Path, include_dirs: &[PathBuf], defines: &[(String, String)], dev: &Device) -> Result<Module, String> {
-    Ok(Module { name: path.display().to_string(), text: preprocess(path, include_dirs, defines, dev)? })
+    let text = preprocess(path, include_dirs, defines, dev)?;
+    let mut includes = HashMap::new();
+    included(&text, path, include_dirs, &mut includes);
+    Ok(Module { name: path.display().to_string(), text, includes })
 }

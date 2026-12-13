@@ -288,6 +288,15 @@ fn usage_line(label: &str, used: u32, size: u32, unit: &str, color: bool) -> Str
     format!("  {label:<6}{on}{bar}{off}  {used:>6} / {size} {unit}  ({pct:.1}%)\n")
 }
 
+/// As [`usage_summary`], from the amounts: program memory in the part's own units, RAM in bytes.
+pub fn usage_of(dev: &Device, flash: u32, ram: u32, color: bool) -> String {
+    let unit = if dev.device.family == "pic16e" { "words" } else { "bytes" };
+    let mut s = format!("{}:\n", dev.device.name);
+    s.push_str(&usage_line("Flash", flash, dev.memory.program.size, unit, color));
+    s.push_str(&usage_line("RAM", ram, dev.memory.data.usable_gpr, "bytes", color));
+    s
+}
+
 /// The flash and RAM use against what the chosen device has, printed after every successful build.
 pub fn usage_summary(dev: &Device, g: &Generated, color: bool) -> String {
     // The enhanced mid-range description counts program memory in 14-bit words, the PIC18 ones in bytes.

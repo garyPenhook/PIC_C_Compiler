@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.14.0
+
+* The built-in assembler warns when an operand marked for the PIC18's access bank is at an address the access bank does
+  not reach. Before, it used another address and said nothing.
+* A program all in assembly has a listing, `NAME.lst`, and the program memory and RAM used are printed.
+* New in the built-in assembler: `DDW`, `DABS`, `RADIX`, `WARN`, `MESSG`, `INCLUDE`, `LINE`, `FILE` and the `ovrld`
+  section flag. The `with` flag, which it used to ignore, is now an error.
+* Fixed: RAM above a section placed by `-Wl,-p` is filled first, as `pic-as` fills it.
+
 ## 0.13.0
 
 * **The built-in assembler is now the default** for the PIC18 and PIC16: MPLAB XC8 is not needed, and an installed one is

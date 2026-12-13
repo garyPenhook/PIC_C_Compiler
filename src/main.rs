@@ -6,7 +6,7 @@ use cpic::{front, pp};
 
 use backend::codegen::generate;
 use backend::codegen::ram_ranges;
-use backend::driver::{Modules, report, run_pic_as_alone, run_pic_as_with, target_of, usage_summary};
+use backend::driver::{Modules, report, run_pic_as_alone, run_pic_as_with, target_of, usage_of, usage_summary};
 use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -132,6 +132,16 @@ fn pin(option: &str) -> Result<backend::hexasm::Pin, String> {
     }
 }
 
+/// Prints the built-in assembler's warnings. One in the program's own assembly (`own`) gives only its line.
+fn warn(warnings: &[String], own: Option<&Path>) {
+    for w in warnings {
+        match own.filter(|_| w.starts_with("line ")) {
+            Some(path) => eprintln!("cpic: warning: {}: {w}", path.display()),
+            None => eprintln!("cpic: warning: {w}"),
+        }
+    }
+}
+
 /// The assembler for a PIC18 or PIC16 build: `None` for the built-in one, or a `pic-as` when one is asked for, by
 /// `--pic-as`, `CPIC_PICAS` or the settings file. One that is merely installed is not used.
 fn choose_assembler(builtin: bool, named: Option<PathBuf>) -> Result<Option<PathBuf>, String> {
@@ -181,6 +191,10 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
         return fail(format!("cannot make {}: {e}", parent.display()));
     }
     let map_path = hex.with_extension("map");
+    // of the built-in assembler's build: program memory and RAM used
+    let mut summary = None;
+    // a listing left by an earlier build of the same name would not be this program's
+    let _ = std::fs::remove_file(hex.with_extension("lst"));
     let pic_as = match choose_assembler(o.builtin, o.pic_as) {
         Ok(found) => found,
         Err(e) => return fail(e),
@@ -221,7 +235,14 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
         program.files.iter_mut().skip(1).for_each(|f| *f = full(f));
         let source = full(&modules.files[0].display().to_string());
         let stem = modules.files[0].file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        warn(&program.warnings, None);
+        let lst = backend::hexdebug::listing(&program, dev, &|name| std::fs::read_to_string(name).ok());
+        // program memory: what the hex file has below the end of it, in the part's units
+        let end = dev.memory.program.size * if dev.device.family == "pic16e" { 2 } else { 1 };
+        let flash: usize = program.runs().iter().filter(|r| r.0 < end).map(|r| r.1.len()).sum();
+        summary = Some((flash as u32 / if dev.device.family == "pic16e" { 2 } else { 1 }, program.ram_used));
         let mut outputs = vec![
+            (hex.with_extension("lst"), lst.into_bytes()),
             (hex.clone(), program.hex().into_bytes()),
             (hex.with_extension("elf"), backend::hexdebug::elf(&program, dev, &source)),
             (map_path, backend::hexdebug::map(&program, dev).into_bytes()),
@@ -235,8 +256,6 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
             }
         }
     }
-    // a listing left by a C build of the same name would not be this program's
-    let _ = std::fs::remove_file(hex.with_extension("lst"));
     if !o.save_temps {
         // not `NAME.S`: here that is a source file
         for ext in ["sym", "cmf", "hxl"] {
@@ -245,6 +264,10 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
     }
     let names: Vec<String> = modules.files.iter().map(|f| f.display().to_string()).collect();
     eprintln!("cpic: {} -> {}", names.join(" "), hex.display());
+    if let Some((flash, ram)) = summary {
+        let color = std::io::IsTerminal::is_terminal(&std::io::stderr()) && std::env::var_os("NO_COLOR").is_none();
+        eprint!("{}", usage_of(dev, flash, ram, color));
+    }
     ExitCode::SUCCESS
 }
 
@@ -430,8 +453,11 @@ fn real_main() -> ExitCode {
         return fail("-Wl,-p places the sections of assembly files: none is named");
     }
     let Some(file) = files.first().cloned() else {
-        if asm_only || listing || want_report {
-            return fail("-S, --lst and --report are made from C: a program that is all assembly has none of them");
+        if asm_only || want_report {
+            return fail("-S and --report are made from C: a program that is all assembly has neither");
+        }
+        if listing && (pic_as.is_some() || toolchain::pic_as_configured() && !builtin) {
+            return fail("the listing of a program all in assembly is the built-in assembler's");
         }
         if let Some(option) = std::env::args().find(|a| matches!(a.as_str(), "--ir" | "--stack-size" | "--vla-size")) {
             return fail(format!("{option} is for C: a program that is all assembly does not take it"));
@@ -691,8 +717,17 @@ fn real_main() -> ExitCode {
             Ok(m) => m,
             Err(e) => return fail(e),
         };
+        let warned;
         match backend::hexasm::link(&generated.out.text, &linked, &modules.reserved, &pins, &dev) {
             Ok(program) => {
+                warn(&program.warnings, Some(&asm_path));
+                // a warning gives a line of the text the assembler was given, which is then kept
+                warned = program.warnings.iter().any(|w| w.starts_with("line "));
+                if warned
+                    && let Err(e) = write_asm(&generated.out.text)
+                {
+                    return fail(e);
+                }
                 // the debugger files name the assembly file by its full path, as `pic-as`'s do
                 let source = std::path::absolute(&asm_path).unwrap_or_else(|_| asm_path.clone()).display().to_string();
                 let stem = asm_path.file_stem().unwrap_or_default().to_string_lossy();
@@ -729,7 +764,13 @@ fn real_main() -> ExitCode {
             }
         }
         if !save_temps {
-            discard_temps(&hex);
+            if warned {
+                for ext in ["sym", "cmf", "hxl"] {
+                    let _ = std::fs::remove_file(hex.with_extension(ext));
+                }
+            } else {
+                discard_temps(&hex);
+            }
         }
         eprintln!(
             "cpic: {} -> {} ({} words)",

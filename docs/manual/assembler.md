@@ -33,13 +33,13 @@ is not there is an error too: the built-in assembler does not quietly take its p
 | `NAME.hex` | Intel hex, with the configuration words and ID locations when any are given |
 | `NAME.elf` | the program in ELF, with DWARF line information, the C variables and the global symbols, for a debugger or PicSim |
 | `NAME.map` | the address ranges the program takes and its symbols |
-| `NAME.lst` | each C line above its instructions and their addresses (the program's own code, not the modules'); only with a C file |
+| `NAME.lst` | with a C file, each C line above its instructions and their addresses (the program's own code, not the modules'); for a program all in assembly, each source line beside its address and words, then the symbols |
 | `NAME.sym` | with `--save-temps`, the symbol file |
 | `NAME.S` | with `--save-temps`, or when the assembler reports an error: the program's assembly |
 
-It writes no `.cmf` or `.hxl`, which are XC8's own working files. The DWARF information is version 2. The memory summary
-`cpic` prints after a build counts the compiled C program, not the code and data of assembly modules (nor does it with
-`pic-as`); the map lists the ranges everything takes.
+It writes no `.cmf` or `.hxl`, which are XC8's own working files. The DWARF information is version 2. After a build `cpic`
+prints the program memory and RAM used. For a program all in assembly that counts everything; with a C file it counts the
+compiled C program, not the code and data of assembly modules, and the map lists the ranges everything takes.
 
 ## E.3 A worked example
 
@@ -111,8 +111,8 @@ interrupt vectors, no initialisation of RAM and no configuration. This is for th
 cpic blink.S --device 18F27Q10 -Wl,-presetVec=0h -Wl,-pisrVec=8h
 ```
 
-That writes `blink.hex`, `blink.elf` and `blink.map`, and with `--save-temps` `blink.sym`. There is no listing, and `-S`,
-`--lst` and `--report`, which are made from C, are errors.
+That writes `blink.hex`, `blink.elf`, `blink.map` and `blink.lst`, and with `--save-temps` `blink.sym`, and prints the
+program memory and RAM used. `-S` and `--report`, which are made from C, are errors. With `--pic-as` there is no listing.
 
 ### Placing the vectors
 
@@ -368,9 +368,10 @@ Writing `PSECT name` again continues that section of the file.
 | `space=` | 1 (or `SPACE_DATA`) for data memory, 0 for program memory |
 | `reloc=` | the boundary the section starts on |
 | `delta=` | bytes to an address: 2 for program memory on the PIC16 |
-| `global local noexec merge keep pure note optim inline split with lowdata size` | accepted; they change nothing here |
+| `ovrld` | each file's part of the section starts at the same address (RAM; in program memory only one may put bytes there) |
+| `global local noexec merge keep pure note optim inline split lowdata size` | accepted; they change nothing here |
 
-Any other flag is an error. A relocatable section needs a class, from its own `PSECT` line or because it is one of these,
+Any other flag is an error, `with` among them. A relocatable section needs a class, from its own `PSECT` line or because it is one of these,
 which `<xc.inc>` declares:
 
 | Section | Class | Holds |
@@ -398,13 +399,18 @@ The classes:
 
 The PIC16's linear-memory class `BIGRAM` is not supported.
 
+Sections of one class are placed largest first. A program section is put as high as it fits and a data section as low,
+except that the room above something placed by name (`-Wl,-p`, `DABS`) is filled first.
+
 ## E.12 Data and position
 
 | Directive | Effect |
 |---|---|
 | `db x, ...` | one byte for each value and for each character of a string. On the PIC16, one program word each |
+| `ddw x, ...` | four bytes, low first, for each value and character |
 | `dw x, ...` | one word for each value and character: two bytes on the PIC18, one program word on the PIC16 |
 | `ds n` | reserves `n` addresses without filling them: the way to reserve RAM |
+| `DABS space, address, bytes [, name]` | reserves memory at a fixed address, and gives it `name` if one is written. `space` is 1 for RAM, or 0 for program memory on the PIC18. It does not move the variables of a C program out of the way |
 | `org n` | sets the position, from the start of the section |
 | `align n` | moves on to the next multiple of `n`; in program memory the gap is filled with zeros, which execute as `nop` |
 
@@ -449,8 +455,11 @@ whether the part has the bit. Inline assembly is part of the C file's output and
 | `global`, `extrn`, `public` | share names between files (section E.5) |
 | `config` | configuration words and ID locations, below |
 | `error text` | stops with that message |
+| `warn text`, `messg text` | prints it as a warning |
+| `radix hex`, `dec`, `oct` | the base of the numbers below that have none of their own. A final `B` still means binary, as with `pic-as` |
+| `include "file"` | the lines of the file, which the preprocessor does not see, as with `pic-as`. It is looked for beside the including file and in the `-I` folders (`pic-as` looks only in the folder it runs in) |
 | `end` | accepted |
-| `processor`, `list`, `nolist`, `title`, `subtitle`, `page`, `pagelen`, `pagewidth`, `expand`, `noexpand`, `cond`, `nocond`, `opt`, `asmopt`, `errorlevel`, `messg`, `signat`, `callstack` | accepted and ignored |
+| `processor`, `list`, `nolist`, `title`, `subtitle`, `page`, `pagelen`, `pagewidth`, `expand`, `noexpand`, `cond`, `nocond`, `opt`, `asmopt`, `errorlevel`, `signat`, `callstack`, `line`, `file` | accepted and ignored |
 
 `config` takes a setting, a whole register, or an ID location:
 
@@ -485,10 +494,12 @@ section`. These are the rules `pic-as`'s linker was measured to follow.
 
 ## E.16 Differences from `pic-as`
 
-* The listing has the C program's code only, and the line table for the lines a macro or repeat expands to may not be the
+* The listing is `cpic`'s own. With a C file it has the C program's code only, and the line table for the lines a macro or repeat expands to may not be the
   one `pic-as` writes. The DWARF information is version 2.
-* Temporary labels, the PIC16's `BIGRAM`, `PSECT` flags other than those of section E.11, and any directive or class not in
-  this appendix are errors.
+* The PIC16's `BIGRAM`, the `PSECT` flags `with` and those not in section E.11, the operators `rol` and `ror` (which
+  `pic-as` 4.00 takes and does not carry out), and any directive or class not in this appendix are errors. `pic-as` 4.00 has
+  no temporary labels either.
+* An operand marked for the access bank that the access bank does not reach is warned of (section E.17).
 * A relocatable section is kept clear of every `abs` section; `pic-as` may put one over them (section E.4).
 * On the PIC16, a section of class `ABS1` is kept clear of the program's own objects; `pic-as` may put it over them.
 * On a part with no RAM of its own in bank 0, a `BANK0` section is an error; `pic-as` puts it at address 0 of program
@@ -524,6 +535,7 @@ cpic: the built-in assembler failed
 | `'x' puts bytes in data memory` | `db`, `dw` or an instruction in a data section |
 | `the device has no configuration register or setting 'x'` | a `config` name the part has not |
 | `CONFIG lines in two files` | see section E.14 |
+| `warning: ... 'x' is at 0x..., which is not in the access bank` | PIC18: `c`, `a` or 0 was written for an address the access bank does not have, so the instruction uses another one. Use the banked form after `banksel`. The access bank is the first RAM of bank 0 and the registers at the top of bank 15 (DS40002043F section 11.3.2 gives 00h to 5Fh and F60h to FFFh on the PIC18F27Q10). A number below 100h, or one the program cuts to a field with `BANKMASK`, `low` or `&`, is taken as written |
 | `-Wl,-pX: no file has a section of that name` | a misspelt name |
 | `-Wl,-p gives the section 'x' an address twice` | name each section once |
 | `the section 'x' does not fit in the part's memory at that address` | the part has no such program memory, RAM or EEPROM there |
@@ -535,5 +547,5 @@ cpic: the built-in assembler failed
 
 The test suite (`tests/hexasm.rs`) compares the built-in assembler's output with `pic-as`'s: every compiled test program,
 a program for every part, random expressions, modules using each directive, every one-bit name and configuration setting on
-a set of parts, random collections of sections, programs all in assembly, and the examples of sections E.3 and E.4. The comparisons run where MPLAB XC8 is
+a set of parts, random collections of sections, programs all in assembly, the directives, and the examples of sections E.3 and E.4. The comparisons run where MPLAB XC8 is
 installed.

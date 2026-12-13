@@ -48,6 +48,10 @@ pub(super) struct Expander<'e> {
     read: usize,
     /// Set once expansion has gone too far to go on.
     halted: bool,
+    /// What `radix` says a number with no base of its own is in.
+    radix: u32,
+    /// The lines of the file an `INCLUDE` names.
+    include: &'e dyn Fn(&str) -> Option<Vec<Source>>,
 }
 
 pub(super) fn is_name(c: char) -> bool {
@@ -146,6 +150,36 @@ fn arguments(s: &str) -> Vec<String> {
     out
 }
 
+/// `line` with each number that has no base of its own, read in `radix`, written in decimal. A `B` at the end is binary
+/// still, as `pic-as` has it. Labels, names, and what is in quotes are left alone.
+fn in_decimal(line: &str, radix: u32) -> String {
+    let (labels, body) = split_labels(line.trim());
+    let mut out: String = labels.iter().map(|l| format!("{l}: ")).collect();
+    let mut quote = None;
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        if quote.is_none() && is_name(c) {
+            let end = rest.find(|c: char| !is_name(c)).unwrap_or(rest.len());
+            let (word, after) = rest.split_at(end);
+            let own_base = word.starts_with("0x") || word.starts_with("0X") || word.starts_with("0b") && word.len() > 2 && radix != 16 || word.ends_with(['h', 'H', 'q', 'Q', 'o', 'O', 'B']);
+            match u32::from_str_radix(word, radix) {
+                Ok(v) if c.is_ascii_digit() && !own_base => out.push_str(&v.to_string()),
+                _ => out.push_str(word),
+            }
+            rest = after;
+            continue;
+        }
+        match quote {
+            None if c == '"' || c == '\'' => quote = Some(c),
+            Some(q) if c == q => quote = None,
+            _ => {}
+        }
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
 /// Whether `line` opens a block that `ENDM` closes.
 fn opens_block(line: &str) -> bool {
     let (_, line) = split_labels(line.trim());
@@ -154,8 +188,8 @@ fn opens_block(line: &str) -> bool {
 }
 
 impl<'e> Expander<'e> {
-    pub(super) fn new(eval: &'e dyn Fn(&str) -> Result<i64, String>) -> Self {
-        Expander { eval, macros: HashMap::new(), sets: HashMap::new(), equs: HashMap::new(), locals: 0, out: Vec::new(), errors: Vec::new(), read: 0, halted: false }
+    pub(super) fn new(eval: &'e dyn Fn(&str) -> Result<i64, String>, include: &'e dyn Fn(&str) -> Option<Vec<Source>>) -> Self {
+        Expander { eval, macros: HashMap::new(), sets: HashMap::new(), equs: HashMap::new(), locals: 0, out: Vec::new(), errors: Vec::new(), read: 0, halted: false, radix: 10, include }
     }
 
     fn error(&mut self, at: &Source, message: impl Into<String>) {
@@ -179,8 +213,14 @@ impl<'e> Expander<'e> {
 
     /// A value that has to be known where it is written: a label has none yet.
     fn constant(&self, text: &str) -> Result<i64, String> {
-        let text = substitute(text, &|w| self.sets.get(w).or_else(|| self.equs.get(w)).map(|v| format!("({v})")));
+        let text = substitute(&self.decimal(text), &|w| self.sets.get(w).or_else(|| self.equs.get(w)).map(|v| format!("({v})")));
         (self.eval)(&text)
+    }
+
+    /// `text` with its numbers in the radix now in force written in decimal. Done to what leaves the expander and to what
+    /// it evaluates, never to what a macro or repeat takes in: that would read a number twice.
+    fn decimal(&self, text: &str) -> String {
+        if self.radix == 10 { text.to_string() } else { in_decimal(text, self.radix) }
     }
 
     pub(super) fn expand(&mut self, lines: &[Source], depth: u32) {
@@ -210,6 +250,16 @@ impl<'e> Expander<'e> {
                 self.keep(at, &labels);
             }
             match lower.as_str() {
+                "radix" if on => {
+                    match rest.to_ascii_lowercase().as_str() {
+                        "dec" => self.radix = 10,
+                        "hex" => self.radix = 16,
+                        "oct" => self.radix = 8,
+                        _ => self.error(at, "RADIX takes 'dec', 'hex' or 'oct'"),
+                    }
+                    self.keep(at, &labels);
+                    continue;
+                }
                 "if" => {
                     let holds = on
                         && self.constant(rest).map(|v| v != 0).unwrap_or_else(|e| {
@@ -242,6 +292,16 @@ impl<'e> Expander<'e> {
                 "endif" => {
                     if conds.pop().is_none() {
                         self.error(at, "'ENDIF' without 'IF'");
+                    }
+                    continue;
+                }
+                "include" if on => {
+                    self.keep(at, &labels);
+                    let name = rest.trim_matches('"');
+                    match (self.include)(name) {
+                        _ if depth >= DEPTH => self.halt(at, "includes nest too deeply"),
+                        Some(lines) => self.expand(&lines, depth + 1),
+                        None => self.error(at, format!("cannot find the include file '{name}'")),
                     }
                     continue;
                 }
@@ -283,7 +343,7 @@ impl<'e> Expander<'e> {
                     // a label or `$`: worked out where the name is used, as `equ` is (and as `pic-as` does)
                     Err(_) if !self.sets.contains_key(first) => {
                         let sets = &self.sets;
-                        let value = substitute(value, &|w| sets.get(w).map(|v| format!("({v})")));
+                        let value = substitute(&self.decimal(value), &|w| sets.get(w).map(|v| format!("({v})")));
                         self.out.push(Source { origin: at.origin, text: format!("{first} equ {value}") });
                     }
                     Err(e) => self.error(at, e),
@@ -296,7 +356,7 @@ impl<'e> Expander<'e> {
                 continue;
             }
             let sets = &self.sets;
-            let text = substitute(&at.text, &|w| sets.get(w).map(|v| if *v < 0 { format!("({v})") } else { v.to_string() }));
+            let text = substitute(&self.decimal(&at.text), &|w| sets.get(w).map(|v| if *v < 0 { format!("({v})") } else { v.to_string() }));
             if second.eq_ignore_ascii_case("equ")
                 && let Ok(v) = self.constant(value)
             {

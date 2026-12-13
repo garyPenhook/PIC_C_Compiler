@@ -451,7 +451,7 @@ the pack as section 4.7.2 describes. For a dsPIC33 part, name the pack's `xc16` 
 
 ### 4.6.16 `-h`, `--help`, `-V`, `--version`
 
-`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.13.0`. Both stop
+`-h` prints the usage and the list of options on the standard output; `-V` prints the version, as `cpic 0.14.0`. Both stop
 with status 0.
 
 ### 4.6.17 Options of XC8 that `cpic` does not have
@@ -526,6 +526,8 @@ The instructions of a statement may be in more than one place, because the optim
 
 On the dsPIC33 the listing is the disassembly of the linked program with its C lines, made by `xc-dsc-objdump`, so `-S` writes
 none. If it cannot be made the build warns; with `--lst` that is an error, and `--lst` cannot be given with `-S`.
+
+A PIC18 or PIC16 program all in assembly has a listing too, of its source lines (section E.4).
 
 ## 4.7 Settings, the environment, and the search for tools
 

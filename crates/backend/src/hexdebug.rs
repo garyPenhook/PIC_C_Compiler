@@ -61,6 +61,69 @@ fn file_name<'a>(program: &'a Assembled, source: &'a str, file: u32) -> &'a str 
     }
 }
 
+/// The listing of a program written all in assembly: each line of its files beside the address and the words it makes,
+/// then the symbols. `read` gives a file's text.
+pub fn listing(program: &Assembled, dev: &Device, read: &dyn Fn(&str) -> Option<String>) -> String {
+    let unit = if pic16(dev) { 2 } else { 1 };
+    let mut bytes = std::collections::BTreeMap::new();
+    for (start, run) in program.runs() {
+        for (k, b) in run.into_iter().enumerate() {
+            bytes.insert(start + k as u32, b);
+        }
+    }
+    // one file may be numbered twice, as given and as `#line` names it
+    let mut files: Vec<&str> = Vec::new();
+    for name in &program.files {
+        if !name.is_empty() && !files.contains(&name.as_str()) {
+            files.push(name);
+        }
+    }
+    let mut out = format!("cpic built-in assembler: {}\n", cpu(dev));
+    for name in files {
+        let mut made: std::collections::BTreeMap<u32, Vec<(u32, u32)>> = Default::default();
+        for &(file, line, at, size) in &program.lines {
+            if program.files.get(file as usize).is_some_and(|f| f == name) {
+                made.entry(line).or_default().push((at, size));
+            }
+        }
+        let _ = writeln!(out, "\n{name}\n\n Address  Words                Line  Source");
+        for (k, text) in read(name).unwrap_or_default().lines().enumerate() {
+            let line = k as u32 + 1;
+            // the words of the line, four to a row
+            let mut rows: Vec<(u32, Vec<String>)> = Vec::new();
+            for &(at, size) in made.get(&line).map(Vec::as_slice).unwrap_or_default() {
+                let (start, end) = (at * unit, (at + size) * unit);
+                let words: Vec<String> = (start..end)
+                    .step_by(2)
+                    .map(|b| match bytes.get(&(b + 1)).filter(|_| b + 1 < end) {
+                        Some(high) => format!("{high:02X}{:02X}", bytes.get(&b).copied().unwrap_or(0)),
+                        None => format!("{:02X}", bytes.get(&b).copied().unwrap_or(0)),
+                    })
+                    .collect();
+                for (n, row) in words.chunks(4).enumerate() {
+                    rows.push((at + n as u32 * 8 / unit, row.to_vec()));
+                }
+            }
+            match rows.split_first() {
+                None => {
+                    let _ = writeln!(out, "{:28}  {line:>4}  {text}", "");
+                }
+                Some(((at, words), rest)) => {
+                    let _ = writeln!(out, "  {at:06X}  {:19} {line:>4}  {text}", words.join(" "));
+                    for (at, words) in rest {
+                        let _ = writeln!(out, "  {at:06X}  {}", words.join(" "));
+                    }
+                }
+            }
+        }
+    }
+    let _ = writeln!(out, "\nSymbols\n");
+    for s in &program.symbols {
+        let _ = writeln!(out, "  {:06X}  {}", s.value, s.name);
+    }
+    out
+}
+
 /// `NAME.map`: the memory the program takes and where each symbol is.
 pub fn map(program: &Assembled, dev: &Device) -> String {
     let unit = if pic16(dev) { 2 } else { 1 };

@@ -103,6 +103,10 @@ fn compare(source: &Path, device: &str, dir: &Path) -> Result<bool, String> {
     if !ok {
         return Err(said);
     }
+    // the compiler chooses every access bit: none may be out of reach
+    if said.contains("not in the access bank") {
+        return Err(said);
+    }
     // `__TIME__` differs between two builds: compare only builds of the same assembly
     let text = |hex: &Path| std::fs::read_to_string(hex.with_extension("S")).unwrap();
     if text(&reference) != text(&own) {
@@ -496,6 +500,84 @@ fn placed_parts_and_eeprom_match_pic_as() {
     }
 }
 
+/// Directives of assembly: each as `pic-as` has it.
+#[test]
+fn directives_match_pic_as() {
+    if !have_pic_as() {
+        return;
+    }
+    let dir = common::scratch("hexasm-directives");
+    std::fs::write(dir.join("inc.inc"), " nop\n").unwrap();
+    let cases = [
+        " ddw 12345678h, 1\n ddw \"AB\"",
+        "DABS 1,100h,2,held\nPSECT code\n movlw low held\n movlw high held",
+        "DABS 0,1FFF0h,4,kept\nPSECT code\n goto kept",
+        // RAM above what is placed by name is filled first; program memory too
+        "DABS 1,120h,16\nDABS 1,180h,16\nPSECT u0,class=BANK1,space=1\nv0: DS 100\nPSECT u1,class=BANK1,space=1\nv1: DS 4\nPSECT code\n movlw low v0\n movlw low v1",
+        "DABS 1,10h,4\nPSECT udata_acs\nv0: DS 4\nPSECT code\n movlw low v0",
+        " RADIX hex\n movlw 10\n movlw 1010B\n movlw 12D\n movlw 0x1F\n IF 10 eq 16\n nop\n ENDIF\n RADIX oct\n movlw 77\n movlw 12h\n db 17, \"10\"\n align 2\n RADIX dec\n movlw 10",
+        " LINE 5\n FILE \"x.asm\"\n WARN \"said\"\n MESSG \"said\"\n nop",
+        " INCLUDE \"inc.inc\"",
+        // a number passed into a macro or a repeat under another radix is read once
+        "m MACRO x\n movlw x\n ENDM\n RADIX hex\n movlw 10\n m 10\n IRP y,10,1F\n movlw y\n ENDM\n REPT 2\n movlw 10\n ENDM\n RADIX dec\n m 10",
+        "PSECT ovu,class=BANK1,space=1,ovrld\nv0: DS 4\nPSECT other,class=BANK1,space=1\nv1: DS 1\nPSECT code\n movlw low v0\n movlw low v1",
+    ];
+    // a second file's part of the overlaid section
+    let second = dir.join("second.S");
+    std::fs::write(&second, "#include <xc.inc>\nPSECT ovu,class=BANK1,space=1,ovrld\nv2: DS 2\nPSECT code\n movlw low v2\n END\n").unwrap();
+    for (k, body) in cases.iter().enumerate() {
+        let module = dir.join(format!("m{k}.S"));
+        std::fs::write(&module, format!("#include <xc.inc>\nPSECT code\nstart:\n{body}\n goto start\n END\n")).unwrap();
+        // `pic-as` finds an included file only in the folder it runs in
+        if body.contains("INCLUDE") {
+            continue;
+        }
+        let modules = if body.contains("ovrld") { vec![module, second.clone()] } else { vec![module] };
+        compare_modules("18F27Q10", None, &modules, &[], &dir.join(k.to_string())).unwrap_or_else(|e| panic!("{body}: {e}"));
+    }
+    let k = cases.iter().position(|c| c.contains("INCLUDE")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(dir.join(format!("m{k}.S"))).args(["--device", "18F27Q10", "-o"]).arg(dir.join("inc.hex")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    // an include inside an included file, and one in a branch that is not taken
+    std::fs::write(dir.join("outer.inc"), " INCLUDE \"inc.inc\"\n").unwrap();
+    let module = dir.join("nest.S");
+    std::fs::write(&module, "#include <xc.inc>\nPSECT code\nstart:\n INCLUDE \"outer.inc\"\n IF 0\n INCLUDE \"nothere.inc\"\n ENDIF\n goto start\n END\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F27Q10", "-o"]).arg(dir.join("nest.hex")).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// An access-bank operand that does not reach its address is told of, and the listing and the memory summary of a program
+/// all in assembly.
+#[test]
+fn unreachable_operands_are_warned_of() {
+    let dir = common::scratch("hexasm-warnings");
+    let module = dir.join("a.S");
+    std::fs::write(
+        &module,
+        "#include <xc.inc>\nPSECT udata_bank2,class=BANK2,space=1\nfar: DS 1\nPSECT udata_acs\nnear: DS 1\nPSECT code\nstart:\n\
+         movwf far,c\n movwf far,b\n movwf far\n movwf near,c\n clrf 80h,c\n movwf LATB,c\n movwf PIR0,c\n setf 250h,a\n goto start\n END\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F27Q10", "-o"]).arg(dir.join("a.hex")).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{said}");
+    let warned: Vec<&str> = said.lines().filter(|l| l.contains("not in the access bank")).collect();
+    assert_eq!(warned.len(), 3, "{said}");
+    for (w, line) in warned.iter().zip(["line 8: 'far'", "line 14: 'PIR0'", "line 15: '250h'"]) {
+        assert!(w.contains(line), "{w}");
+    }
+    assert!(said.contains("Flash") && said.contains("RAM"), "{said}");
+    let listing = std::fs::read_to_string(dir.join("a.lst")).unwrap();
+    assert!(listing.contains("6E00") && listing.contains("movwf far,c") && listing.contains("far: DS 1"), "{listing}");
+    // a variable or register below 100h that the access bank does not have, on a part whose access bank is at 500h
+    std::fs::write(&module, "#include <xc.inc>\nPSECT code\nptr equ 0BAh\nstart:\n movwf ptr,c\n movwf CLKRCON,c\n movwf 250h,c\n movwf BANKMASK(CLKRCON),c\n goto start\n END\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F14Q41", "-o"]).arg(dir.join("q.hex")).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    let warned: Vec<&str> = said.lines().filter(|l| l.contains("not in the access bank")).collect();
+    assert_eq!(warned.len(), 3, "{said}");
+    assert!(warned[2].contains("'250h' is at 0x250") && warned[2].contains("uses 0x550"), "{said}");
+}
+
 #[test]
 fn assembly_alone_refuses_what_it_cannot_do() {
     let dir = common::scratch("hexasm-alone-errors");
@@ -507,6 +589,7 @@ fn assembly_alone_refuses_what_it_cannot_do() {
         (vec!["-Wl,-pv=1h"], "off its 'reloc' boundary"),
         (vec!["-Wl,-Map=x"], "only -Wl,-pNAME=ADDRESS is taken"),
         (vec!["-S"], "made from C"),
+        (vec!["-Wl,-pv=0h", "--report"], "made from C"),
         (vec!["--stack-size", "10"], "is for C"),
     ] {
         let out = Command::new(env!("CARGO_BIN_EXE_cpic"))

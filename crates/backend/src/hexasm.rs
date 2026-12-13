@@ -18,7 +18,7 @@ mod source;
 use devdesc::Device;
 use place::{Piece, Space, Taken};
 use source::{Expander, Origin, Source};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -108,6 +108,10 @@ struct Asm<'a> {
     unit: Cell<usize>,
     /// The statement being encoded.
     statement: Cell<usize>,
+    /// Where the line being encoded is from.
+    origin: Cell<Origin>,
+    /// What is said about a program without refusing it, with the place as for an error.
+    warnings: RefCell<Vec<(usize, Origin, String)>>,
     /// Whether an expression read since this was last cleared names an address `pic-as` does not know as it assembles
     /// the line: a label, `$`, another file's name or one defined further on.
     floating: Cell<bool>,
@@ -750,12 +754,38 @@ impl<'a> Asm<'a> {
     }
 
     /// The access bit: as written, otherwise 0 when the address is a constant in the access bank (as `pic-as`
-    /// chooses). Called after the address has been read.
-    fn access_bit(&self, op: Option<&str>, addr: u32, here: u32) -> Result<u16, String> {
+    /// chooses). Called after the address has been read; `file` is the address as written.
+    fn access_bit(&self, op: Option<&str>, addr: u32, file: &str, here: u32) -> Result<u16, String> {
         match op {
-            Some(t) => self.flag(t, here, &[("a", 0), ("c", 0), ("b", 1)]),
+            Some(t) => {
+                let a = self.flag(t, here, &[("a", 0), ("c", 0), ("b", 1)])?;
+                if a == 0 && !self.reaches(addr, file) {
+                    let what = format!("'{file}' is at {addr:#05x}, which is not in the access bank: the instruction uses {:#05x}", self.access_address(addr));
+                    self.warnings.borrow_mut().push((self.unit.get(), self.origin.get(), what));
+                }
+                Ok(a)
+            }
             None => Ok(u16::from(self.floating.get() || !self.part.in_access(addr))),
         }
+    }
+
+    /// Whether an instruction with the access bit clear reaches what `file`, at `addr`, names. A number below 100h is the
+    /// field of the instruction itself and means what it says, as does one the program has cut to a field.
+    fn reaches(&self, addr: u32, file: &str) -> bool {
+        if self.part.in_access(addr) {
+            return true;
+        }
+        let words = || file.split(|c: char| !source::is_name(c)).filter(|w| !w.is_empty());
+        let numbers = words().all(|w| w.starts_with(|c: char| c.is_ascii_digit()));
+        let cut = file.contains('&') || words().any(|w| ["bankmask", "and", "low"].iter().any(|k| w.eq_ignore_ascii_case(k)));
+        addr < 0x100 && (numbers || cut)
+    }
+
+    /// The address an instruction with the access bit clear reaches when given `addr`'s low byte.
+    fn access_address(&self, addr: u32) -> u32 {
+        let low = addr & 0xFF;
+        let [ram, sfr] = self.part.access;
+        if low < ram.1 - ram.0 { ram.0 + low } else { (sfr.0 & !0xFF) | low }
     }
 
     /// The words of the instruction or pseudo instruction `m`. `base` is where its section starts.
@@ -830,20 +860,20 @@ impl<'a> Asm<'a> {
                     Some(t) => self.flag(t, here, DESTINATION)?,
                     None => 1,
                 };
-                let a = self.access_bit(ops.get(2).copied(), f, here)?;
+                let a = self.access_bit(ops.get(2).copied(), f, ops[0], here)?;
                 vec![base | (d << 9) | (a << 8) | (f as u16 & 0xFF)]
             }
             Kind::Fa(base) => {
                 count(1, 2)?;
                 let f = file(ops[0])?;
-                let a = self.access_bit(ops.get(1).copied(), f, here)?;
+                let a = self.access_bit(ops.get(1).copied(), f, ops[0], here)?;
                 vec![base | (a << 8) | (f as u16 & 0xFF)]
             }
             Kind::Fba(base) => {
                 count(2, 3)?;
                 let f = file(ops[0])?;
                 let b = self.within(ops[1], here, 0, 7)? as u16;
-                let a = self.access_bit(ops.get(2).copied(), f, here)?;
+                let a = self.access_bit(ops.get(2).copied(), f, ops[0], here)?;
                 vec![base | (b << 9) | (a << 8) | (f as u16 & 0xFF)]
             }
             Kind::Literal(base) => {
@@ -951,6 +981,10 @@ pub struct Assembled {
     pub lines: Vec<(u32, u32, u32, u32)>,
     /// The files `#line` names; number 0 is the assembly file itself, with an empty name here.
     pub files: Vec<String>,
+    /// What to tell the user, each with its place as an error has it.
+    pub warnings: Vec<String>,
+    /// The bytes of RAM the program's sections and reservations take.
+    pub ram_used: u32,
 }
 
 impl Assembled {
@@ -1021,6 +1055,8 @@ impl Image {
 pub struct Module {
     pub name: String,
     pub text: String,
+    /// What each `INCLUDE` of it, or of a file it includes, may name: `(the file found, its text)`.
+    pub includes: HashMap<String, (String, String)>,
 }
 
 /// Assembles `text`, the code generator's output for the PIC18 or PIC16 `dev`, into Intel hex. Each error names its line.
@@ -1081,6 +1117,8 @@ struct Section<'a> {
     base: u32,
     /// `(location, size)` of what `align` fills.
     pads: Vec<(u32, u32)>,
+    /// `ovrld`: each file's part starts at the same address.
+    overlaid: bool,
 }
 
 impl Section<'_> {
@@ -1182,7 +1220,7 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
     let mut files: Vec<String> = vec![String::new()];
     let mut expanded: Vec<Vec<Source>> = Vec::new();
     {
-        let constants = Asm { part: Part::of(dev), units: vec![], exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device: device.clone() };
+        let constants = Asm { part: Part::of(dev), units: vec![], exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device: device.clone(), origin: Cell::new(Origin { file: 0, line: 0, at: 0 }), warnings: RefCell::default() };
         let eval = |text: &str| {
             constants.floating.set(false);
             let v = constants.eval(text, 0)?;
@@ -1198,20 +1236,32 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                 }
             };
             let lines = read_lines(text, own, &mut files);
-            let mut x = Expander::new(&eval);
+            let named = RefCell::new(&mut files);
+            let include = |name: &str| {
+                let (path, text) = modules.get(unit.checked_sub(1)?)?.includes.get(name)?;
+                let mut files = named.borrow_mut();
+                let number = files.iter().position(|f| f == path).unwrap_or_else(|| {
+                    files.push(path.clone());
+                    files.len() - 1
+                }) as u32;
+                Some(read_lines(text, number, &mut files))
+            };
+            let mut x = Expander::new(&eval, &include);
             x.expand(&lines, 0);
             errors.extend(x.errors.into_iter().map(|(o, e)| (unit, o, e)));
             expanded.push(x.out);
         }
     }
 
-    let mut asm = Asm { part, units: expanded.iter().map(|_| Unit::default()).collect(), exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device };
+    let mut asm = Asm { part, units: expanded.iter().map(|_| Unit::default()).collect(), exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device, origin: Cell::new(Origin { file: 0, line: 0, at: 0 }), warnings: RefCell::default() };
     let banks = bank_sections(dev);
     let predefined = predefined(dev, &banks, pic16);
     let mut sections: Vec<Section> = Vec::new();
     let mut lines: Vec<Line> = Vec::new();
     // labels in sections the linker places: `(unit, section, location, name)`
     let mut moving: Vec<(usize, usize, u32, &str)> = Vec::new();
+    // what `DABS` reserves
+    let mut dabs: Vec<(Space, u32, u32)> = Vec::new();
     // `CONFIG name = value`: the register's address and value, once symbols are known
     let mut config = Vec::new();
 
@@ -1219,7 +1269,7 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
         asm.unit.set(unit);
         let first = sections.len();
         sections.extend(predefined.iter().map(|&(name, class, data, reloc, delta)| Section {
-            name, unit, class, absolute: false, data, reloc, delta, here: 0, end: 0, used: vec![], base: 0, pads: vec![],
+            name, unit, class, absolute: false, data, reloc, delta, here: 0, end: 0, used: vec![], base: 0, pads: vec![], overlaid: false,
         }));
         let mut current: Option<usize> = None;
         let mut defined: HashSet<&str> = HashSet::new();
@@ -1276,8 +1326,30 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                 // the text a module is given has been preprocessed; the program's has only these
                 "#include" if rest.contains("xc.inc") => {}
                 "#line" => {}
-                "end" | "signat" | "callstack" | "list" | "nolist" | "title" | "subtitle" | "page" | "pagelen" | "pagewidth" | "asmopt" | "opt"
-                | "expand" | "noexpand" | "cond" | "nocond" | "processor" | "errorlevel" | "messg" => {}
+                "warn" | "messg" => asm.warnings.borrow_mut().push((unit, origin, rest.trim_matches('"').to_string())),
+                // memory the program uses without a section: `DABS space, address, bytes [, name]`
+                "dabs" => {
+                    let operands = split_operands(rest);
+                    let number = |k: usize| operands.get(k).and_then(|t| asm.eval(t, 0).ok()).and_then(|v| u32::try_from(v).ok());
+                    match (number(0), number(1), number(2), operands.len()) {
+                        (Some(space @ (0 | 1)), Some(at), Some(size), 3 | 4) if space == 1 || !pic16 => {
+                            dabs.push((if space == 1 { Space::Data } else { Space::Program }, at, at.saturating_add(size)));
+                            if let Some(&name) = operands.get(3) {
+                                if asm.units[unit].equs.insert(name, operands[1]).is_some() || defined.contains(name) {
+                                    error!("'{name}' is defined twice");
+                                }
+                                asm.units[unit].defined_at.insert(name, statement);
+                                if space == 1 {
+                                    asm.units[unit].data.insert(name);
+                                }
+                            }
+                        }
+                        _ => error!("the built-in assembler takes 'DABS space, address, bytes [, name]' for data memory (space 1){}", if pic16 { "" } else { " and program memory (space 0)" }),
+                    }
+                }
+                // `line` and `file` change only what `pic-as` says in its debug information
+                "line" | "file" | "end" | "signat" | "callstack" | "list" | "nolist" | "title" | "subtitle" | "page" | "pagelen" | "pagewidth" | "asmopt" | "opt"
+                | "expand" | "noexpand" | "cond" | "nocond" | "processor" | "errorlevel" => {}
                 "error" => error!("{rest}"),
                 "global" | "extrn" | "public" => asm.units[unit].globals.extend(name_list(rest)),
                 "config" => match rest.split_once('=') {
@@ -1289,7 +1361,7 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                     let name = flags.next().unwrap_or("");
                     let s = sections[first..].iter().position(|s| s.name == name).map_or_else(
                         || {
-                            sections.push(Section { name, unit, class: "", absolute: false, data: false, reloc: 1, delta: 1, here: 0, end: 0, used: vec![], base: 0, pads: vec![] });
+                            sections.push(Section { name, unit, class: "", absolute: false, data: false, reloc: 1, delta: 1, here: 0, end: 0, used: vec![], base: 0, pads: vec![], overlaid: false });
                             sections.len() - 1
                         },
                         |k| first + k,
@@ -1304,7 +1376,11 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                             "space" => sections[s].data = value == "1" || value.eq_ignore_ascii_case("SPACE_DATA"),
                             "reloc" => sections[s].reloc = number().unwrap_or(1),
                             "delta" => sections[s].delta = number().unwrap_or(1),
-                            "global" | "local" | "noexec" | "merge" | "keep" | "pure" | "note" | "optim" | "inline" | "split" | "with" | "lowdata" | "size" => {}
+                            // the order `pic-as` then places in is not one rule that has been worked out, and on the PIC16
+                            // it decides the page
+                            "with" => error!("the built-in assembler does not have the PSECT flag 'with': --pic-as PATH assembles with pic-as, which does"),
+                            "ovrld" => sections[s].overlaid = true,
+                            "global" | "local" | "noexec" | "merge" | "keep" | "pure" | "note" | "optim" | "inline" | "split" | "lowdata" | "size" => {}
                             _ => error!("the built-in assembler does not have the PSECT flag '{flag}'"),
                         }
                     }
@@ -1348,11 +1424,16 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                             Err(e) => error!("{e}"),
                         },
                         _ if data => error!("'{line}' puts bytes in data memory: the built-in assembler reserves it with DS"),
-                        "db" | "dw" => {
+                        "db" | "dw" | "ddw" => {
                             let operands = split_operands(rest);
                             let count: usize = operands.iter().map(|t| items(t).map_or(1, |text| text.chars().count())).sum();
-                            // a word is two bytes on the PIC18, one address on the PIC16
-                            let size = count as u32 * if lower == "dw" && !pic16 { 2 } else { 1 };
+                            // a word is two bytes on the PIC18, one address on the PIC16; a double word is four bytes
+                            let size = count as u32
+                                * match lower.as_str() {
+                                    "ddw" => if pic16 { 2 } else { 4 },
+                                    "dw" if !pic16 => 2,
+                                    _ => 1,
+                                };
                             let mnemonic = if lower == "db" && sections[s].name.starts_with("fixed") { "dbx".to_string() } else { lower };
                             push(&mut sections, mnemonic, operands, size);
                         }
@@ -1377,6 +1458,12 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
     for s in sections.iter().filter(|s| s.absolute) {
         let space = place::class(dev, s.class).map_or(if s.data { Space::Data } else { Space::Program }, |c| c.space);
         taken[space as usize].keep(&s.used);
+    }
+    for &(space, from, to) in &dabs {
+        // memory is filled around it as around a section placed by `-p`
+        if !taken[space as usize].pin(from, to) {
+            taken[space as usize].keep(&[(from, to)]);
+        }
     }
     // then those named on the command line: each file's part of one follows the last, from the address given
     let mut pinned = vec![false; sections.len()];
@@ -1406,7 +1493,9 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
             };
             // the PIC16 counts what is taken of its EEPROM from the start of it
             let offset = if fits && space == Space::Eeprom && pic16 { at - dev.memory.eeprom.start } else { at };
-            let why = if s.absolute {
+            let why = if s.overlaid {
+                Some("is overlaid ('ovrld'): the built-in assembler does not place it with -Wl,-p")
+            } else if s.absolute {
                 Some("is absolute: -Wl,-p cannot move it")
             } else if space == Space::Program && pic16 && s.delta != 2 {
                 Some("is in program memory: it needs 'delta=2'")
@@ -1429,8 +1518,10 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
             at += if !pic16 && s.reloc == 2 { s.end.next_multiple_of(2) } else { s.end };
         }
     }
-    let mut pieces = Vec::new();
+    let mut pieces: Vec<Piece> = Vec::new();
     let mut placed_sections = Vec::new();
+    // the files' parts of an overlaid section after the first, which go where the first goes
+    let mut laid_over: Vec<(usize, usize)> = Vec::new();
     for (k, s) in sections.iter().enumerate() {
         let class = place::class(dev, s.class);
         if !s.absolute && !pinned[k] && (s.end > 0 || moving.iter().any(|m| m.1 == k)) {
@@ -1442,8 +1533,26 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                     errors.push((s.unit, at, format!("the section '{}' is in program memory: it needs 'delta=2'", s.name)));
                 }
                 Some(class) => {
-                    placed_sections.push(k);
-                    pieces.push(Piece { class, size: s.end, align: s.reloc, unit: s.unit, declared: k });
+                    let first = if s.overlaid { placed_sections.iter().position(|&j: &usize| sections[j].overlaid && sections[j].name == s.name) } else { None };
+                    match first {
+                        Some(p) => {
+                            if sections[placed_sections[p]].class != s.class {
+                                errors.push((s.unit, at, format!("the overlaid section '{}' has two classes, '{}' and '{}'", s.name, sections[placed_sections[p]].class, s.class)));
+                            }
+                            // data only: two files cannot both put bytes in one place
+                            if class.space != Space::Data && s.end > 0 && pieces[p].size > 0 {
+                                errors.push((s.unit, at, format!("two files put bytes in the overlaid section '{}'", s.name)));
+                            }
+                            let p: &mut Piece = &mut pieces[p];
+                            p.size = p.size.max(s.end);
+                            p.align = p.align.max(s.reloc);
+                            laid_over.push((k, placed_sections.iter().position(|&j| sections[j].overlaid && sections[j].name == s.name).unwrap_or(0)));
+                        }
+                        None => {
+                            placed_sections.push(k);
+                            pieces.push(Piece { class, size: s.end, align: s.reloc, unit: s.unit, declared: k });
+                        }
+                    }
                 }
             }
         }
@@ -1454,6 +1563,9 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                 // EEPROM sections of the PIC16 are placed by their offsets
                 let eeprom = if piece.class.space == Space::Eeprom && pic16 { dev.memory.eeprom.start } else { 0 };
                 sections[k].base = base + eeprom;
+            }
+            for &(k, p) in &laid_over {
+                sections[k].base = sections[placed_sections[p]].base;
             }
         }
         Err(k) => {
@@ -1491,6 +1603,7 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
     for l in &lines {
         asm.unit.set(l.unit);
         asm.statement.set(l.statement);
+        asm.origin.set(l.origin);
         let words = |w: Vec<u16>| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
         // the values of a `db` or `dw`
         let values = || {
@@ -1508,6 +1621,8 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
             (true, "dw") => values().map(|v| words(v.into_iter().map(|x| x as u16 & 0x3FFF).collect())),
             (false, "db" | "dbx") => values().map(|v| v.into_iter().map(|x| x as u8).collect()),
             (false, "dw") => values().map(|v| words(v.into_iter().map(|x| x as u16).collect())),
+            (true, "ddw") => values().map(|v| v.into_iter().flat_map(|x| (x as u32).to_le_bytes()).collect()),
+            (false, "ddw") => values().map(|v| v.into_iter().flat_map(|x| (x as u32).to_le_bytes()).collect()),
             (_, "zero") => Ok(vec![0; (sections[l.section].padding(l.addr) * unit) as usize]),
             (_, m) => asm.instruction(l, m, sections[l.section].base).map(words),
         };
@@ -1612,7 +1727,11 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
     }
     symbols.sort_by(|a, b| (a.value, &a.name).cmp(&(b.value, &b.name)));
     placed.append(&mut tables);
-    Ok(Assembled { image, symbols, lines: placed, files })
+    let mut said = report(asm.warnings.take(), modules, &files);
+    let mut seen = HashSet::new();
+    said.retain(|w| seen.insert(w.clone()));
+    let ram_used = taken[Space::Data as usize].within(&place::ram(dev));
+    Ok(Assembled { image, symbols, lines: placed, files, warnings: said, ram_used })
 }
 
 #[cfg(test)]

@@ -100,13 +100,22 @@ pub(super) struct Piece {
 pub(super) struct Taken {
     /// `(first, one past the last, whether the linker put a section there)`.
     ranges: Vec<(u32, u32, bool)>,
+    /// Those put there by name (`-Wl,-p`, `DABS`).
+    named: Vec<(u32, u32)>,
 }
 
 impl Taken {
+    /// How many of the addresses in `ranges` are taken.
+    pub(super) fn within(&self, ranges: &[(u32, u32)]) -> u32 {
+        let used = merged(self.ranges.iter().map(|r| (r.0, r.1)).collect());
+        ranges.iter().map(|&(from, to)| used.iter().map(|&(s, e)| e.min(to).saturating_sub(s.max(from))).sum::<u32>()).sum()
+    }
+
     /// Takes `from..to` for a section put there by name (`-Wl,-p`), unless something has part of it.
     pub(super) fn pin(&mut self, from: u32, to: u32) -> bool {
         let free = !self.ranges.iter().any(|&(s, e, _)| s < to && e > from);
         if free && to > from {
+            self.named.push((from, to));
             self.ranges.push((from, to, true));
         }
         free
@@ -114,6 +123,26 @@ impl Taken {
 
     pub(super) fn keep(&mut self, ranges: &[(u32, u32)]) {
         self.ranges.extend(ranges.iter().map(|&(s, e)| (s, e, false)));
+    }
+
+    /// The free run of `start..end` that RAM filled from the bottom takes first: the highest one above something put there
+    /// by name, directly or with sections the linker has since put on top of it. (Measured on `pic-as` 4.00.)
+    fn above_named(&self, start: u32, end: u32) -> Vec<(u32, u32, bool)> {
+        let mut found = self.gaps(start, end);
+        found.retain(|&(from, ..)| {
+            let mut at = from;
+            loop {
+                if self.named.iter().any(|&(s, e)| e == at && s >= start) {
+                    return true;
+                }
+                match self.ranges.iter().find(|&&(s, e, placed)| placed && e == at && s >= start && s < at) {
+                    Some(&(s, ..)) => at = s,
+                    None => return false,
+                }
+            }
+        });
+        found.reverse();
+        found
     }
 
     /// The free runs of `start..end`, lowest first, each with whether a section the linker placed ends where it starts,
@@ -163,7 +192,7 @@ pub(super) fn place(pieces: &[Piece], taken: &mut [Taken; 3]) -> Result<Vec<u32>
         let found = p.class.ranges.iter().find_map(|&(start, end)| {
             let low = |&(from, to, _): &(u32, u32, bool)| Some(from.next_multiple_of(align)).filter(|a| a + p.size <= to);
             if !p.class.from_top {
-                return taken.gaps(start, end).iter().find_map(low);
+                return taken.above_named(start, end).iter().find_map(low).or_else(|| taken.gaps(start, end).iter().find_map(low));
             }
             // from the top, except the room left above a section already placed: the higher runs are tried first
             taken.gaps(start, end).iter().rev().find_map(|gap @ &(from, to, above)| {
