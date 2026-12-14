@@ -35,7 +35,7 @@ Probed on 2026-12-14 (cpic 0.18.0, PIC18F27Q10, one snippet a feature):
 * **Accepted already:** `0b` constants, `{}` initialisers, `#elifdef`/`#elifndef`, `#warning`, a label at the end of a
   block, unnamed parameters, a large enumeration constant, `int f()` with no arguments, `int a[n]` as a parameter,
   `__STDC_UTF_16__`/`__STDC_UTF_32__`, `@ $` and backtick in literals.
-* **Refused:** the rest of what follows. There is no `-std=c23`.
+* **Refused:** the rest of what follows. (`-std=c23` has been added since: step 1.)
 
 ## What a freestanding implementation must have (clause 4)
 
@@ -52,14 +52,12 @@ Probed on 2026-12-14 (cpic 0.18.0, PIC18F27Q10, one snippet a feature):
 Each step ends with its tests and its row in `CONFORMANCE.md`. Size: S is a change in one file, M touches the parser and
 the lowering, L reaches the back ends.
 
-### 1. The switch (S)
+### 1. The switch: done
 
-* `Std::C23` in `pp.rs`, `-std=c23` in `main.rs`, `__STDC_VERSION__` of `202311L`.
-* Hand the standard to the parser, which has none today.
-* New keywords only under `-std=c23` (6.4.1), so that a C11 program may still name a variable `bool` or `typeof`:
-  `alignas`, `alignof`, `bool`, `constexpr`, `false`, `nullptr`, `static_assert`, `thread_local`, `true`, `typeof`,
-  `typeof_unqual`, `_BitInt`. The `_Alignas`-style spellings stay.
-* The headers that define these as macros must not under C23.
+`-std=c23` sets `__STDC_VERSION__` to `202311L` and turns on the new keywords (6.4.1): `bool`, `true`, `false`, `alignas`,
+`alignof`, `static_assert` and `thread_local` work as their older spellings do, and `constexpr`, `nullptr`, `typeof`,
+`typeof_unqual` and `_BitInt` are refused as not supported until their steps. The headers that gave keywords as macros no
+longer do. Left for step 3: the type of `true` is `bool` already, but `static_assert` still needs its message.
 
 ### 2. Preprocessor (M)
 
@@ -80,7 +78,6 @@ of constants is enough; a large file then wants a direct path to the constant ta
 |---|---|
 | digit separators `1'000` | `lex.rs` |
 | `u8'a'` of type `char8_t`; `u8""` of `char8_t` | `char8_t` is `unsigned char` |
-| `true` and `false` of type `bool` | `_Generic` and `sizeof` see it |
 | `nullptr`, `nullptr_t` | 6.3.2.4; converts to any pointer and to `bool` |
 | `static_assert` with no message; `thread_local` | `thread_local` stays refused (`__STDC_NO_THREADS__`) |
 | a label before a declaration | parser |

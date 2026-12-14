@@ -222,7 +222,7 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
     let mut program = None;
     if !diags.has_errors() {
         // every file is parsed, so that a syntax error in one does not hide those of the others
-        let parsed: Vec<_> = units.into_iter().map(|u| parse(u, &mut diags)).collect();
+        let parsed: Vec<_> = units.into_iter().map(|u| parse(u, fo.std, &mut diags)).collect();
         if let Some(files) = parsed.into_iter().collect::<Option<Vec<_>>>() {
             let opts = Options {
                 std: fo.std,

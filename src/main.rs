@@ -1,6 +1,6 @@
 //! `cpic`: C compiler for PIC microcontrollers.
 //!
-//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+//! usage: cpic file.c... [-o out.hex] --device 18F27Q10 [-std=c99|c11|c23] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
 
 use cpic::{front, pp};
 
@@ -11,10 +11,10 @@ use backend::toolchain;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
+const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11|c23] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
-  -std=c99, -std=c11
-                  the language standard (default c11)
+  -std=c99, -std=c11, -std=c23
+                  the language standard (default c11; of c23 only the keywords so far)
   -I DIR          add DIR to the folders searched by #include
   -D NAME[=VAL]   define a macro (VAL defaults to 1)
   -fsigned-char   plain char is signed (default: unsigned, as in the target's own compiler)
@@ -356,6 +356,10 @@ fn real_main() -> ExitCode {
             }
             "-std=c11" => {
                 fo.std = pp::Std::C11;
+                Ok(())
+            }
+            "-std=c23" => {
+                fo.std = pp::Std::C23;
                 Ok(())
             }
             "-fsigned-char" => {

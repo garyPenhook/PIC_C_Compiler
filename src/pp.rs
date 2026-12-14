@@ -12,6 +12,7 @@ use std::rc::Rc;
 pub enum Std {
     C99,
     C11,
+    C23,
 }
 
 #[derive(Clone)]
@@ -161,6 +162,8 @@ pub struct Pp {
     presumed: HashMap<u32, Vec<(u32, i64, Option<String>)>>,
     counter: u32,
     depth: u32,
+    /// `true` is 1 in `#if` (C23 6.10.2).
+    c23: bool,
 }
 
 impl Pp {
@@ -193,14 +196,15 @@ impl Pp {
             presumed: HashMap::new(),
             counter: 0,
             depth: 0,
+            c23: std == Std::C23,
         };
         pp.define_text("__STDC__", "1");
         pp.define_text(
             "__STDC_VERSION__",
-            if std == Std::C99 {
-                "199901L"
-            } else {
-                "201112L"
+            match std {
+                Std::C99 => "199901L",
+                Std::C11 => "201112L",
+                Std::C23 => "202311L",
             },
         );
         pp.define_text("__STDC_HOSTED__", "0");
@@ -218,7 +222,7 @@ impl Pp {
         pp.define_text("__SIZEOF_INT__", "2");
         pp.define_text("__SIZEOF_LONG__", "4");
         pp.define_text("__SIZEOF_SHORT__", "2");
-        if std == Std::C11 {
+        if std != Std::C99 {
             for m in [
                 "__STDC_NO_ATOMICS__",
                 "__STDC_NO_COMPLEX__",
@@ -1130,7 +1134,13 @@ impl Pp {
                 i += 1;
             }
         }
-        let toks = self.expand_tokens(toks);
+        let mut toks = self.expand_tokens(toks);
+        if self.c23 {
+            // (`false` is 0 as any name left here is)
+            for t in toks.iter_mut().filter(|t| t.is_ident("true")) {
+                *t = Token::new(Tk::Num, "1", t.span);
+            }
+        }
         let mut ev = IfEval {
             toks: &toks,
             pos: 0,

@@ -385,6 +385,36 @@ fn std_macros() {
 }
 
 #[test]
+fn c23_keywords() {
+    let c23 = |src: &str| build_with(src, |o| o.std = Std::C23);
+    let ok = |src: &str| {
+        let o = c23(src);
+        assert!(o.program.is_some(), "{src}\n{}", o.report);
+    };
+    ok("static_assert(__STDC_VERSION__ == 202311L, \"c23\"); int main(void) { return 0; }");
+    ok("bool b = true; static_assert(sizeof true == 1 && true + false == 1, \"bool\"); static_assert(_Generic(true, bool: 1, default: 0), \"type\"); int main(void) { return b; }");
+    ok("alignas(1) char c; static_assert(alignof(int) == 1, \"align\"); int main(void) { int a[true + 1]; a[true] = c; return a[1]; }");
+    ok("#if !true || false\n#error\n#endif\n#ifdef bool\n#error\n#endif\nint main(void) { return 0; }");
+    // the headers that gave these as macros give them no longer
+    ok("#include <stdbool.h>\n#include <stdalign.h>\n#include <assert.h>\n#if defined(bool) || defined(true) || defined(alignof) || defined(static_assert)\n#error\n#endif\nstatic_assert(__bool_true_false_are_defined, \"b\"); int main(void) { bool b = false; assert(!b); return 0; }\nvoid putch(char c) { (void)c; }");
+    // every built-in header reads
+    for h in ["ctype", "errno", "float", "inttypes", "iso646", "limits", "locale", "math", "stddef", "stdint", "stdio", "stdlib", "stdnoreturn", "string", "tgmath", "uchar", "xc"] {
+        ok(&format!("#include <{h}.h>\nint main(void) {{ return 0; }}"));
+    }
+    // a keyword is no name
+    for name in ["bool", "true", "false", "nullptr", "typeof", "constexpr", "alignof", "static_assert"] {
+        let src = format!("int main(void) {{ int {name} = 0; return 0; }}");
+        assert!(c23(&src).program.is_none(), "{src}");
+        // and under C11 it is one
+        accepts(&src);
+    }
+    for word in ["constexpr", "nullptr", "typeof", "typeof_unqual", "_BitInt"] {
+        let o = c23(&format!("int main(void) {{ {word}; return 0; }}"));
+        assert!(o.codes.contains(&"E-UNSUPPORTED"), "{word}\n{}", o.report);
+    }
+}
+
+#[test]
 fn preprocessor_diagnostics_reach_the_user() {
     rejects("#error stop\nint main(void) { return 0; }", "E-PP-ERROR");
     rejects(

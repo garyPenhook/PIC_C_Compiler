@@ -219,7 +219,7 @@ purpose.
 | Purpose | Option | Effect | Default | Section |
 |---|---|---|---|---|
 | Target | `--device NAME` | the part to compile for | none: required | 4.6.1 |
-| Language | `-std=c99`, `-std=c11` | the C standard | `-std=c11` | 4.6.2 |
+| Language | `-std=c99`, `-std=c11`, `-std=c23` | the C standard | `-std=c11` | 4.6.2 |
 | | `-fsigned-char`, `-funsigned-char` | whether plain `char` is signed | unsigned | 4.6.5 |
 | Preprocessor | `-I DIR` | add a folder to the `#include` search | none | 4.6.3 |
 | | `-D NAME[=VALUE]` | define a macro | none | 4.6.4 |
@@ -255,15 +255,23 @@ any case: `dsPIC33CK64MC105` or `DSPIC33CK64MC105`. The parts are those of secti
 the parts. The choice sets the memory sizes, the registers `<cpic.h>` declares, the configuration settings `#pragma config`
 accepts, the size of the return stack, the macros of section 4.6.18, and the processor `pic-as` is told of.
 
-### 4.6.2 `-std=c99`, `-std=c11`: the language standard
+### 4.6.2 `-std=c99`, `-std=c11`, `-std=c23`: the language standard
 
 ```
 cpic main.c --device 18F27Q10 -std=c99
 ```
 
-Selects the C standard. The default is C11. The choice sets `__STDC_VERSION__` (`199901L` or `201112L`) and the macros C11
-defines (`__STDC_NO_VLA__`, `__STDC_UTF_16__`, ...; section 4.6.18); the language accepted is the same in both, so C11
-keywords such as `_Static_assert` and `_Generic` are also accepted with `-std=c99`. Code that must build under both can test
+Selects the C standard. The default is C11. The choice sets `__STDC_VERSION__` (`199901L`, `201112L` or `202311L`) and the
+macros C11 defines (`__STDC_NO_VLA__`, `__STDC_UTF_16__`, ...; section 4.6.18). C99 and C11 accept the same language, so C11
+keywords such as `_Static_assert` and `_Generic` are also accepted with `-std=c99`.
+
+`-std=c23` is the start of C23 support ([`C23_PLAN.md`](../C23_PLAN.md)), and adds only its keywords: `bool`, `true`,
+`false`, `alignas`, `alignof`, `static_assert` and `thread_local` need no header (`thread_local` is refused, as threads are
+not provided), and `<stdbool.h>` and `<stdalign.h>` no longer define them as macros. `constexpr`, `nullptr`, `typeof`,
+`typeof_unqual` and `_BitInt` are reserved and refused as not supported. So a program that uses one of these words as a
+name builds under C11 and not under C23.
+
+Code that must build under both can test
 the version:
 
 <!-- check: args -std=c99 -->
@@ -468,7 +476,7 @@ These macros are defined in every source file:
 | Macro | Value |
 |---|---|
 | `__STDC__` | `1` |
-| `__STDC_VERSION__` | `201112L`, or `199901L` with `-std=c99` |
+| `__STDC_VERSION__` | `201112L`; `199901L` with `-std=c99`, `202311L` with `-std=c23` |
 | `__STDC_HOSTED__` | `0`: a freestanding implementation |
 | `__STDC_NO_ATOMICS__`, `__STDC_NO_COMPLEX__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__` | `1`, in C11 mode (section 5.1) |
 | `__STDC_UTF_16__`, `__STDC_UTF_32__` | `1`, in C11 mode: `char16_t` and `char32_t` hold UTF-16 and UTF-32 |

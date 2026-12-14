@@ -19,7 +19,7 @@ static void __assert_fail(const char *where, const char *func, const char *what)
 
 #define __ASSERT_STR2(x) #x
 #define __ASSERT_STR(x) __ASSERT_STR2(x)
-#if __STDC_VERSION__ >= 201112L
+#if __STDC_VERSION__ >= 201112L && __STDC_VERSION__ < 202311L
 #define static_assert _Static_assert
 #endif
 #endif

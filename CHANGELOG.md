@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`, the first step of C23 support: `__STDC_VERSION__` is `202311L`, and `bool`, `true`, `false`, `alignas`,
+  `alignof`, `static_assert` and `thread_local` are keywords. `constexpr`, `nullptr`, `typeof`, `typeof_unqual` and `_BitInt`
+  are reserved and refused. Nothing else of C23 comes with it; C11 is still the default and is unchanged.
 * Variably modified types (C99 6.7.5.2): any array dimension may be found at run time, in variable length arrays, pointers
   (`int (*p)[n]`), typedefs, casts and parameters (`int a[n][m]`). Before, only the first dimension of an automatic array
   could vary. `[*]` and a missing inner size in a function definition are now errors. A program without such types compiles

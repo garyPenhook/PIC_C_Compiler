@@ -5,6 +5,7 @@ use crate::lex::{
     Number, Tk, Token, body_of, char_value, parse_number, prefix_of, unescape, unescape_wide,
     wide_kind,
 };
+use crate::pp::Std;
 use backend::diag::{Diagnostics, Span};
 use std::collections::HashMap;
 
@@ -56,7 +57,49 @@ const STORAGE_KW: &[&str] = &[
 ];
 const FN_KW: &[&str] = &["inline", "__inline", "__inline__", "_Noreturn"];
 
-pub fn parse(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Item>> {
+/// The C23 keywords that are another spelling of one read already (6.4.1p2).
+const C23_SPELLING: &[(&str, &str)] = &[
+    ("bool", "_Bool"),
+    ("alignas", "_Alignas"),
+    ("alignof", "_Alignof"),
+    ("static_assert", "_Static_assert"),
+    ("thread_local", "_Thread_local"),
+];
+
+/// The C23 keywords for what is not provided: they are no names all the same.
+const C23_NOT_YET: &[&str] = &["constexpr", "nullptr", "typeof", "typeof_unqual", "_BitInt"];
+
+/// Puts the C23 keywords in the terms of the rest of the parser, which reads none of them.
+fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>> {
+    let mut out = Vec::with_capacity(toks.len());
+    for mut t in toks {
+        if t.k != Tk::Ident {
+            out.push(t);
+            continue;
+        }
+        if C23_NOT_YET.contains(&t.text.as_str()) {
+            diags.error_with("E-UNSUPPORTED", t.span, format!("'{}' is not supported", t.text));
+            return None;
+        }
+        if let Some((_, old)) = C23_SPELLING.iter().find(|s| s.0 == t.text) {
+            t.text = old.to_string();
+        } else if t.text == "true" || t.text == "false" {
+            // a constant of type `bool` (6.4.4.5)
+            let value = if t.text == "true" { "1" } else { "0" };
+            for (k, text) in [(Tk::Punct, "("), (Tk::Punct, "("), (Tk::Ident, "_Bool"), (Tk::Punct, ")"), (Tk::Num, value), (Tk::Punct, ")")] {
+                let mut part = t.clone();
+                (part.k, part.text) = (k, text.to_string());
+                out.push(part);
+            }
+            continue;
+        }
+        out.push(t);
+    }
+    Some(out)
+}
+
+pub fn parse(toks: Vec<Token>, std: Std, diags: &mut Diagnostics) -> Option<Vec<Item>> {
+    let toks = if std == Std::C23 { c23_keywords(toks, diags)? } else { toks };
     let mut p = Parser {
         toks,
         pos: 0,
@@ -1797,14 +1840,14 @@ pub fn is_keyword(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pp::{Pp, Std};
+    use crate::pp::Pp;
     use std::path::PathBuf;
 
     fn parse_src(src: &str) -> (Option<Vec<Item>>, Diagnostics) {
         let mut pp = Pp::new(Std::C11, vec![], &[]);
         let toks = pp.run_text("t.c", src, PathBuf::new());
         let mut d = pp.diags;
-        let r = parse(toks, &mut d);
+        let r = parse(toks, Std::C11, &mut d);
         (r, d)
     }
     pub(super) fn ok(src: &str) -> Vec<Item> {
