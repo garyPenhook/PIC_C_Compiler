@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.0
 
 * `-std=c23`, the first step of C23 support: `__STDC_VERSION__` is `202311L`, and `bool`, `true`, `false`, `alignas`,
   `alignof`, `static_assert` and `thread_local` are keywords. `constexpr`, `nullptr`, `typeof`, `typeof_unqual` and `_BitInt`

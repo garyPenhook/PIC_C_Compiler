@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| AG | December 2026 | For `cpic` 0.19.0: variably modified types (section 5.3.9) and `-std=c23` (section 4.6.2); new measurements of `-O2` (section 4.6.10). |
 | AF | December 2026 | For `cpic` 0.18.0: `<assert.h>` (section 9.8.10). |
 | AE | December 2026 | For `cpic` 0.17.0: the source's comments are copied into `NAME.S` and `NAME.lst` (section 6.6). |
 | AD | December 2026 | For `cpic` 0.16.0: a build keeps `NAME.S` without `--save-temps` (sections 4.4.2 and 4.6.19). |
