@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* New: `<assert.h>`, with `assert` and `static_assert`. A failed assertion writes the file, line, function and expression
+  through `putch` and stops the program.
+
 ## 0.17.0
 
 * The comments of the C source are copied into the assembly file and the listing, above the instructions they belong to

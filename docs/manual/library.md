@@ -49,12 +49,13 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<iso646.h>` | `and`, `or`, `not` and the other alternative spellings | 9.8.6 |
 | `<stdalign.h>`, `<stdnoreturn.h>` | `alignas`, `alignof`, `noreturn` | 9.8.6 |
 | `<uchar.h>` | `char16_t`, `char32_t` | 9.8.6 |
+| `<assert.h>` | `assert`, `static_assert` | 9.8.10 |
 
 These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
 parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>`, `<stdio.h>`, `<math.h>` and `<errno.h>` that make sense on a PIC18 with no
-operating system, with `<inttypes.h>`, `<locale.h>` and `<tgmath.h>`.
+operating system, with `<assert.h>`, `<inttypes.h>`, `<locale.h>` and `<tgmath.h>`.
 
-There is no `<assert.h>`, `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>` or `<complex.h>`;
+There is no `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>` or `<complex.h>`;
 including one is `E-PP-INCLUDE`.
 
 ## 9.3 `<ctype.h>`
@@ -1416,6 +1417,39 @@ int main(void)
 }
 ```
 
+### 9.8.10 `<assert.h>`
+
+<!-- check: skip -->
+```c
+void assert(scalar expression);
+static_assert(constant-expression, "message");
+```
+
+`assert(e)` does nothing when `e` is non-zero. When it is zero it writes `file:line: function: e -- assertion failed` and a
+new line through `putch`, which the program defines as it does for `<stdio.h>` (section 9.6), and then stops as `abort`
+does (section 9.5.6): a loop that does nothing, from which a watchdog, if it is on, resets the part. With `NDEBUG` defined
+where the header is included, `assert` is `((void)0)` and `e` is not evaluated; each inclusion follows `NDEBUG` as it is
+then. The file name and the text of the expression take program memory in every assertion. `static_assert` is
+`_Static_assert` (C11 7.2).
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#include <assert.h>
+
+volatile char ok, done;
+volatile int level = 3;
+
+void putch(char c) { (void)c; }
+
+int main(void)
+{
+    assert(level < 10);
+    ok = 1;
+    done = 1;
+    return 0;
+}
+```
+
 ## 9.9 `<math.h>` and `<errno.h>`
 
 `<math.h>` has the functions and macros of C99 7.12. `float`, `double` and `long double` are the same type here, so `sin`,
@@ -1488,6 +1522,7 @@ int main(void)
 |---|---|---|
 | `abort` | `<stdlib.h>` | 9.5.6 |
 | `abs` | `<stdlib.h>` | 9.5.1 |
+| `assert`, `static_assert` | `<assert.h>` | 9.8.10 |
 | `atof`, `atoi`, `atol`, `atoll` | `<stdlib.h>` | 9.5.2 |
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
 | `CLRWDT` | `<cpic.h>` | 9.7.1 |

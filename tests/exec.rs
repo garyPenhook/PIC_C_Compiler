@@ -155,7 +155,8 @@ exec_tests!(
     extern_complete,
     tentative_array,
     tentative_struct,
-    di_race
+    di_race,
+    assert
 );
 
 /// The programs again, built with `-O2`: those with loops, switches, arithmetic and copies, which that option compiles

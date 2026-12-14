@@ -4416,8 +4416,8 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// `<stdio.h>` has functions that call `putch`, which the program defines only if it writes something: that none of
-    /// them is used is no call of a missing function.
+    /// `<stdio.h>` and `<assert.h>` have functions that call `putch`, which the program defines only if it writes something:
+    /// that none of them is used is no call of a missing function.
     fn only_unused_output(&self, name: &str) -> bool {
         let Some(putch) = self.fsyms.iter().position(|f| f.name == name && name == "putch") else {
             return false;
@@ -5660,9 +5660,9 @@ fn flash_bytes(ty: &CTy, vals: &[Option<Slot>]) -> Vec<u8> {
     bytes
 }
 
-/// Whether a function of this name is one of the output routines of `<stdio.h>`.
+/// Whether a function of this name is one of the library's that write through `putch`.
 fn of_header(n: &str) -> bool {
-    n.starts_with("__pf_") || n.starts_with("__vpf") || matches!(n, "puts" | "putchar" | "vprintf" | "vsprintf" | "vsnprintf")
+    n.starts_with("__pf_") || n.starts_with("__vpf") || matches!(n, "puts" | "putchar" | "vprintf" | "vsprintf" | "vsnprintf" | "__assert_fail")
 }
 
 /// Writes the constant `k` of one scalar of an initialiser into the image of its object.

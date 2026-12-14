@@ -35,8 +35,8 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
 
 ## Next
 1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
-2. The features chapter 12 of the manual lists as refused, and the headers section 9.2 says are not there (`<assert.h>`,
-   `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<complex.h>`).
+2. The features chapter 12 of the manual lists as refused, and the headers section 9.2 says are not there (`<setjmp.h>`,
+   `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<complex.h>`).
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. More dsPIC33 families (the CK64MC105 family of six parts is done), and the alternate interrupt vector table. (The enhanced mid-range
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)

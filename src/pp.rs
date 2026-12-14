@@ -85,6 +85,7 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("stdio.h", include_str!("../include/stdio.h")),
     ("math.h", include_str!("../include/math.h")),
     ("errno.h", include_str!("../include/errno.h")),
+    ("assert.h", include_str!("../include/assert.h")),
 ];
 
 /// The last second `__DATE__` can write in four digits: 9999-12-31 23:59:59 UTC.

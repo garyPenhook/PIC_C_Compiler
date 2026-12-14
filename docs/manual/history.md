@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| AF | December 2026 | For the next `cpic`: `<assert.h>` (section 9.8.10). |
 | AE | December 2026 | For `cpic` 0.17.0: the source's comments are copied into `NAME.S` and `NAME.lst` (section 6.6). |
 | AD | December 2026 | For `cpic` 0.16.0: a build keeps `NAME.S` without `--save-temps` (sections 4.4.2 and 4.6.19). |
 | AC | December 2026 | For `cpic` 0.15.0: section 5.13 says what data an optimised build leaves out, and how to keep a `const` object that nothing reads. |

@@ -75,7 +75,7 @@ const WIDE: &[&str] = &[
     "alias", "arg_order", "arrays", "bit_assign", "bitfields", "conf_c11", "conf_constexpr", "conf_decl", "conf_expr", "conf_func",
     "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
     "generic", "globals", "goto_dead", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
-    "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide",
+    "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide", "assert",
     "xcmacros", "flash_ptr_table", "const_agg", "const_copy", "xc8_bits", "xc8_const_at", "xc8_powerup", "ptr_narrow", "flash_reread", "ptr_index", "div_pair_gap",
 ];
 

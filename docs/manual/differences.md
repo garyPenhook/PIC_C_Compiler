@@ -60,12 +60,13 @@ installed.
 
 XC8's library is the Microchip Unified Standard Library, with the hosted headers `<assert.h>`, `<complex.h>`, `<errno.h>`,
 `<fenv.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>`, `<setjmp.h>`, `<signal.h>`, `<tgmath.h>`, `<time.h>`, `<wchar.h>` and
-`<wctype.h>`. `cpic` has `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>` and `<tgmath.h>` and not the others (section 9.2),
+`<wctype.h>`. `cpic` has `<assert.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>` and `<tgmath.h>` and not the others (section 9.2),
 and has fewer functions in the headers both have:
 
 | Topic | XC8 | `cpic` | This guide |
 |---|---|---|---|
 | `malloc`, `calloc`, `realloc`, `free` | a simple heap, sized with `-mheap` (5.4.7.1) | a heap of `_CPIC_HEAP_SIZE` bytes, a macro | 9.5.7 |
+| `assert` | prints the file, line and expression and aborts | also names the function; through `putch`, then a loop, as `abort` | 9.8.10 |
 | `printf` family | `printf`, `sprintf`, `snprintf`, `vprintf`, `vsprintf`, `vsnprintf`, and the `scanf` family (5.11.2) | the same without `scanf`; the format of `printf`, `sprintf` and `snprintf` must be a string literal | 9.6 |
 | `%a`, `%n`, a precision on integers and strings | supported | `%a` and `%n` not provided; the precision only in `vprintf`, `vsprintf` and `vsnprintf` | 9.6.3 |
 | the precision of `%f`, `%e`, `%g`; a width | not limited so | at most 9; at most 255 | 9.6.3 |
