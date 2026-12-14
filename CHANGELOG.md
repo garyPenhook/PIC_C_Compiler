@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0
 
 * New: `<assert.h>`, with `assert` and `static_assert`. A failed assertion writes the file, line, function and expression
   through `putch` and stops the program.

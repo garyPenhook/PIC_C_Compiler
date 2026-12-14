@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.17.0 (`cpic --version`). The comments of the C source are copied into the assembly file and the listing.
+Version 0.18.0 (`cpic --version`). `<assert.h>` is new, and on the PIC18 `pow` takes about 40% fewer cycles.
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
