@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+* PIC18 and PIC16: where a condition keeps a sum of bytes in a byte (`i + 1` inside `i < n`), an array index or a factor
+  of a product made of it is worked out in one byte. On the PIC18F27Q10 `benchmarks/bench.c` is 54 bytes smaller and takes
+  2% fewer cycles (with `-O2`, 176 bytes and 3%). `benchmarks/large/large.c` is 24 bytes smaller and takes 2% more cycles,
+  because the shared routines of the size optimisation now also reach into the division routine.
+
 ## 0.18.0
 
 * New: `<assert.h>`, with `assert` and `static_assert`. A failed assertion writes the file, line, function and expression

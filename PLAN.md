@@ -43,23 +43,13 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. More dsPIC33 families (the CK64MC105 family of six parts is done), and the alternate interrupt vector table. (The enhanced mid-range
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)
-5. Flash and RAM against Basil on the same program (`benchmarks/bench.c` and `bench.bas`, PIC18F27Q10): cpic 5686 bytes,
-   Basil 5484, RAM equal. What remains (measured 2026-12-09; the copies of a result into `volatile res[]` are the ones that
-   can be built in place only when the value is stored once, which crc32 is and the read-modify-write sums of adler32,
-   parse, ring, sine and search are not): arguments are copied with `movff`/`movlw` pairs where Basil keeps them in place;
-   cpic outlines 38 `__PL` helper routines to Basil's 24. A loop whose limit is a variable (`i < n`) is not turned into a
-   counting loop (only a constant limit is), but measured on 2026-12-09 that is worth 2 words and the counter's byte
-   only where nothing reads the counter, and none of the loops of `bench.c` is of that kind (each indexes with `i`, most
-   with a 16-bit `n`), so it would not close the gap. `p[i]` with a 16-bit `i` now goes to FSR0 directly (no gain on
-   `bench.c` either: it is used once there). A 16 x 16 -> 32 unsigned multiply helper was tried on 2026-12-09 and
-   dropped: `bench.c` has two such products, which save about 4 words each, and the helper costs about 25.
-   The `__PL` count is not a lever (measured 2026-12-09): with outlining off `bench.c` is 3192 words, with it 2851, and
-   stopping after any number of rounds never gives a smaller program than running to the end (10 rounds 2930, 20 2885,
-   30 2860, 34 and more 2851). Choosing the run by longest or by most sites instead of most words saved gives 2942 and
-   2874. The one `call __PL18` / `call __PL23` pair in the matrix loop occurs once, so a joint helper would cost more
-   than the 2 words it saves. The 109 words of the gap are the argument copies, not the helpers.
-   `prep_ab` no longer spills an operand anywhere in `bench.c` (measured 2026-12-09: the four that were left, the matrix
-   product's `mb[k * 6 + j]`, now go through `__A`), so no more is to be had from its temporaries.
+5. Flash and RAM against Basil on the same program (`benchmarks/bench.c` and `bench.bas`, PIC18F27Q10): cpic 5500 bytes,
+   Basil 5484, RAM 2 bytes less (measured 2026-12-14). Call arguments are no longer copied differently. Byte indexes and
+   factors that a condition bounds are now worked in a byte (`opt/byte_range.rs`). cpic's shift helpers step by whole
+   bytes, which is larger than Basil's and faster, on purpose. Tried before and dropped (2026-12-09): a 16 x 16 -> 32
+   unsigned multiply helper (two uses, the helper costs about 25 words and saves 8); turning `i < n` loops into counting
+   loops (2 words, and no loop of `bench.c` qualifies); another choice or number of outlined routines (all larger).
+   Seen in `large.c` and left: `a[j] = a[j - 1]` on 16-bit elements with a byte index goes through a temporary.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those

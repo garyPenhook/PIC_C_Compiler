@@ -157,7 +157,8 @@ exec_tests!(
     tentative_struct,
     di_race,
     assert,
-    fmulerr
+    fmulerr,
+    byte_range
 );
 
 /// The programs again, built with `-O2`: those with loops, switches, arithmetic and copies, which that option compiles
@@ -167,7 +168,7 @@ mod speed {
         ($($name:ident),* $(,)?) => { $( #[test] fn $name() { super::common::check_speed(stringify!($name), "16F18345"); } )* };
     }
 
-    speed_tests!(arith, shifts, shift_over, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr);
+    speed_tests!(arith, shifts, shift_over, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr, byte_range);
 
     /// On two PIC18: the program is larger than the flash of the PIC16 above.
     #[test]

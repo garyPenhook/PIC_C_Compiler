@@ -4123,6 +4123,8 @@ pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> 
 }
 
 mod array_init;
+pub(crate) mod byte_range;
+pub use byte_range::narrow_bounded_sums;
 mod duplicate;
 mod unused_data;
 pub use unused_data::drop_unused_data;

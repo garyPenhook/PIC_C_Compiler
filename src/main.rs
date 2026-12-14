@@ -530,6 +530,7 @@ fn real_main() -> ExitCode {
         if dev.device.family != "dspic33" {
             backend::opt::split_narrow_shifts(&mut program);
             backend::opt::narrow_loop_counters(&mut program);
+            backend::opt::narrow_bounded_sums(&mut program);
             backend::opt::narrow_scaled_indexes(&mut program);
         }
     }
