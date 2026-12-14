@@ -2042,17 +2042,22 @@ impl<'p> Gen<'p> {
             self.fo("movwf", &fh);
             return;
         }
-        // The pointee of a `ByRef` parameter itself (no index, no offset): the pointer goes straight to FSRn, not
-        // through `__A`, so `pass_redundant_lfsr` can see a second access to it and drop the reload.
+        // What a pointer points at, with no index (`*p`, `p->field`): the pointer goes straight to FSRn and any offset is
+        // added there, not through `__A`, at every optimisation level. When optimising, `pass_redundant_lfsr` can then
+        // see a second access to it and drop the reload.
         if let Base::Ptr(v) = &p.base
             && p.idx.is_none()
-            && p.off == 0
-            && self.tgt.opt
         {
             let m = self.mem_obj(*v, self.p.vars[*v].asm.clone());
             let (fl, fh) = (self.sfr_mem(&format!("FSR{n}L")), self.sfr_mem(&format!("FSR{n}H")));
             self.movff(&fl, &m);
             self.movff(&fh, &m.at(1));
+            if p.off != 0 {
+                self.ins(format!("movlw 0x{:02X}", p.off & 0xFF));
+                self.fop("addwf", &fl, "f");
+                self.ins(format!("movlw 0x{:02X}", (p.off >> 8) & 0xFF));
+                self.fop("addwfc", &fh, "f");
+            }
             return;
         }
         self.point_fsr_a(n, p);

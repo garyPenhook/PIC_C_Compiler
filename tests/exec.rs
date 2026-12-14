@@ -415,3 +415,19 @@ fn const_aggregates_at_every_level() {
     common::check_on_unoptimised("const_agg", "16F18076");
     common::check_on_forced("const_agg", "18F27Q10");
 }
+
+#[test]
+fn ptr_field_unoptimised() {
+    common::check_on_unoptimised("ptr_field", "18F27Q10");
+    common::check_on_unoptimised("ptr_field", "18F16Q41");
+}
+
+#[test]
+fn ptr_field_q41() {
+    common::check_on("ptr_field", "18F16Q41");
+}
+
+#[test]
+fn ptr_field_for_speed() {
+    common::check_speed("ptr_field", "16F18345");
+}
