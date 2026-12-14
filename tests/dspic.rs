@@ -64,6 +64,8 @@ const NOT_FOR_THIS_PART: &[&str] = &[
     "xc8_powerup",
     // initialised `__at` tables, which the dsPIC33 refuses
     "xc8_const_at",
+    // checks the PIC18's assembly routine for a product's rounding error against the C that every other target uses
+    "fmulerr",
 ];
 
 /// Programs whose results XC-DSC does not give, because cpic follows XC8 where the two differ (the size of an enumeration,
