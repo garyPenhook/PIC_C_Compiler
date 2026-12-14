@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0
 
 * The comments of the C source are copied into the assembly file and the listing, above the instructions they belong to
   (PIC18 and PIC16). The code is unchanged.

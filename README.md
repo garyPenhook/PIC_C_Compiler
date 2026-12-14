@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.16.0 (`cpic --version`). A build keeps the assembly file, `NAME.S`, beside the hex file.
+Version 0.17.0 (`cpic --version`). The comments of the C source are copied into the assembly file and the listing.
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
