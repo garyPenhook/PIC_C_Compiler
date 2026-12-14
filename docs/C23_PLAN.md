@@ -19,12 +19,14 @@ N3220 decides. Sections that bear on this plan:
 | variadic macros, `__VA_OPT__` | 17.4, 17.5 |
 | `typeof`, `auto` | 18.3 |
 
-## The obstacle to conformance: `double`
+## `double` stays 32-bit: no claim of conformance
 
 `<float.h>` must give `DBL_DIG` of at least 10 and `DBL_EPSILON` of at most 1E-9 (5.2.5.3.3). cpic's `double` is IEEE
 single precision (as XC8's is), so `DBL_DIG` is 6. This was already so under C99 and C11, and `CONFORMANCE.md` records it.
-Without a 64-bit `double` cpic can offer C23's features but cannot claim to conform. A 64-bit `double` means a second
-soft-float library and is a project of its own. **Decide this first.**
+
+Decided on 2026-12-14: there will be no 64-bit `double`. An 8-bit program rarely needs one, and scaled integers usually
+serve better where `float` falls short, while it would take a second soft-float library, `<math.h>` and formatted output,
+and twice the RAM for every value. cpic offers C23's features and does not claim to conform; the documentation says so.
 
 ## Where it stands
 
@@ -140,6 +142,5 @@ or leaves its feature macro undefined.
 
 ## Decisions to take before starting
 
-1. A 64-bit `double`, or C23 features without a claim of conformance.
-2. Whether `-std=c23` becomes the default when the plan is done.
-3. Whether `_BitInt` is in the first release. Without it that release cannot claim C23.
+1. Whether `-std=c23` becomes the default when the plan is done.
+2. Whether `_BitInt` is in the first release.
