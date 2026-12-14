@@ -4,6 +4,8 @@
 
 * New: `<assert.h>`, with `assert` and `static_assert`. A failed assertion writes the file, line, function and expression
   through `putch` and stops the program.
+* PIC18: `pow` takes about 40% fewer cycles, with the same results. Other functions of `<math.h>` that need the error of a
+  product get it the same faster way; a program using `sin`, `cos` or `tan` is 24 bytes larger.
 
 ## 0.17.0
 

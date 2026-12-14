@@ -51,7 +51,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 ## Library
 
 `<ctype.h>`, `<string.h>`, `<stdlib.h>` (conversions, `rand`, `qsort`, `bsearch`, a heap), `<stdio.h>` (`printf`, `sprintf`,
-`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<math.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<tgmath.h>`, and the freestanding headers `<float.h>`,
+`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<assert.h>`, `<math.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<tgmath.h>`, and the freestanding headers `<float.h>`,
 `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`, `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`,
 `<stdnoreturn.h>` and `<uchar.h>`.
 

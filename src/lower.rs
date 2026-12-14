@@ -4941,7 +4941,7 @@ impl<'a> Lower<'a> {
         // generators' own, which takes its operands in `__A` and `__B` and leaves the result in `__A`; the C bodies serve
         // the dsPIC33.
         if self.dev.device.family != "dspic33" && funcs.iter().any(|f| f.name == "__f_pack") {
-            for f in funcs.iter_mut().filter(|f| matches!(f.name.as_str(), "__fadd" | "__fmul" | "__fdiv")) {
+            for f in funcs.iter_mut().filter(|f| matches!(f.name.as_str(), "__fadd" | "__fmul" | "__fdiv" | "__fmulerr")) {
                 f.reg = true;
                 f.body = vec![S { st: St::Return, span: f.span }];
             }

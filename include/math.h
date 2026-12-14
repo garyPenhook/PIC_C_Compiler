@@ -480,12 +480,18 @@ static float remainder(float x, float y)
 /* The exact product of a and b as p + (the value returned in *e), when nothing overflows or underflows (Dekker). */
 static float __m_twoprod(float a, float b, float *e)
 {
-    float p = a * b, ah, al, bh, bl;
+    float p = a * b;
+#ifdef __PIC18__
+    /* the hardware multiplier gives the error at once */
+    *e = __m_f(__fmulerr(__m_u(a), __m_u(b)));
+#else
+    float ah, al, bh, bl;
     ah = __m_f(__m_u(a) & (__m_u32)0xFFFFF000UL);
     al = a - ah;
     bh = __m_f(__m_u(b) & (__m_u32)0xFFFFF000UL);
     bl = b - bh;
     *e = ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+#endif
     return p;
 }
 
@@ -494,6 +500,14 @@ static float __m_twosum(float a, float b, float *e)
 {
     float s = a + b, t = s - a;
     *e = (a - (s - t)) + (b - t);
+    return s;
+}
+
+/* The same for an `a` that is zero or not smaller in magnitude than `b` (Dekker): half the operations */
+static float __m_fastsum(float a, float b, float *e)
+{
+    float s = a + b;
+    *e = b - (s - a);
     return s;
 }
 
@@ -894,7 +908,7 @@ static float __m_log2wide(float x, float *lo)
     float f, s, sl, d, dl, p, pe, z, c, ce, h, he, t, tl, k;
     k = (float)__m_logsplit(x, &f);
     /* s = f / (2 + f) as s + sl */
-    d = __m_twosum(2.0f, f, &dl);
+    d = __m_fastsum(2.0f, f, &dl);
     s = f / d;
     p = __m_twoprod(s, d, &pe);
     sl = (((f - p) - pe) - s * dl) / d;
@@ -906,15 +920,15 @@ static float __m_log2wide(float x, float *lo)
     t = __m_twoprod(c, 0.666666686534881591796875f, &tl);
     tl = tl + c * -1.9868215517e-08f + ce * 0.6666666865f;
     tl = tl + c * z * (((0.19139915704727173f * z + 0.22204039990901947f) * z + 0.28571537137031555f) * z + 0.4000000059604645f);
-    h = __m_twosum(2.0f * s, t, &he);
+    h = __m_fastsum(2.0f * s, t, &he);
     he = he + tl + 2.0f * sl;
-    h = __m_twosum(h, he, &he);
+    h = __m_fastsum(h, he, &he);
     /* times 1/ln 2, plus k */
     t = __m_twoprod(h, 1.44269502162933349609375f, &tl);
     tl = tl + h * 1.9259630335e-08f + he * 1.4426950216f;
-    t = __m_twosum(k, t, &he);
+    t = __m_fastsum(k, t, &he);
     he = he + tl;
-    return __m_twosum(t, he, lo);
+    return __m_fastsum(t, he, lo);
 }
 
 /* 0: y is not a whole number; 1: an odd one; 2: an even one */

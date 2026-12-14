@@ -17,18 +17,21 @@ operation is slower or larger than XC8's with `-Os`, and cpic is the most accura
 | mul | 181 | 455 | 176 |   | mul | 384 | 606 | 458 |
 | div | 621 | 1261 | 822 |   | div | 300 | 504 | 424 |
 | sqrt | 1880 | 2247 | 3106 |   | sqrt | 614 | 698 | 1120 |
-| exp | 4834 | 7498 | 4185 |   | exp | 2626 | 3662 | 1896 |
-| log | 4988 | 10276 | 3838 |   | log | 2936 | 3242 | 1908 |
-| log10 | 7109 | 13206 | 4034 |   | log10 | 3458 | 3596 | 1972 |
-| pow | 36655 | 38984 | 8534 |   | pow | 7204 | 10096 | 2990 |
-| sin | 4155 | 6809 | 3821 |   | sin | 3702 | 3982 | 1792 |
-| cos | 4213 | 6744 | 4003 |   | cos | 3668 | 4000 | 1852 |
-| tan | 7502 | 8627 | 8704 |   | tan | 4040 | 4118 | 2274 |
+| exp | 4834 | 7498 | 4185 |   | exp | 2632 | 3662 | 1896 |
+| log | 4988 | 10276 | 3838 |   | log | 2934 | 3242 | 1908 |
+| log10 | 7109 | 13206 | 4034 |   | log10 | 3456 | 3596 | 1972 |
+| pow | 21598 | 38984 | 8534 |   | pow | 7018 | 10096 | 2990 |
+| sin | 4155 | 6809 | 3821 |   | sin | 3726 | 3982 | 1792 |
+| cos | 4213 | 6744 | 4003 |   | cos | 3692 | 4000 | 1852 |
+| tan | 7502 | 8627 | 8704 |   | tan | 4064 | 4118 | 2274 |
 
-A program using all twelve: cpic 14176 bytes, XC8 -Os 19560, Basil 4922.
+A program using all twelve: cpic 14282 bytes, XC8 -Os 19560, Basil 4922.
 
-What is left, against Basil (which is less accurate): `pow` takes four times Basil's cycles, and a program using all
-twelve is nearly three times Basil's size. Multiply and divide end alike: a tail shared between them would save some 50
+What is left, against Basil (which is less accurate): `pow` takes two and a half times Basil's cycles, and a program using
+all twelve is nearly three times Basil's size. Most of `pow` is `__m_log2wide`'s compensated sums in soft floating point;
+going lower means working its logarithm in fixed point. On the PIC18 the error of a product comes from `__fmulerr`, in
+assembly (measured 2026-12-14: `pow` 36655 cycles before, 21623 after); the PIC16 still works it in C.
+Multiply and divide end alike: a tail shared between them would save some 50
 bytes in a program with both.
 
 Measure a change with `tools/float-bench/float_bench.py`, which prints these tables (cargo build --release first).

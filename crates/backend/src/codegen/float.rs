@@ -204,7 +204,7 @@ impl Gen<'_> {
         let [a0, a1, a2, a3] = [0, 1, 2, 3].map(|i| self.a(i));
         let [b0, b1, b2, b3] = [0, 1, 2, 3].map(|i| self.b(i));
         let sign = self.d(2);
-        let [special, zero, infinity, nan, left, normal, up, pack] = std::array::from_fn(|_| self.fresh());
+        let [special, zero, infinity, nan, up, pack] = std::array::from_fn(|_| self.fresh());
         let finite: [String; 2] = std::array::from_fn(|_| self.fresh());
 
         self.fop("movf", &b3, "w");
@@ -226,54 +226,9 @@ impl Gen<'_> {
         self.fbit("bsf", &a2, 7);
         self.fbit("bsf", &b2, 7);
 
-        let p = [self.c(0), self.c(1), self.c(2), self.c(3), self.d(0), self.d(1)];
-        let ma = [a0.clone(), a1.clone(), a2.clone()];
-        let mb = [b0.clone(), b1.clone(), b2.clone()];
-        // the products that do not overlap give the sum its first value
-        for i in 0..3 {
-            self.fop("movf", &ma[i], "w");
-            self.fo("mulwf", &mb[i]);
-            self.movff_sfr(&p[2 * i], "PRODL");
-            self.movff_sfr(&p[2 * i + 1], "PRODH");
-        }
-        for (i, j) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
-            self.fop("movf", &ma[i], "w");
-            self.fo("mulwf", &mb[j]);
-            let at = i + j;
-            self.ins("movf PRODL, w, c");
-            self.fop("addwf", &p[at], "f");
-            self.ins("movf PRODH, w, c");
-            self.fop("addwfc", &p[at + 1], "f");
-            if at + 2 < 6 {
-                self.ins("movlw 0");
-                for x in &p[at + 2..] {
-                    self.fop("addwfc", x, "f");
-                }
-            }
-        }
+        let p = self.f_mantissa_product();
 
-        // `__B3:__A3` is the biased exponent, `ea + eb - 127`, as a signed word
-        self.fop("movf", &b3, "w");
-        self.fop("addwf", &a3, "f");
-        self.fo("clrf", &b3);
-        self.fop("rlcf", &b3, "f");
-        self.ins("movlw 127");
-        self.fop("subwf", &a3, "f");
-        self.ins("movlw 0");
-        self.fop("subwfb", &b3, "f");
-        // the leading one is bit 47 or bit 46 of the product: bring it to bit 47
-        self.fbit("btfss", &p[5], 7);
-        self.br(Cc::Always, &left);
-        self.fop("incf", &a3, "f");
-        self.ins("btfsc STATUS, 2, c");
-        self.fop("incf", &b3, "f");
-        self.br(Cc::Always, &normal);
-        self.label(&left);
-        self.ins("bcf STATUS, 0, c");
-        for x in &p {
-            self.fop("rlcf", x, "f");
-        }
-        self.label(&normal);
+        self.f_product_normal(&p);
         for (from, to) in [(&p[3], &a0), (&p[4], &a1), (&p[5], &a2)] {
             self.fop("movf", from, "w");
             self.fo("movwf", to);
@@ -327,6 +282,191 @@ impl Gen<'_> {
             self.br(Cc::Z, &nan);
         }
         self.f_inf_nan_tail(&sign, &infinity, &nan);
+    }
+
+    /// The 48-bit product of the mantissas in `__A2..__A0` and `__B2..__B0`, their leading ones set, from nine 8 by 8
+    /// multiplications: `__C0..__C3, __D0, __D1`, the low byte first.
+    fn f_mantissa_product(&mut self) -> [Mem; 6] {
+        let p = [self.c(0), self.c(1), self.c(2), self.c(3), self.d(0), self.d(1)];
+        let ma = [0, 1, 2].map(|i| self.a(i));
+        let mb = [0, 1, 2].map(|i| self.b(i));
+        // the products that do not overlap give the sum its first value
+        for i in 0..3 {
+            self.fop("movf", &ma[i], "w");
+            self.fo("mulwf", &mb[i]);
+            self.movff_sfr(&p[2 * i], "PRODL");
+            self.movff_sfr(&p[2 * i + 1], "PRODH");
+        }
+        for (i, j) in [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)] {
+            self.fop("movf", &ma[i], "w");
+            self.fo("mulwf", &mb[j]);
+            let at = i + j;
+            self.ins("movf PRODL, w, c");
+            self.fop("addwf", &p[at], "f");
+            self.ins("movf PRODH, w, c");
+            self.fop("addwfc", &p[at + 1], "f");
+            if at + 2 < 6 {
+                self.ins("movlw 0");
+                for x in &p[at + 2..] {
+                    self.fop("addwfc", x, "f");
+                }
+            }
+        }
+        p
+    }
+
+    /// `__B3:__A3`, the two exponents apart in `__A3` and `__B3`, made `ea + eb - 127` as a signed word and the product
+    /// of the mantissas brought to have its leading one at bit 47, which may add one to the exponent.
+    fn f_product_normal(&mut self, p: &[Mem; 6]) {
+        let (a3, b3) = (self.a(3), self.b(3));
+        let [left, normal] = std::array::from_fn(|_| self.fresh());
+        // `__B3:__A3` is the biased exponent, `ea + eb - 127`, as a signed word
+        self.fop("movf", &b3, "w");
+        self.fop("addwf", &a3, "f");
+        self.fo("clrf", &b3);
+        self.fop("rlcf", &b3, "f");
+        self.ins("movlw 127");
+        self.fop("subwf", &a3, "f");
+        self.ins("movlw 0");
+        self.fop("subwfb", &b3, "f");
+        // the leading one is bit 47 or bit 46 of the product: bring it to bit 47
+        self.fbit("btfss", &p[5], 7);
+        self.br(Cc::Always, &left);
+        self.fop("incf", &a3, "f");
+        self.ins("btfsc STATUS, 2, c");
+        self.fop("incf", &b3, "f");
+        self.br(Cc::Always, &normal);
+        self.label(&left);
+        self.ins("bcf STATUS, 0, c");
+        for x in p {
+            self.fop("rlcf", x, "f");
+        }
+        self.label(&normal);
+    }
+
+    /// `__fmulerr`: what rounding `__A` * `__B` lost, `a * b - (float)(a * b)`, exact, into `__A`. It is +0 where the
+    /// product is exact, and where an operand or the rounded product is not a normal number.
+    pub(super) fn emit_fmulerr(&mut self) {
+        let [a0, a1, a2, a3] = [0, 1, 2, 3].map(|i| self.a(i));
+        let [b2, b3] = [2, 3].map(|i| self.b(i));
+        let sign = self.d(2);
+        let [none, down, up, carries, have, bytes, bits] = std::array::from_fn(|_| self.fresh());
+
+        self.fop("movf", &b3, "w");
+        self.fop("xorwf", &a3, "w");
+        self.fo("movwf", &sign);
+        for (lo, hi) in [(&a2, &a3), (&b2, &b3)] {
+            self.fop("rlcf", lo, "w");
+            self.fop("rlcf", hi, "f");
+        }
+        for e in [&a3, &b3] {
+            self.fop("incf", e, "w");
+            self.br(Cc::Z, &none);
+            self.fop("movf", e, "w");
+            self.br(Cc::Z, &none);
+        }
+        self.fbit("bsf", &a2, 7);
+        self.fbit("bsf", &b2, 7);
+        let p = self.f_mantissa_product();
+        self.f_product_normal(&p);
+        // a product out of range has no error to give
+        self.fop("movf", &b3, "w");
+        self.br(Cc::Nz, &none);
+        self.fop("incf", &a3, "w");
+        self.br(Cc::Z, &none);
+        self.fop("movf", &a3, "w");
+        self.br(Cc::Z, &none);
+        // the product was rounded up when the low half is over a half, or a half and the mantissa odd: the error is then
+        // what is missing to the next step, of the opposite sign
+        self.fbit("btfss", &p[2], 7);
+        self.br(Cc::Always, &down);
+        self.ins("movlw 0x7F");
+        self.fop("andwf", &p[2], "w");
+        self.fop("iorwf", &p[1], "w");
+        self.fop("iorwf", &p[0], "w");
+        self.br(Cc::Nz, &up);
+        self.fbit("btfss", &p[3], 0);
+        self.br(Cc::Always, &down);
+        self.label(&up);
+        // a round up that carries out of the largest exponent makes the product an infinity
+        self.fop("movf", &p[3], "w");
+        self.fop("andwf", &p[4], "w");
+        self.fop("andwf", &p[5], "w");
+        self.ins("addlw 1");
+        self.br(Cc::Nz, &carries);
+        self.fop("movf", &a3, "w");
+        self.ins("addlw 2");
+        self.br(Cc::Z, &none);
+        self.label(&carries);
+        for x in &p[..3] {
+            self.fop("comf", x, "f");
+        }
+        self.ins("movlw 1");
+        self.fop("addwf", &p[0], "f");
+        self.ins("movlw 0");
+        self.fop("addwfc", &p[1], "f");
+        self.fop("addwfc", &p[2], "f");
+        self.ins("movlw 0x80");
+        self.fop("xorwf", &sign, "f");
+        self.label(&down);
+        self.fop("movf", &p[0], "w");
+        self.fop("iorwf", &p[1], "w");
+        self.fop("iorwf", &p[2], "w");
+        self.br(Cc::Z, &none);
+        // the error is `__C2..__C0` at 24 places below the product: brought to a mantissa's leading one
+        self.ins("movlw 24");
+        self.fop("subwf", &a3, "f");
+        self.ins("movlw 0");
+        self.fop("subwfb", &b3, "f");
+        self.label(&bytes);
+        self.fop("movf", &p[2], "w");
+        self.br(Cc::Nz, &bits);
+        for (from, to) in [(&p[1], &p[2]), (&p[0], &p[1])] {
+            self.fop("movf", from, "w");
+            self.fo("movwf", to);
+        }
+        self.fo("clrf", &p[0]);
+        self.ins("movlw 8");
+        self.fop("subwf", &a3, "f");
+        self.ins("movlw 0");
+        self.fop("subwfb", &b3, "f");
+        self.br(Cc::Always, &bytes);
+        self.label(&bits);
+        self.fbit("btfsc", &p[2], 7);
+        self.br(Cc::Always, &have);
+        self.ins("bcf STATUS, 0, c");
+        for x in &p[..3] {
+            self.fop("rlcf", x, "f");
+        }
+        self.ins("movlw 1");
+        self.fop("subwf", &a3, "f");
+        self.ins("movlw 0");
+        self.fop("subwfb", &b3, "f");
+        self.br(Cc::Always, &bits);
+        self.label(&have);
+        // too small for a normal number
+        self.fbit("btfsc", &b3, 7);
+        self.br(Cc::Always, &none);
+        self.fop("movf", &a3, "w");
+        self.br(Cc::Z, &none);
+        for (from, to) in [(&p[0], &a0), (&p[1], &a1), (&p[2], &a2)] {
+            self.fop("movf", from, "w");
+            self.fo("movwf", to);
+        }
+        // the exponent is in `__A3`: its low bit goes to the top of `__A2`, and the sign above the rest
+        self.ins("bcf STATUS, 0, c");
+        self.fop("rrcf", &a3, "f");
+        self.fbit("bcf", &a2, 7);
+        self.ins("btfsc STATUS, 0, c");
+        self.fbit("bsf", &a2, 7);
+        self.fbit("btfsc", &sign, 7);
+        self.fbit("bsf", &a3, 7);
+        self.ins("return");
+        self.label(&none);
+        for x in [&a0, &a1, &a2, &a3] {
+            self.fo("clrf", x);
+        }
+        self.ins("return");
     }
 
     /// `__fdiv`: `__A` / `__B` into `__A`. The quotient of the mantissas is made in `__C0..__C2` by 24 steps of

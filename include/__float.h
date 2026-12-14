@@ -132,6 +132,15 @@ static unsigned long __fmul(unsigned long a, unsigned long b)
     return __f_pack(neg, e, (hi << 1) | (lo >> 23), (unsigned char)((lo >> 22) & 1), (unsigned char)((lo & 0x3FFFFFUL) != 0));
 }
 
+#ifdef __PIC18__
+/* What rounding `a * b` lost, exact, for `__m_twoprod` of <math.h>: assembly alone (crates/backend/src/codegen/float.rs),
+   which takes the place of this body. */
+static unsigned long __fmulerr(unsigned long a, unsigned long b)
+{
+    return a & b;
+}
+#endif
+
 /* Assembly on the PIC18 and PIC16, like __fadd. */
 static unsigned long __fdiv(unsigned long a, unsigned long b)
 {
