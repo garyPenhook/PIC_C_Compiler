@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.1
+
+* PIC18: an access through a pointer (`*p`, `p->field`) loads the pointer straight into FSR0, and adds the field's offset
+  there, without first copying it through the scratch registers. It saves 4 words an access: `p->field` at every
+  optimisation level, `*p` with `-O0`. On the PIC18F27Q10, `benchmarks/large/large.c` is 1050 bytes smaller with `-O0` and
+  404 bytes with `-O2`, and `benchmarks/bench.c` is 104 bytes smaller with `-O0`.
+
 ## 0.19.0
 
 * `-std=c23`, the first step of C23 support: `__STDC_VERSION__` is `202311L`, and `bool`, `true`, `false`, `alignas`,
