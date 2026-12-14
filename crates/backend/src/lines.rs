@@ -4,7 +4,7 @@
 //! statement, but the marks stand between instructions that some peephole passes look at together. So the program is
 //! built without them, and the marks are copied onto it from a second run: debugging information never changes the code.
 
-fn is_mark(line: &str) -> bool {
+pub(crate) fn is_mark(line: &str) -> bool {
     let t = line.trim_start();
     t.starts_with("#line ") || t.starts_with(".loc ") || t.starts_with(".file ")
 }

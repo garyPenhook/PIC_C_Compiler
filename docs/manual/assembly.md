@@ -123,7 +123,13 @@ source, build with `-O0` (section 4.6.10), where each statement's code is where 
 The code is placed as the compiler wrote it: the section is absolute, so each instruction is at the address the compiler
 computed, as the listing (section 6.6) and the map file (section 7.4) show. The work an assembly optimiser would do is done by the compiler (section 5.13), which knows the C program.
 
-## 6.6 Listing files
+## 6.6 Listing files and comments
+
+On the PIC18 and PIC16 the comments of the C source are copied into both `NAME.S` and `NAME.lst`, above the instructions
+they belong to: the comment lines directly above a statement, the one at its end (in the listing, as part of the quoted
+line), the comment above its function and the one the file begins with, which goes at the top. Each is written once. They are in the order of the
+instructions, which is not always that of the source. A comment with no instructions to stand above is left out: one on a
+declaration, or on code the optimiser removed. Comments of assembly modules are not copied.
 
 Every build writes a listing (section 4.6.19): each C statement above its instructions, the address of each, the RAM map and the
 size of each routine. The `.S` file holds no source line marks: `cpic` gives the assembler those for

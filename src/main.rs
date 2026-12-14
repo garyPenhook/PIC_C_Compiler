@@ -99,17 +99,28 @@ fn discard_temps(hex: &Path) {
     }
 }
 
+/// A source file whose comments go in the assembly and the listing: the program's own, not the compiler's headers.
+fn commented_source(file: &str) -> Option<String> {
+    // a mark names a source file in full; what it names otherwise (`<xc.h>`, the runtime) is not one
+    Path::new(file).is_absolute().then(|| std::fs::read_to_string(file).ok()).flatten()
+}
+
 /// The `--lst` listing of a PIC18 or PIC16 program: each source line above its instructions and their addresses.
-fn listing_text(asm: &str, modules: &Modules) -> String {
+fn listing_text(asm: &str, modules: &Modules, sources_c: &[String]) -> String {
     let sources = std::cell::RefCell::new(std::collections::HashMap::<String, Vec<String>>::new());
-    let mut text = backend::listing::listing(asm, &|file, line| {
+    let mut comments = backend::comments::Comments::new(&commented_source);
+    let lookup = |file: &str, line: u32| {
         let mut sources = sources.borrow_mut();
         let lines = sources.entry(file.to_string()).or_insert_with(|| {
             let text = pp::builtin_header(file).map(str::to_string).or_else(|| std::fs::read_to_string(file).ok());
             text.unwrap_or_default().lines().map(str::to_string).collect()
         });
         lines.get((line as usize).checked_sub(1)?).cloned()
-    });
+    };
+    // the files' headings are taken first, so that they are at the top and not above the first instruction
+    let top = backend::comments::head("\n", sources_c, &mut comments);
+    let mut text = backend::listing::listing(asm, &lookup, &mut comments);
+    text.insert_str(text.find('\n').map_or(text.len(), |n| n + 1), &top[1..]);
     if !modules.files.is_empty() {
         text.push_str("\n; The code of the assembly modules is not listed.\n");
     }
@@ -599,7 +610,15 @@ fn real_main() -> ExitCode {
         stems.push(stem);
     }
     // the assembler is given the marks of the source lines, which it puts in the debug information; the file that is kept
-    // is without them
+    // is without them. On the PIC18 and PIC16 both have the source's comments; the listing, made from the text without
+    // them, places its own
+    let uncommented = generated.out.text.clone();
+    let sources_c: Vec<String> = target.debug_files.iter().filter(|f| f.ends_with(".c")).cloned().collect();
+    if dev.device.family != "dspic33" {
+        let mut comments = backend::comments::Comments::new(&commented_source);
+        let headed = backend::comments::head(&uncommented, &sources_c, &mut comments);
+        generated.out.text = backend::comments::annotate(&headed, &mut comments);
+    }
     let clean = backend::lines::strip(&generated.out.text);
     let write_asm = |text: &str| std::fs::write(&asm_path, text).map_err(|e| format!("cannot write {}: {e}", asm_path.display()));
     if let Err(e) = write_asm(&clean) {
@@ -612,7 +631,7 @@ fn real_main() -> ExitCode {
     let dspic = dev.device.family == "dspic33";
     // on the PIC18 and PIC16 the listing is made from the assembly; on the dsPIC33, after the link, from the ELF file
     if !dspic {
-        let text = listing_text(&generated.out.text, &modules);
+        let text = listing_text(&uncommented, &modules, &sources_c);
         if let Err(e) = std::fs::write(&lst_path, text) {
             return fail(format!("cannot write {}: {e}", lst_path.display()));
         }

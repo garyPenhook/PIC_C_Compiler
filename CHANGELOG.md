@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* The comments of the C source are copied into the assembly file and the listing, above the instructions they belong to
+  (PIC18 and PIC16). The code is unchanged.
+
 ## 0.16.0
 
 * A build keeps the assembly file, `NAME.S`, beside the hex file. Before, it was removed unless `--save-temps` or `-S`

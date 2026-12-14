@@ -7,6 +7,7 @@ pub mod asm;
 pub mod codegen;
 pub mod codegen16;
 pub mod codegen33;
+pub mod comments;
 pub mod cycles;
 pub mod diag;
 pub mod driver;

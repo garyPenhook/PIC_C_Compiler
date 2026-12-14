@@ -2,10 +2,11 @@
 //!
 //! The `.S` file is what pic-as reads, so it carries things a person does not want to read: a `#line` before every
 //! instruction of a debug build, long mangled names, one `PSECT` per variable. The listing drops all of that and
-//! shows what is useful: the source statement above the instructions it became, the word address of every
+//! shows what is useful: the source's comments and statement above the instructions it became, the word address of every
 //! instruction, the source names of the variables, and a RAM map and a size per routine.
 
 use crate::asm::{words_of, words_of16};
+use crate::comments::Comments;
 use std::collections::{HashMap, HashSet};
 
 struct Var {
@@ -16,7 +17,7 @@ struct Var {
 
 /// Instruction addresses are printed in bytes for the 18F (the unit of the map file and the debugger), in words for
 /// the 16F.
-pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> String {
+pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>, comments: &mut Comments) -> String {
     let enhanced = asm.contains("delta=2");
     let relocatable = asm.contains("reloc=");
     let unit: u32 = if enhanced { 1 } else { 2 };
@@ -106,7 +107,7 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
     // The code, one row per line: address, text, and which source line it belongs to.
     enum Row {
         Banner(String),
-        Src(String),
+        Src(Vec<String>, String),
         Note(String),
         Label(u32, String),
         Ins(u32, String),
@@ -167,7 +168,8 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
             if let Some((f, n)) = &cur {
                 let text = lookup(f, *n).unwrap_or_default();
                 let file = f.rsplit('/').next().unwrap_or(f);
-                rows.push(Row::Src(if file == "cpic-runtime.s" { "(start-up and runtime)".into() } else { format!("{file}:{n}  {}", text.trim()) }));
+                let above = comments.take(f, *n, false);
+                rows.push(Row::Src(above, if file == "cpic-runtime.s" { "(start-up and runtime)".into() } else { format!("{file}:{n}  {}", text.trim()) }));
             }
             shown = cur.clone();
         }
@@ -225,7 +227,12 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>) -> Strin
         match r {
             Row::Banner(b) => out.push_str(&format!("\n; ---- {b}\n")),
             Row::Note(s) => out.push_str(&format!("          ; {s}\n")),
-            Row::Src(s) => out.push_str(&format!("\n      ; {s}\n")),
+            Row::Src(above, s) => {
+                out.push('\n');
+                for c in above.iter().chain(std::iter::once(&s)) {
+                    out.push_str(&format!("      ; {c}\n"));
+                }
+            }
             Row::Label(a, n) if relocatable => {
                 let _ = a;
                 out.push_str(&format!("      {n}:\n"));
@@ -291,7 +298,9 @@ mod tests {
     #[test]
     fn debug_noise_is_dropped_and_names_are_the_source_ones() {
         let asm = "; cpic output for PIC18F27Q10\n#include <xc.inc>\n\nCONFIG CONFIG1L = 0xFF\n\n; ---- data\nPSECT dbg0,class=RAM,space=1,abs,delta=1,noexec\n    ORG 0x024\nGLOBAL PROG_X\nPROG_X:\nGLOBAL X\nX:\nDS 1  ; X (1 byte)\n__A0 equ 0x000\n__A1 equ 0x001\n\nPSECT code,class=CODE,abs,delta=1\n    ORG 0x0000\n__reset:\n#line 3 \"/p/m.bas\"\n    movlw 0x0A\n#line 3 \"/p/m.bas\"\n    movwf PROG_X, c\n__halt:\n    bra __halt\n;SYM __halt 0x0004\n    END __reset\n";
-        let l = listing(asm, &|_, n| Some(format!("line {n} text")));
+        let source = |_: &str| Some("\n// why\ncode\n".to_string());
+        let l = listing(asm, &|_, n| Some(format!("line {n} text")), &mut Comments::new(&source));
+        assert!(l.contains("      ; why\n      ; m.bas:3  line 3 text"));
         assert!(!l.contains("#line"));
         assert!(!l.contains("PROG_X"));
         assert!(l.contains("0002      movwf   X, c"));
