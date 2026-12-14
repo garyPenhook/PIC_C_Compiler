@@ -184,6 +184,8 @@ pub enum Derive {
 pub struct ArrayParam {
     pub q: Quals,
     pub is_static: bool,
+    /// `[*]`: a variable size left unspecified, in a prototype.
+    pub star: bool,
     /// Where the first of them is written, when there is one.
     pub span: Option<Span>,
 }

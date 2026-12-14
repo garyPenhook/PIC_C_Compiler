@@ -966,8 +966,9 @@ impl Parser<'_> {
                     }
                     None
                 } else if self.is("*") && self.peek_at(1).is("]") && !ap.is_static {
-                    // `int a[*]` in a prototype: a parameter of unspecified size, which is a pointer
+                    // `int a[*]` in a prototype: a variable size left unspecified
                     self.next();
+                    ap.star = true;
                     None
                 } else {
                     Some(Box::new(self.assign_expr()?))

@@ -1,3 +1,5 @@
 docs/*.pdf
 target/
 docs/datasheets/
+docs/standards/
+Modern_C_*.pdf

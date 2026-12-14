@@ -50,6 +50,7 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
    unsigned multiply helper (two uses, the helper costs about 25 words and saves 8); turning `i < n` loops into counting
    loops (2 words, and no loop of `bench.c` qualifies); another choice or number of outlined routines (all larger).
    Seen in `large.c` and left: `a[j] = a[j - 1]` on 16-bit elements with a byte index goes through a temporary.
+6. C23: `docs/C23_PLAN.md`.
 8. The optimiser was never called until now (0.1.0 built it and did not use it). It passes every test, but the tests are
    the only evidence: run the execution tests against XC8 on hardware before trusting it for production firmware.
 9. Failures last seen with SDCC's regression suite, no longer kept here (commit aed1c93 has it, in tests/sdcc). Of those

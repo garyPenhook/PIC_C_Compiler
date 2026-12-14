@@ -158,7 +158,8 @@ exec_tests!(
     di_race,
     assert,
     fmulerr,
-    byte_range
+    byte_range,
+    vm_types
 );
 
 /// The programs again, built with `-O2`: those with loops, switches, arithmetic and copies, which that option compiles
@@ -169,6 +170,12 @@ mod speed {
     }
 
     speed_tests!(arith, shifts, shift_over, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr, byte_range);
+
+    /// On a PIC18: the recursion and the arrays need more RAM than the PIC16 above has to spare.
+    #[test]
+    fn vm_types() {
+        super::common::check_speed("vm_types", "18F46K22");
+    }
 
     /// On two PIC18: the program is larger than the flash of the PIC16 above.
     #[test]

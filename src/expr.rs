@@ -650,7 +650,7 @@ impl Lower<'_> {
             return v;
         }
         let data = self.flash[f].bytes.clone();
-        let ty = CTy::Array(Box::new(CTy::Int(8, false)), Some(data.len() as u32));
+        let ty = CTy::Array(Box::new(CTy::Int(8, false)), Len::Known(data.len() as u32));
         let v = self.new_var("C_STRRAM".to_string(), "(string literal copy)", &ty, VarKind::Global, None, false);
         // static storage starts as zeros
         for (i, &b) in data.iter().enumerate().filter(|(_, b)| **b != 0) {
@@ -1019,9 +1019,9 @@ impl Lower<'_> {
             ExprK::CompoundLit(t, init) => {
                 let (ty, _) = self.resolve(&t.spec, &t.decl)?;
                 return match ty {
-                    CTy::Array(el, None) => {
+                    CTy::Array(el, Len::Unknown) => {
                         let n = self.infer_len(&el, init)?;
-                        Some(CTy::Array(el, Some(n)))
+                        Some(CTy::Array(el, Len::Known(n)))
                     }
                     t => Some(t),
                 };
@@ -1031,11 +1031,11 @@ impl Lower<'_> {
         if let ExprK::Str(b) | ExprK::FuncName(b) = &e.k {
             return Some(CTy::Array(
                 Box::new(CTy::Int(8, !self.opts.unsigned_char)),
-                Some(b.len() as u32 + 1),
+                Len::Known(b.len() as u32 + 1),
             ));
         }
         if let ExprK::WStr(u, k) = &e.k {
-            return Some(CTy::Array(Box::new(wide_ty(*k)), Some(u.len() as u32 + 1)));
+            return Some(CTy::Array(Box::new(wide_ty(*k)), Len::Known(u.len() as u32 + 1)));
         }
         let mark = self.cur.len();
         // sizeof does not evaluate its operand, so it must not count as a call either
@@ -1993,10 +1993,15 @@ impl Lower<'_> {
                         );
                         return None;
                     }
-                    (self.deref_lval(pv, arr.span)?, elem, None)
+                    (self.deref_lval(pv, arr.span)?, elem, Len::Unknown)
                 };
                 let through_ptr = matches!(base.loc, Loc::Deref(_) | Loc::DerefGen(_));
-                let esz = elem.size()?;
+                let esz = elem.bytes()?;
+                // a size found at run time: no offset is folded, and the index is scaled by the variable
+                let fixed = match esz {
+                    Bytes::Const(n) => Some(n),
+                    Bytes::Var(_) => None,
+                };
                 let mark = self.cur.len();
                 let iv = self.rv(idx)?;
                 let iv = self.narrow_ll(iv, idx.span)?;
@@ -2011,14 +2016,19 @@ impl Lower<'_> {
                     );
                     return None;
                 }
-                if let Some(k) = iv
+                if let Some((k, step)) = iv
                     .k
-                    .filter(|k| !through_ptr || (0..=0x7FFF / i128::from(esz.max(1))).contains(k))
+                    .zip(fixed)
+                    .filter(|&(k, step)| !through_ptr || (0..=0x7FFF / i128::from(step.max(1))).contains(&k))
                 {
                     if k < 0 {
                         self.err("E-INDEX", idx.span, format!("the index {k} is negative"));
                         return None;
                     }
+                    let n = match n {
+                        Len::Known(n) => Some(n),
+                        _ => None,
+                    };
                     if n.is_some_and(|n| k >= i128::from(n)) {
                         self.diags.warn(
                             "W-BOUNDS",
@@ -2030,7 +2040,7 @@ impl Lower<'_> {
                             ),
                         );
                     }
-                    let off = k * i128::from(esz) + i128::from(base.off);
+                    let off = k * i128::from(step) + i128::from(base.off);
                     if off > 0xFFFF {
                         self.err(
                             "E-INDEX",
@@ -2042,27 +2052,7 @@ impl Lower<'_> {
                     base.off = off as u32;
                 } else {
                     let i16 = conv(self.full(&iv), 16, false);
-                    let scaled = match esz {
-                        1 => i16,
-                        s if s.is_power_of_two() => Ex::new(
-                            ExK::Bin(
-                                BinKind::Shl,
-                                Box::new(i16),
-                                Box::new(Ex::konst(s.trailing_zeros(), 8, false)),
-                            ),
-                            16,
-                            false,
-                        ),
-                        s => Ex::new(
-                            ExK::Bin(
-                                BinKind::Mul,
-                                Box::new(i16),
-                                Box::new(konst(i128::from(s), 16, false)),
-                            ),
-                            16,
-                            false,
-                        ),
-                    };
+                    let scaled = crate::vla::scaled(i16, esz, 16);
                     base.idx = Some(match base.idx.take() {
                         None => scaled,
                         Some(prev) => Ex::new(
@@ -2332,7 +2322,11 @@ impl Lower<'_> {
             }
             ExprK::Call(f, args) => self.call(f, args, span, true),
             ExprK::Cast(t, x) => {
-                let to = self.type_name(t)?;
+                // a cast may name a variably modified type: `(int (*)[n])p`
+                let was = std::mem::replace(&mut self.vla_allowed, self.fid.is_some());
+                let to = self.type_name(t);
+                self.vla_allowed = was;
+                let to = to?;
                 let v = self.rv(x)?;
                 if to == CTy::Void {
                     return Some(self.void_val());
@@ -2340,56 +2334,19 @@ impl Lower<'_> {
                 self.convert(v, &to, span, false)
             }
             ExprK::SizeofExpr(x) => {
-                // a variable length array has the size it was declared with, known only at run time
-                if let ExprK::Ident(n) = &x.k
-                    && let Some(Sym::Obj(Obj {
-                        loc: Loc::Deref(p),
-                        ty: CTy::Array(_, None),
-                        ..
-                    })) = self.lookup(n)
-                    && let Some(&sz) = self.vla_sizes.get(p)
-                {
-                    let place = Place {
-                        base: Base::Var(sz),
-                        off: 0,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: Ty::Int(16, false),
-                    };
-                    let ex = Ex::new(ExK::Load(place), 16, false);
-                    return Some(self.mk(UINT, ex));
+                let mut t = self.type_of(x)?;
+                // C99 6.5.3.4p2: the operand of a variable length array type is evaluated, and its size is the one
+                // that evaluation finds
+                if t.is_vla() {
+                    t = self.lval(x)?.ty;
                 }
-                let t = self.type_of(x)?;
                 self.size_of(&t, span)
             }
             ExprK::SizeofType(t) => {
-                // `sizeof(int[n])`: the element size times a size known at run time
-                let outer = (self.vla_allowed, self.vla_dim.take());
-                self.vla_allowed = self.fid.is_some();
+                let was = std::mem::replace(&mut self.vla_allowed, self.fid.is_some());
                 let r = self.type_name(t);
-                let dim = self.vla_dim.take();
-                (self.vla_allowed, self.vla_dim) = outer;
-                let t = r?;
-                if let (Some(dim), CTy::Array(el, None)) = (dim, &t) {
-                    let Some(esz) = el.size().filter(|s| *s > 0) else {
-                        self.err(
-                            "E-TYPE",
-                            span,
-                            format!("the elements of this array have incomplete type '{}'", el.name()),
-                        );
-                        return None;
-                    };
-                    let n = self.rv(&dim)?;
-                    if !n.ty.is_integer() {
-                        self.err("E-TYPE", dim.span, "the size of an array must be an integer");
-                        return None;
-                    }
-                    let n = self.convert(n, &UINT, span, false)?;
-                    let k = self.cv(UINT, i128::from(esz));
-                    return self.arith(BinOp::Mul, n, k, span);
-                }
-                self.size_of(&t, span)
+                self.vla_allowed = was;
+                self.size_of(&r?, span)
             }
             ExprK::AlignofType(t) => {
                 let ty = self.type_name(t)?;
@@ -2423,13 +2380,13 @@ impl Lower<'_> {
             Some((
                 CTy::Array(
                     Box::new(CTy::Int(8, !self.opts.unsigned_char)),
-                    Some(b.len() as u32 + 1),
+                    Len::Known(b.len() as u32 + 1),
                 ),
                 Quals { is_const: matches!(e.k, ExprK::FuncName(_)), ..Quals::default() },
             ))
         } else if let ExprK::WStr(u, k) = &e.k {
             Some((
-                CTy::Array(Box::new(wide_ty(*k)), Some(u.len() as u32 + 1)),
+                CTy::Array(Box::new(wide_ty(*k)), Len::Known(u.len() as u32 + 1)),
                 Quals::default(),
             ))
         } else if let ExprK::CompoundLit(..) = &e.k {
@@ -2484,7 +2441,7 @@ impl Lower<'_> {
                 ok = false;
                 continue;
             };
-            if matches!(ty, CTy::Func(_)) || ty.size().is_none() && !ty.is_array() {
+            if matches!(ty, CTy::Func(_)) || ty.size().is_none() && !ty.is_array() || ty.is_vm() {
                 self.err(
                     "E-GENERIC",
                     a.span,
@@ -2618,8 +2575,20 @@ impl Lower<'_> {
     }
 
     fn size_of(&mut self, t: &CTy, span: Span) -> Option<Val> {
-        match t.size() {
-            Some(n) => Some(self.cv(UINT, i128::from(n))),
+        match t.bytes() {
+            Some(Bytes::Const(n)) => Some(self.cv(UINT, i128::from(n))),
+            Some(Bytes::Var(v)) => {
+                let place = Place {
+                    base: Base::Var(v),
+                    off: 0,
+                    bit: None,
+                    idx: None,
+                    dbit: None,
+                    ty: Ty::Int(16, false),
+                };
+                let ex = Ex::new(ExK::Load(place), 16, false);
+                Some(self.mk(UINT, ex))
+            }
             None => {
                 self.err(
                     "E-TYPE",
@@ -2716,7 +2685,7 @@ impl Lower<'_> {
                 } as u32 + 1;
                 let v = self.rv(x)?;
                 let CTy::Ptr(el, q) = v.ty.clone() else { unreachable!() };
-                Some(Val { ty: CTy::Ptr(Box::new(CTy::Array(el, Some(n))), q), ..v })
+                Some(Val { ty: CTy::Ptr(Box::new(CTy::Array(el, Len::Known(n))), q), ..v })
             }
             UnOp::AddrOf => {
                 if let Some((at, ty, q, generic)) = self.constant_address(x) {
@@ -2733,12 +2702,6 @@ impl Lower<'_> {
                 let lv = self.assign_target(x)?;
                 if matches!(lv.loc, Loc::Var(v) if self.register_vars.contains(&v)) {
                     self.err("E-LVALUE", span, format!("the address of '{}' cannot be taken: it is declared register", lv.name));
-                    return None;
-                }
-                if matches!(lv.ty, CTy::Array(_, None))
-                    && matches!(lv.loc, Loc::Deref(p) if self.vla_sizes.contains_key(&p))
-                {
-                    self.unsupported(span, "the address of a variable length array");
                     return None;
                 }
                 let ex = self.addr_of(&lv, span)?;
@@ -2938,9 +2901,9 @@ impl Lower<'_> {
             );
             None
         };
-        let elem_size = |l: &mut Self, t: &CTy| -> Option<u32> {
+        let elem_size = |l: &mut Self, t: &CTy| -> Option<Bytes> {
             let CTy::Ptr(e, _) = t else { return None };
-            match e.size() {
+            match e.bytes() {
                 Some(n) => Some(n),
                 None => {
                     l.err(
@@ -2961,33 +2924,13 @@ impl Lower<'_> {
         } else {
             b.ty.width()
         };
-        let scaled = |l: &mut Self, n: &Val, size: u32| -> Ex {
-            if let Some(k) = n.k {
+        let scaled = |l: &mut Self, n: &Val, size: Bytes| -> Ex {
+            if let (Some(k), Bytes::Const(size)) = (n.k, size) {
                 // a constant count is folded: `p + 1` over `int`s is `p + 2`
                 return konst(k * i128::from(size), pw, false);
             }
             let nw = conv(l.full(n), pw, false);
-            match size {
-                1 => nw,
-                s if s.is_power_of_two() => Ex::new(
-                    ExK::Bin(
-                        BinKind::Shl,
-                        Box::new(nw),
-                        Box::new(Ex::konst(s.trailing_zeros(), 8, false)),
-                    ),
-                    pw,
-                    false,
-                ),
-                s => Ex::new(
-                    ExK::Bin(
-                        BinKind::Mul,
-                        Box::new(nw),
-                        Box::new(konst(i128::from(s), pw, false)),
-                    ),
-                    pw,
-                    false,
-                ),
-            }
+            crate::vla::scaled(nw, size, pw)
         };
         match op {
             BinOp::Add | BinOp::Sub => {
@@ -3047,18 +2990,17 @@ impl Lower<'_> {
                         16,
                         true,
                     );
-                    let ex = if size == 1 {
+                    let ex = if size == Bytes::Const(1) {
                         diff
                     } else {
-                        Ex::new(
-                            ExK::Bin(
-                                BinKind::Div,
-                                Box::new(diff),
-                                Box::new(konst(i128::from(size), 16, true)),
-                            ),
-                            16,
-                            true,
-                        )
+                        let by = match size {
+                            Bytes::Const(n) => konst(i128::from(n), 16, true),
+                            Bytes::Var(v) => {
+                                let place = Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, true) };
+                                Ex::new(ExK::Load(place), 16, true)
+                            }
+                        };
+                        Ex::new(ExK::Bin(BinKind::Div, Box::new(diff), Box::new(by)), 16, true)
                     };
                     return Some(self.mk(INT, ex));
                 }
@@ -3315,6 +3257,14 @@ impl Lower<'_> {
                 ),
             );
             return None;
+        };
+        // a variably sized level of the result takes its size from the arm that is taken
+        let (mut sa, mut sb) = (sa, sb);
+        let rt = match (&rt, &va.ty, &vb.ty) {
+            (CTy::Ptr(_, q), CTy::Ptr(x, _), CTy::Ptr(y, _)) if x.is_vm() || y.is_vm() => {
+                CTy::Ptr(Box::new(self.composite(x, y, &mut sa, &mut sb)), *q)
+            }
+            _ => rt,
         };
         self.span = span;
         if let Some(k) = const_value(&cond) {
@@ -3843,7 +3793,7 @@ impl Lower<'_> {
             return None;
         }
         if !lv.ty.is_scalar()
-            || lv.ty.is_pointer() && matches!(&lv.ty, CTy::Ptr(e, _) if e.size().is_none())
+            || lv.ty.is_pointer() && matches!(&lv.ty, CTy::Ptr(e, _) if e.bytes().is_none())
         {
             self.err(
                 "E-TYPE",
@@ -4447,7 +4397,7 @@ impl Lower<'_> {
             return None;
         };
         let t = *t;
-        if matches!(t, CTy::Void | CTy::Func(_) | CTy::Array(..)) || t.size().is_none() {
+        if matches!(t, CTy::Void | CTy::Func(_) | CTy::Array(..)) || t.size().is_none() || t.is_vm() {
             self.err("E-TYPE", tp.span, format!("va_arg cannot take '{}': no argument has that type", t.name()));
             return None;
         }

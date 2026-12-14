@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Variably modified types (C99 6.7.5.2): any array dimension may be found at run time, in variable length arrays, pointers
+  (`int (*p)[n]`), typedefs, casts and parameters (`int a[n][m]`). Before, only the first dimension of an automatic array
+  could vary. `[*]` and a missing inner size in a function definition are now errors. A program without such types compiles
+  to the same code; one with variable length arrays compiles to somewhat different code.
 * PIC18 and PIC16: where a condition keeps a sum of bytes in a byte (`i + 1` inside `i < n`), an array index or a factor
   of a product made of it is worked out in one byte. On the PIC18F27Q10 `benchmarks/bench.c` is 54 bytes smaller and takes
   2% fewer cycles (with `-O2`, 176 bytes and 3%). `benchmarks/large/large.c` is 24 bytes smaller and takes 2% more cycles,

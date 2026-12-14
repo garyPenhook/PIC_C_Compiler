@@ -41,7 +41,7 @@ installed.
 | `__eeprom` (5.4.5.1) | objects in data EEPROM, Baseline and Mid-range | mid-range: elements and members, one access at a time; no whole structures or pointers to EEPROM | 5.4.6 |
 | `__section` (5.3.9.7) | places an object or function in a section the linker positions | ignored (`W-SECTION`) | 5.3.14 |
 | C11 forms (`_Generic`, `_Static_assert`, `_Alignof`, ...) | not provided: XC8 v4.00 stops with "unknown expression type" on a `_Generic` | accepted | 5.1 |
-| variable length arrays | not supported (5.1.3.6) | one run-time dimension, from a pool | 5.3.9 |
+| variable length arrays | not supported (5.1.3.6) | from a pool; also pointers to them and variably sized parameters | 5.3.9 |
 
 ## 12.3 Functions, Stacks and Interrupts
 

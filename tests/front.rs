@@ -136,11 +136,11 @@ fn array_indices_are_checked() {
 #[test]
 fn a_bad_cast_is_reported_once() {
     let o = rejects(
-        "int main(void) { int n = 1; int a[n]; (int)&a; return 0; }",
-        "E-UNSUPPORTED",
+        "int main(void) { struct s { int x; } v = {0}; (int)v; return 0; }",
+        "E-TYPE",
     );
     assert_eq!(
-        o.codes.iter().filter(|c| **c == "E-UNSUPPORTED").count(),
+        o.codes.iter().filter(|c| **c == "E-TYPE").count(),
         1,
         "{}",
         o.report
@@ -213,10 +213,6 @@ fn constant_expressions() {
 fn unsupported_features_are_named() {
     for (src, ms) in [
         ("_Alignas(4) int x; int main(void) { return 0; }", "_Alignas(4)"),
-        (
-            "int main(void) { int n = 2; int a[n]; return sizeof &a; }",
-            "variable length array",
-        ),
         (
             "int f(int a, ...); int (*p)(int, ...) = f; int main(void) { return p(1, 2); } int f(int a, ...) { return a; }",
             "variadic function",
@@ -1367,19 +1363,69 @@ fn variable_length_arrays_are_checked() {
     rejects("int n = 3; int a[n]; int main(void) { return 0; }", "E-CONST");
     rejects("int main(void) { int n = 3; static int a[n]; return 0; }", "E-VLA");
     rejects("int main(void) { int n = 3; extern int a[n]; return 0; }", "E-VLA");
-    rejects("int main(void) { int n = 3; typedef int T[n]; return 0; }", "E-VLA");
-    rejects("int main(void) { int n = 3; int a[3][n]; return 0; }", "E-VLA");
-    rejects("int main(void) { int n = 3; int (*p)[n]; return 0; }", "E-VLA");
     rejects("int main(void) { int n = 3; struct { int a[n]; } s; return 0; }", "E-VLA");
     rejects("int main(void) { int n = 3; int a[n] = {1}; return 0; }", "E-VLA");
     accepts("int main(void) { int n = 3; float a[n]; a[0] = 1; return a[0] > 1; }");
     rejects("int main(void) { int a[1.5]; return 0; }", "E-CONST");
-    rejects("int main(void) { int n = 2; int a[n]; return &a != 0; }", "E-UNSUPPORTED");
     rejects("int main(void) { int n = 2; float f = 1; int a[f]; return 0; }", "E-CONST");
     rejects("char big[1]; int main(void) { int n = 2; struct { char c[300]; } a[n]; return 0; }", "E-VLA");
     // an interrupt routine cannot take from the pool the main line takes from
+    // (a pointer to a variable length array takes nothing from it)
+    accepts("int x[3]; void __interrupt() isr(void) { int n = 3; int (*p)[n] = &x; (*p)[0] = 1; } int main(void) { return 0; }");
     rejects("void __interrupt() isr(void) { int n = 2; int a[n]; a[0] = 1; } int main(void) { return 0; }", "E-VLA");
     rejects("void h(int n) { int a[n]; a[0] = 1; } void __interrupt() isr(void) { h(2); } int main(void) { h(3); return 0; }", "E-VLA");
+}
+
+#[test]
+fn variably_modified_types_are_checked() {
+    let main = |body: &str| format!("int main(void) {{ int n = 3; {body} return 0; }}");
+    for body in [
+        "typedef int T[n]; T t; t[0] = 1;",
+        "int a[3][n]; a[2][1] = 1;",
+        "int x[3] = {0}; int (*p)[n] = &x; (*p)[0] = 1;",
+        "int a[n]; int (*p)[n] = &a; (*p)[0] = 1;",
+        "static int (*p)[n]; (void)sizeof *p;",
+        "register int a[n]; (void)sizeof a;",
+        "int x[3]; int (*p)[n] = &x; int (*q)[3] = p; p = q; (void)p;",
+        "int k = 0; l: ; typedef int T[n]; if (k++ < 2) goto l;",
+    ] {
+        accepts(&main(body));
+    }
+    accepts("int f(int n, int m, int a[n][m]); int f(int n, int m, int a[n][m]) { return a[1][1]; } int main(void) { int x[2][2] = {{1, 2}, {3, 4}}; return f(2, 2, x); }");
+    accepts("int f(int, int a[*][*]); int f(int n, int a[][n]) { return a[1][1]; } int main(void) { int x[2][2] = {{0}}; return f(2, x); }");
+    for (body, code) in [
+        // no jump into the scope of such a name (C99 6.8.6.1, 6.8.4.2)
+        ("goto l; typedef int T[n]; l: ;", "E-VLA"),
+        ("goto l; int (*p)[n]; l: ;", "E-VLA"),
+        ("switch (n) { int (*p)[n]; case 3: return 1; }", "E-VLA"),
+        // only a name without linkage, and an array only if automatic (C99 6.7.5.2p2)
+        ("extern int (*p)[n];", "E-VLA"),
+        ("static int a[n];", "E-VLA"),
+        ("int (*f(void))[n];", "E-VLA"),
+        ("struct { int (*p)[n]; } s;", "E-VLA"),
+        ("int a[2][n] = {0};", "E-VLA"),
+        ("typedef int T[n]; typedef int T[n];", "E-REDECL"),
+        ("float m = 3; int (*p)[m];", "E-CONST"),
+        ("(void)_Generic(0, int (*)[n]: 1, default: 2);", "E-VLA"),
+    ] {
+        rejects(&main(body), code);
+    }
+    rejects("int n = 3; int (*p)[n]; int main(void) { return 0; }", "E-CONST");
+    rejects("int f(int a[][1.5]); int main(void) { return 0; }", "E-CONST");
+    rejects("int f(int a[][*]) { return a[1][0]; } int main(void) { return 0; }", "E-TYPE");
+    rejects("int f(int a[][]) { return a[1][0]; } int main(void) { return 0; }", "E-TYPE");
+    accepts("int f(int (*tbl[])[]) { return tbl != 0; } int main(void) { return 0; }");
+    // `[*]` is for the parameters of a prototype only
+    for src in ["int (*p)[*];", "struct s { int (*p)[*]; } v;", "void g(void) { int a[3][*]; }"] {
+        rejects(&format!("{src} int main(void) {{ return 0; }}"), "E-TYPE");
+    }
+    // in a later parameter's sizes an earlier one's name is that parameter's, whatever it is outside
+    for outer in ["float n;", "int n[2];", "enum { n = 5 };"] {
+        accepts(&format!("{outer} int f(int n, int a[][n]); int f(int n, int a[][n]) {{ return a[1][0]; }} int x[2][3]; int main(void) {{ return f(3, x); }}"));
+    }
+    // a function named in a prototype's size is not called by it
+    accepts("int h(void); int g(int a[][h()]); int main(void) { return 0; }");
+    rejects(&main("typedef int T[n]; struct { T *p; } s;"), "E-VLA");
 }
 
 /// The source is rejected with exactly these errors: what follows from a refused declaration is not reported again.

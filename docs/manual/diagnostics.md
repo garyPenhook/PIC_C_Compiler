@@ -728,7 +728,7 @@ cpic: 1 error; nothing was written
 
 ### E-VLA
 
-**A variable length array that cannot be built.** What is supported is an automatic object whose first dimension is a run-time value: `T a[n];` with `T` of a constant size (`int a[n][3]` is fine, `int a[3][n]` is not). It cannot be initialised, `static`, `extern`, a member, a typedef or a pointer target (`int (*p)[n]`), it cannot be declared in a function an interrupt routine can run, and one element must fit the pool (`--vla-size`, 256 bytes by default). A parameter `int a[n]` is a pointer and is never an error. No `goto` or `switch` may jump into its scope.
+**A variable length array or variably modified type that is not allowed.** An array whose size is found at run time (in any dimension) is an automatic object: it cannot be initialised, `static`, `extern` or a member, it cannot be declared in a function an interrupt routine can run, and one element must fit the pool (`--vla-size`, 256 bytes by default). A type with such a size in it (`int (*p)[n]`, `typedef int T[n]`) may only be that of a name without linkage, and not of a member. No `goto` or `switch` may jump into the scope of a name declared with one. A parameter `int a[n]` is a pointer and is never an error.
 
 Example:
 
@@ -741,10 +741,9 @@ The compiler says:
 
 <!-- check: output -->
 ```
-example.c:1:42: error[E-VLA]: a variable length array is not allowed here
+example.c:1:40: error[E-VLA]: the variable length array 'a' cannot be 'static'
     int main(void) { int n = 3; static int a[n]; return 0; }
-                                             ^
-  = help: only an automatic object may have one, with a run-time size for its first (outermost) dimension; a parameter `int a[n]` is a pointer
+                                           ^
 cpic: 1 error; nothing was written
 ```
 

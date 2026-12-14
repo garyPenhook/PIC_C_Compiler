@@ -5,7 +5,7 @@ use backend::dwarf::{self, DField, DType};
 use std::collections::HashMap;
 use std::sync::Arc;
 use crate::ast::Quals;
-use backend::ir::{BinKind, CmpKind, Ex, ExK, Place, mask};
+use backend::ir::{BinKind, CmpKind, Ex, ExK, Place, VarId, mask};
 use backend::types::Ty;
 use std::rc::Rc;
 
@@ -18,14 +18,46 @@ pub enum CTy {
     Float,
     /// Width in bits (8, 16 or 32) and signedness.
     Int(u8, bool),
-    /// Element type and count (`None` for an incomplete array).
-    Array(Box<CTy>, Option<u32>),
+    /// Element type and length.
+    Array(Box<CTy>, Len),
     Func(Rc<FnTy>),
     /// A data pointer (ADR 0003, kind Data): 16 bits, unsigned. The pointee is never an incomplete array's element count.
     /// The qualifiers are those of the pointee (`const char *`, `volatile unsigned char *`).
     Ptr(Box<CTy>, Quals),
     /// A structure or union. Members are packed with no padding, as XC8 does (DS-50002737L 11.10).
     Agg(Rc<AggTy>),
+}
+
+/// The length of an array type.
+#[derive(Clone, Copy, Debug)]
+pub enum Len {
+    /// A constant number of elements, of an element type whose size is constant.
+    Known(u32),
+    /// An incomplete array.
+    Unknown,
+    /// A variably modified level (C99 6.7.5.2): the count is not a constant, or the element's size is not. The variable
+    /// holds the size of the whole array in bytes, worked out where the declaration was reached; `None` in a prototype,
+    /// where nothing is evaluated.
+    Runtime(Option<VarId>),
+}
+
+/// Sizes known only at run time agree with every size: a mismatch is undefined behaviour, not a different type.
+impl PartialEq for Len {
+    fn eq(&self, o: &Len) -> bool {
+        match (self, o) {
+            (Len::Known(a), Len::Known(b)) => a == b,
+            (Len::Unknown, Len::Unknown) => true,
+            (Len::Runtime(_), Len::Runtime(_) | Len::Known(_)) | (Len::Known(_), Len::Runtime(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+/// The bytes of an object, when they are a number or are held in a variable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bytes {
+    Const(u32),
+    Var(VarId),
 }
 
 /// A structure or union type. The members are filled in when the definition has been read, so a type can be named (and
@@ -81,7 +113,8 @@ pub fn debug_type(ty: &CTy, seen: &mut HashMap<usize, Arc<DType>>) -> Option<Arc
         CTy::Bool => DType::base("_Bool", 1, dwarf::ENC_BOOL),
         CTy::Float => DType::base("float", 4, dwarf::ENC_FLOAT),
         CTy::Int(w, signed) => DType::int(u32::from(*w) / 8, *signed),
-        CTy::Array(e, n) => DType::Array(debug_type(e, seen)?, (*n)?),
+        CTy::Array(e, Len::Known(n)) => DType::Array(debug_type(e, seen)?, *n),
+        CTy::Array(..) => return None,
         // the value is the address (or a function's number); the name says what it points at
         CTy::Ptr(..) => {
             let bytes = ty.size()?;
@@ -188,7 +221,7 @@ pub fn equivalent(a: &CTy, b: &CTy) -> bool {
 /// one of them gives.
 pub fn redeclares(a: &CTy, b: &CTy) -> bool {
     match (a, b) {
-        (CTy::Array(x, n), CTy::Array(y, m)) => x == y && (n.is_none() || m.is_none() || n == m),
+        (CTy::Array(x, n), CTy::Array(y, m)) => x == y && (*n == Len::Unknown || *m == Len::Unknown || n == m),
         _ => a == b,
     }
 }
@@ -217,7 +250,7 @@ pub fn same_quals(a: Quals, b: Quals) -> bool {
 fn compat(a: &CTy, b: &CTy, strict: bool, seen: &mut Vec<(usize, usize)>) -> bool {
     match (a, b) {
         (CTy::Array(x, n), CTy::Array(y, m)) => {
-            (n == m || !strict && (n.is_none() || m.is_none())) && compat(x, y, strict, seen)
+            (n == m || (!strict || matches!(n, Len::Runtime(_)) || matches!(m, Len::Runtime(_))) && (*n == Len::Unknown || *m == Len::Unknown)) && compat(x, y, strict, seen)
         }
         (CTy::Ptr(x, p), CTy::Ptr(y, q)) => same_quals(*p, *q) && compat(x, y, strict, seen),
         (CTy::Func(x), CTy::Func(y)) => {
@@ -379,11 +412,31 @@ impl CTy {
             CTy::Bool => Some(1),
             CTy::Float => Some(4),
             CTy::Int(w, _) => Some(u32::from(*w) / 8),
-            CTy::Array(e, Some(n)) => Some(e.size()? * n),
-            CTy::Array(_, None) => None,
+            CTy::Array(e, Len::Known(n)) => Some(e.size()? * n),
+            CTy::Array(..) => None,
             CTy::Ptr(..) if self.is_fnptr() => Some(1),
             CTy::Ptr(..) => Some(if self.is_generic() { 3 } else { 2 }),
             CTy::Agg(a) => a.def.borrow().as_ref().map(|d| d.size),
+        }
+    }
+    /// `size`, or the variable that holds it for a variably modified array.
+    pub fn bytes(&self) -> Option<Bytes> {
+        match self {
+            CTy::Array(_, Len::Runtime(v)) => v.map(Bytes::Var),
+            t => t.size().map(Bytes::Const),
+        }
+    }
+    /// An array whose size is found at run time: a variable length array.
+    pub fn is_vla(&self) -> bool {
+        matches!(self, CTy::Array(_, Len::Runtime(_)))
+    }
+    /// A variably modified type (C99 6.7.5p3): one with a variable length array somewhere in its declarator.
+    pub fn is_vm(&self) -> bool {
+        match self {
+            CTy::Array(e, n) => matches!(n, Len::Runtime(_)) || e.is_vm(),
+            CTy::Ptr(e, _) => e.is_vm(),
+            CTy::Func(f) => f.ret.is_vm(),
+            _ => false,
         }
     }
     /// The alignment in bytes of an object of this type. `word` is the target's rule that an object of two bytes or more
@@ -405,7 +458,7 @@ impl CTy {
             CTy::Bool => Ty::Int(8, false),
             CTy::Float => Ty::Int(32, false),
             CTy::Int(w, s) => Ty::Int(*w, *s),
-            CTy::Array(e, n) => Ty::Array(Box::new(e.ir()), n.unwrap_or(0)),
+            CTy::Array(e, n) => Ty::Array(Box::new(e.ir()), if let Len::Known(n) = n { *n } else { 0 }),
             CTy::Ptr(..) => Ty::Int(self.width(), false),
             // a structure is bytes; its members are reached by offset
             CTy::Agg(a) => match a.def.borrow().as_ref() {
@@ -428,8 +481,9 @@ impl CTy {
             CTy::Int(32, true) => "long".into(),
             CTy::Int(32, false) => "unsigned long".into(),
             CTy::Int(w, s) => format!("{}int{w}", if *s { "" } else { "u" }),
-            CTy::Array(e, Some(n)) => format!("{}[{n}]", e.name()),
-            CTy::Array(e, None) => format!("{}[]", e.name()),
+            CTy::Array(e, Len::Known(n)) => format!("{}[{n}]", e.name()),
+            CTy::Array(e, Len::Unknown) => format!("{}[]", e.name()),
+            CTy::Array(e, Len::Runtime(_)) => format!("{}[*]", e.name()),
             CTy::Func(f) => format!("{} (...)", f.ret.name()),
             CTy::Agg(a) if a.ll == Some(true) => "long long".into(),
             CTy::Agg(a) if a.ll == Some(false) => "unsigned long long".into(),
@@ -449,7 +503,7 @@ impl CTy {
     /// Number of scalar elements an object of this type holds (a scalar is 1).
     pub fn scalar_count(&self) -> u32 {
         match self {
-            CTy::Array(e, Some(n)) => e.scalar_count() * n,
+            CTy::Array(e, Len::Known(n)) => e.scalar_count() * n,
             _ => 1,
         }
     }

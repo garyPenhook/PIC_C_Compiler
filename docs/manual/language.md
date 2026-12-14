@@ -44,7 +44,6 @@ compiled as something else.
 | `_Complex`, `_Imaginary` | `__STDC_NO_COMPLEX__` is 1 |
 | `_Atomic`, `_Thread_local`, `<threads.h>` | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__` are 1 |
 | `_Alignas` of more than 1 | data is never aligned |
-| A variable length array other than an automatic array whose first dimension varies (section 5.3.9) | `__STDC_NO_VLA__` stays 1 |
 | Hexadecimal floating constants, `0x1.8p3` | |
 | Universal character names in identifiers | allowed in literals |
 | A call through a pointer to a variadic function | |
@@ -821,14 +820,43 @@ int main(void)
 
 * The pool is 256 bytes unless `--vla-size N` says otherwise; it exists only in a program that has such an array, and `--report`
   lists it as `__vla_pool`. It is used like a stack: the arrays of a function that calls another lie below the other's.
-* The first dimension may vary; the others must be constant: `int m[n][3]` is accepted, `int m[3][n]` is `E-VLA`. `sizeof a`
-  and `sizeof(int[n])` are computed at run time.
-* Such an array cannot be initialised, be `static` or `extern`, a member or a `typedef`; `&a` and pointers to variable length
-  arrays are refused. A function an interrupt routine can reach may not declare one.
+* Any dimension may vary: `int m[3][n]`, `int m[n][n]`. `sizeof a` and `sizeof(int[n])` are computed at run time.
+* Such an array cannot be initialised, be `static` or `extern`, or be a member. A function an interrupt routine can reach may
+  not declare one. `__STDC_NO_VLA__` stays 1, as the arrays are limited to the pool.
 * An array that does not fit what is left of the pool resets the part, as a too-deep recursion does (section 5.7.3). Size the
   pool for the worst case.
 * `break`, `continue`, `return` and the end of the block give the arrays back, and so does a `goto` that leaves the block or
   goes back to before the declaration. An array declared in the first clause of a `for` is given back when the loop ends.
+
+A pointer, a typedef or a parameter may also have a size found at run time (C99 6.7.5.2, a *variably modified* type). These
+take nothing from the pool:
+
+<!-- check: results s:2 done:1; expect s=1214 done=1 -->
+```c
+volatile int s;
+volatile unsigned char done;
+int grid[3][4] = { { 1, 2, 3, 4 }, { 5, 6, 7, 8 }, { 9, 10, 11, 12 } };
+
+static int column(int rows, int cols, int m[rows][cols], int c)
+{
+    int i, t = 0;
+    for (i = 0; i < rows; i++)
+        t += m[i][c];
+    return t * 67 + sizeof m[0];    /* sizeof m[0] is cols * 2 */
+}
+
+int main(void)
+{
+    s = column(3, 4, grid, 1);      /* (2+6+10) * 67 + 8 */
+    done = 1;
+    return 0;
+}
+```
+
+* The size is worked out once, where the declaration is reached (on entry to the function for a parameter), and stays what it
+  was then. One past 65535 bytes resets the part.
+* Only a name without linkage may have such a type, so not a file-scope or `extern` one; no `goto` or `switch` may jump past
+  its declaration into its scope; it cannot be a member of a structure or union.
 
 ### 5.3.10 Enumerations
 
@@ -1339,8 +1367,8 @@ portable code should not depend on it.
 ### 5.5.7 Statements
 
 `if`, `switch`, `while`, `do`, `for` (with a declaration in its first clause), `goto` and labels, `break`, `continue` and
-`return` are all supported. A `goto` may jump into or out of blocks, but not past the declaration of a variable length array
-into its scope (C99 6.8.6.1).
+`return` are all supported. A `goto` may jump into or out of blocks, but not past the declaration of a variably modified
+name into its scope (C99 6.8.6.1).
 
 ## 5.6 Register Usage
 

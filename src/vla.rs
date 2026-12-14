@@ -1,25 +1,30 @@
-//! Variable length arrays (C99 6.7.5.2, C11 6.7.6.2), the part of them this target can carry.
+//! Variably modified types (C99 6.7.5.2, C11 6.7.6.2) and variable length arrays.
+//!
+//! A variably modified type is one with an array size that is not a constant somewhere in its declarator: `int a[n]`,
+//! `int (*p)[n]`, `typedef int T[n][m]`, a parameter `int a[n][m]`. Each variably sized level of such a type carries a
+//! hidden variable with the size of that level in bytes (`Len::Runtime`), worked out once where the declaration is
+//! reached, or on entry to the function for a parameter (`vm_length`). Indexing, pointer arithmetic and `sizeof` read it.
+//! A size past 65535 bytes, which no object here can have, resets.
 //!
 //! Every other object of a program has its place fixed at build time (ADR 0004). A variable length array cannot, so the
-//! arrays of a program are taken from one pool of RAM (`--vla-size`) that is used as a stack: a declaration takes
-//! `n * sizeof(element)` bytes at the first free byte, and the end of the scope that declared it gives them back. That is
-//! `__vla_top`, the offset of the first free byte. A scope that declares an array keeps the offset it found on entry in a
-//! hidden variable and puts it back when it ends, and `break`, `continue` and `return` put back the offset of the outermost
+//! arrays of a program are taken from one pool of RAM (`--vla-size`) that is used as a stack: a declaration takes the
+//! array's bytes at the first free byte, and the end of the scope that declared it gives them back. That is `__vla_top`,
+//! the offset of the first free byte. A scope that declares an array keeps the offset it found on entry in a hidden
+//! variable and puts it back when it ends, and `break`, `continue` and `return` put back the offset of the outermost
 //! scope they leave (`vla_release`). A pool that is too small makes the program reset, as an overflow of the software stack
 //! does (ADR 0008).
 //!
-//! What is supported: an automatic object `T a[n];` whose first (and only) dimension is a run-time value and whose element
-//! `T` has a constant size (so `int a[n][3]` is fine and `int a[3][n]` is not); `a[i]`, `*a`, `a + i`, passing `a`,
-//! `sizeof a` (a run-time value) and `sizeof(T[n])`. A parameter `int a[n]` is a pointer, as always. A variable length array
-//! cannot be initialised, `static`, `extern`, a member, a typedef, or reach an interrupt routine, and `&a` and a pointer to
-//! one are not supported (all diagnosed, E-VLA or E-UNSUPPORTED).
+//! A variable length array cannot be initialised, `static`, `extern`, a member, or reach an interrupt routine, and a
+//! variably modified type cannot have linkage (all diagnosed, E-VLA). A parameter `int a[n]` is a pointer, as always, and
+//! its `n` is not evaluated.
 //!
 //! A `goto` out of the scope of an array, a block it leaves or a label before the declaration, gives back that array and
-//! every one taken after it (`vla_gotos`). A jump into the scope of an array, past its declaration, is not valid C and is
-//! refused.
+//! every one taken after it (`vla_gotos`). A jump into the scope of an identifier with a variably modified type, past its
+//! declaration, is not valid C and is refused.
 
 use crate::ast::*;
 use crate::ctype::*;
+use crate::expr::Val;
 use crate::lower::*;
 use backend::diag::Span;
 use backend::ir::*;
@@ -37,8 +42,36 @@ fn var_place(v: VarId, w: u8) -> Place {
     }
 }
 
+fn load(v: VarId, w: u8) -> Ex {
+    Ex::new(ExK::Load(var_place(v, w)), w, false)
+}
+
 fn load16(v: VarId) -> Ex {
-    Ex::new(ExK::Load(var_place(v, 16)), 16, false)
+    load(v, 16)
+}
+
+fn bin(k: BinKind, a: Ex, b: Ex, w: u8) -> Ex {
+    Ex::new(ExK::Bin(k, Box::new(a), Box::new(b)), w, false)
+}
+
+fn gt(a: Ex, b: Ex) -> Ex {
+    Ex::boolean(ExK::Cmp(CmpKind::Gt, Box::new(a), Box::new(b)))
+}
+
+/// The element count of a variably modified array level.
+pub(crate) enum Count<'a> {
+    Const(u32),
+    Expr(&'a Expr),
+}
+
+/// The number of elements `n` (of `w` bits) as a number of bytes.
+pub(crate) fn scaled(n: Ex, size: Bytes, w: u8) -> Ex {
+    match size {
+        Bytes::Const(1) => n,
+        Bytes::Const(s) if s.is_power_of_two() => bin(BinKind::Shl, n, Ex::konst(s.trailing_zeros(), 8, false), w),
+        Bytes::Const(s) => bin(BinKind::Mul, n, konst(i128::from(s), w, false), w),
+        Bytes::Var(v) => bin(BinKind::Mul, n, conv(load16(v), w, false), w),
+    }
 }
 
 /// Replaces each jump to a stand-in label by the jump it stands for, after what it gives back.
@@ -76,7 +109,7 @@ impl Lower<'_> {
         if let Some(p) = self.vla_pool {
             return p;
         }
-        let aty = CTy::Array(Box::new(CTy::Int(8, false)), Some(self.opts.vla_size));
+        let aty = CTy::Array(Box::new(CTy::Int(8, false)), Len::Known(self.opts.vla_size));
         let pool = self.new_var(
             "C___vla_pool".into(),
             "__vla_pool",
@@ -99,26 +132,39 @@ impl Lower<'_> {
 
     /// Whether `e` is an integer that is not a constant: the size of a variable length array rather than a mistake.
     pub(crate) fn is_runtime_dim(&mut self, e: &Expr) -> bool {
+        let r = self.probe_dim(e);
+        // a size with a comma operator is not a constant expression (C99 6.6p3), whatever its value
+        matches!(r, Some(v) if v.ty.is_integer() && (v.k.is_none() || self.not_constant_for_comma(e)))
+    }
+
+    /// The value a size expression has, if it can be lowered, leaving nothing behind: no code, and no call of a function
+    /// it names.
+    pub(crate) fn probe_dim(&mut self, e: &Expr) -> Option<Val> {
         let mark = self.cur.len();
-        let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
-        let edges = self.call_edges.len();
-        let va_marks = self.va_ptrs.len();
         // the size is lowered again where it is used, and gives its warnings there
         let said = self.diags.items.len();
-        let r = self.quietly(|l| l.rv(e));
+        let r = self.untraced(|l| l.quietly(|l| l.rv(e)));
         let mut i = 0;
         self.diags.items.retain(|d| {
             i += 1;
             i <= said || d.severity == backend::diag::Severity::Error
         });
         self.cur.truncate(mark);
+        r
+    }
+
+    /// Runs `f`, which only looks at an expression: a function named there is not thereby called.
+    pub(crate) fn untraced<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
+        let edges = self.call_edges.len();
+        let va_marks = self.va_ptrs.len();
+        let r = f(self);
         for (f, c) in self.fsyms.iter_mut().zip(called) {
             f.called = c;
         }
         self.call_edges.truncate(edges);
         self.va_ptrs.truncate(va_marks);
-        // a size with a comma operator is not a constant expression (C99 6.6p3), whatever its value
-        matches!(r, Some(v) if v.ty.is_integer() && (v.k.is_none() || self.not_constant_for_comma(e)))
+        r
     }
 
     /// Lowers the statements `f` emits as one scope. If a variable length array is declared directly in it, the pool
@@ -167,9 +213,9 @@ impl Lower<'_> {
                     self.err(
                         "E-VLA",
                         g.span,
-                        format!("this goto jumps to '{}', into the scope of a variable length array", g.name),
+                        format!("this goto jumps to '{}', into the scope of a variably modified name", g.name),
                     );
-                } else if let Some(first) = g.live.get(at.len())
+                } else if let Some(&first) = g.live[at.len()..].iter().find_map(|n| self.vm_base.get(n))
                     && let Some((pool, top)) = self.vla_pool
                 {
                     let start = Ex::new(
@@ -185,7 +231,7 @@ impl Lower<'_> {
                         false,
                     );
                     let used = Ex::new(
-                        ExK::Bin(BinKind::Sub, Box::new(load16(self.vm_base[first])), Box::new(start)),
+                        ExK::Bin(BinKind::Sub, Box::new(load16(first)), Box::new(start)),
                         16,
                         false,
                     );
@@ -201,18 +247,106 @@ impl Lower<'_> {
         }
     }
 
-    /// `T name[dim];` in a function.
-    pub(crate) fn declare_vla(&mut self, name: &str, span: Span, elem: CTy, q: Quals, dim: &Expr) {
-        let Some(esz) = elem.size().filter(|s| *s > 0) else {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("the elements of '{name}' have incomplete type '{}'", elem.name()),
-            );
+    /// `reset` when `c` holds: a size nothing can have, or one the pool has no room for.
+    fn reset_if(&mut self, c: Ex) {
+        let span = self.span;
+        self.emit(St::If(vec![(c, vec![S { st: St::Asm(vec!["reset".to_string()]), span }])], vec![]));
+    }
+
+    /// Works out the size in bytes of an array of `count` elements of type `elem`, where the declaration that names it has
+    /// been reached, and keeps it in a hidden variable: the length of the type from here on.
+    pub(crate) fn vm_length(&mut self, elem: &CTy, count: Count, span: Span) -> Option<Len> {
+        let Some(esz) = elem.bytes().filter(|s| *s != Bytes::Const(0)) else {
+            self.err("E-TYPE", span, format!("the elements of this array have incomplete type '{}'", elem.name()));
+            return None;
+        };
+        let n = self.temp(16, false);
+        let value = match count {
+            Count::Const(k) => konst(i128::from(k), 16, false),
+            Count::Expr(dim) => {
+                let nv = self.rv(dim)?;
+                if !nv.ty.is_integer() {
+                    self.err("E-TYPE", dim.span, format!("the size of an array must be an integer, not '{}'", nv.ty.name()));
+                    return None;
+                }
+                // as a 16-bit unsigned value (a negative size is a huge one)
+                if nv.ty.width() > 16 {
+                    // a wider size is compared whole first: cutting it to 16 bits could make a huge one small
+                    let wide = self.temp(32, false);
+                    let w = conv(self.full(&nv), 32, false);
+                    self.span = span;
+                    self.emit(St::Assign(var_place(wide, 32), w));
+                    self.reset_if(gt(load(wide, 32), konst(0xFFFF, 32, false)));
+                    conv(load(wide, 32), 16, false)
+                } else {
+                    conv(self.full(&nv), 16, false)
+                }
+            }
+        };
+        self.span = span;
+        self.emit(St::Assign(var_place(n, 16), value));
+        match esz {
+            Bytes::Const(1) => {}
+            Bytes::Const(c) => {
+                self.reset_if(gt(load16(n), konst(i128::from(0xFFFF / c.max(1)), 16, false)));
+                let bytes = bin(BinKind::Mul, load16(n), konst(i128::from(c), 16, false), 16);
+                self.emit(St::Assign(var_place(n, 16), bytes));
+            }
+            // the elements are variably sized too: the product is worked out whole
+            Bytes::Var(e) => {
+                let wide = self.temp(32, false);
+                let product = bin(BinKind::Mul, conv(load16(n), 32, false), conv(load16(e), 32, false), 32);
+                self.emit(St::Assign(var_place(wide, 32), product));
+                self.reset_if(gt(load(wide, 32), konst(0xFFFF, 32, false)));
+                self.emit(St::Assign(var_place(n, 16), conv(load(wide, 32), 16, false)));
+            }
+        }
+        Some(Len::Runtime(Some(n)))
+    }
+
+    /// The composite (C99 6.2.7) of the types two arms of `?:` point to: a constant size of either arm, else the size the
+    /// arm that runs found, which each arm's statements (`sa`, `sb`) put in one variable.
+    pub(crate) fn composite(&mut self, x: &CTy, y: &CTy, sa: &mut Vec<S>, sb: &mut Vec<S>) -> CTy {
+        match (x, y) {
+            (CTy::Array(xe, xn), CTy::Array(ye, yn)) => {
+                let elem = self.composite(xe, ye, sa, sb);
+                let len = match (*xn, *yn) {
+                    (Len::Known(n), _) | (_, Len::Known(n)) => Len::Known(n),
+                    (Len::Runtime(Some(a)), Len::Runtime(Some(b))) if a != b => {
+                        let t = self.temp(16, false);
+                        let span = self.span;
+                        sa.push(S { st: St::Assign(var_place(t, 16), load16(a)), span });
+                        sb.push(S { st: St::Assign(var_place(t, 16), load16(b)), span });
+                        Len::Runtime(Some(t))
+                    }
+                    (Len::Runtime(Some(a)), _) | (_, Len::Runtime(Some(a))) => Len::Runtime(Some(a)),
+                    (n, Len::Unknown) | (_, n) => n,
+                };
+                CTy::Array(Box::new(elem), len)
+            }
+            (CTy::Ptr(xe, q), CTy::Ptr(ye, _)) => CTy::Ptr(Box::new(self.composite(xe, ye, sa, sb)), *q),
+            (_, CTy::Void) => CTy::Void,
+            _ => x.clone(),
+        }
+    }
+
+    /// A variably modified name is declared here: a jump past this point from before it is not valid (C99 6.8.6.1).
+    pub(crate) fn vm_name(&mut self) -> u32 {
+        self.vm_next += 1;
+        self.vm_live.push(self.vm_next);
+        self.vm_next
+    }
+
+    /// `T name[n];` in a function: `ty` is the array, its size already worked out.
+    pub(crate) fn declare_vla(&mut self, name: &str, span: Span, ty: CTy, q: Quals) {
+        let CTy::Array(elem, Len::Runtime(Some(bytes))) = &ty else {
             return;
         };
+        let bytes = *bytes;
         let size = self.opts.vla_size;
-        if esz > size {
+        if let Some(esz) = elem.size()
+            && esz > size
+        {
             self.err(
                 "E-VLA",
                 span,
@@ -225,15 +359,6 @@ impl Lower<'_> {
                 "E-REDECL",
                 span,
                 format!("redeclaration of '{name}' in the same scope"),
-            );
-            return;
-        }
-        let Some(nv) = self.rv(dim) else { return };
-        if !nv.ty.is_integer() {
-            self.err(
-                "E-TYPE",
-                dim.span,
-                format!("the size of an array must be an integer, not '{}'", nv.ty.name()),
             );
             return;
         }
@@ -255,61 +380,11 @@ impl Lower<'_> {
             self.span = span;
             self.emit(St::Assign(var_place(sv, 16), load16(top)));
         }
-        let n = self.temp(16, false);
         let p = self.temp(16, false);
         self.span = span;
-        let gt = |a: Ex, b: Ex| Ex::boolean(ExK::Cmp(CmpKind::Gt, Box::new(a), Box::new(b)));
-        let reset = |l: &mut Self, c: Ex| {
-            l.emit(St::If(
-                vec![(
-                    c,
-                    vec![S {
-                        st: St::Asm(vec!["reset".to_string()]),
-                        span,
-                    }],
-                )],
-                vec![],
-            ));
-        };
-        // n, as a 16-bit unsigned value (a negative size is a huge one), at most what the pool holds
-        let nex = if nv.ty.width() > 16 {
-            // a wider size is compared whole first: cutting it to 16 bits could make a huge one small
-            let wide = self.temp(32, false);
-            let w = conv(self.full(&nv), 32, false);
-            self.span = span;
-            self.emit(St::Assign(var_place(wide, 32), w));
-            let load = Ex::new(ExK::Load(var_place(wide, 32)), 32, false);
-            reset(self, gt(load.clone(), konst(0xFFFF, 32, false)));
-            conv(load, 16, false)
-        } else {
-            conv(self.full(&nv), 16, false)
-        };
-        self.span = span;
-        self.emit(St::Assign(var_place(n, 16), nex));
-        reset(self, gt(load16(n), konst(i128::from(size / esz), 16, false)));
-        // bytes: what is left of the pool must hold them
-        if esz > 1 {
-            let bytes = Ex::new(
-                ExK::Bin(
-                    BinKind::Mul,
-                    Box::new(load16(n)),
-                    Box::new(konst(i128::from(esz), 16, false)),
-                ),
-                16,
-                false,
-            );
-            self.emit(St::Assign(var_place(n, 16), bytes));
-        }
-        let room = Ex::new(
-            ExK::Bin(
-                BinKind::Sub,
-                Box::new(konst(i128::from(size), 16, false)),
-                Box::new(load16(top)),
-            ),
-            16,
-            false,
-        );
-        reset(self, gt(load16(n), room));
+        // what is left of the pool must hold the array
+        let room = bin(BinKind::Sub, konst(i128::from(size), 16, false), load16(top), 16);
+        self.reset_if(gt(load16(bytes), room));
         // the array starts at the first free byte
         let base = Ex::new(
             ExK::Addr(Place {
@@ -323,24 +398,12 @@ impl Lower<'_> {
             16,
             false,
         );
-        let at = Ex::new(
-            ExK::Bin(BinKind::Add, Box::new(base), Box::new(load16(top))),
-            16,
-            false,
-        );
-        self.emit(St::Assign(var_place(p, 16), at));
-        let next = Ex::new(
-            ExK::Bin(BinKind::Add, Box::new(load16(top)), Box::new(load16(n))),
-            16,
-            false,
-        );
-        self.emit(St::Assign(var_place(top, 16), next));
-        self.vla_sizes.insert(p, n);
-        self.vm_next += 1;
-        self.vm_live.push(self.vm_next);
-        self.vm_base.insert(self.vm_next, p);
+        self.emit(St::Assign(var_place(p, 16), bin(BinKind::Add, base, load16(top), 16)));
+        self.emit(St::Assign(var_place(top, 16), bin(BinKind::Add, load16(top), load16(bytes), 16)));
+        let number = self.vm_name();
+        self.vm_base.insert(number, p);
         let ob = Obj {
-            ty: CTy::Array(Box::new(elem), None),
+            ty,
             q,
             loc: Loc::Deref(p),
             defined: true,

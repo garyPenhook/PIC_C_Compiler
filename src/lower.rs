@@ -7,6 +7,7 @@
 use crate::ctype::debug_type;
 use crate::ast::*;
 use crate::ctype::*;
+use crate::vla::Count;
 use crate::expr::{LVal, Val, wide_ty};
 use crate::link::{Linkage, Linked, Links};
 use crate::pp::Std;
@@ -284,8 +285,9 @@ pub struct Lower<'a> {
     pub(crate) vm_base: HashMap<u32, VarId>,
     /// Objects declared `register`: their address cannot be taken.
     pub(crate) register_vars: HashSet<VarId>,
-    /// The size of the array the declarator being resolved has, when it is a variable length one.
-    pub(crate) vla_dim: Option<Expr>,
+    /// Set while the parameters of a function definition are resolved again on entry to it, to work out the sizes of their
+    /// variably modified types.
+    pub(crate) vm_eval: bool,
     /// Whether the declarator being resolved may have a run-time size (an automatic object); or is a parameter's.
     pub(crate) vla_allowed: bool,
     /// The declarator being resolved may have the type `__bit`: a file-scope object placed with `__at`.
@@ -318,8 +320,6 @@ pub struct Lower<'a> {
     /// read through one needs no test of bit 23.
     pub(crate) rom_ptrs: HashSet<VarId>,
     pub(crate) param_ctx: bool,
-    /// Variable length array object (the pointer variable) -> the variable that holds its size in bytes.
-    pub(crate) vla_sizes: HashMap<VarId, VarId>,
     /// The pool and the offset of its first free byte, made when the first variable length array is declared.
     pub(crate) vla_pool: Option<(VarId, VarId)>,
     /// Functions that declare one, for the check against interrupt routines.
@@ -407,7 +407,7 @@ impl<'a> Lower<'a> {
             vm_gotos: Vec::new(),
             vm_base: HashMap::new(),
             register_vars: HashSet::new(),
-            vla_dim: None,
+            vm_eval: false,
             vla_allowed: false,
             bit_allowed: false,
             bit_bytes: HashMap::new(),
@@ -425,7 +425,6 @@ impl<'a> Lower<'a> {
             persistent: Default::default(),
             initialised: Default::default(),
             param_ctx: false,
-            vla_sizes: HashMap::new(),
             vla_pool: None,
             vla_funcs: Vec::new(),
         }
@@ -825,7 +824,7 @@ impl<'a> Lower<'a> {
                         return None;
                     }
                     unit = None;
-                    if let CTy::Array(_, None) = mty {
+                    if let CTy::Array(_, Len::Unknown) = mty {
                         // C99 6.7.2.1p16: the last member of a structure with another member may be an array without a
                         // size; it starts where the structure ends and adds nothing to its size
                         if a.is_union || !is_last || members.is_empty() {
@@ -879,7 +878,7 @@ impl<'a> Lower<'a> {
             );
             return None;
         }
-        let flexible = members.iter().any(|m| matches!(m.ty, CTy::Array(_, None)))
+        let flexible = members.iter().any(|m| matches!(m.ty, CTy::Array(_, Len::Unknown)))
             || a.is_union && members.iter().any(|m| m.ty.has_flexible());
         // the dsPIC33 aligns a member of two bytes or more to an even address, and a structure's size is a multiple of its
         // alignment, as XC-DSC lays it out
@@ -1052,6 +1051,10 @@ impl<'a> Lower<'a> {
                 span,
                 format!("a member cannot have type '{}'", ty.name()),
             );
+            return None;
+        }
+        if ty.is_vm() {
+            self.err("E-VLA", span, "a member cannot have a variably modified type");
             return None;
         }
         let Some(sz) = ty.size() else {
@@ -1258,8 +1261,14 @@ impl<'a> Lower<'a> {
                         return None;
                     }
                     let count = match n {
-                        None => None,
-                        Some(e) => match self.quietly(|l| l.const_expr(e)) {
+                        None if ap.star && !(self.param_ctx && !self.vm_eval) => {
+                            self.err("E-TYPE", span, "'[*]' is only for the parameters of a prototype");
+                            return None;
+                        }
+                        // the outermost size of a parameter is dropped with the array; an inner `[*]` agrees with any
+                        None if ap.star && i > 0 => Len::Runtime(None),
+                        None => Len::Unknown,
+                        Some(e) => match self.untraced(|l| l.quietly(|l| l.const_expr(e))) {
                             Some(v) => {
                                 let k = v.k.unwrap();
                                 if k <= 0 || k > 0xFFFF {
@@ -1272,24 +1281,31 @@ impl<'a> Lower<'a> {
                                     );
                                     return None;
                                 }
-                                Some(k as u32)
+                                Len::Known(k as u32)
                             }
                             // `int a[n]` as a parameter is a pointer; its size expression is not evaluated
-                            None if self.param_ctx && i == 0 => None,
+                            None if self.param_ctx && i == 0 => Len::Unknown,
+                            // an inner size in a prototype is not evaluated either: a definition works it out on entry
+                            None if self.param_ctx && !self.vm_eval => {
+                                let v = self.probe_dim(e);
+                                if v.is_some_and(|v| v.k.is_some() || !v.ty.is_integer()) {
+                                    self.const_expr(e)?;
+                                    return None;
+                                }
+                                Len::Runtime(None)
+                            }
                             None if self.fid.is_some() && self.is_runtime_dim(e) => {
-                                if i == 0 && self.vla_allowed && self.vla_dim.is_none() {
-                                    self.vla_dim = Some((**e).clone());
-                                    None
-                                } else {
+                                if !self.vla_allowed {
                                     let d = self.diags.error_with(
                                         "E-VLA",
                                         e.span,
                                         "a variable length array is not allowed here",
                                     );
-                                    d.help("only an automatic object may have one, with a run-time size for its first (outermost) dimension; a parameter `int a[n]` is a pointer");
+                                    d.help("only a declaration in a function body, a parameter, a cast or 'sizeof' may have one");
                                     self.failed = true;
                                     return None;
                                 }
+                                self.vm_length(&ty, Count::Expr(e), e.span)?
                             }
                             None => {
                                 self.const_expr(e)?;
@@ -1297,7 +1313,13 @@ impl<'a> Lower<'a> {
                             }
                         },
                     };
-                    self.odd_elems |= ty.align(true) > 1 && ty.size().is_some_and(|n| n % 2 == 1);
+                    // a constant number of variably sized elements has a size found at run time too
+                    let count = match (count, &ty) {
+                        (Len::Known(k), CTy::Array(_, Len::Runtime(Some(_)))) => self.vm_length(&ty, Count::Const(k), span)?,
+                        (Len::Known(_), CTy::Array(_, Len::Runtime(None))) => Len::Runtime(None),
+                        (c, _) => c,
+                    };
+                    self.odd_elems |= ty.align(true) > 1 && ty.base_elem().size().is_some_and(|n| n % 2 == 1);
                     ty = CTy::Array(Box::new(ty), count);
                 }
                 Derive::Func {
@@ -1325,18 +1347,29 @@ impl<'a> Lower<'a> {
                         return None;
                     }
                     let mut ps = Vec::new();
-                    for p in params {
+                    for (at, p) in params.iter().enumerate() {
                         self.refuse_persistent(&p.spec, "a parameter");
                         if !p.spec.align.is_empty() {
                             self.err("E-ALIGN", p.spec.span, "_Alignas cannot be used on a parameter");
                             return None;
                         }
                         let (bt, bq) = self.base_type(&p.spec)?;
-                        let saved = (self.param_ctx, self.vla_allowed);
-                        self.param_ctx = true;
-                        self.vla_allowed = false;
+                        let saved = (self.param_ctx, self.vla_allowed, self.vm_eval);
+                        (self.param_ctx, self.vla_allowed, self.vm_eval) = (true, false, false);
+                        // in a later parameter's sizes an earlier one's name is that parameter's, whose value nothing here
+                        // has: it hides what the name means outside
+                        let hide = Self::has_inner_array(&p.decl);
+                        if hide {
+                            self.scopes.push(Default::default());
+                            for (n, _) in params[..at].iter().filter_map(|p| p.decl.name.as_ref()) {
+                                self.define(n, Sym::Refused);
+                            }
+                        }
                         let pt = self.derive_type(bt, bq, &p.decl, p.spec.span);
-                        (self.param_ctx, self.vla_allowed) = saved;
+                        if hide {
+                            self.scopes.pop();
+                        }
+                        (self.param_ctx, self.vla_allowed, self.vm_eval) = saved;
                         let pt = pt?;
                         match pt {
                             CTy::Void => {
@@ -1368,6 +1401,27 @@ impl<'a> Lower<'a> {
             }
         }
         Some(ty)
+    }
+
+    /// Whether a parameter's declarator has an array size that stays in its type once the parameter is adjusted.
+    fn has_inner_array(d: &Declarator) -> bool {
+        d.derive.iter().enumerate().any(|(i, x)| i > 0 && matches!(x, Derive::Array(Some(_), _)))
+    }
+
+    /// The type of a parameter of the function being defined, its variably modified sizes evaluated.
+    fn param_type_on_entry(&mut self, p: &Param) -> Option<CTy> {
+        let (bt, bq) = self.quietly(|l| l.base_type(&p.spec))?;
+        let span = p.decl.name.as_ref().map_or(p.spec.span, |n| n.1);
+        let saved = (self.param_ctx, self.vla_allowed, self.vm_eval);
+        (self.param_ctx, self.vla_allowed, self.vm_eval) = (true, true, true);
+        self.span = span;
+        let t = self.derive_type(bt, bq, &p.decl, p.spec.span);
+        (self.param_ctx, self.vla_allowed, self.vm_eval) = saved;
+        Some(match t? {
+            CTy::Array(e, _) => CTy::Ptr(e, obj_quals(p.decl.derive.get(1..).unwrap_or(&[]), bq)),
+            CTy::Func(f) => CTy::Ptr(Box::new(CTy::Func(f)), Quals::default()),
+            t => t,
+        })
     }
 
     pub(crate) fn resolve(&mut self, spec: &DeclSpec, d: &Declarator) -> Option<(CTy, Quals)> {
@@ -1546,7 +1600,7 @@ impl<'a> Lower<'a> {
         let v = self.new_var(
             format!("{asm}__VA"),
             "(variable arguments)",
-            &CTy::Array(Box::new(CTy::Int(8, false)), Some(1)),
+            &CTy::Array(Box::new(CTy::Int(8, false)), Len::Known(1)),
             VarKind::Param,
             Some(id),
             false,
@@ -1712,9 +1766,12 @@ impl<'a> Lower<'a> {
                     if let Some(Derive::Array(_, ap)) = p.decl.derive.first() {
                         ap.q
                     } else {
-                        self.quietly(|l| l.resolve(&p.spec, &p.decl))
+                        let was = std::mem::replace(&mut self.param_ctx, true);
+                        let q = self.quietly(|l| l.resolve(&p.spec, &p.decl))
                             .map(|b| b.1)
-                            .unwrap_or_default()
+                            .unwrap_or_default();
+                        self.param_ctx = was;
+                        q
                     }
                 })
                 .collect(),
@@ -1733,8 +1790,28 @@ impl<'a> Lower<'a> {
                     ..pquals.get(i).copied().unwrap_or_default()
                 };
                 self.vars[v].volatile |= q.is_volatile;
+                if let Some(Derive::Func { params, .. }) = f.decl.derive.first()
+                    && let Some(p) = params.get(i)
+                {
+                    // C99 6.7.5.2p4, 6.7.5.3p4: in a definition no size is left unsaid but the outermost one, and `[*]`
+                    // belongs to prototypes
+                    if p.decl.derive.iter().any(|x| matches!(x, Derive::Array(_, ap) if ap.star)) {
+                        self.err("E-TYPE", nspan, format!("'{pn}': '[*]' is only for a prototype that is not a definition"));
+                    } else if matches!(p.decl.derive.first(), Some(Derive::Array(..)))
+                        && p.decl.derive.iter().skip(1).take_while(|x| matches!(x, Derive::Array(..))).any(|x| matches!(x, Derive::Array(None, _)))
+                    {
+                        self.err("E-TYPE", nspan, format!("'{pn}': the elements of an array parameter need their size"));
+                    }
+                }
+                // on entry, the sizes of a variably modified parameter type are worked out, from the parameters before it
+                let ty = match f.decl.derive.first() {
+                    Some(Derive::Func { params, .. }) if params.get(i).is_some_and(|p| Self::has_inner_array(&p.decl)) => {
+                        self.param_type_on_entry(&params[i]).unwrap_or_else(|| fty.params[i].clone())
+                    }
+                    _ => fty.params[i].clone(),
+                };
                 let ob = Obj {
-                    ty: fty.params[i].clone(),
+                    ty,
                     q,
                     loc: Loc::Var(v),
                     defined: true,
@@ -1828,7 +1905,7 @@ impl<'a> Lower<'a> {
                 continue;
             }
             let ty = match &o.ty {
-                CTy::Array(e, None) => CTy::Array(e.clone(), Some(1)),
+                CTy::Array(e, Len::Unknown) => CTy::Array(e.clone(), Len::Known(1)),
                 t => t.clone(),
             };
             if ty.size().is_none() {
@@ -1920,7 +1997,7 @@ impl<'a> Lower<'a> {
             && storage == Storage::None
             && init.is_none()
             && !self.internal.contains(name)
-            && matches!(ty, CTy::Array(_, None) | CTy::Agg(_))
+            && matches!(ty, CTy::Array(_, Len::Unknown) | CTy::Agg(_))
             && ty.size().is_none()
             && !matches!(self.scopes[0].get(name), Some(Sym::Obj(o)) if o.ty.size().is_some())
         {
@@ -2104,16 +2181,16 @@ impl<'a> Lower<'a> {
         // an array declared before with a size keeps it (the composite type, C99 6.2.7); otherwise an incomplete array takes
         // its size from the initialiser
         let mut ty = ty;
-        if let (CTy::Array(_, None), Some(o)) = (&ty, &prior)
-            && matches!(o.ty, CTy::Array(_, Some(_)))
+        if let (CTy::Array(_, Len::Unknown), Some(o)) = (&ty, &prior)
+            && matches!(o.ty, CTy::Array(_, Len::Known(_)))
         {
             ty = o.ty.clone();
         }
-        if let (CTy::Array(e, None), Some(i)) = (&ty, init) {
+        if let (CTy::Array(e, Len::Unknown), Some(i)) = (&ty, init) {
             let Some(n) = self.infer_len(e, i) else {
                 return;
             };
-            ty = CTy::Array(e.clone(), Some(n));
+            ty = CTy::Array(e.clone(), Len::Known(n));
         }
         if ty.size().is_none() {
             self.err(
@@ -2399,7 +2476,7 @@ impl<'a> Lower<'a> {
             return Some(());
         }
         let parts: Vec<CTy> = match ty {
-            CTy::Array(el, Some(n)) => (0..*n).map(|_| (**el).clone()).collect(),
+            CTy::Array(el, Len::Known(n)) => (0..*n).map(|_| (**el).clone()).collect(),
             CTy::Agg(a) => {
                 let def = a.def.borrow();
                 let members = def.as_ref()?.members.iter().filter(|m| m.name.is_some() || m.bits.is_none());
@@ -2604,7 +2681,7 @@ impl<'a> Lower<'a> {
         braced: bool,
         rt: bool,
     ) -> Option<()> {
-        let CTy::Array(elem, Some(n)) = ty else {
+        let CTy::Array(elem, Len::Known(n)) = ty else {
             unreachable!()
         };
         let per = elem.scalar_count() as usize;
@@ -3084,7 +3161,7 @@ impl<'a> Lower<'a> {
         let is_array = matches!(ty, CTy::Array(..));
         let mut union = false;
         match ty {
-            CTy::Array(elem, Some(n)) => {
+            CTy::Array(elem, Len::Known(n)) => {
                 let esz = elem.size()?;
                 parts = (0..*n)
                     .map(|i| ((**elem).clone(), i * esz, None, String::new()))
@@ -3218,7 +3295,7 @@ impl<'a> Lower<'a> {
         name: &str,
     ) -> Option<()> {
         let item = &items[*pos];
-        if let CTy::Array(_, None) = ty {
+        if let CTy::Array(_, Len::Unknown) = ty {
             // C99 6.7.8p3 via 6.7.2.1p16: the member has no size, so there is nothing to initialise
             let sp = match &item.init {
                 Init::Expr(e) => e.span,
@@ -3482,10 +3559,8 @@ impl<'a> Lower<'a> {
             let Some((name, nspan)) = it.decl.name.clone() else {
                 continue;
             };
-            self.vla_allowed = self.fid.is_some()
-                && matches!(d.spec.storage, Storage::None | Storage::Auto)
-                && d.spec.base != BaseTy::Bit;
-            self.vla_dim = None;
+            // any block declaration may have a variably modified type; which ones may not is told once the type is known
+            self.vla_allowed = self.fid.is_some() && d.spec.base != BaseTy::Bit;
             let returns = matches!(it.decl.derive[..], [Derive::Func { .. }]);
             let static_duration = self.fid.is_none() || matches!(d.spec.storage, Storage::Static | Storage::Extern);
             self.bit_allowed = d.spec.base == BaseTy::Bit
@@ -3501,7 +3576,6 @@ impl<'a> Lower<'a> {
             self.bit_allowed = false;
             let align_refused = self.diags.error_count() > errors;
             self.vla_allowed = false;
-            let vla = self.vla_dim.take();
             let Some((ty, q)) = resolved else {
                 self.refuse(&name);
                 continue;
@@ -3525,6 +3599,26 @@ impl<'a> Lower<'a> {
             if q.space != Space::Any && d.spec.storage != Storage::Typedef {
                 self.err("E-DECL", nspan, "'__rom' and '__ram' say where a pointer may point: they cannot qualify an object that is not a pointer");
             }
+            if self.fid.is_some() && ty.is_vm() {
+                // C99 6.7.5.2p2: a variably modified type is that of a name without linkage, and a variable length array
+                // is an automatic object
+                let linked = d.spec.storage == Storage::Extern || matches!(ty, CTy::Func(_));
+                let kept = ty.is_vla() && d.spec.storage == Storage::Static;
+                if linked || kept {
+                    let why = if linked {
+                        format!("'{name}' has linkage, so its type cannot be variably modified")
+                    } else {
+                        format!("the variable length array '{name}' cannot be 'static'")
+                    };
+                    self.err("E-VLA", nspan, why);
+                    self.refuse(&name);
+                    continue;
+                }
+                // a variable length array is noted where its storage is taken (`declare_vla`)
+                if !ty.is_vla() || d.spec.storage == Storage::Typedef {
+                    self.vm_name();
+                }
+            }
             if d.spec.storage == Storage::Typedef {
                 self.refuse_persistent(&d.spec, "a typedef");
                 if it.init.is_some() {
@@ -3534,7 +3628,8 @@ impl<'a> Lower<'a> {
                 // a typedef may be repeated, but only for the same type (C11 6.7p3); it shares its scope's names with
                 // every other ordinary identifier
                 match self.scopes.last().and_then(|s| s.get(&name)) {
-                    Some(Sym::Typedef(t, p)) if *t == ty && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) => {}
+                    // (a variably modified typedef is declared once)
+                    Some(Sym::Typedef(t, p)) if *t == ty && !ty.is_vm() && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) => {}
                     Some(Sym::Typedef(..)) => self.err("E-REDECL", nspan, format!("conflicting types for the typedef '{name}'")),
                     Some(_) => self.err("E-REDECL", nspan, format!("'{name}' redeclared as a different kind of symbol")),
                     None => self.define(&name, Sym::Typedef(ty, q)),
@@ -3607,7 +3702,7 @@ impl<'a> Lower<'a> {
                 self.declare_bit(&name, nspan, q, d.spec.storage, d.spec.persistent.is_some(), it.init.is_some());
                 continue;
             }
-            if let Some(dim) = vla {
+            if self.fid.is_some() && ty.is_vla() {
                 if it.init.is_some() {
                     self.err(
                         "E-VLA",
@@ -3616,17 +3711,14 @@ impl<'a> Lower<'a> {
                     );
                     continue;
                 }
-                let CTy::Array(elem, None) = ty else {
-                    continue;
-                };
-                self.declare_vla(&name, nspan, *elem, q, &dim);
+                self.declare_vla(&name, nspan, ty, q);
                 continue;
             }
             // the initialiser of a type that lost a member would only be told that it does not fit
             let broken = it.init.is_some() && self.is_broken(&ty);
             let ty = match ty {
                 // without its initialiser an array of such a type still needs a length
-                CTy::Array(e, None) if broken => CTy::Array(e, Some(1)),
+                CTy::Array(e, Len::Unknown) if broken => CTy::Array(e, Len::Known(1)),
                 t => t,
             };
             let init = it.init.as_ref().filter(|_| !broken);
@@ -3958,7 +4050,7 @@ impl<'a> Lower<'a> {
             return;
         }
         // an array may take its length from its initialiser, and an `extern` declaration of one may leave it to the definition
-        let sized_later = matches!(ty, CTy::Array(_, None)) && q.is_const && !is_bit && (init.is_some() || storage == Storage::Extern);
+        let sized_later = matches!(ty, CTy::Array(_, Len::Unknown)) && q.is_const && !is_bit && (init.is_some() || storage == Storage::Extern);
         if ty.size().is_none() && !sized_later || matches!(ty, CTy::Void | CTy::Func(_)) {
             self.err(
                 "E-TYPE",
@@ -5059,7 +5151,7 @@ impl<'a> Lower<'a> {
             StmtK::Switch(e, b) => self.switch_stmt(e, b),
             StmtK::Case(_, inner) | StmtK::Default(inner) => {
                 if self.switches.last().is_some_and(|w| self.vm_live.len() > w.vm) {
-                    self.err("E-VLA", s.span, "the switch jumps to this label, into the scope of a variable length array");
+                    self.err("E-VLA", s.span, "the switch jumps to this label, into the scope of a variably modified name");
                 }
                 match self.switches.last_mut().and_then(|s| s.labels.pop_front()) {
                     Some(l) => self.emit(St::Label(l)),
