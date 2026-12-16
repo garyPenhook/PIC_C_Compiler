@@ -56,5 +56,7 @@ simulator.
 
 Since 2026-12-16, with power-of-two `/` and `%` reduced, cpic is 1682 B (0.95×) and 991 words (0.99×); with the pointer-to-element fixes, 1680 B (0.95×) and 958 words (0.96×); with fewer copies, 1672 B (0.95×) and
 932 words (0.93×).
+With the old value of `x++` used in place, FSR0 stepped from field to field on the PIC18 and unused temporary areas
+left out of RAM, it is 1642 B (0.93×) and 932 words, with 161 and 159 bytes of RAM.
 
 The causes of the gaps, and the fixes to make, are in [GAPS.md](GAPS.md).

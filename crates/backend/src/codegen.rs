@@ -2045,17 +2045,23 @@ impl<'p> Gen<'p> {
         // What a pointer points at, with no index (`*p`, `p->field`): the pointer goes straight to FSRn and any offset is
         // added there, not through `__A`, at every optimisation level. When optimising, `pass_redundant_lfsr` can then
         // see a second access to it and drop the reload.
+        let fixed = match &p.idx {
+            None => Some(0),
+            // a negative index in a byte is sign-extended, as working it out in `__A` does
+            Some(ix) => ix.as_const().map(|k| if ix.signed && ix.w == 8 { k as u8 as i8 as u32 } else { k }),
+        };
         if let Base::Ptr(v) = &p.base
-            && p.idx.is_none()
+            && let Some(k) = fixed
         {
+            let off = p.off.wrapping_add(k) & 0xFFFF;
             let m = self.mem_obj(*v, self.p.vars[*v].asm.clone());
             let (fl, fh) = (self.sfr_mem(&format!("FSR{n}L")), self.sfr_mem(&format!("FSR{n}H")));
             self.movff(&fl, &m);
             self.movff(&fh, &m.at(1));
-            if p.off != 0 {
-                self.ins(format!("movlw 0x{:02X}", p.off & 0xFF));
+            if off != 0 {
+                self.ins(format!("movlw 0x{:02X}", off & 0xFF));
                 self.fop("addwf", &fl, "f");
-                self.ins(format!("movlw 0x{:02X}", (p.off >> 8) & 0xFF));
+                self.ins(format!("movlw 0x{:02X}", off >> 8));
                 self.fop("addwfc", &fh, "f");
             }
             return;
@@ -8062,6 +8068,21 @@ fn fits_flash(mut g: Generated, tgt: &Target) -> Generated {
     g
 }
 
+/// The temporary areas (object `first + f` is that of routine `f`) no instruction mentions: the passes over the code took
+/// out every use. Their objects are given no address, and their routines are returned, so that a second layout can place
+/// them after everything else: what they kept apart then moves down.
+pub(crate) fn drop_idle_temps(items: &[Item], objs: &[Obj], layout: &mut Layout, first: usize, routines: usize) -> HashSet<usize> {
+    let cand: Vec<usize> = (0..routines).filter(|&f| layout.addr[first + f].is_some() && objs[first + f].bytes > 0).collect();
+    let names: HashSet<&str> = cand.iter().map(|&f| objs[first + f].name.as_str()).collect();
+    let mut seen: HashSet<&str> = HashSet::default();
+    note_symbols(items, &names, &mut seen);
+    let idle: HashSet<usize> = cand.into_iter().filter(|&f| !seen.contains(objs[first + f].name.as_str())).collect();
+    for &f in &idle {
+        layout.addr[first + f] = None;
+    }
+    idle
+}
+
 /// Whether `it` mentions the identifier `name`; the symbols of `names` found in `items` are added to `seen`.
 fn note_symbols<'a>(items: &'a [Item], names: &HashSet<&'a str>, seen: &mut HashSet<&'a str>) {
     let mut note = |t: &'a str| {
@@ -8084,7 +8105,22 @@ fn note_symbols<'a>(items: &'a [Item], names: &HashSet<&'a str>, seen: &mut Hash
     }
 }
 
+/// `generate_laid`, laid out again when temporary areas turn out to be unused and that takes less RAM.
 fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
+    let (g, unreferenced, idle) = generate_laid(p, tgt, &HashSet::default());
+    if idle.is_empty() || !g.errors.is_empty() {
+        return (g, unreferenced);
+    }
+    let (g2, unreferenced2, _) = generate_laid(p, tgt, &idle);
+    if g2.errors.is_empty() && g2.out.words <= g.out.words && occupied_ram(&g2, false) < occupied_ram(&g, false) {
+        (g2, unreferenced2)
+    } else {
+        (g, unreferenced)
+    }
+}
+
+/// `idle`: the routines whose temporary area was found unused, which the layout places last.
+fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated, Vec<String>, HashSet<usize>) {
     // Pass 1 sizes the objects; later passes emit code against the layout and repeat with the
     // sizes they actually needed until the two agree.
     let (g1, items1) = run_pass(p, tgt, None, None);
@@ -8144,7 +8180,7 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
         }
         for f in 0..=p.funcs.len() {
             let asm = if f < p.funcs.len() { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: uses[nvars + 4 + f], force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None }, addressed: false });
+            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&f) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None }, addressed: false });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
@@ -8213,9 +8249,9 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     if errors.is_empty() && result.is_none() {
         errors = pass1_errors;
     }
-    let Some((objs, layout, items, helpers, stack_levels, ranges)) = result else {
+    let Some((objs, mut layout, items, helpers, stack_levels, ranges)) = result else {
         errors.push((Span::default(), "internal: data layout did not settle".into()));
-        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors, debug: Default::default() }, Vec::new());
+        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors, debug: Default::default() }, Vec::new(), HashSet::default());
     };
     let items = if tgt.opt {
         let items = inline_single_calls(items, ranges);
@@ -8255,6 +8291,7 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     } else {
         items
     };
+    let idle_found = if tgt.opt { drop_idle_temps(&items, &objs, &mut layout, nvars + 4, p.funcs.len() + 1) } else { HashSet::default() };
     let items = if tgt.data_top > MOVFF_REACH {
         let mut at: HashMap<String, u32> = tgt.sfr.clone();
         for (i, o) in objs.iter().enumerate() {
@@ -8481,7 +8518,7 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
             debug.vars.push(crate::dwarf::DVar { name, ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
         }
     }
-    (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, unreferenced)
+    (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, unreferenced, idle_found)
 }
 
 #[cfg(test)]

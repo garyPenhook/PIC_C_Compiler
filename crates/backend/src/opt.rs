@@ -2939,7 +2939,8 @@ fn forward_temps(p: &mut Program) -> bool {
                     at = Some(i + 1 + g);
                     break;
                 }
-                let gap_ok = matches!(&st.st, St::Assign(d, r) if matches!(d.base, Base::Var(x) if !inputs.contains(&x)) && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)));
+                let gap_ok = matches!(&st.st, St::Assign(d, r) if matches!(d.base, Base::Var(x) if !inputs.contains(&x)) && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)))
+                    || matches!(&st.st, St::Add(d, _) if d.idx.is_none() && matches!(d.base, Base::Var(x) if !inputs.contains(&x)));
                 if !gap_ok {
                     break;
                 }
@@ -3026,10 +3027,11 @@ fn forward_temps(p: &mut Program) -> bool {
     changed
 }
 
-/// `T = c ? a : b` followed by `x = T`: a front-end temporary written by every arm of an `If` and read once, by the
-/// statement right after it. The arms write `x` instead, and the copy goes. Each arm must be the one assignment (its
-/// value is worked out before `x` changes, and no condition is evaluated after an arm ran), and the `If` must have an
-/// `else` so that every path writes `T`. `x` is a whole, non-volatile variable of the width of `T`.
+/// `T = c ? a : b` followed by `x = T`: a front-end temporary written by every arm of an `If` (or of the `If`s nested
+/// in its arms, as `a ? b : c ? d : e` makes) and read once, by the statement right after it. The arms write `x`
+/// instead, and the copy goes. Each arm must be the one assignment (its value is worked out before `x` changes, and no
+/// condition is evaluated after an arm ran), and every `If` must have an `else` so that every path writes `T`. `x` is a
+/// whole, non-volatile variable of the width of `T`, or narrower: each arm's value is then cut to that width.
 fn merge_branch_temps(p: &mut Program) -> bool {
     let vars = p.vars.clone();
     let mut cnt = Cnt { reads: HashMap::new(), writes: HashMap::new() };
@@ -3038,8 +3040,39 @@ fn merge_branch_temps(p: &mut Program) -> bool {
         w_block(&mut cnt, body);
         addr.extend(scan(body).addr);
     }
-    let arms_writes = |b: &[S], t: VarId| matches!(b, [S { st: St::Assign(d, e), .. }] if d.base == Base::Var(t) && d.idx.is_none() && d.bit.is_none() && d.dbit.is_none() && d.off == 0 && u32::from(d.width()) == vars[t].bytes * 8 && u32::from(e.w) == vars[t].bytes * 8);
-    fn go(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, cnt: &Cnt, arms_writes: &dyn Fn(&[S], VarId) -> bool) -> bool {
+    /// The number of assignments to `t`, when `b` is one or an `If` whose every arm is such a block.
+    fn leaves(b: &[S], t: VarId, vars: &[Var]) -> Option<u32> {
+        match b {
+            [S { st: St::Assign(d, e), .. }] => (d.base == Base::Var(t) && d.idx.is_none() && d.bit.is_none() && d.dbit.is_none() && d.off == 0 && matches!(d.ty, Ty::Int(..)) && u32::from(d.width()) == vars[t].bytes * 8 && u32::from(e.w) == vars[t].bytes * 8).then_some(1),
+            [S { st: St::If(arms, other), .. }] => if_leaves(arms, other, t, vars),
+            _ => None,
+        }
+    }
+    fn if_leaves(arms: &[(Ex, Vec<S>)], other: &[S], t: VarId, vars: &[Var]) -> Option<u32> {
+        arms.iter().map(|(_, a)| leaves(a, t, vars)).chain(std::iter::once(leaves(other, t, vars))).sum()
+    }
+    /// Each assignment of such a block writes `x`, its value cut to the width of `x` where that is narrower.
+    fn retarget(b: &mut [S], x: &Place, signed: bool) {
+        for s in b {
+            match &mut s.st {
+                St::Assign(d, e) => {
+                    *d = x.clone();
+                    if e.w != x.width() {
+                        let value = std::mem::replace(e, Ex::konst(0, x.width(), signed));
+                        *e = Ex::new(ExK::Conv(Box::new(value)), x.width(), signed);
+                    }
+                }
+                St::If(arms, other) => {
+                    for (_, a) in arms {
+                        retarget(a, x, signed);
+                    }
+                    retarget(other, x, signed);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    fn go(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, cnt: &Cnt) -> bool {
         let mut changed = false;
         let mut i = 0;
         while i + 1 < b.len() {
@@ -3048,33 +3081,34 @@ fn merge_branch_temps(p: &mut Program) -> bool {
                 let St::Assign(x, r) = &b[i + 1].st else { return None };
                 let ExK::Load(rp) = &r.k else { return None };
                 let (Base::Var(t), Base::Var(xv)) = (rp.base.clone(), x.base.clone()) else { return None };
-                let whole = |pl: &Place, v: VarId| pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && u32::from(pl.width()) == vars[v].bytes * 8;
+                let low = |pl: &Place| pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0;
                 let ok = t != xv
-                    && whole(rp, t)
-                    && whole(x, xv)
+                    && low(rp)
+                    && low(x)
+                    && matches!(rp.ty, Ty::Int(..))
+                    && matches!(x.ty, Ty::Int(..))
+                    && rp.width() == x.width()
+                    && r.w == x.width()
+                    && u32::from(x.width()) == vars[xv].bytes * 8
+                    && vars[xv].bytes <= vars[t].bytes
                     && vars[t].name == "(temporary)"
                     && vars[t].kind == VarKind::Hidden
                     && !vars[t].volatile
                     && !vars[t].by_ref
                     && !addr.contains(&t)
                     && cnt.reads.get(&t) == Some(&1)
-                    && cnt.writes.get(&t).copied() == Some(arms.len() as u32 + 1)
-                    && vars[t].bytes == vars[xv].bytes
                     && !vars[xv].volatile
                     && !vars[xv].by_ref
                     && !addr.contains(&xv)
-                    && !other.is_empty()
-                    && arms.iter().all(|(_, a)| arms_writes(a, t))
-                    && arms_writes(other, t);
-                ok.then(|| (t, x.clone()))
+                    && if_leaves(arms, other, t, vars).is_some_and(|n| cnt.writes.get(&t) == Some(&n));
+                ok.then(|| (x.clone(), r.signed))
             })();
-            if let Some((_, x)) = hit {
+            if let Some((x, signed)) = hit {
                 if let St::If(arms, other) = &mut b[i].st {
-                    for blk in arms.iter_mut().map(|(_, a)| a).chain(std::iter::once(other)) {
-                        if let St::Assign(d, _) = &mut blk[0].st {
-                            *d = x.clone();
-                        }
+                    for (_, a) in arms {
+                        retarget(a, &x, signed);
                     }
+                    retarget(other, &x, signed);
                 }
                 b.remove(i + 1);
                 changed = true;
@@ -3084,7 +3118,7 @@ fn merge_branch_temps(p: &mut Program) -> bool {
         }
         for s in b.iter_mut() {
             for sub in blocks_mut(&mut s.st) {
-                changed |= go(sub, vars, addr, cnt, arms_writes);
+                changed |= go(sub, vars, addr, cnt);
             }
         }
         changed
@@ -3094,7 +3128,7 @@ fn merge_branch_temps(p: &mut Program) -> bool {
         if body.iter().any(|s| matches!(s.st, St::Asm(_))) {
             continue;
         }
-        changed |= go(body, &vars, &addr, &cnt, &arms_writes);
+        changed |= go(body, &vars, &addr, &cnt);
     }
     changed
 }
@@ -5135,12 +5169,11 @@ fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
     any
 }
 
-/// `a[n++] = v` reaches the optimiser as `t = n; n += 1; a[t] = v`, `t` a temporary of the front end. The step moves past
-/// the statements that use `t`, which then read `n` itself, and `t` goes. Only plain assignments without calls may be
-/// passed, none of which mentions `n`; `n` is not `volatile` (so nothing has its address) and no handler sees it, and
-/// `t` is mentioned nowhere else.
-fn sink_steps(p: &mut Program) {
-    let Some(shared) = interrupt_vars(p) else { return };
+/// `T = v; v += k; ... T ...`, the value `v++` or `v--` has before the step, read once: what reads `T` reads `v`, and the
+/// step comes after it (`*p++` reads through `p` and then steps it). `T = v; v += k; if (T == c)` steps first and
+/// compares `v` with `c + k` (`while (n--)`), as a step changes equality with a constant by that step only.
+fn sink_steps(p: &mut Program) -> bool {
+    let Some(shared) = interrupt_vars(p) else { return false };
     let vars = p.vars.clone();
     fn count(body: &[S], t: VarId) -> usize {
         body.iter()
@@ -5153,47 +5186,102 @@ fn sink_steps(p: &mut Program) {
             })
             .sum()
     }
-    fn walk(blk: &mut Vec<S>, vars: &[Var], shared: &HashSet<VarId>, uses: &dyn Fn(VarId) -> usize) {
+    /// `v += k`, written either way: the variable and `k`.
+    fn step_of(st: &St, vars: &[Var]) -> Option<(VarId, u32)> {
+        match st {
+            St::Add(vp, k) => Some((whole_var(vp, vars)?, *k)),
+            St::Assign(vp, e) => {
+                let v = whole_var(vp, vars)?;
+                let ExK::Bin(op @ (BinKind::Add | BinKind::Sub), a, k) = &e.k else { return None };
+                let ExK::Load(ap) = &a.k else { return None };
+                let k = k.as_const()?;
+                (whole_var(ap, vars) == Some(v) && u32::from(e.w) == vars[v].bytes * 8).then(|| (v, if *op == BinKind::Add { k } else { k.wrapping_neg() }))
+            }
+            _ => None,
+        }
+    }
+    /// The copy at `i` and the step after it: `(T, v, k)`, when `v` is a variable that only this code changes and reads.
+    fn pair(blk: &[S], i: usize, vars: &[Var], shared: &HashSet<VarId>) -> Option<(VarId, VarId, u32)> {
+        let St::Assign(tp, from) = &blk[i].st else { return None };
+        let (v, k) = step_of(&blk[i + 1].st, vars)?;
+        let t = whole_var(tp, vars)?;
+        let ExK::Load(lp) = &from.k else { return None };
+        let var = &vars[v];
+        let ok = t != v
+            && whole_var(lp, vars) == Some(v)
+            && vars[t].kind == VarKind::Hidden
+            && !vars[t].volatile
+            && vars[t].bytes == var.bytes
+            && !var.volatile
+            && !var.by_ref
+            && !shared.contains(&v)
+            && matches!(var.kind, VarKind::Global | VarKind::Local | VarKind::Param);
+        ok.then_some((t, v, k))
+    }
+    /// `if (T == c)` or `!=` with the `T` and `c` of the statement after the step: the arms' first condition then reads `v`
+    /// and compares it with `c + k`. `T` is mentioned nowhere else.
+    fn compare(st: &mut St, t: VarId, v: VarId, k: u32, vars: &[Var]) -> bool {
+        let St::If(arms, _) = st else { return false };
+        if arms.iter().skip(1).any(|(c, _)| c.touches(t, true)) {
+            return false;
+        }
+        let Some((c, _)) = arms.first_mut() else { return false };
+        let ExK::Cmp(CmpKind::Eq | CmpKind::Ne, a, b) = &mut c.k else { return false };
+        let ExK::Load(ap) = &mut a.k else { return false };
+        let Some(n) = b.as_const() else { return false };
+        let bits = vars[v].bytes * 8;
+        if whole_var(ap, vars) != Some(t) || u32::from(a.w) != bits || u32::from(b.w) != bits {
+            return false;
+        }
+        ap.base = Base::Var(v);
+        **b = Ex::konst(n.wrapping_add(k) & mask(b.w), b.w, b.signed);
+        true
+    }
+    fn walk(blk: &mut Vec<S>, vars: &[Var], shared: &HashSet<VarId>, uses: &dyn Fn(VarId) -> usize) -> bool {
+        let mut changed = false;
         for s in blk.iter_mut() {
             for sub in blocks_mut(&mut s.st) {
-                walk(sub, vars, shared, uses);
+                changed |= walk(sub, vars, shared, uses);
             }
         }
         let mut i = 0;
         while i + 2 < blk.len() {
-            if let Some(end) = sunk(blk, i, vars, shared, uses) {
-                let (St::Assign(tp, _), St::Add(vp, _)) = (&blk[i].st, &blk[i + 1].st) else { unreachable!() };
-                let (t, v) = (tp.base.clone(), vp.base.clone());
+            let Some((t, v, k)) = pair(blk, i, vars, shared) else {
+                i += 1;
+                continue;
+            };
+            if uses(t) == 2 && compare(&mut blk[i + 2].st, t, v, k, vars) {
+                blk.remove(i);
+                changed = true;
+            } else if let Some(end) = sunk(blk, i, t, v, vars, uses) {
                 let rename = |pl: &mut Place| {
-                    if pl.base == t {
-                        pl.base = v.clone();
+                    if pl.base == Base::Var(t) {
+                        pl.base = Base::Var(v);
+                    } else if pl.base == Base::Ptr(t) {
+                        pl.base = Base::Ptr(v);
                     }
                 };
                 m_block(&mut blk[i + 2..=end], &mut |e: &mut Ex| {
-                    if let ExK::Load(pl) = &mut e.k {
+                    if let ExK::Load(pl) | ExK::Addr(pl) = &mut e.k {
                         rename(pl);
                     }
                 });
+                for s in &mut blk[i + 2..=end] {
+                    if let St::Assign(dst, _) = &mut s.st {
+                        rename(dst);
+                    }
+                }
                 let step = blk.remove(i + 1);
                 blk.insert(end, step);
                 blk.remove(i);
+                changed = true;
             }
             i += 1;
         }
+        changed
     }
     /// The last statement the step at `i + 1` can move past, when the rewrite is allowed.
-    fn sunk(blk: &[S], i: usize, vars: &[Var], shared: &HashSet<VarId>, uses: &dyn Fn(VarId) -> usize) -> Option<usize> {
-        let St::Assign(tp, from) = &blk[i].st else { return None };
-        let St::Add(vp, _) = &blk[i + 1].st else { return None };
-        let (t, v) = (whole_var(tp, vars)?, whole_var(vp, vars)?);
-        let ExK::Load(lp) = &from.k else { return None };
-        if whole_var(lp, vars) != Some(v) || vars[t].kind != VarKind::Hidden || vars[t].bytes != vars[v].bytes || t == v {
-            return None;
-        }
-        let var = &vars[v];
-        if var.volatile || var.by_ref || shared.contains(&v) || vars[t].volatile || !matches!(var.kind, VarKind::Global | VarKind::Local | VarKind::Param) {
-            return None;
-        }
+    fn sunk(blk: &[S], i: usize, t: VarId, v: VarId, vars: &[Var], uses: &dyn Fn(VarId) -> usize) -> Option<usize> {
         let uses_in_all = uses(t);
         let (mut seen, mut end) = (1, None);
         for (j, s) in blk.iter().enumerate().skip(i + 2) {
@@ -5201,10 +5289,6 @@ fn sink_steps(p: &mut Program) {
             let one = std::slice::from_ref(s);
             // `t` is only read here (a store to it, or its address, would not survive the renaming).
             if crate::ir::mentions(one, v) || e.has_call() || dst.sel().any(Ex::has_call) || whole_var(dst, vars) == Some(t) || dst.base == Base::Var(t) || e.touches(t, false) {
-                break;
-            }
-            // `t` used as a pointer, anywhere in the statement: the renaming above covers loads of `t` only.
-            if through(one, t) {
                 break;
             }
             if crate::ir::mentions(one, t) {
@@ -5217,9 +5301,14 @@ fn sink_steps(p: &mut Program) {
     }
     let bodies: Vec<Vec<S>> = p.funcs.iter().map(|f| f.body.clone()).chain(std::iter::once(p.main.body.clone())).collect();
     let uses = |t: VarId| bodies.iter().map(|b| count(b, t)).sum::<usize>();
+    let mut changed = false;
     for (_, body) in all_bodies(p) {
-        walk(body, &vars, &shared, &uses);
+        if body.iter().any(|s| matches!(s.st, St::Asm(_))) {
+            continue;
+        }
+        changed |= walk(body, &vars, &shared, &uses);
     }
+    changed
 }
 
 /// Turns a free `For` that runs a known number of times, at most 255, and never mentions its one-byte variable into a
@@ -6282,6 +6371,7 @@ fn optimize_core(p: &mut Program) {
         changed |= const_result_calls(p);
         changed |= eval_pure_calls(p);
         changed |= propagate_locals(p);
+        changed |= sink_steps(p);
         changed |= forward_temps(p);
         changed |= merge_branch_temps(p);
         changed |= thread_flags(p);

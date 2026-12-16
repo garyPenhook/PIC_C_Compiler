@@ -118,6 +118,7 @@ exec_tests!(
     div_pow2,
     ptr_elem,
     direct_copy,
+    post_step,
     printf_length,
     printf_long_string,
     printf_order,

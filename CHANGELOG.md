@@ -15,6 +15,13 @@
   ordered compare reads a variable where it is (of a signed one only the top byte is copied). PIC18 and PIC16: a value
   read into the only argument of a call no longer passes through a temporary. `thermostat.c` is 932 words and 1672 bytes,
   `fixmath.c` on the PIC16F18345 441 words (from 457).
+* PIC18 and PIC16: the old value of `x++` or `x--`, read once, is no longer copied aside (`while (n--)`, `*p++`,
+  `crc ^= *p++`), and a `?:` inside a `?:` returned as a narrower type writes its result directly. `kernels.c` goes from
+  142 to 126 words and from 250 to 220 bytes.
+* PIC18: fields of a structure reached through a pointer are accessed by stepping FSR0, without loading the pointer
+  again for each, and `*(p + k)` with a constant `k` adds it to FSR0 directly. `thermostat.c` is 1642 bytes (from 1672).
+* PIC18 and PIC16: a temporary area that no instruction uses no longer takes RAM. On the PIC16F18345 `fixmath.c` needs
+  42 bytes (from 50) and `thermostat.c` 159 (from 165).
 
 ## 0.19.1
 

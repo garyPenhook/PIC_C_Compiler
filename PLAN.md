@@ -71,13 +71,11 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
 10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
    changes. Against XC8 -Os (measured 2026-12-15, 0.19.1): kernels 0.84x (PIC18) and 0.81x (PIC16), fixmath 0.78x and
    0.81x, textproto 0.89x and 0.91x, thermostat 1.00x and 1.11x. Power-of-two `/` and `%` and pointers to array elements and most
-   copies are fixed since (2026-12-16): thermostat is 0.95x and 0.93x. To fix, in this order; `benchmarks/size/GAPS.md` has the test
-   cases, and `tools/size-bench/attribute.py` shows where the flash goes:
-   1. Values still copied on the way: `crc16`, where `T = crc; ... crc = T ^ x` and a branch-local result copied after
-      the `if` are in the IR (both parts); `v -= res + bit` in `isqrt` works the sum out again in `__A`.
-   2. PIC18: FSR reloaded for every field of a structure reached through a pointer (the PIC16 steps it now).
-   3. RAM: more than XC8's on kernels and textproto (both parts) and fixmath (PIC16). First find what the scratch bytes
-      and the temporaries each cost.
+   copies are fixed since (2026-12-16): thermostat is 0.93x on both parts. To fix, in this order; `benchmarks/size/GAPS.md`
+   has the test cases, and `tools/size-bench/attribute.py` shows where the flash goes:
+   1. `v -= res + bit` in `isqrt` works the sum out again in `__A`.
+   2. RAM in `textproto.c` (55 bytes against XC8's 45 on the PIC16): the scratch bytes are kept apart from the frames,
+      and some are reserved though no instruction names them. kernels is within 2 bytes of XC8; fixmath is below it.
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
    on very large ones.
 

@@ -483,7 +483,22 @@ fn generate_banked(p: &Program, tgt: &Target, pow2_div: bool) -> (Generated, boo
     }
 }
 
+/// `generate_laid`, laid out again when temporary areas turn out to be unused and that takes less RAM.
 fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) -> (Generated, bool) {
+    let (g, used, idle) = generate_laid(p, tgt, affinity, pow2_div, &Default::default());
+    if idle.is_empty() || !g.errors.is_empty() {
+        return (g, used);
+    }
+    let (g2, used2, _) = generate_laid(p, tgt, affinity, pow2_div, &idle);
+    if g2.errors.is_empty() && g2.out.words <= g.out.words && crate::codegen::occupied_ram(&g2, true) < crate::codegen::occupied_ram(&g, true) {
+        (g2, used2)
+    } else {
+        (g, used)
+    }
+}
+
+/// `idle`: the routines whose temporary area was found unused, which the layout places last.
+fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle: &crate::fxhash::HashSet<usize>) -> (Generated, bool, crate::fxhash::HashSet<usize>) {
     let mem = tgt.pic16.as_ref().expect("the PIC16 generator needs the enhanced mid-range memory description");
     // RAM taken by objects placed with `__at` is not for the compiler's own objects.
     let mem_with_reserved = crate::codegen::Pic16Mem { reserved: p.reserved.clone(), ..mem.clone() };
@@ -506,7 +521,7 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
         }
     }
     if !unsupported.is_empty() {
-        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors: unsupported, debug: Default::default() }, false);
+        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors: unsupported, debug: Default::default() }, false, Default::default());
     }
     let (g1, items1) = run_pass(p, tgt, None, [0; 4], vec![BTreeSet::new(); nf + 1], pow2_div);
     let pow2_div_used = g1.pow2_div_used;
@@ -567,7 +582,7 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
         }
         for f in 0..=nf {
             let asm = if f < nf { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: uses[nvars + 4 + f], force_access: false, zero: false, owner: if f < nf { Some(f) } else { None }, addressed: false });
+            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&f) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < nf { Some(f) } else { None }, addressed: false });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
@@ -635,9 +650,9 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     if errors.is_empty() && result.is_none() {
         errors = pass1_errors;
     }
-    let Some((objs, layout, items, helpers, stack_levels, ranges)) = result else {
+    let Some((objs, mut layout, items, helpers, stack_levels, ranges)) = result else {
         errors.push((Span::default(), "internal: data layout did not settle".into()));
-        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors, debug: Default::default() }, pow2_div_used);
+        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors, debug: Default::default() }, pow2_div_used, Default::default());
     };
     let items = if tgt.opt {
         let items = crate::codegen::inline_single_calls(items, ranges);
@@ -658,6 +673,7 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     } else {
         items
     };
+    let idle_found = if tgt.opt { crate::codegen::drop_idle_temps(&items, &objs, &mut layout, nvars + 4, nf + 1) } else { Default::default() };
     let build = |items: &[Item]| -> Assembled {
         let mut asmd: Assembled = assemble16(items, 0, false);
         let multipage = asmd.words > 2048
@@ -813,5 +829,5 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
             debug.vars.push(crate::dwarf::DVar { name, ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
         }
     }
-    (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, pow2_div_used)
+    (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, pow2_div_used, idle_found)
 }

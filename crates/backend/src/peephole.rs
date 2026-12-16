@@ -5265,6 +5265,132 @@ fn pass_redundant_lfsr(items: &mut Vec<Item>) -> bool {
     changed
 }
 
+/// FSR0 stepped from one field of a structure to the next. In a straight run, FSR0 loaded from the pointer `P`
+/// (`movff P, FSR0L` / `movff P+1, FSR0H`, then perhaps the field's offset added) is at a known distance from `P`, which
+/// the post-increments move on. A later load of the same `P` goes when FSR0 is at the wanted byte already, or one short
+/// of it behind an `INDF0` that can be `POSTINC0`; otherwise, where it adds an offset, only the difference is added.
+/// `P` is a compiler-placed object that is not `volatile` and no handler sees, so it still holds what it held.
+fn pass_fsr_step(items: &mut Vec<Item>, env: &Env) {
+    let keep = protected(items);
+    let op = |k: usize| -> Option<(String, Vec<String>)> {
+        let Some(Item::Ins(t)) = items.get(k) else { return None };
+        let (mn, o) = parse(t)?;
+        Some((mn.as_str().to_ascii_lowercase(), o.iter().map(|x| x.to_string()).collect()))
+    };
+    // `movlw K` then `mn FSR0x, f`: K.
+    let add = |k: usize, mn: &str, reg: &str| -> Option<u32> {
+        let (m0, o0) = op(k)?;
+        let (m1, o1) = op(k + 1)?;
+        let ok = m0 == "movlw" && o0.len() == 1 && m1 == mn && o1.len() >= 2 && o1[0].eq_ignore_ascii_case(reg) && o1[1].eq_ignore_ascii_case("f");
+        ok.then(|| parse_lit(&o0[0])).flatten().map(u32::from)
+    };
+    // Nothing reads `WREG` or the flags from `k` on: they are written first, or the routine returns. (Results come back in
+    // `WREG` only after `pass_w_return`, which runs after this.)
+    let unused = |k: usize| {
+        if w_and_flags_dead(items, k, 2) {
+            return true;
+        }
+        for it in &items[k..] {
+            match it {
+                Item::Comment(_) => {}
+                Item::Ins(t) if matches!(parse(t), Some((m, _)) if m == "return") => return true,
+                Item::Ins(t) if effect(t).is_some_and(|e| !e.reads.contains(&Loc::W) && e.flags_r == 0 && !e.writes.contains(&Loc::W) && e.flags_w == 0) => {}
+                _ => return false,
+            }
+        }
+        false
+    };
+    // The pointer FSR0 was loaded from and how far past it FSR0 is now.
+    let mut known: Option<(String, u32)> = None;
+    // The last instruction that went through FSR0, when it did so by `INDF0`.
+    let mut last_indf: Option<usize> = None;
+    let mut dead = vec![false; items.len()];
+    let mut replace: Vec<(usize, String)> = Vec::new();
+    let mut i = 0;
+    while i < items.len() {
+        match &items[i] {
+            Item::Comment(_) | Item::Fence => {}
+            // The path not taken may rely on FSR0 where it was: no `INDF0` before the branch can become `POSTINC0`.
+            Item::Br(cc, _) if *cc != Cc::Always => last_indf = None,
+            Item::Ins(t) if !keep[i] => {
+                let low = t.trim().to_ascii_lowercase();
+                if let Some((0, _)) = fsr_pair(items, i)
+                    && !keep[i + 1]
+                    && let Some((_, o)) = op(i)
+                {
+                    let ptr = o[0].clone();
+                    let (mut want, mut len) = (0, 2);
+                    if let (Some(lo), Some(hi)) = (add(i + 2, "addwf", "FSR0L"), add(i + 4, "addwfc", "FSR0H"))
+                        && keep[i + 2..i + 6].iter().all(|&k| !k)
+                    {
+                        (want, len) = (lo | hi << 8, 6);
+                    }
+                    if !env.plain.contains_key(&ptr) || env.shared.contains(&ptr) {
+                        (known, last_indf) = (None, None);
+                        i += len;
+                        continue;
+                    }
+                    if let Some((p, at)) = &known
+                        && *p == ptr
+                        && (len == 2 || unused(i + len))
+                    {
+                        let mut delta = want.wrapping_sub(*at) & 0xFFFF;
+                        if delta == 1
+                            && let Some(j) = last_indf
+                            && let Item::Ins(prev) = &items[j]
+                        {
+                            replace.push((j, prev.replace("INDF0", "POSTINC0")));
+                            delta = 0;
+                        }
+                        if delta == 0 {
+                            dead[i..i + len].fill(true);
+                        } else if len == 6 {
+                            dead[i..i + 2].fill(true);
+                            replace.push((i + 2, format!("movlw 0x{:02X}", delta & 0xFF)));
+                            replace.push((i + 4, format!("movlw 0x{:02X}", delta >> 8)));
+                        }
+                    }
+                    (known, last_indf) = (Some((ptr, want)), None);
+                    i += len;
+                    continue;
+                }
+                match parse(t) {
+                    Some((m, o)) if !matches!(m.as_str(), "return" | "retfie" | "retlw" | "goto" | "bra" | "call" | "rcall" | "lfsr") => {
+                        let mut step = 0i32;
+                        let mut through = None;
+                        for x in o.iter() {
+                            match x.to_ascii_uppercase().as_str() {
+                                "POSTINC0" | "PREINC0" => (step, through) = (step + 1, Some(false)),
+                                "POSTDEC0" => (step, through) = (step - 1, Some(false)),
+                                "PLUSW0" => through = Some(false),
+                                "INDF0" => through = Some(matches!(m.as_str(), "movff" | "movwf" | "movf" | "clrf" | "setf")),
+                                "FSR0L" | "FSR0H" | "FSR0" => known = None,
+                                _ => {}
+                            }
+                        }
+                        if let Some(indf) = through {
+                            // `INDF0` alone, or after the step its own `POSTINC0` source made (`movff POSTINC0, INDF0`).
+                            last_indf = indf.then_some(i);
+                        }
+                        known = known.filter(|(p, _)| !may_write_sym(&low, &p.to_ascii_lowercase())).map(|(p, at)| (p, at.wrapping_add_signed(step) & 0xFFFF));
+                    }
+                    _ => (known, last_indf) = (None, None),
+                }
+            }
+            _ => (known, last_indf) = (None, None),
+        }
+        i += 1;
+    }
+    for (k, text) in replace {
+        items[k] = Item::Ins(Ins::new(text));
+    }
+    let mut k = 0;
+    items.retain(|_| {
+        k += 1;
+        !dead[k - 1]
+    });
+}
+
 /// `movff S, FSRnL` at `i` and `movff S+1, FSRnH` right after it: `(n, S)`, with S in lower case.
 fn fsr_pair(items: &[Item], i: usize) -> Option<(usize, String)> {
     let ops = |k: usize| -> Option<(String, String)> {
@@ -7141,6 +7267,8 @@ pub fn optimise(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
             ver += 1;
         }
     }
+    // Once the FSR0 accesses have their final form, so that their steps can be counted.
+    pass_fsr_step(&mut items, env);
     // Bank selections at routine entries, once nothing else adds or moves one.
     pass_entry_bank(&mut items, env);
     // Last of all: the dead-store passes above take `WREG` to be dead at a `return`, so they must not run

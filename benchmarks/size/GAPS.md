@@ -15,6 +15,12 @@ bytes. Cause 5 remains on the PIC18.
 2026-12-16, cause 4 in part: reads through FSR, call arguments and ordered compares. `thermostat.c` is 932 words and 1672
 bytes. The `crc16` copies remain.
 
+2026-12-16, last: the `crc16` copies, cause 5 on the PIC18, and unused temporary areas in RAM. `thermostat.c` is 932
+words and 1642 bytes; `kernels.c` 126 words and 220 bytes. RAM, cpic / XC8 `-Os`: kernels 77 / 76 (PIC16) and 76 / 74
+(PIC18), fixmath 42 / 48 and 42 / 46, textproto 55 / 45 and 48 / 42, thermostat 159 / 175 and 161 / 176. Left: the
+`isqrt` sum worked out again, and RAM in `textproto.c`: the scratch bytes are kept apart from the frames (9 bytes on the
+PIC16F18345, of which `__A2`, `__A3` and `__C1` are named by no instruction).
+
 ## Summary
 
 Total flash is behind XC8 in one case: `thermostat.c` on the PIC16 (1108 words against 1000). RAM is behind on
