@@ -1691,14 +1691,17 @@ impl<'p> Gen<'p> {
                     _ => unreachable!(),
                 };
                 let at = if off == 0 { sym } else { format!("{sym}+{off}") };
-                let (a0, a1, a2, a3) = (self.a(0), self.a(1), self.a(2), self.a(3));
-                self.ins(format!("movlw low({at})"));
-                self.fo("movwf", &a0);
-                self.ins(format!("movlw high({at})"));
-                self.fo("movwf", &a1);
-                self.ins(format!("movlw highword({at})"));
-                self.fo("movwf", &a2);
-                self.fo("clrf", &a3);
+                // Only the bytes the value has: the upper ones would keep scratch room for nothing.
+                let n = Self::nb(e);
+                for (k, part) in ["low", "high", "highword"].iter().enumerate().take(n as usize) {
+                    let m = self.a(k as u32);
+                    self.ins(format!("movlw {part}({at})"));
+                    self.fo("movwf", &m);
+                }
+                for k in 3..n {
+                    let m = self.a(k);
+                    self.fo("clrf", &m);
+                }
             }
             ExK::Addr(p) => {
                 if p.indirect() {
@@ -8068,17 +8071,24 @@ fn fits_flash(mut g: Generated, tgt: &Target) -> Generated {
     g
 }
 
-/// The temporary areas (object `first + f` is that of routine `f`) no instruction mentions: the passes over the code took
-/// out every use. Their objects are given no address, and their routines are returned, so that a second layout can place
-/// them after everything else: what they kept apart then moves down.
-pub(crate) fn drop_idle_temps(items: &[Item], objs: &[Obj], layout: &mut Layout, first: usize, routines: usize) -> HashSet<usize> {
-    let cand: Vec<usize> = (0..routines).filter(|&f| layout.addr[first + f].is_some() && objs[first + f].bytes > 0).collect();
-    let names: HashSet<&str> = cand.iter().map(|&f| objs[first + f].name.as_str()).collect();
+/// The objects no instruction names any more, as the passes over the code took out every use: temporary areas (object
+/// `first + f` is that of routine `f`), and one-value temporaries and locals of the program. They are given no address,
+/// and returned, so that a second layout can place them after everything else: what they kept apart then moves down.
+/// Only the listing and the RAM count change here; the code was generated with each of them in a place of its own.
+pub(crate) fn drop_idle(p: &Program, items: &[Item], objs: &[Obj], layout: &mut Layout, first: usize, routines: usize) -> HashSet<usize> {
+    let taken = crate::opt::address_taken_vars(p.funcs.iter().map(|f| &f.body[..]).chain(std::iter::once(&p.main.body[..])));
+    // An array or structure may be reached by its address as a number, so only single values are dropped.
+    let single = |i: usize| {
+        let v = &p.vars[i];
+        matches!(v.kind, VarKind::Hidden | VarKind::Local) && matches!(v.ty, Ty::Int(..)) && v.bytes <= 4 && !v.volatile && !v.by_ref && !taken.contains(&i)
+    };
+    let cand: Vec<usize> = (0..p.vars.len()).filter(|&i| single(i)).chain(first..first + routines).filter(|&i| layout.addr[i].is_some() && objs[i].bytes > 0).collect();
+    let names: HashSet<&str> = cand.iter().map(|&i| objs[i].name.as_str()).collect();
     let mut seen: HashSet<&str> = HashSet::default();
     note_symbols(items, &names, &mut seen);
-    let idle: HashSet<usize> = cand.into_iter().filter(|&f| !seen.contains(objs[first + f].name.as_str())).collect();
-    for &f in &idle {
-        layout.addr[first + f] = None;
+    let idle: HashSet<usize> = cand.into_iter().filter(|&i| !seen.contains(objs[i].name.as_str())).collect();
+    for &i in &idle {
+        layout.addr[i] = None;
     }
     idle
 }
@@ -8105,7 +8115,7 @@ fn note_symbols<'a>(items: &'a [Item], names: &HashSet<&'a str>, seen: &mut Hash
     }
 }
 
-/// `generate_laid`, laid out again when temporary areas turn out to be unused and that takes less RAM.
+/// `generate_laid`, laid out again when objects turn out to be unused and that takes less RAM.
 fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     let (g, unreferenced, idle) = generate_laid(p, tgt, &HashSet::default());
     if idle.is_empty() || !g.errors.is_empty() {
@@ -8119,7 +8129,7 @@ fn generate_inner(p: &Program, tgt: &Target) -> (Generated, Vec<String>) {
     }
 }
 
-/// `idle`: the routines whose temporary area was found unused, which the layout places last.
+/// `idle`: the objects found unused (`drop_idle`), which the layout places last.
 fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated, Vec<String>, HashSet<usize>) {
     // Pass 1 sizes the objects; later passes emit code against the layout and repeat with the
     // sizes they actually needed until the two agree.
@@ -8173,14 +8183,14 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
         let mut objs: Vec<Obj> = Vec::new();
         for (i, v) in p.vars.iter().enumerate() {
             let addressed = taken.contains(&i);
-            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: uses[i], force_access: false, zero: true, owner: v.owner, addressed });
+            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: if idle.contains(&i) { 0 } else { uses[i] }, force_access: false, zero: true, owner: v.owner, addressed });
         }
         for r in 0..4 {
             objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
         }
         for f in 0..=p.funcs.len() {
             let asm = if f < p.funcs.len() { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&f) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None }, addressed: false });
+            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&(nvars + 4 + f)) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None }, addressed: false });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
@@ -8291,7 +8301,7 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     } else {
         items
     };
-    let idle_found = if tgt.opt { drop_idle_temps(&items, &objs, &mut layout, nvars + 4, p.funcs.len() + 1) } else { HashSet::default() };
+    let idle_found = if tgt.opt { drop_idle(p, &items, &objs, &mut layout, nvars + 4, p.funcs.len() + 1) } else { HashSet::default() };
     let items = if tgt.data_top > MOVFF_REACH {
         let mut at: HashMap<String, u32> = tgt.sfr.clone();
         for (i, o) in objs.iter().enumerate() {

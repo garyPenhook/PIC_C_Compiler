@@ -6699,6 +6699,37 @@ fn optimize_post(p: &mut Program, share: bool) {
     }
     free_loop_ends(p);
     pool_literals(p);
+    narrow_addresses(p);
+}
+
+/// The address of a constant table, or a pointer read from one, cut down to the width it is used at (a string literal passed as a pointer is built at
+/// the width of a generic pointer and converted) is made at that width, so that no upper bytes are worked out, or kept
+/// room for. Last, as the pointer analyses read the wide form.
+fn narrow_addresses(p: &mut Program) {
+    let mut cut = |e: &mut Ex| {
+        let ExK::Conv(x) = &e.k else { return };
+        let mut core = x.as_ref();
+        while let ExK::Conv(y) = &core.k
+            && core.w >= e.w
+        {
+            core = y;
+        }
+        if core.w < e.w || e.w < 16 {
+            return;
+        }
+        match &core.k {
+            ExK::FlashAddr(..) => *e = Ex::new(core.k.clone(), e.w, e.signed),
+            // Likewise a wider pointer read from a constant table: only its low bytes are read (little-endian).
+            ExK::Load(pl) if matches!(pl.base, Base::Flash(_)) && pl.bit.is_none() && pl.dbit.is_none() && matches!(pl.ty, Ty::Int(..)) => {
+                let low = Place { ty: Ty::Int(e.w, false), ..pl.clone() };
+                *e = Ex::new(ExK::Load(low), e.w, e.signed);
+            }
+            _ => {}
+        }
+    };
+    for (_, body) in all_bodies(p) {
+        m_block(body, &mut cut);
+    }
 }
 
 /// The RAM copies of string literals (`__STRLITn`, made for `ByRefConst` arguments, see `lower::lit_place`) each cost a

@@ -119,6 +119,7 @@ exec_tests!(
     ptr_elem,
     direct_copy,
     post_step,
+    flash_narrow,
     printf_length,
     printf_long_string,
     printf_order,

@@ -11,15 +11,15 @@ kernels	18F45K22	xc8	-Os	298	B	74
 kernels	16F18345	cpic		126	words	77
 kernels	16F18345	xc8	-O2	205	words	77
 kernels	16F18345	xc8	-Os	175	words	76
-textproto	18F45K22	cpic		630	B	48
+textproto	18F45K22	cpic		626	B	44
 textproto	18F45K22	xc8	-O2	774	B	42
 textproto	18F45K22	xc8	-Os	706	B	42
-textproto	16F18345	cpic		399	words	55
+textproto	16F18345	cpic		392	words	49
 textproto	16F18345	xc8	-O2	496	words	45
 textproto	16F18345	xc8	-Os	440	words	45
-thermostat	18F45K22	cpic		1642	B	161
+thermostat	18F45K22	cpic		1642	B	159
 thermostat	18F45K22	xc8	-O2	1904	B	176
 thermostat	18F45K22	xc8	-Os	1764	B	176
-thermostat	16F18345	cpic		932	words	159
+thermostat	16F18345	cpic		932	words	157
 thermostat	16F18345	xc8	-O2	1165	words	178
 thermostat	16F18345	xc8	-Os	1000	words	175

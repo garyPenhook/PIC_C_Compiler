@@ -74,8 +74,8 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
    copies are fixed since (2026-12-16): thermostat is 0.93x on both parts. To fix, in this order; `benchmarks/size/GAPS.md`
    has the test cases, and `tools/size-bench/attribute.py` shows where the flash goes:
    1. `v -= res + bit` in `isqrt` works the sum out again in `__A`.
-   2. RAM in `textproto.c` (55 bytes against XC8's 45 on the PIC16): the scratch bytes are kept apart from the frames,
-      and some are reserved though no instruction names them. kernels is within 2 bytes of XC8; fixmath is below it.
+   2. RAM in `textproto.c` (49 bytes against XC8's 45 on the PIC16, 44 against 42 on the PIC18): the scratch bytes are
+      kept apart from the frames, and the PIC16 keeps two bytes of `put_u16`'s remainder that are never read.
 11. Compile time: `free_loop_ends` clones a routine's body for each candidate variable; fine for the test programs, untested
    on very large ones.
 

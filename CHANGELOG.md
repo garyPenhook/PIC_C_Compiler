@@ -22,6 +22,10 @@
   again for each, and `*(p + k)` with a constant `k` adds it to FSR0 directly. `thermostat.c` is 1642 bytes (from 1672).
 * PIC18 and PIC16: a temporary area that no instruction uses no longer takes RAM. On the PIC16F18345 `fixmath.c` needs
   42 bytes (from 50) and `thermostat.c` 159 (from 165).
+* PIC18 and PIC16: a temporary or local that no instruction uses takes no RAM either, and the address of a constant table,
+  or a pointer read from one, is made at the width it is used at, so no scratch bytes are kept for upper bytes that go
+  nowhere. `textproto.c` needs 49 bytes (from 55) on the PIC16F18345, where it is 392 words (from 399), and 44 (from 48)
+  on the PIC18F45K22; `thermostat.c` needs 157 and 159 bytes.
 
 ## 0.19.1
 

@@ -21,6 +21,11 @@ words and 1642 bytes; `kernels.c` 126 words and 220 bytes. RAM, cpic / XC8 `-Os`
 `isqrt` sum worked out again, and RAM in `textproto.c`: the scratch bytes are kept apart from the frames (9 bytes on the
 PIC16F18345, of which `__A2`, `__A3` and `__C1` are named by no instruction).
 
+2026-12-16, RAM in `textproto.c`: unused temporaries and locals take no RAM, and constant addresses are made at the width
+used. RAM, cpic / XC8 `-Os`: textproto 49 / 45 (PIC16) and 44 / 42 (PIC18), thermostat 157 / 175 and 159 / 176. Left in
+`textproto.c`: scratch bytes kept apart from the frames, and in `put_u16` two bytes of the remainder pair that are never
+read (PIC16).
+
 ## Summary
 
 Total flash is behind XC8 in one case: `thermostat.c` on the PIC16 (1108 words against 1000). RAM is behind on

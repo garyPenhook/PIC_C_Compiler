@@ -483,7 +483,7 @@ fn generate_banked(p: &Program, tgt: &Target, pow2_div: bool) -> (Generated, boo
     }
 }
 
-/// `generate_laid`, laid out again when temporary areas turn out to be unused and that takes less RAM.
+/// `generate_laid`, laid out again when objects turn out to be unused and that takes less RAM.
 fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) -> (Generated, bool) {
     let (g, used, idle) = generate_laid(p, tgt, affinity, pow2_div, &Default::default());
     if idle.is_empty() || !g.errors.is_empty() {
@@ -497,7 +497,7 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
     }
 }
 
-/// `idle`: the routines whose temporary area was found unused, which the layout places last.
+/// `idle`: the objects found unused (`codegen::drop_idle`), which the layout places last.
 fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle: &crate::fxhash::HashSet<usize>) -> (Generated, bool, crate::fxhash::HashSet<usize>) {
     let mem = tgt.pic16.as_ref().expect("the PIC16 generator needs the enhanced mid-range memory description");
     // RAM taken by objects placed with `__at` is not for the compiler's own objects.
@@ -575,14 +575,14 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     for _round in 0..6 {
         let mut objs: Vec<Obj> = Vec::new();
         for (i, v) in p.vars.iter().enumerate() {
-            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: uses[i], force_access: false, zero: true, owner: v.owner, addressed: false });
+            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: if idle.contains(&i) { 0 } else { uses[i] }, force_access: false, zero: true, owner: v.owner, addressed: false });
         }
         for r in 0..4 {
             objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
         }
         for f in 0..=nf {
             let asm = if f < nf { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&f) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < nf { Some(f) } else { None }, addressed: false });
+            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&(nvars + 4 + f)) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < nf { Some(f) } else { None }, addressed: false });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
@@ -673,7 +673,7 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     } else {
         items
     };
-    let idle_found = if tgt.opt { crate::codegen::drop_idle_temps(&items, &objs, &mut layout, nvars + 4, nf + 1) } else { Default::default() };
+    let idle_found = if tgt.opt { crate::codegen::drop_idle(p, &items, &objs, &mut layout, nvars + 4, nf + 1) } else { Default::default() };
     let build = |items: &[Item]| -> Assembled {
         let mut asmd: Assembled = assemble16(items, 0, false);
         let multipage = asmd.words > 2048

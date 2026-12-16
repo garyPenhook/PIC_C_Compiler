@@ -199,7 +199,11 @@ impl<'p> G<'p> {
                     let pl = Place { base: Base::Ptr(pv), off: 0, bit: None, idx: Some(k.clone()), dbit: None, ty: crate::types::BYTE };
                     self.set_fsr(1, &pl);
                 } else {
-                    self.ev(e);
+                    // A two-byte pointer widened: the upper byte would go nowhere, so it is not made.
+                    match &e.k {
+                        ExK::Conv(x) if self.tgt.opt && x.w == 16 => self.ev(x),
+                        _ => self.ev(e),
+                    }
                     let (a0, a1) = (self.a(0), self.a(1));
                     self.fop("movf", &a0, "w");
                     self.ins("movwf FSR1L");
