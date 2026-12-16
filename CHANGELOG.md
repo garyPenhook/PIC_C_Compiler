@@ -11,6 +11,10 @@
   product fits one. PIC16: a multiply by 3, 5, 6, 9, 10 or 12 is two shifts and an add also when an operand is an
   expression; a field at a fixed offset is read with fewer words; and the pointer register is stepped from one field
   to the next rather than loaded again. `thermostat.c` is now 958 words and 1680 bytes.
+* Fewer copies. PIC16: a 16- or 32-bit value read through a pointer or index goes straight to its destination, and an
+  ordered compare reads a variable where it is (of a signed one only the top byte is copied). PIC18 and PIC16: a value
+  read into the only argument of a call no longer passes through a temporary. `thermostat.c` is 932 words and 1672 bytes,
+  `fixmath.c` on the PIC16F18345 441 words (from 457).
 
 ## 0.19.1
 

@@ -117,6 +117,7 @@ exec_tests!(
     place_qualifiers,
     div_pow2,
     ptr_elem,
+    direct_copy,
     printf_length,
     printf_long_string,
     printf_order,

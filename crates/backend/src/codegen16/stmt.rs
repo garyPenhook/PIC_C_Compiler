@@ -465,6 +465,33 @@ impl<'p> G<'p> {
                     return;
                 }
             }
+            // A wider value read through FSR0 goes straight to the destination, not into __A first.
+            if n > 1 && self.tgt.opt {
+                let src = match &e.k {
+                    ExK::Conv(x) if x.w == w => x,
+                    _ => &e,
+                };
+                if let ExK::Load(rp) = &src.k
+                    && rp.indirect()
+                    && !rp.is_bit()
+                    && rp.width() == w
+                    && rp.base != p.base
+                    && !matches!(rp.base, Base::FlashNext(_))
+                {
+                    let fsr = match self.pair_walk_fsr(rp) {
+                        Some(f) => f,
+                        None => {
+                            self.set_fsr(0, rp);
+                            0
+                        }
+                    };
+                    for k in 0..n {
+                        self.ins(format!("moviw {k}[FSR{fsr}]"));
+                        self.fo("movwf", &m.at(k));
+                    }
+                    return;
+                }
+            }
             self.ev(&e);
             if n == 1 {
                 self.fo("movwf", &m);

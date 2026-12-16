@@ -12,6 +12,9 @@ here, are as measured before the fix.
 2026-12-16, later: cause 3, and cause 5 on the PIC16 for one field after another. `thermostat.c` is 958 words and 1680
 bytes. Cause 5 remains on the PIC18.
 
+2026-12-16, cause 4 in part: reads through FSR, call arguments and ordered compares. `thermostat.c` is 932 words and 1672
+bytes. The `crc16` copies remain.
+
 ## Summary
 
 Total flash is behind XC8 in one case: `thermostat.c` on the PIC16 (1108 words against 1000). RAM is behind on

@@ -2855,8 +2855,8 @@ fn not_ex(e: Ex) -> Ex {
 /// right after the write) is replaced by the value there: the write goes. A pointer to program or data memory that is
 /// a base plus an index, `T = P + k; ... *T`, is read as the place `*(P + k)` instead.
 ///
-/// The statement after the write may only be an assignment to a variable or a seek of the table pointer, with no call in
-/// it, and the value may read only variables whose address is not taken and that are not volatile: nothing between the
+/// The statement after the write may only be an assignment to a variable, a seek of the table pointer or a call with that
+/// one argument, with no other call in it, and the value may read only variables whose address is not taken and that are not volatile: nothing between the
 /// write and the read can change what it reads.
 fn forward_temps(p: &mut Program) -> bool {
     // an expression that reads variables only, so that it can be evaluated later
@@ -2914,8 +2914,11 @@ fn forward_temps(p: &mut Program) -> bool {
                 }
                 _ => false,
             };
+            // the only argument of a call, which is stored into the parameter as an assignment would be
+            let sole_arg = |st: &St| matches!(st, St::Call(_, args) if args.len() == 1 && matches!(&args[0].1.k, ExK::Load(rp) if whole(rp, t, vars)));
             let stored_next = matches!(b.get(i + 1).map(|n| &n.st), Some(St::Assign(d, r))
-                if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)));
+                if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)))
+                || b.get(i + 1).is_some_and(|n| sole_arg(&n.st));
             if !temp(t) || !whole(dst, t, vars) || u32::from(e.w) != vars[t].bytes * 8 || !(movable(e, vars, addr) || (stored_next && plain_load(e))) {
                 i += 1;
                 continue;
@@ -2951,7 +2954,7 @@ fn forward_temps(p: &mut Program) -> bool {
                 St::Assign(d, r) => matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)),
                 // a table seek only where no pointer is kept in one byte: those (`narrow_bytes`) need the sum in a variable of its own
                 St::FlashSeekAt(r) => seek_sum && !has_call(r),
-                _ => false,
+                st => sole_arg(st),
             };
             if !ok_next {
                 i += 1;
@@ -2962,6 +2965,7 @@ fn forward_temps(p: &mut Program) -> bool {
             let (dplace, rhs): (Option<&mut Place>, &mut Ex) = match &mut next.st {
                 St::Assign(d, r) => (Some(d), r),
                 St::FlashSeekAt(r) => (None, r),
+                St::Call(_, args) => (None, &mut args[0].1),
                 _ => unreachable!(),
             };
             let mut visit = |x: &mut Ex| {

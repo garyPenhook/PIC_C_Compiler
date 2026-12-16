@@ -1818,6 +1818,34 @@ impl<'p> G<'p> {
     fn order(&mut self, x: &Ex, y: &Ex, signed: bool) {
         let n = (x.w / 8) as u32;
         let yo = self.operand(y);
+        // A plain variable is subtracted from where it is, not copied to __A first; of a signed one only the top byte is
+        // copied, to have its sign bit flipped.
+        if self.tgt.opt
+            && n > 1
+            && let ExK::Load(p) = &x.k
+            && self.simple(x)
+            && p.width() == x.w
+            && matches!(p.base, Base::Var(v) if !self.p.vars[v].volatile)
+        {
+            let m = self.place_mem(p).expect("simple place");
+            let top = self.a(n - 1);
+            if signed {
+                self.fop("movf", &m.at(n - 1), "w");
+                self.ins("xorlw 0x80");
+                self.fo("movwf", &top);
+            }
+            for i in 0..n {
+                let s = self.opd_byte(&yo, i);
+                self.ld_w(&s);
+                let flipped = signed && i == n - 1;
+                if flipped {
+                    self.ins("xorlw 0x80");
+                }
+                let xm = if flipped { top.clone() } else { m.at(i) };
+                self.fop(if i == 0 { "subwf" } else { "subwfb" }, &xm, "w");
+            }
+            return;
+        }
         self.ev(x);
         if n == 1 {
             let a0 = self.a(0);
