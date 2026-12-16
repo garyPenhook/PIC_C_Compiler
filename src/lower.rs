@@ -643,6 +643,7 @@ impl<'a> Lower<'a> {
                 CTy::Int(8, false)
             }
             BaseTy::LongLong(sg) => CTy::ll(*sg),
+            BaseTy::Complex => CTy::complex(),
             BaseTy::Float | BaseTy::Double | BaseTy::LongDouble => CTy::Float,
             BaseTy::Typedef(n) => match self.lookup(n) {
                 Some(Sym::Typedef(t, q)) => {
@@ -737,6 +738,7 @@ impl<'a> Lower<'a> {
                     tag: a.tag.clone(),
                     def: std::cell::RefCell::new(None),
                     ll: None,
+                    complex: false,
                 });
                 self.next_agg += 1;
                 if let Some(k) = &key {
@@ -2468,7 +2470,7 @@ impl<'a> Lower<'a> {
                 ExprK::WStr(_, w) => **el == wide_ty(*w),
                 _ => false,
             },
-            CTy::Agg(_) => ty.is_ll() || self.is_object_of(e, ty),
+            CTy::Agg(_) => ty.is_wide() || self.is_object_of(e, ty),
             _ => true,
         };
         if one {
@@ -2821,7 +2823,7 @@ impl<'a> Lower<'a> {
     }
 
     fn const_slot(&mut self, v: Val, ty: &CTy, span: Span) -> Option<Slot> {
-        if ty.is_float() || v.ty.is_float() || ty.is_ll() || v.ty.is_ll() {
+        if ty.is_float() || v.ty.is_float() || ty.is_wide() || v.ty.is_wide() {
             let c = self.convert(v, ty, span, true)?;
             return Some(Slot::Const(c.k?));
         }
@@ -2979,7 +2981,7 @@ impl<'a> Lower<'a> {
     ) {
         // `struct S b = a;`
         if let (CTy::Agg(_), Init::Expr(e)) = (ty, init)
-            && !ty.is_ll()
+            && !ty.is_wide()
         {
             if is_static {
                 self.err(
@@ -2999,7 +3001,7 @@ impl<'a> Lower<'a> {
         let wrapped;
         let init = match init {
             // `long long x = 5;` is `long long x = {5};`
-            Init::Expr(_) if ty.is_ll() => {
+            Init::Expr(_) if ty.is_wide() => {
                 wrapped = Init::List(
                     vec![InitItem {
                         desig: vec![],
@@ -3124,7 +3126,7 @@ impl<'a> Lower<'a> {
                 }
             };
             self.span = l.span;
-            if val.ty.is_ll() {
+            if val.ty.is_wide() {
                 self.ll_store(&lv, &val, l.span);
                 continue;
             }
@@ -3152,8 +3154,8 @@ impl<'a> Lower<'a> {
         rt: bool,
         out: &mut Vec<Leaf>,
     ) -> Option<()> {
-        if ty.is_ll() {
-            // a 64-bit integer is one scalar
+        if ty.is_wide() {
+            // a 64-bit integer, or a complex number, is one scalar
             return self.init_elem(ty, items, pos, off, rt, out, None, "");
         }
         // the members in order: (type, byte offset, bit-field, name)
@@ -3313,7 +3315,7 @@ impl<'a> Lower<'a> {
             _ => &item.init,
         };
         match ty {
-            CTy::Array(..) | CTy::Agg(_) if !ty.is_ll() => match given {
+            CTy::Array(..) | CTy::Agg(_) if !ty.is_wide() => match given {
                 Init::List(sub, sp) => {
                     let mut p = 0;
                     self.init_into(ty, sub, &mut p, off, true, rt, out)?;
@@ -3763,8 +3765,8 @@ impl<'a> Lower<'a> {
             }
         };
         let (ty, bytes) = match init {
-            Some(_) if ty.base_elem().is_ll() => {
-                self.err("E-UNSUPPORTED", span, format!("'{name}': an initial value for a 'long long' in EEPROM is not supported; write it from the program"));
+            Some(_) if ty.base_elem().is_wide() => {
+                self.err("E-UNSUPPORTED", span, format!("'{name}': an initial value for a 'long long' or a complex number in EEPROM is not supported; write it from the program"));
                 return;
             }
             Some(init) => {
@@ -4542,6 +4544,48 @@ impl<'a> Lower<'a> {
         }
     }
 
+    /// `<setjmp.h>`: `__setjmp_save` and `longjmp` stay routines of their own, and after each call of the first a line of
+    /// assembly marks the place `longjmp` comes back to, so that the back end keeps nothing in a register, a bank or storage
+    /// shared with another variable across it. Refused: a recursive routine that calls `setjmp` (the next level uses the
+    /// same frame), and either function reached from an interrupt.
+    fn setjmp_calls(&mut self, isrs: &[(FuncId, Level)]) {
+        let ours = |name: &str| self.fsyms.iter().position(|f| f.name == name && self.builtin_files.contains(&f.span.file));
+        let (Some(save), Some(jump)) = (ours("__setjmp_save"), ours("longjmp")) else { return };
+        let reach_from = |from: FuncId| {
+            let mut seen = vec![false; self.fsyms.len()];
+            let mut todo = vec![from];
+            while let Some(f) = todo.pop() {
+                for &(a, b, _) in &self.call_edges {
+                    if a == f && !seen[b] {
+                        seen[b] = true;
+                        todo.push(b);
+                    }
+                }
+            }
+            seen
+        };
+        let mut errors = Vec::new();
+        for &(a, b, span) in &self.call_edges {
+            if b == save && reach_from(a)[a] {
+                errors.push((span, format!("'setjmp' in the recursive function '{}'", self.fsyms[a].name)));
+            }
+        }
+        for &(isr, _) in isrs {
+            let reached = reach_from(isr);
+            if reached[save] || reached[jump] {
+                errors.push((self.fsyms[isr].span, format!("'setjmp' or 'longjmp' in the interrupt function '{}' or a function it calls", self.fsyms[isr].name)));
+            }
+        }
+        for (span, what) in errors {
+            self.unsupported(span, &what);
+        }
+        for (id, f) in self.funcs.iter_mut().enumerate() {
+            let Some(f) = f else { continue };
+            f.no_inline |= id == save || id == jump;
+            mark_setjmp(&mut f.body, save);
+        }
+    }
+
     /// `<stdio.h>` and `<assert.h>` have functions that call `putch`, which the program defines only if it writes something:
     /// that none of them is used is no call of a missing function.
     fn only_unused_output(&self, name: &str) -> bool {
@@ -4718,7 +4762,7 @@ impl<'a> Lower<'a> {
             }
         }
         for &(caller, callee, span) in &self.call_edges.clone() {
-            if self.fsyms[callee].ret_ptr.is_none() || self.fsyms[callee].ty.ret.is_ll() {
+            if self.fsyms[callee].ret_ptr.is_none() || self.fsyms[callee].ty.ret.is_wide() {
                 continue;
             }
             // does `callee` reach `caller`?
@@ -5032,6 +5076,7 @@ impl<'a> Lower<'a> {
         self.check_recursive_addresses();
         self.check_undefined_objects();
         let isrs = self.interrupt_levels();
+        self.setjmp_calls(&isrs);
         let ivt = self.vector_tables(&isrs);
         let pragmas = std::mem::take(&mut self.pragmas);
         let ends = std::mem::take(&mut self.pragma_ends);
@@ -5277,7 +5322,7 @@ impl<'a> Lower<'a> {
                 );
                 return;
             }
-            (Some(e), rt) if rt.is_ll() => {
+            (Some(e), rt) if rt.is_wide() => {
                 let Some(v) = self.rv(e) else { return };
                 let Some(v) = self.assign_conv(v, &rt, e.span) else {
                     return;
@@ -5786,9 +5831,30 @@ fn flash_bytes(ty: &CTy, vals: &[Option<Slot>]) -> Vec<u8> {
     bytes
 }
 
+/// Puts the line that marks a return of `setjmp` after each call of `save`.
+fn mark_setjmp(body: &mut Vec<S>, save: FuncId) {
+    let mut i = 0;
+    while i < body.len() {
+        match &mut body[i].st {
+            St::If(arms, other) => {
+                arms.iter_mut().for_each(|(_, b)| mark_setjmp(b, save));
+                mark_setjmp(other, save);
+            }
+            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => mark_setjmp(b, save),
+            _ => {}
+        }
+        if matches!(body[i].st, St::Call(f, _) if f == save) {
+            let span = body[i].span;
+            i += 1;
+            body.insert(i, S { st: St::Asm(vec!["; setjmp returns here".into()]), span });
+        }
+        i += 1;
+    }
+}
+
 /// Whether a function of this name is one of the library's that write through `putch`.
 fn of_header(n: &str) -> bool {
-    n.starts_with("__pf_") || n.starts_with("__vpf") || matches!(n, "puts" | "putchar" | "vprintf" | "vsprintf" | "vsnprintf" | "__assert_fail")
+    n.starts_with("__pf_") || n.starts_with("__vpf") || matches!(n, "puts" | "putchar" | "putwchar" | "vprintf" | "vsprintf" | "vsnprintf" | "__assert_fail")
 }
 
 /// Writes the constant `k` of one scalar of an initialiser into the image of its object.
@@ -5817,12 +5883,12 @@ fn flash_target(ex: &Ex) -> Option<(usize, u32)> {
 }
 
 /// Whether a `const` object of this type can be in program memory: integers, `float`, and arrays, structures and unions of
-/// them, with pointers among them when `pointers` is set. A `long long` cannot, nor can a `volatile` member.
+/// them, with pointers among them when `pointers` is set. A `long long` or complex number cannot, nor can a `volatile` member.
 fn flash_ok(ty: &CTy, pointers: bool) -> bool {
     match ty {
         CTy::Int(..) | CTy::Bool | CTy::Float => true,
         CTy::Array(el, _) => flash_ok(el, pointers),
-        CTy::Agg(a) => a.ll.is_none() && a.def.borrow().as_ref().is_some_and(|d| d.members.iter().all(|m| !m.q.is_volatile && flash_ok(&m.ty, pointers))),
+        CTy::Agg(a) => !ty.is_wide() && a.def.borrow().as_ref().is_some_and(|d| d.members.iter().all(|m| !m.q.is_volatile && flash_ok(&m.ty, pointers))),
         CTy::Ptr(..) => pointers,
         _ => false,
     }

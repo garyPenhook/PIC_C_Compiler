@@ -34,8 +34,8 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 * The whole preprocessor, with `#pragma once`, `push_macro`, `pop_macro`, `#warning`, and C23's `#elifdef` and `#elifndef`.
 * `const` tables, structures and `float`s are kept in program memory and take no RAM.
 * Several source files in one command: `cpic main.c uart.c --device 18F27Q10`.
-* Not supported, and refused with a message: `_Complex`, `_Atomic`, `_Thread_local`, hexadecimal floating constants,
-  K&R parameter lists, `case` labels inside nested statements, `<setjmp.h>`, `<signal.h>`, `<time.h>`.
+* Not supported, and refused with a message: `_Imaginary`, `_Atomic`, `_Thread_local`, hexadecimal floating constants,
+  K&R parameter lists, `case` labels inside nested statements.
 
 ## Using the hardware
 
@@ -51,7 +51,8 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 ## Library
 
 `<ctype.h>`, `<string.h>`, `<stdlib.h>` (conversions, `rand`, `qsort`, `bsearch`, a heap), `<stdio.h>` (`printf`, `sprintf`,
-`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<assert.h>`, `<math.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<tgmath.h>`, and the freestanding headers `<float.h>`,
+`snprintf` and their `v` forms, `putchar`, `puts`, output through your `putch`), `<assert.h>`, `<math.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<tgmath.h>`,
+`<time.h>`, `<signal.h>`, `<fenv.h>`, `<wchar.h>`, `<wctype.h>`, `<setjmp.h>`, `<complex.h>`, and the freestanding headers `<float.h>`,
 `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`, `<stdbool.h>`, `<stddef.h>`, `<stdint.h>`,
 `<stdnoreturn.h>` and `<uchar.h>`.
 

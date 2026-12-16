@@ -58,10 +58,9 @@ installed.
 
 ## 12.4 The Library
 
-XC8's library is the Microchip Unified Standard Library, with the hosted headers `<assert.h>`, `<complex.h>`, `<errno.h>`,
-`<fenv.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>`, `<setjmp.h>`, `<signal.h>`, `<tgmath.h>`, `<time.h>`, `<wchar.h>` and
-`<wctype.h>`. `cpic` has `<assert.h>`, `<errno.h>`, `<inttypes.h>`, `<locale.h>`, `<math.h>` and `<tgmath.h>` and not the others (section 9.2),
-and has fewer functions in the headers both have:
+XC8's library is the Microchip Unified Standard Library. Its PIC headers in XC8 v4.00 have no `<complex.h>`, `<signal.h>`,
+`<wchar.h>` or `<wctype.h>`, which `cpic` has (sections 9.10.2, 9.10.4 and 9.10.6). `cpic` has fewer functions in the
+headers both have:
 
 | Topic | XC8 | `cpic` | This guide |
 |---|---|---|---|

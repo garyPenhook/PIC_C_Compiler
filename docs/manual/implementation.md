@@ -36,7 +36,8 @@ called, the program loops doing nothing; enabled interrupts still run (sections 
 `SIGSEGV` (7.14); signals for which the equivalent of `signal(sig, SIG_IGN)` is executed at program startup (7.14.1.1); the set of
 environment names and the method for altering the environment list used by the `getenv` function (7.20.4.5); the manner of
 execution of the string by the `system` function (7.20.4.6).** Not applicable: `main` has no parameters, there are no
-interactive devices, no `<signal.h>`, no `getenv` and no `system`.
+interactive devices, no `getenv` and no `system`; `<signal.h>` has the six signals of the standard, none of them ignored at
+start-up (section 9.10.2).
 
 ## 11.3 Identifiers (J.3.3)
 
@@ -110,8 +111,10 @@ negative value is an arithmetic shift, which copies the sign bit, as in XC8: `-1
 
 **The accuracy of the floating-point operations and of the library functions in `<math.h>` and `<complex.h>` that return
 floating-point results (5.2.4.2.2).** Addition, subtraction, multiplication and division are correctly rounded: the result is the
-exact result rounded to the format. The errors of the functions of `<math.h>` are given in section 9.9. There is no
-`<complex.h>`.
+exact result rounded to the format. The errors of the functions of `<math.h>` are given in section 9.9. Complex
+multiplication and division, and the functions of `<complex.h>`, are sequences of these operations and functions, so they
+are not correctly rounded; their errors have not been measured, and may be large near a branch point or where the parts of
+a result differ greatly in size.
 
 **The accuracy of the conversions between floating-point internal representations and string representations performed by the
 library functions in `<stdio.h>`, `<stdlib.h>` and `<wchar.h>` (5.2.4.2.2).** `printf`'s `%f` writes the value rounded to the
@@ -140,7 +143,7 @@ classifications, and their macro names (7.6, 7.12); the default state for the `F
 "inexact" floating-point exception can be raised when the rounded result actually does equal the mathematical result in an IEC
 60559 conformant implementation (F.9); whether the "underflow" (and "inexact") floating-point exception can be raised when a
 result is tiny but not inexact in an IEC 60559 conformant implementation (F.9).** There is no floating-point environment
-(`<fenv.h>`): there are no exceptions and one rounding mode, and the pragmas are ignored. The implementation does not claim IEC
+to change (`<fenv.h>`, section 9.10.3): there are no exceptions and one rounding mode, and the pragmas are ignored. The implementation does not claim IEC
 60559 (`__STDC_IEC_559__` is not defined), because a result too small to be a normal number is 0: there are no subnormal
 numbers.
 

@@ -70,6 +70,8 @@ pub struct AggTy {
     /// `Some(signed)` for the built-in 64-bit integer types `long long` and `unsigned long long` (ADR 0005): an object of
     /// eight bytes copied like a structure, whose arithmetic is done by the library `include/__ll.h`.
     pub ll: Option<bool>,
+    /// The built-in `_Complex` type: the real and the imaginary `float`, held and copied as a `long long` is.
+    pub complex: bool,
 }
 
 #[derive(Clone)]
@@ -309,9 +311,10 @@ thread_local! {
     static LL_TYPES: [CTy; 2] = [ll_type(true), ll_type(false)];
 }
 
-fn ll_type(signed: bool) -> CTy {
+/// The built-in eight-byte types, copied like structures.
+fn eight_bytes(id: usize, ll: Option<bool>, complex: bool) -> CTy {
     CTy::Agg(Rc::new(AggTy {
-        id: usize::MAX - usize::from(signed),
+        id,
         is_union: false,
         tag: None,
         def: std::cell::RefCell::new(Some(AggDef {
@@ -321,8 +324,17 @@ fn ll_type(signed: bool) -> CTy {
             flexible: false,
             align: 1,
         })),
-        ll: Some(signed),
+        ll,
+        complex,
     }))
+}
+
+fn ll_type(signed: bool) -> CTy {
+    eight_bytes(usize::MAX - usize::from(signed), Some(signed), false)
+}
+
+thread_local! {
+    static COMPLEX_TYPE: CTy = eight_bytes(usize::MAX - 2, None, true);
 }
 
 impl CTy {
@@ -332,6 +344,17 @@ impl CTy {
     }
     pub fn is_ll(&self) -> bool {
         matches!(self, CTy::Agg(a) if a.ll.is_some())
+    }
+    /// `_Complex`.
+    pub fn complex() -> CTy {
+        COMPLEX_TYPE.with(Clone::clone)
+    }
+    pub fn is_complex(&self) -> bool {
+        matches!(self, CTy::Agg(a) if a.complex)
+    }
+    /// An arithmetic type that is an eight-byte object: a 64-bit integer or a complex number.
+    pub fn is_wide(&self) -> bool {
+        self.is_ll() || self.is_complex()
     }
     pub fn is_integer(&self) -> bool {
         matches!(self, CTy::Bool | CTy::Int(..))
@@ -378,11 +401,11 @@ impl CTy {
     }
     /// An integer, `_Bool` or pointer: what a condition, `!`, `&&` and `?:` accept.
     pub fn is_scalar(&self) -> bool {
-        self.is_integer() || self.is_pointer() || self.is_float() || self.is_ll()
+        self.is_integer() || self.is_pointer() || self.is_float() || self.is_wide()
     }
     /// An integer, `_Bool`, `long long` or floating type: a number.
     pub fn is_arithmetic(&self) -> bool {
-        self.is_integer() || self.is_float() || self.is_ll()
+        self.is_integer() || self.is_float() || self.is_wide()
     }
     /// Width in bits of an integer, `_Bool` or pointer.
     pub fn width(&self) -> u8 {
@@ -487,6 +510,7 @@ impl CTy {
             CTy::Func(f) => format!("{} (...)", f.ret.name()),
             CTy::Agg(a) if a.ll == Some(true) => "long long".into(),
             CTy::Agg(a) if a.ll == Some(false) => "unsigned long long".into(),
+            CTy::Agg(a) if a.complex => "float _Complex".into(),
             CTy::Agg(a) => format!(
                 "{} {}",
                 if a.is_union { "union" } else { "struct" },
@@ -527,6 +551,9 @@ pub fn promote(t: &CTy) -> CTy {
 
 /// C99 6.3.1.8: the type both operands convert to.
 pub fn common(a: &CTy, b: &CTy) -> CTy {
+    if a.is_complex() || b.is_complex() {
+        return CTy::complex();
+    }
     if a.is_float() || b.is_float() {
         return CTy::Float;
     }

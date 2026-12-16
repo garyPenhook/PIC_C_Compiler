@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Added `<time.h>` (the program supplies `time` and `clock`), `<signal.h>`, `<fenv.h>`, `<wchar.h>` (without streams) and
+  `<wctype.h>`.
+* Added `<setjmp.h>`. `setjmp` in a recursive function, and `setjmp` or `longjmp` reached from an interrupt function,
+  are refused.
+* Added `_Complex` and `<complex.h>`, and `<tgmath.h>` now chooses the complex functions for complex arguments.
+  `__STDC_NO_COMPLEX__` is no longer defined.
+
 ## 0.19.3
 
 * New warning (`W-AT`) for an address the part does not have, which built silently before: an `__at` object where there

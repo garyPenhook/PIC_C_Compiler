@@ -50,13 +50,17 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<stdalign.h>`, `<stdnoreturn.h>` | `alignas`, `alignof`, `noreturn` | 9.8.6 |
 | `<uchar.h>` | `char16_t`, `char32_t` | 9.8.6 |
 | `<assert.h>` | `assert`, `static_assert` | 9.8.10 |
+| `<time.h>` | calendar time; the program supplies the clock | 9.10.1 |
+| `<signal.h>` | `signal`, `raise` | 9.10.2 |
+| `<fenv.h>` | the floating-point environment, of which there is one | 9.10.3 |
+| `<wchar.h>` | wide strings and their conversions | 9.10.4 |
+| `<wctype.h>` | classes and case of wide characters | 9.10.4 |
+| `<setjmp.h>` | `setjmp`, `longjmp` | 9.10.5 |
+| `<complex.h>` | complex numbers | 9.10.6 |
 
 These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
 parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>`, `<stdio.h>`, `<math.h>` and `<errno.h>` that make sense on a PIC18 with no
 operating system, with `<assert.h>`, `<inttypes.h>`, `<locale.h>` and `<tgmath.h>`.
-
-There is no `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>` or `<complex.h>`;
-including one is `E-PP-INCLUDE`.
 
 ## 9.3 `<ctype.h>`
 
@@ -1398,9 +1402,11 @@ int main(void)
 
 ### 9.8.9 `<tgmath.h>`
 
-It includes `<math.h>` (section 9.9). C99 7.22 asks for macros that choose among the `float`, `double` and `long double`
-forms of each function by the type of the argument. Those three are one type here, and there are no complex types, so there
-is nothing to choose: each name is the function itself, and an integer argument is converted to `float`.
+It includes `<math.h>` (section 9.9) and `<complex.h>` (section 9.10.6). `float`, `double` and `long double` are one type
+here, so there is one real and one complex form of each function, and the macros choose between those two: `sqrt(x)` is
+`csqrt(x)` for a complex `x` and the `sqrt` of `<math.h>` otherwise, where an integer argument is converted to `float`.
+So are `acos`, `asin`, `atan`, `acosh`, `asinh`, `atanh`, `cos`, `sin`, `tan`, `cosh`, `sinh`, `tanh`, `exp`, `log` and
+`pow`; `fabs` of a complex number is `cabs`.
 
 <!-- check: results ok:1 done:1; expect ok=1 -->
 ```c
@@ -1516,7 +1522,139 @@ int main(void)
 }
 ```
 
-## 9.10 Index
+## 9.10 Time, Signals, the Environment, Wide Characters, Jumps and Complex Numbers
+
+### 9.10.1 `<time.h>`
+
+<!-- check: skip -->
+```c
+time_t time(time_t *t);                    /* the program defines these three */
+clock_t clock(void);
+int timespec_get(struct timespec *ts, int base);
+double difftime(time_t end, time_t start);
+time_t mktime(struct tm *tp);
+struct tm *gmtime(const time_t *t);
+struct tm *localtime(const time_t *t);
+char *asctime(const struct tm *tp);
+char *ctime(const time_t *t);
+size_t strftime(char *s, size_t max, const char *format, const struct tm *tp);
+```
+
+The part has no clock. A program that calls `time` or `clock` defines it, from a timer or a real-time clock, as it defines
+`putch`; a call without a definition is `E-UNDEF`. `CLOCKS_PER_SEC` is 1000000, as in XC8, unless the program defines it
+before the header.
+
+`time_t` is `unsigned long`, the seconds since 1970-01-01 00:00:00, so it reaches the year 2106. There is one time zone:
+`localtime` is `gmtime`, `tm_isdst` is 0, and `%z` and `%Z` of `strftime` write nothing. `mktime` puts fields that are out
+of range right, and returns `(time_t)-1` for a time that does not fit. `gmtime`, `localtime`, `asctime` and `ctime` return
+static storage.
+
+### 9.10.2 `<signal.h>`
+
+<!-- check: skip -->
+```c
+void (*signal(int sig, void (*handler)(int)))(int);
+int raise(int sig);
+```
+
+The signals are `SIGABRT`, `SIGFPE`, `SIGILL`, `SIGINT`, `SIGSEGV` and `SIGTERM`. Nothing on the part sends one (its events
+are interrupts, section 5.9): a handler runs when the program calls `raise`, or `abort` for `SIGABRT`. A handler stays in
+place after it is called. The default action of every signal is to stop, as `abort` does. `abort` raises the signal in a
+file that includes this header; in another file it only stops, and so does a failed `assert`.
+
+### 9.10.3 `<fenv.h>`
+
+Arithmetic rounds to nearest and raises no exception. There is therefore no exception macro, and `FE_TONEAREST` is the only
+rounding direction. The functions of C99 7.6 are there for code that calls them: `fetestexcept` returns 0, and `fesetround`
+fails for any other direction.
+
+### 9.10.4 `<wchar.h>` and `<wctype.h>`
+
+`wchar_t` is 32 bits (section 5.3.8.5), and `wint_t` is `unsigned int`. There is the "C" locale only: a byte is the wide
+character of the same value, a character above 255 cannot be converted (`EILSEQ`), and only the characters of `<ctype.h>`
+have a class or another case.
+
+`<wchar.h>` has the copying, comparing and searching functions (`wcs...` and `wmem...`; as in `<string.h>`, a search returns
+a `const` pointer), the conversions `btowc`, `wctob`, `mbsinit`, `mbrlen`, `mbrtowc`, `wcrtomb`, `mbsrtowcs` and
+`wcsrtombs`, `wcstol`, `wcstoul`, `wcstoll`, `wcstoull`, `wcstof` and `wcstod`, `wcsftime`, and `putwchar`. The number
+functions read the white space and then at most 63 characters. The other wide input and output functions work on streams,
+which there are none of, and are not provided.
+
+`<wctype.h>` has all of C99 7.25.
+
+### 9.10.5 `<setjmp.h>`
+
+`setjmp(env)` records where it is in `env` and gives 0; `longjmp(env, value)`, called later from that function or one it
+calls, returns from that `setjmp` again, which now gives `value`, or 1 when `value` is 0. A `jmp_buf` holds the two stack
+positions and the return address, six bytes. The interrupt enable is left as it was. Declare a local that is changed
+between the two calls `volatile`, as C requires (C99 7.13.2.1). A `longjmp` to a `jmp_buf` whose function has returned
+is undefined.
+
+Two uses are refused with `E-UNSUPPORTED`: `setjmp` in a recursive function, and either of them in an interrupt function
+or one it calls. `longjmp` may leave a recursion.
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#include <setjmp.h>
+
+volatile char ok, done;
+static jmp_buf failed;
+
+static void check(int n)
+{
+    if (n > 3)
+        longjmp(failed, n);
+}
+
+int main(void)
+{
+    volatile int i = 0;
+    int why = setjmp(failed);
+    if (why == 0)
+        for (;;)
+            check(++i);
+    ok = why == 4 && i == 4;
+    done = 1;
+    return 0;
+}
+```
+
+### 9.10.6 `<complex.h>`
+
+`float _Complex` is eight bytes, the real part first; `double _Complex` and `long double _Complex` are the same type. It
+has `+ - * /`, `==`, `!=`, `!`, `?:` and compound assignment. A real operand stays real, so `z * 2.0f` multiplies the two
+parts and nothing else. Converting a real number gives a zero imaginary part; converting a complex number to a real type
+keeps the real part.
+
+The header has `complex`, `I`, `_Complex_I`, `CMPLX`, `CMPLXF`, `CMPLXL` and the functions of C99 7.3: `creal`, `cimag`,
+`cabs`, `carg`, `conj`, `cproj`, `cexp`, `clog`, `csqrt`, `cpow`, `csin`, `ccos`, `ctan`, `casin`, `cacos`, `catan`,
+`csinh`, `ccosh`, `ctanh`, `casinh`, `cacosh`, `catanh`. The names ending in `f` and `l` are macros for these. It includes
+`<math.h>`, which does the work, so it declares those names too. `CMPLX` and `I` are constants, and may initialise a
+static object.
+
+* A `const` complex object is kept in RAM, as a `long long` is.
+* The address of a function that takes or returns a complex number cannot be taken, as with structures.
+* `printf` has no format for a complex number: print `creal(z)` and `cimag(z)`.
+* There is no `_Imaginary`.
+* The functions are large. A program that uses all of them does not fit a part with 16K words of program memory.
+
+<!-- check: results ok:1 done:1; expect ok=1 -->
+```c
+#include <complex.h>
+
+volatile char ok, done;
+volatile float x = 3.0f, y = 4.0f;
+
+int main(void)
+{
+    float complex z = CMPLX(x, y);
+    ok = cabs(z) == 5.0f && z * conj(z) == 25.0f;
+    done = 1;
+    return 0;
+}
+```
+
+## 9.11 Index
 
 | Name | Header | Section |
 |---|---|---|
@@ -1551,6 +1689,8 @@ int main(void)
 | `rand`, `srand` | `<stdlib.h>` | 9.5.4 |
 | `RESET`, `SLEEP` | `<cpic.h>` | 9.7.8, 9.7.9 |
 | `snprintf`, `sprintf` | `<stdio.h>` | 9.6.3 |
+| `signal`, `raise` | `<signal.h>` | 9.10.2 |
+| `strftime`, `mktime`, `gmtime`, `localtime`, `asctime`, `ctime`, `difftime` | `<time.h>` | 9.10.1 |
 | `strcat`, `strncat`, `strcpy`, `strncpy` | `<string.h>` | 9.4.1 |
 | `strchr`, `strrchr`, `strstr`, `strlen` | `<string.h>` | 9.4.3 |
 | `strcmp`, `strncmp` | `<string.h>` | 9.4.2 |
@@ -1559,3 +1699,5 @@ int main(void)
 | `tolower`, `toupper` | `<ctype.h>` | 9.3 |
 | `va_arg`, `va_copy`, `va_end`, `va_start` | `<stdarg.h>` | 9.8.1, 5.8.5 |
 | `vprintf`, `vsnprintf`, `vsprintf` | `<stdio.h>` | 9.6.5 |
+| `setjmp`, `longjmp` | `<setjmp.h>` | 9.10.5 |
+| `cabs` ... `ctanh`, `creal`, `cimag`, `CMPLX`, `I` | `<complex.h>` | 9.10.6 |

@@ -523,6 +523,7 @@ impl Parser<'_> {
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
         let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
             (false, false, false, false, false, false);
+        let mut kw_complex = false;
         let mut named: Option<BaseTy> = None;
         // XC8 `__bit`, `__int24`, `__uint24` (None, or Some(signed) for the 24-bit ones)
         let (mut kw_bit, mut kw_24): (bool, Option<bool>) = (false, None);
@@ -615,9 +616,7 @@ impl Parser<'_> {
                 "__bit" => kw_bit = true,
                 "__int24" => kw_24 = Some(true),
                 "__uint24" => kw_24 = Some(false),
-                "_Complex" => {
-                    return self.unsupported(t.span, "_Complex");
-                }
+                "_Complex" => kw_complex = true,
                 "enum" if named.is_none() => {
                     self.next();
                     let e = self.enum_spec(t.span)?;
@@ -644,7 +643,8 @@ impl Parser<'_> {
                         || kw_void
                         || kw_bit
                         || kw_24.is_some()
-                        || kw_bool)
+                        || kw_bool
+                        || kw_complex)
                     && self.is_typedef_name(s) =>
                 {
                     named = Some(BaseTy::Typedef(s.to_string()));
@@ -670,7 +670,8 @@ impl Parser<'_> {
                 || kw_float
                 || kw_double
                 || kw_void
-                || kw_bool;
+                || kw_bool
+                || kw_complex;
             if others || kw_bit && kw_24.is_some() {
                 return self.err(span, "invalid combination of type specifiers");
             }
@@ -691,6 +692,7 @@ impl Parser<'_> {
             .filter(|b| **b)
             .count();
             if signed && unsigned
+                || kw_complex && (signed || unsigned || short || longs > 1 || kw_char || kw_int || kw_void || kw_bool)
                 || count > 1
                 || (kw_float || kw_void || kw_bool) && (signed || unsigned || short || longs > 0)
                 || kw_char && (short || longs > 0)
@@ -701,7 +703,12 @@ impl Parser<'_> {
                 return self.err(span, "invalid combination of type specifiers");
             }
             let sign = !unsigned;
-            if kw_void {
+            if kw_complex {
+                if !(kw_float || kw_double) {
+                    return self.err(span, "'_Complex' goes with 'float', 'double' or 'long double'");
+                }
+                BaseTy::Complex
+            } else if kw_void {
                 BaseTy::Void
             } else if kw_bool {
                 BaseTy::Bool
@@ -1958,7 +1965,7 @@ mod tests {
 
     #[test]
     fn unsupported_constructs_are_named() {
-        for (src, ms) in [("_Thread_local int x;", "_Thread_local"), ("_Complex double z;", "_Complex")] {
+        for (src, ms) in [("_Thread_local int x;", "_Thread_local")] {
             let (_, d) = parse_src(src);
             assert!(d.has_code("E-UNSUPPORTED"), "{src}");
             assert!(d.items[0].msg.contains(ms), "{src}: {}", d.items[0].msg);

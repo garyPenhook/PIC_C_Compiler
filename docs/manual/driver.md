@@ -478,7 +478,7 @@ These macros are defined in every source file:
 | `__STDC__` | `1` |
 | `__STDC_VERSION__` | `201112L`; `199901L` with `-std=c99`, `202311L` with `-std=c23` |
 | `__STDC_HOSTED__` | `0`: a freestanding implementation |
-| `__STDC_NO_ATOMICS__`, `__STDC_NO_COMPLEX__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__` | `1`, in C11 mode (section 5.1) |
+| `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__` | `1`, in C11 mode (section 5.1) |
 | `__STDC_UTF_16__`, `__STDC_UTF_32__` | `1`, in C11 mode: `char16_t` and `char32_t` hold UTF-16 and UTF-32 |
 | `__DATE__`, `__TIME__` | the date `"Mmm dd yyyy"` and time `"hh:mm:ss"` the build started, in UTC (section 5.14.3) |
 | `__LINE__`, `__FILE__`, `__COUNTER__` | the line, the file name, and a counter that goes up by one at each use |

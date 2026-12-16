@@ -1567,7 +1567,6 @@ fn what_the_conformance_table_refuses_is_refused() {
         "_Atomic(int) x;",
         "int _Imaginary x;",
         "float _Imaginary x;",
-        "double _Complex x;",
         "_Thread_local int x;",
         "_Alignas(2) int x;",
         "int f(int n, ...); int (*p)(int, ...) = f; int g(void) { return p(1, 2); } int f(int n, ...) { return n; }",
@@ -1580,9 +1579,19 @@ fn what_the_conformance_table_refuses_is_refused() {
     rejects("int f(a) int a; { return a; } int main(void) { return 0; }", "E-SYNTAX");
     rejects("float x = 0x1.8p1f; int main(void) { return 0; }", "E-SYNTAX");
     rejects("int caf\\u00e9; int main(void) { return 0; }", "E-SYNTAX");
-    for header in ["complex.h", "signal.h", "setjmp.h"] {
-        rejects(&format!("#include <{header}>\nint main(void) {{ return 0; }}"), "E-PP-INCLUDE");
+    // `_Complex`: a type of `float` or `double`, with no order, remainder or bits
+    accepts("#include <complex.h>\nstatic const double complex z = 2 + 3 * I;\nint main(void) { return creal(z * conj(z)) != 13; }");
+    accepts("float _Complex z; int main(void) { return z == 0; }");
+    for bad in ["_Complex z;", "int _Complex z;", "long _Complex z;"] {
+        rejects(&format!("{bad}\nint main(void) {{ return 0; }}"), "E-SYNTAX");
     }
+    for bad in ["z < z", "z % 2", "~z", "z++", "z & z", "z << 1"] {
+        rejects(&format!("float _Complex z; int main(void) {{ {bad}; return 0; }}"), "E-TYPE");
+    }
+    // `setjmp` needs a frame of its own, and neither it nor `longjmp` works from an interrupt
+    accepts("#include <setjmp.h>\njmp_buf e;\nint main(void) { if (!setjmp(e)) longjmp(e, 1); return 0; }");
+    rejects("#include <setjmp.h>\njmp_buf e;\nvoid f(int n) { if (!setjmp(e) && n) f(n - 1); }\nint main(void) { f(2); return 0; }", "E-UNSUPPORTED");
+    rejects("#include <setjmp.h>\njmp_buf e;\nvoid __interrupt() h(void) { longjmp(e, 1); }\nint main(void) { return setjmp(e); }", "E-UNSUPPORTED");
 }
 
 /// The freestanding headers, array parameters, flexible array members, variadic functions and the comma operator in a

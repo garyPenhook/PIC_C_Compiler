@@ -55,6 +55,8 @@ pub enum BaseTy {
     Float,
     Double,
     LongDouble,
+    /// `float _Complex` and the `double` forms, which are the same type.
+    Complex,
     Typedef(String),
     /// A `struct` or `union` specifier.
     Agg(std::rc::Rc<AggSpec>),

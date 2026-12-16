@@ -66,6 +66,15 @@ exec_tests!(
     xc8_powerup,
     strfuncs,
     stdlib_ll,
+    hdr_misc,
+    hdr_time,
+    hdr_wchar,
+    sig_abort,
+    setjmp,
+    setjmp_isr,
+    complex,
+    complex_lib,
+    complex_use,
     malloc,
     inttypes,
     locale_tg,
@@ -245,6 +254,30 @@ fn at_above_0xfff_on_the_q41() {
 #[test]
 fn const_at_above_the_flash_of_a_small_part() {
     common::check_on("at_rom", "18F16Q41");
+}
+
+/// `_Complex` on each of the cores.
+#[test]
+fn complex_on_every_core() {
+    for part in ["18F46K22", "16F18076", "DSPIC33CK64MC105"] {
+        common::check_on("complex", part);
+    }
+    common::check_on("complex_lib", "DSPIC33CK64MC105");
+    common::check_speed("complex", "16F18076");
+    common::check_on_unoptimised("complex", "DSPIC33CK64MC105");
+}
+
+/// `<setjmp.h>` is written by the code generator of each core, and works on the stacks of the part.
+#[test]
+fn setjmp_on_every_core() {
+    for part in ["18F46K22", "18F16Q41", "16F18076", "DSPIC33CK64MC105"] {
+        common::check_on("setjmp", part);
+    }
+    for part in ["18F46K22", "18F16Q41"] {
+        common::check_on("setjmp_isr", part);
+    }
+    common::check_speed("setjmp", "16F18076");
+    common::check_on_unoptimised("setjmp", "16F18076");
 }
 
 /// On a part with at most 64 KB of program memory a pointer that only holds program-memory addresses takes two bytes

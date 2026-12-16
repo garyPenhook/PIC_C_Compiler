@@ -16,7 +16,7 @@ standard is chosen with `-std=` (section 4.6.2); C11 is the default. [`CONFORMAN
 standard clause by clause, with the tests that check each.
 
 The whole language is supported, with the exceptions of section 5.1.3. In particular, these are all supported, each in its
-section of this chapter: every integer type up to `long long` (64 bits); `float` and `double` (32-bit IEEE 754); structures
+section of this chapter: every integer type up to `long long` (64 bits); `float` and `double` (32-bit IEEE 754); `_Complex`; structures
 and unions, by value, as parameters, results and in assignment; bit-fields as wide as their type; pointers to data, to
 program memory and to functions; recursion; variadic functions with `<stdarg.h>`; variable length arrays; compound literals;
 designated initialisers; flexible array members; `_Generic`, `_Static_assert`, `_Alignof`, `_Noreturn`, anonymous structures
@@ -41,7 +41,7 @@ compiled as something else.
 
 | Feature | Notes |
 |---|---|
-| `_Complex`, `_Imaginary` | `__STDC_NO_COMPLEX__` is 1 |
+| `_Imaginary` | optional in C99 and C11; `_Complex` is provided (section 9.10.6) |
 | `_Atomic`, `_Thread_local`, `<threads.h>` | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__` are 1 |
 | `_Alignas` of more than 1 | data is never aligned |
 | Hexadecimal floating constants, `0x1.8p3` | |
@@ -49,12 +49,11 @@ compiled as something else.
 | A call through a pointer to a variadic function | |
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |
-| `<time.h>`, `<setjmp.h>`, `<signal.h>`, `<complex.h>` | chapter 9 |
 | XC8's `__reentrant`, `__nonreentrant`, and `__attribute__` other than `interrupt` | section 5.3.14 |
 
 <!-- check: error E-UNSUPPORTED -->
 ```c
-_Complex float z;
+_Atomic int x;
 ```
 
 ### 5.1.4 Implementation-defined behaviour
@@ -367,7 +366,7 @@ exponent and 23 of fraction, as in XC8. `<float.h>` describes it (`FLT_DIG` 6, `
 | Conversion to an integer | towards zero; a NaN gives 0, a value out of range the nearest limit of the type (C leaves both undefined) |
 | Constants | decimal (`1.5`, `2e3`, `0.5f`), folded at compile time; hexadecimal floating constants are refused |
 | Functions | `<math.h>` (section 9.9) |
-| Not provided | `<fenv.h>`, `<complex.h>`, and `printf`'s `%a` |
+| Not provided | floating-point exceptions and rounding modes (`<fenv.h>`, section 9.10.3), and `printf`'s `%a` |
 
 A program that uses `float` or `double` gets a library of routines, added before its own source; a program that does not use
 them does not see it, and a routine that is not called takes no space. The library is written in C, except that on the PIC18

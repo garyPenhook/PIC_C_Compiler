@@ -641,6 +641,15 @@ fn has_break(s: &S) -> bool {
     matches!(s.st, St::Break) || sub_blocks(&s.st).into_iter().any(|b| b.iter().any(has_break))
 }
 
+/// The two lines of `<setjmp.h>` that the code generators write for the part: `Some(true)` for the restore.
+pub fn jmp_marker(lines: &[String]) -> Option<bool> {
+    match lines {
+        [l] if l == "__cpic_jmp_save" => Some(false),
+        [l] if l == "__cpic_jmp_restore" => Some(true),
+        _ => None,
+    }
+}
+
 pub fn has_jump_target(body: &[S]) -> bool {
     body.iter().any(|s| matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet) || sub_blocks(&s.st).into_iter().any(has_jump_target))
 }

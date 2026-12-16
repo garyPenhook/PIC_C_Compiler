@@ -1432,6 +1432,20 @@ impl<'p> G<'p> {
                 let name = self.p.label_names[*l].clone();
                 self.label(&name);
             }
+            St::Asm(lines) if crate::ir::jmp_marker(lines).is_some() => {
+                // `<setjmp.h>`. The stack is in data memory, W15 points past it, and a CALL has pushed PC<15:0> and then
+                // PC<22:16> [DS70005399D 4.5.1.2, Figure 4-9]. W0 and W1 hold nothing here.
+                self.i("mov #C___jmp_state, W1");
+                if crate::ir::jmp_marker(lines) == Some(false) {
+                    for l in ["mov W15, [W1++]", "mov [W15-4], W0", "mov W0, [W1++]", "mov [W15-2], W0", "mov W0, [W1]"] {
+                        self.i(l);
+                    }
+                } else {
+                    for l in ["mov [W1++], W15", "mov [W1++], W0", "mov W0, [W15-4]", "mov [W1], W0", "mov W0, [W15-2]", "return"] {
+                        self.i(l);
+                    }
+                }
+            }
             St::Asm(lines) => {
                 for l in lines {
                     self.out.push(format!("        {}", l.trim()));

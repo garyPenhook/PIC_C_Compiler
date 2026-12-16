@@ -42,8 +42,7 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
    device ID). All pass on the 06Q41, 16Q41, 27Q10, 26K22 and 46K22. On the smaller parts, what fails is a program that
    does not fit in flash or RAM, a recursion deeper than the software stack left there, or a fixed address the part does
    not have. The simulator does not model `RCON` on the K22.
-2. The features chapter 12 of the manual lists as refused, and the headers section 9.2 says are not there (`<setjmp.h>`,
-   `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<complex.h>`).
+2. The features chapter 12 of the manual lists as refused. (`<setjmp.h>` and `<complex.h>` are done.)
 3. Re-check `docs/CONFORMANCE.md` row by row.
 4. More dsPIC33 families (the CK64MC105 family of six parts is done), and the alternate interrupt vector table. (The enhanced mid-range
    PIC16 is done: `tests/pic16.rs`; the dsPIC33CK64MC105: `tests/dspic.rs`.)

@@ -54,6 +54,8 @@ struct Cond {
 pub const FLOAT_LIB: &str = include_str!("../include/__float.h");
 /// The 64-bit integer library, put in front of a program that has `long long` in it.
 pub const LL_LIB: &str = include_str!("../include/__ll.h");
+/// The arithmetic of `_Complex`, put in front of a program that has it.
+pub const COMPLEX_LIB: &str = include_str!("../include/__complex.h");
 
 /// The text of a header the compiler carries, as a `#line` names it: `<stdio.h>`.
 pub fn builtin_header(name: &str) -> Option<&'static str> {
@@ -66,6 +68,7 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("inttypes.h", include_str!("../include/inttypes.h")),
     ("locale.h", include_str!("../include/locale.h")),
     ("tgmath.h", include_str!("../include/tgmath.h")),
+    ("complex.h", include_str!("../include/complex.h")),
     ("__strtoll.h", include_str!("../include/__strtoll.h")),
     ("__eeprom.h", include_str!("../include/__eeprom.h")),
     ("stdbool.h", include_str!("../include/stdbool.h")),
@@ -87,6 +90,13 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("math.h", include_str!("../include/math.h")),
     ("errno.h", include_str!("../include/errno.h")),
     ("assert.h", include_str!("../include/assert.h")),
+    ("fenv.h", include_str!("../include/fenv.h")),
+    ("setjmp.h", include_str!("../include/setjmp.h")),
+    ("signal.h", include_str!("../include/signal.h")),
+    ("__wint.h", include_str!("../include/__wint.h")),
+    ("wctype.h", include_str!("../include/wctype.h")),
+    ("time.h", include_str!("../include/time.h")),
+    ("wchar.h", include_str!("../include/wchar.h")),
 ];
 
 /// The last second `__DATE__` can write in four digits: 9999-12-31 23:59:59 UTC.
@@ -225,7 +235,6 @@ impl Pp {
         if std != Std::C99 {
             for m in [
                 "__STDC_NO_ATOMICS__",
-                "__STDC_NO_COMPLEX__",
                 "__STDC_NO_THREADS__",
                 "__STDC_NO_VLA__",
                 "__STDC_UTF_16__",

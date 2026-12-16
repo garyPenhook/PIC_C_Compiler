@@ -345,6 +345,9 @@ impl<'p> G<'p> {
                 let name = self.p.label_names[*l].clone();
                 self.label(&name);
             }
+            St::Asm(lines) if crate::ir::jmp_marker(lines).is_some() => {
+                self.jmp_state(crate::ir::jmp_marker(lines) == Some(true));
+            }
             St::Asm(lines) => {
                 for l in lines {
                     for tok in l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
@@ -1215,6 +1218,37 @@ impl<'p> G<'p> {
     fn gie_back(&mut self) {
         self.ins("btfsc STATUS, 0");
         self.ins("bsf INTCON, 7");
+    }
+
+    /// `<setjmp.h>`: saves into `__jmp_state`, or restores from it, STKPTR and the TOSH:TOSL it points at, which are
+    /// readable and writable [DS40002325C 9.5.1, p.52], PCLATH as the caller of `setjmp` expects it, and in a program with
+    /// recursion the software stack pointer. Interrupts are kept out meanwhile. The restore returns, to the caller of the
+    /// `setjmp` that saved the state.
+    fn jmp_state(&mut self, restore: bool) {
+        let Some(v) = self.p.vars.iter().position(|v| v.asm == "C___jmp_state") else {
+            self.errors.push((self.span, "internal: <setjmp.h> without its state".into()));
+            return;
+        };
+        let mut regs: Vec<Mem> = ["STKPTR", "TOSL", "TOSH", "PCLATH"].into_iter().map(|r| self.stack_reg(r)).collect();
+        if (0..self.p.funcs.len()).any(|f| self.reach[f].contains(&f)) {
+            let obj = self.nvars + 4 + self.p.funcs.len() + 1 + self.p.n_saves + self.p.isrs.len() + 1;
+            let ssp = Mem { sym: "__SSP".into(), base: self.layout.and_then(|l| l.addr[obj]), off: 0, lin: false };
+            regs.extend([ssp.clone(), ssp.at(1)]);
+        }
+        self.items.push(Item::Keep(true));
+        self.ins("bcf STATUS, 0");
+        self.gie_off();
+        for (k, reg) in regs.into_iter().enumerate() {
+            let kept = self.var_mem(v, k as u32);
+            let (from, to) = if restore { (kept, reg) } else { (reg, kept) };
+            self.fop("movf", &from, "w");
+            self.fo("movwf", &to);
+        }
+        self.gie_back();
+        if restore {
+            self.ins("return");
+        }
+        self.items.push(Item::Keep(false));
     }
 
     fn stack_reg(&mut self, name: &str) -> Mem {

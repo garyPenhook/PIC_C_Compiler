@@ -164,7 +164,7 @@ fn preprocess(
 ) -> Pre {
     use crate::lex::{Number, Tk, parse_number};
     let device_header = crate::devheader::header(dev);
-    let pass = |floats: bool, longs: bool| {
+    let pass = |floats: bool, longs: bool, complexes: bool| {
         let mut all = Pre {
             units: vec![],
             sm: SourceMap::default(),
@@ -181,6 +181,7 @@ fn preprocess(
             for (wanted, name, text) in [
                 (floats, "<__float.h>", crate::pp::FLOAT_LIB),
                 (longs, "<__ll.h>", crate::pp::LL_LIB),
+                (complexes, "<__complex.h>", crate::pp::COMPLEX_LIB),
             ] {
                 if wanted {
                     let mut lib = pp.run_text(name, text, PathBuf::new());
@@ -197,15 +198,22 @@ fn preprocess(
         }
         all
     };
-    let plain = pass(false, false);
+    let plain = pass(false, false, false);
     let floats = plain.units.iter().flatten().any(|t| match t.k {
         Tk::Ident => t.text == "float" || t.text == "double",
         Tk::Num => matches!(parse_number(&t.text), Ok(Number::Float(..))),
         _ => false,
     });
     let longs = plain.units.iter().any(|u| names_long_long(u));
+    let complexes = plain
+        .units
+        .iter()
+        .flatten()
+        .any(|t| t.k == Tk::Ident && matches!(t.text.as_str(), "_Complex" | "__builtin_complex"));
+    // the complex library is written with `float`
+    let floats = floats || complexes;
     if (floats || longs) && !plain.diags.has_errors() {
-        pass(floats, longs)
+        pass(floats, longs, complexes)
     } else {
         plain
     }

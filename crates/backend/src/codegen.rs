@@ -5820,6 +5820,9 @@ impl<'p> Gen<'p> {
                 let name = self.p.label_names[*l].clone();
                 self.label(&name);
             }
+            St::Asm(lines) if crate::ir::jmp_marker(lines).is_some() => {
+                self.jmp_state(crate::ir::jmp_marker(lines) == Some(true));
+            }
             St::Asm(lines) => {
                 // Variables, scratch registers and routines named in the block need storage or code.
                 for l in lines {
@@ -5888,6 +5891,38 @@ impl<'p> Gen<'p> {
     }
 
     // ---- recursion: return addresses on the software stack ---------------------------------------
+
+    /// `<setjmp.h>`: saves into `__jmp_state`, or restores from it, the stack pointer, the return address on top of the
+    /// hardware stack (TOS and STKPTR are readable and writable [DS40002043F 11.1.2.1, p.110; DS40002214G 9.1.3.1, p.60; DS40001412H 5.1.2.1, p.66])
+    /// and, in a program with recursion, the software stack pointer. Interrupts are kept out meanwhile. The restore
+    /// returns, to the caller of the `setjmp` that saved the state.
+    fn jmp_state(&mut self, restore: bool) {
+        let Some(v) = self.p.vars.iter().position(|v| v.asm == "C___jmp_state") else {
+            self.errors.push((self.span, "internal: <setjmp.h> without its state".into()));
+            return;
+        };
+        let state = self.mem_obj(v, "C___jmp_state".into());
+        let mut regs = vec!["STKPTR", "TOSL", "TOSH", "TOSU"];
+        if (0..self.p.funcs.len()).any(|f| self.reach[f].contains(&f)) {
+            regs.extend(["FSR2L", "FSR2H"]);
+        }
+        self.items.push(Item::Keep(true));
+        self.ins("bcf STATUS, 0, c");
+        self.gie_off();
+        for (k, r) in regs.into_iter().enumerate() {
+            let reg = self.sfr_mem(r);
+            let kept = state.at(k as u32);
+            let (from, to) = if restore { (kept, reg) } else { (reg, kept) };
+            self.fop("movf", &from, "w");
+            self.fo("movwf", &to);
+        }
+        self.gie_back();
+        if restore {
+            self.ins("return");
+        }
+        self.items.push(Item::Keep(false));
+        self.bsr = None;
+    }
 
     /// Whether interrupts can be running, so that the return-stack accesses below need GIE clear.
     /// A handler, or raw assembly anywhere (which may enable

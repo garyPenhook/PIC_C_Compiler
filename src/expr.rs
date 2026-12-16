@@ -227,7 +227,7 @@ impl Lower<'_> {
     // ---- values ---------------------------------------------------------------------------------
 
     pub(crate) fn cv(&self, ty: CTy, k: i128) -> Val {
-        if ty.is_ll() {
+        if ty.is_wide() {
             // a 64-bit constant has no IR expression: it is stored into a temporary when something needs its bytes
             let k = wrap(k, 64, ty.signed());
             return Val {
@@ -295,6 +295,9 @@ impl Lower<'_> {
         if v.ty.is_ll() {
             return self.ll_truth(v);
         }
+        if v.ty.is_complex() {
+            return self.cx_truth(v);
+        }
         if v.ty.is_float() {
             // zero of either sign is false; everything else, a not-a-number included, is true
             if let Some(k) = v.k {
@@ -328,6 +331,9 @@ impl Lower<'_> {
         }
         if v.ty.is_pointer() || to.is_pointer() {
             return self.convert_ptr(v, to, span, warn);
+        }
+        if v.ty.is_complex() || to.is_complex() {
+            return self.cx_convert(v, to, span, warn);
         }
         if v.ty.is_ll() || to.is_ll() {
             return self.ll_convert(v, to, span, warn);
@@ -935,7 +941,7 @@ impl Lower<'_> {
             );
             return None;
         }
-        if v.k.is_none() || !(v.ty.is_integer() || v.ty.is_ll() || floats && v.ty.is_float()) {
+        if v.k.is_none() || !(v.ty.is_integer() || v.ty.is_ll() || floats && (v.ty.is_float() || v.ty.is_complex())) {
             let d = self
                 .diags
                 .error_with("E-CONST", e.span, "this expression is not a constant");
@@ -1102,7 +1108,7 @@ impl Lower<'_> {
             if v.k.is_some() || v.ty == CTy::Void {
                 continue;
             }
-            if v.ty.is_ll() {
+            if v.ty.is_wide() {
                 let src = self.ll_place(v, self.span);
                 if !self.is_temporary(&src) {
                     let lv = LVal {
@@ -1146,11 +1152,11 @@ impl Lower<'_> {
     }
 
     /// Copies a value computed earlier into a temporary, before the statement at `at`, which moves past the copy.
-    fn freeze_val(&mut self, v: &mut Val, at: &mut usize) {
+    pub(crate) fn freeze_val(&mut self, v: &mut Val, at: &mut usize) {
         if v.k.is_some() || v.ty == CTy::Void {
             return;
         }
-        if v.ty.is_ll() {
+        if v.ty.is_wide() {
             let place = self.ll_place(v, self.span);
             if self.is_temporary(&place) {
                 return;
@@ -1276,7 +1282,7 @@ impl Lower<'_> {
                 boolean: false,
             });
         }
-        if lv.ty.is_ll() && lv.bits.is_none() {
+        if lv.ty.is_wide() && lv.bits.is_none() {
             if let Loc::DerefGen(v) = lv.loc {
                 return self.read_generic(v, lv, span);
             }
@@ -1416,7 +1422,7 @@ impl Lower<'_> {
         };
         self.emit(St::Assign(at_place.clone(), addr));
         let at_ex = Ex::new(ExK::Load(at_place), 24, false);
-        let ll = lv.ty.is_ll();
+        let ll = lv.ty.is_wide();
         let out = if ll {
             let Loc::Var(t) = self.ll_temp(&lv.ty).loc else {
                 unreachable!()
@@ -2204,7 +2210,7 @@ impl Lower<'_> {
             ExprK::Cond(c, a, b) => self.agg_cond(c, a, b, e.span),
             ExprK::Assign(None, l, r) => {
                 let dst = self.assign_target(l)?;
-                if !matches!(dst.ty, CTy::Agg(_)) || dst.ty.is_ll() {
+                if !matches!(dst.ty, CTy::Agg(_)) || dst.ty.is_wide() {
                     self.err("E-LVALUE", e.span, "this expression is not an lvalue");
                     return None;
                 }
@@ -2220,7 +2226,7 @@ impl Lower<'_> {
             ExprK::Comma(a, b) => {
                 self.effect(a);
                 let src = self.lval(b)?;
-                if !matches!(src.ty, CTy::Agg(_)) || src.ty.is_ll() {
+                if !matches!(src.ty, CTy::Agg(_)) || src.ty.is_wide() {
                     self.err("E-LVALUE", e.span, "this expression is not an lvalue");
                     return None;
                 }
@@ -2775,6 +2781,9 @@ impl Lower<'_> {
                     );
                     return Some(self.mk(CTy::Float, ex));
                 }
+                if v.ty.is_complex() && op != UnOp::BitNot {
+                    return if op == UnOp::Plus { Some(v) } else { self.cx_neg(v, span) };
+                }
                 if v.ty.is_ll() {
                     if op == UnOp::Plus {
                         return Some(v);
@@ -2828,6 +2837,9 @@ impl Lower<'_> {
             let a = self.narrow_ll(a, span)?;
             let b = self.narrow_ll(b, span)?;
             return self.ptr_arith(op, a, b, span);
+        }
+        if (a.ty.is_complex() || b.ty.is_complex()) && a.ty.is_arithmetic() && b.ty.is_arithmetic() {
+            return self.cx_arith(op, a, b, span);
         }
         if (a.ty.is_float() || b.ty.is_float()) && a.ty.is_arithmetic() && b.ty.is_arithmetic() {
             return self.float_arith(op, a, b, span);
@@ -3310,7 +3322,7 @@ impl Lower<'_> {
             self.emit(St::If(vec![(cond, sa)], sb));
             return Some(self.void_val());
         }
-        if rt.is_ll() {
+        if rt.is_wide() {
             // each arm converts and copies its value into the result in its own statements
             let t = self.ll_temp(&rt);
             let tp = self.ll_place_pub(&t);
@@ -3542,7 +3554,7 @@ impl Lower<'_> {
         let (va, mut sa) = self.capture(|l| l.lval(a));
         let (vb, mut sb) = self.capture(|l| l.lval(b));
         let (va, vb) = (va?, vb?);
-        if !matches!(va.ty, CTy::Agg(_)) || va.ty.is_ll() {
+        if !matches!(va.ty, CTy::Agg(_)) || va.ty.is_wide() {
             self.err("E-LVALUE", span, "this expression is not an lvalue");
             return None;
         }
@@ -3581,7 +3593,7 @@ impl Lower<'_> {
     }
 
     fn assign_lv(&mut self, span: Span, op: Option<BinOp>, mut lv: LVal, l: &Expr, r: &Expr, want: bool) -> Option<Val> {
-        if lv.ty.is_ll() && lv.bits.is_none() {
+        if lv.ty.is_wide() && lv.bits.is_none() {
             return self.assign_ll(span, op, lv, l, r, want);
         }
         if matches!(lv.ty, CTy::Agg(_)) && op.is_none() {
@@ -3832,6 +3844,10 @@ impl Lower<'_> {
             );
             return None;
         }
+        if lv.ty.is_complex() {
+            self.err("E-TYPE", span, "'++' and '--' need a real number or a pointer, not 'float _Complex'");
+            return None;
+        }
         if lv.ty.is_ll() {
             let old = self.read(&lv, span)?;
             let one = self.cv(INT, i128::from(delta));
@@ -3906,6 +3922,12 @@ impl Lower<'_> {
             && self.lookup(n).is_none()
         {
             return self.call_delay(n == "__builtin_delay_ms", args, span);
+        }
+        if let ExprK::Ident(n) = &f.k
+            && n == "__builtin_complex"
+            && self.lookup(n).is_none()
+        {
+            return self.cx_builtin(args, span);
         }
         if let ExprK::Ident(n) = &f.k
             && n == "__builtin_delay_cycles"
@@ -3999,7 +4021,7 @@ impl Lower<'_> {
             let mark = self.cur.len();
             let mut own = Vec::new();
             let mut val = None;
-            if pt.is_ll() {
+            if pt.is_wide() {
                 self.ll_arg(&args[i], pt, params[i], &mut own)?;
             } else if matches!(pt, CTy::Agg(_)) {
                 self.agg_arg(&args[i], pt, params[i], &mut own)?;
@@ -4035,7 +4057,7 @@ impl Lower<'_> {
                     i <= before || d.severity == Severity::Error
                 });
                 let mut val = None;
-                if ty.is_ll() {
+                if ty.is_wide() {
                     self.ll_arg(a, &ty, va, &mut own)?;
                 } else if matches!(ty, CTy::Agg(_)) {
                     self.agg_arg(a, &ty, va, &mut own)?;
@@ -4145,13 +4167,13 @@ impl Lower<'_> {
             let a = self.addr_of(&lv, span)?;
             out.push((self.param_place(rp, &fty.ret), a));
             self.emit(St::Call(id, out));
-            if fty.ret.is_ll()
+            if fty.ret.is_wide()
                 && let (Some(caller), Loc::Var(g)) = (self.fid, &lv.loc)
             {
                 // registered even when the value is not used: the callee is given its address either way
                 self.ll_results.push((caller, id, *g));
             }
-            if value && fty.ret.is_ll() {
+            if value && fty.ret.is_wide() {
                 // copy the result out of the callee's destination at once (see `ll_results`)
                 let l = self.ll_temp(&fty.ret);
                 let (dst, src) = (self.ll_place_pub(&l), self.place_of(&lv));
@@ -4320,7 +4342,7 @@ impl Lower<'_> {
     fn ee_begin(&mut self, lv: &LVal, load: bool, span: Span) -> Option<(LVal, Ex)> {
         let Loc::Eeprom(start) = lv.loc else { return None };
         self.ee_used.insert(start);
-        if lv.bits.is_some() || !(lv.ty.is_scalar() || lv.ty.is_ll()) {
+        if lv.bits.is_some() || !(lv.ty.is_scalar() || lv.ty.is_wide()) {
             self.err("E-UNSUPPORTED", span, format!("'{}' is in EEPROM: it is read and written a number at a time, not a bit-field or a whole structure", lv.name));
             return None;
         }
@@ -5312,7 +5334,7 @@ impl Lower<'_> {
             _ => {
                 // a structure has no value as such: naming one only evaluates how it is reached
                 if matches!(e.k, ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..))
-                    && matches!(self.quietly(|l| l.lvalue_type_of(e)), Some(t @ CTy::Agg(_)) if !t.is_ll())
+                    && matches!(self.quietly(|l| l.lvalue_type_of(e)), Some(t @ CTy::Agg(_)) if !t.is_wide())
                 {
                     self.lval(e);
                     return;
