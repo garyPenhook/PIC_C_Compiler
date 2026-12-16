@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, Once};
 
 pub fn root() -> PathBuf {
@@ -32,6 +32,13 @@ pub fn scratch(name: &str) -> PathBuf {
     std::fs::create_dir_all(&d).unwrap();
     SCRATCH.lock().unwrap_or_else(|e| e.into_inner()).push(d.clone());
     d
+}
+
+/// A folder for one run of a vendor compiler. Tests of the same program run in parallel (the plain one and the one built
+/// for speed), so a folder named after the program alone would have one rewrite the source the other is compiling.
+fn oracle_scratch(name: &str, compiler: &str) -> PathBuf {
+    static RUN: AtomicUsize = AtomicUsize::new(0);
+    scratch(&format!("{name}-{compiler}-{}", RUN.fetch_add(1, Ordering::Relaxed)))
 }
 
 static SCRATCH: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -392,7 +399,7 @@ pub fn try_oracle_on(
     let Some((cc, dfp)) = oracle_for(device) else {
         return Ok(None);
     };
-    let dir = scratch(&format!("{name}-xc8"));
+    let dir = oracle_scratch(name, "xc8");
     let elf = dir.join("o.elf");
     // the vendor start-up code restarts the program when main returns, which clears the results: park instead
     let wrapped = dir.join("o.c");
@@ -458,7 +465,7 @@ fn try_oracle_dspic(src_path: &Path, spec: &Spec, name: &str, device: &str) -> R
     let Some((cc, dfp)) = dspic_oracle(device) else {
         return Ok(None);
     };
-    let dir = scratch(&format!("{name}-xcdsc"));
+    let dir = oracle_scratch(name, "xcdsc");
     let elf = dir.join("o.elf");
     let wrapped = dir.join("o.c");
     let src = std::fs::read_to_string(src_path).map_err(|e| e.to_string())?;

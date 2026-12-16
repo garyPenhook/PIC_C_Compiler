@@ -37,7 +37,11 @@ bytes in a program with both.
 Measure a change with `tools/float-bench/float_bench.py`, which prints these tables (cargo build --release first).
 
 ## Next
-1. Verify more PIC18 parts than the 27Q10 by running the execution tests on them.
+1. PIC18 parts other than the 27Q10: `CPIC_TEST_DEVICE=18F16Q41 cargo test --release --test exec` runs the execution tests
+   on a part. Run on 2026-12-16 for the six Q41, the 27Q10 and the F K22 parts (the LF descriptions differ only in the
+   device ID). All pass on the 06Q41, 16Q41, 27Q10, 26K22 and 46K22. On the smaller parts, what fails is a program that
+   does not fit in flash or RAM, a recursion deeper than the software stack left there, or a fixed address the part does
+   not have. The simulator does not model `RCON` on the K22.
 2. The features chapter 12 of the manual lists as refused, and the headers section 9.2 says are not there (`<setjmp.h>`,
    `<signal.h>`, `<time.h>`, `<wchar.h>`, `<wctype.h>`, `<fenv.h>`, `<complex.h>`).
 3. Re-check `docs/CONFORMANCE.md` row by row.
