@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.3
 
 * New warning (`W-AT`) for an address the part does not have, which built silently before: an `__at` object where there
   is no RAM or register, a `const __at` object past the end of program memory, and a dereferenced constant data address
