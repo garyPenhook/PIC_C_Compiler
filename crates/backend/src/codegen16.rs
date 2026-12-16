@@ -30,6 +30,7 @@ const SCRATCH: [&str; 4] = ["A", "B", "C", "D"];
 
 mod emit;
 mod expr;
+pub(crate) use expr::low8;
 mod float;
 mod helpers;
 pub(crate) mod layout;
@@ -122,6 +123,9 @@ pub(crate) struct G<'p> {
     pub walk: Option<(VarId, VarId, u32, u32)>,
     /// Read-only array walkers held in FSR0 and FSR1 for a straight-line loop.
     pub pair_walk: Vec<(VarId, VarId, u32, u32)>,
+    /// The pointer variable and offset FSR0 was last loaded with, and the number of items then (`fsr0_step`).
+    pub fsr0_ptr: Option<(VarId, u32, usize)>,
+    pub addr_taken: std::collections::HashSet<VarId>,
     /// Scratch bytes in use in the previous round: the size of the registers a handler saves.
     pub isr_scratch: [u32; 4],
     /// Routines each routine calls, as the previous round found out (a `Save` copies the frames of everything its
@@ -199,6 +203,8 @@ impl<'p> G<'p> {
             flash_used: BTreeSet::new(),
             walk: None,
             pair_walk: Vec::new(),
+            fsr0_ptr: None,
+            addr_taken: crate::opt::address_taken_vars(p.funcs.iter().map(|f| &f.body[..]).chain([&p.main.body[..]])).into_iter().collect(),
             isr_scratch,
             reach: reachability(&prev_calls),
             prev_calls,

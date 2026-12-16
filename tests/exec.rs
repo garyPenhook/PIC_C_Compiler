@@ -116,6 +116,7 @@ exec_tests!(
     at_ram,
     place_qualifiers,
     div_pow2,
+    ptr_elem,
     printf_length,
     printf_long_string,
     printf_order,

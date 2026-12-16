@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+* PIC18 and PIC16: a signed `/` or `%` by a power of two, of a value that cannot be negative (`(i + 1) % 8` for a byte
+  `i`), is made unsigned, and a remainder by a power of two up to 256 is a mask of the low byte. PIC16: unsigned `/` and
+  `%` by a power of two are a shift and a mask, as on the PIC18, without a call of a division routine.
+  `benchmarks/size/thermostat.c` goes from 1108 to 991 words on the PIC16F18345 and from 1758 to 1682 bytes on the
+  PIC18F45K22.
+* Pointers to array elements. PIC18 and PIC16: an index scaled by the element size is worked out in one byte where the
+  product fits one. PIC16: a multiply by 3, 5, 6, 9, 10 or 12 is two shifts and an add also when an operand is an
+  expression; a field at a fixed offset is read with fewer words; and the pointer register is stepped from one field
+  to the next rather than loaded again. `thermostat.c` is now 958 words and 1680 bytes.
+
 ## 0.19.1
 
 * PIC18: an access through a pointer (`*p`, `p->field`) loads the pointer straight into FSR0, and adds the field's offset

@@ -54,4 +54,6 @@ simulator.
 | 18F45K22 | 1758 B (1.00×) | 1764 B | 1904 B | 161 / 176 |
 | 16F18345 | 1108 words (1.11×) | 1000 words | 1165 words | 165 / 175 |
 
+Since 2026-12-16, with power-of-two `/` and `%` reduced, cpic is 1682 B (0.95×) and 991 words (0.99×); with the pointer-to-element fixes, 1680 B (0.95×) and 958 words (0.96×).
+
 The causes of the gaps, and the fixes to make, are in [GAPS.md](GAPS.md).

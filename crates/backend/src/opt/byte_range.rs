@@ -2,10 +2,14 @@
 //! and `n` the sum is at most 255: an index or a multiply operand made of it is worked out in one byte and widened, which
 //! is an FSR add in place of a 16-bit sum, and one `mulwf` in place of a multiply routine. For the 8-bit targets.
 //!
+//! The same bounds tell when a signed `/` or `%` by a power of two has nothing to correct for a negative value, and a
+//! remainder by a power of two becomes a mask of the low byte.
+//!
 //! The bounds come from the conditions of `if`, `while`, `&&` and `||`, and from the limits of a `For` loop, on the
 //! routine's own unsigned bytes whose address is never taken. A bound holds until the variable is written.
 
-use super::{all_bodies, as_i64, collect_asm, scan, w_block, whole_var, Acc, Visit};
+use super::{all_bodies, as_i64, collect_asm, scan, w_block, w_ex, whole_var, Acc, Visit};
+use crate::codegen16::low8;
 use crate::ir::*;
 use crate::types::Ty;
 use std::collections::{HashMap, HashSet};
@@ -182,6 +186,92 @@ impl Pass<'_> {
         (lo >= min && hi <= max && lo <= hi).then_some((lo, hi))
     }
 
+    /// The least and greatest value `e` can have, read by its own signedness. Unlike `range` it always answers: what is
+    /// not known, or could wrap, is anything its type holds.
+    fn bounds(&self, env: &Env, e: &Ex) -> (i64, i64) {
+        let all = limits(e.w, e.signed);
+        let (lo, hi) = match &e.k {
+            ExK::Const(c) => (as_i64(*c, e.w, e.signed), as_i64(*c, e.w, e.signed)),
+            ExK::Load(p) if e.w == 8 && !e.signed => self.var(p).map_or(all, |v| env.get(v)),
+            ExK::Conv(x) => self.bounds(env, x),
+            ExK::Bin(op, a, b) if a.w == e.w => {
+                let ((al, ah), (bl, bh)) = (self.bounds(env, a), self.bounds(env, b));
+                let k = b.as_const().map(|c| as_i64(c, b.w, b.signed));
+                match op {
+                    BinKind::Add if b.w == e.w => (al + bl, ah + bh),
+                    BinKind::Sub if b.w == e.w => (al - bh, ah - bl),
+                    BinKind::Mul if b.w == e.w && al >= 0 && bl >= 0 => (al.saturating_mul(bl), ah.saturating_mul(bh)),
+                    BinKind::And if al >= 0 && bl >= 0 => (0, ah.min(bh)),
+                    BinKind::And if al >= 0 => (0, ah),
+                    BinKind::And if bl >= 0 => (0, bh),
+                    BinKind::Shl if al >= 0 => match k {
+                        Some(k) if (0..16).contains(&k) => (al.saturating_mul(1 << k), ah.saturating_mul(1 << k)),
+                        _ => all,
+                    },
+                    BinKind::Shr if al >= 0 => match k {
+                        Some(k) if (0..32).contains(&k) => (al >> k, ah >> k),
+                        _ => (0, ah),
+                    },
+                    BinKind::Div if al >= 0 => match k {
+                        Some(k) if k > 0 => (al / k, ah / k),
+                        _ => all,
+                    },
+                    BinKind::Mod if al >= 0 => match k {
+                        Some(k) if k > 0 => (0, ah.min(k - 1)),
+                        _ => all,
+                    },
+                    _ => all,
+                }
+            }
+            ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(..) => (0, 1),
+            _ => all,
+        };
+        if lo >= all.0 && hi <= all.1 { (lo, hi) } else { all }
+    }
+
+    /// Signed `/` and `%` by a constant power of two, of a value that cannot be negative (`(i + 1) % 8` for a byte `i`,
+    /// an `int` in C): the unsigned operation, which needs no sign correction. A remainder by up to 256, signed or not,
+    /// is a mask of the low byte.
+    fn reduce_pow2(&self, env: &Env, e: &mut Ex) {
+        let ExK::Bin(op @ (BinKind::Div | BinKind::Mod), a, b) = &e.k else { return };
+        let Some(c) = b.as_const() else { return };
+        let (w, signed, op) = (e.w, e.signed, *op);
+        if w <= 8 && !signed || a.w != w || b.w != w || !c.is_power_of_two() || c < 2 {
+            return;
+        }
+        if signed && (as_i64(c, b.w, b.signed) < 0 || self.bounds(env, a).0 < 0) {
+            return;
+        }
+        let new = if op == BinKind::Mod && c <= 256 && self.low_byte_suffices(a) {
+            // the `And` also keeps a low byte that was read as signed from being sign-extended
+            Ex::new(ExK::Bin(BinKind::And, Box::new(low8(a, self.vars)), Box::new(Ex::konst(c - 1, 8, false))), 8, false)
+        } else if signed {
+            let x = Ex::new(ExK::Conv(a.clone()), w, false);
+            Ex::new(ExK::Bin(op, Box::new(x), Box::new(Ex::konst(c, w, false))), w, false)
+        } else {
+            return;
+        };
+        *e = Ex::new(ExK::Conv(Box::new(new)), w, signed);
+    }
+
+    /// Whether `e` may be cut to its low byte: every wider object it reads is a variable that is not `volatile`. One that
+    /// is, or one reached through a pointer (which may point to a `volatile` object), is read whole, as written.
+    fn low_byte_suffices(&self, e: &Ex) -> bool {
+        struct R<'a>(&'a [Var], bool);
+        impl Visit for R<'_> {
+            fn ex(&mut self, e: &Ex) {
+                if let ExK::Load(p) = &e.k
+                    && p.width() > 8
+                {
+                    self.1 &= matches!(p.base, Base::Var(v) if !self.0[v].volatile);
+                }
+            }
+        }
+        let mut r = R(self.vars, true);
+        w_ex(&mut r, e);
+        r.1
+    }
+
     /// The low byte of a sum, worked in bytes.
     fn low(&self, e: &Ex) -> Option<Ex> {
         let byte = |k| Some(Ex::new(k, 8, false));
@@ -223,9 +313,23 @@ impl Pass<'_> {
             if let Some(n) = self.narrowed(env, x) {
                 **x = n;
             }
+            self.scale_in_byte(env, e);
         } else if let Some(n) = self.narrowed(env, e) {
             *e = n;
         }
+    }
+
+    /// An element number scaled by the element size where the product fits a byte (`((i + 3) & 15) * 5`): one byte is
+    /// multiplied or shifted and widened, instead of 16 bits.
+    fn scale_in_byte(&self, env: &Env, e: &mut Ex) {
+        let ExK::Bin(op @ (BinKind::Mul | BinKind::Shl), x, k) = &e.k else { return };
+        let Some(c) = k.as_const() else { return };
+        let (lo, hi) = self.bounds(env, e);
+        if e.w <= 8 || c > 255 || lo < 0 || hi > 255 || !self.low_byte_suffices(x) {
+            return;
+        }
+        let byte = Ex::new(ExK::Bin(*op, Box::new(low8(x, self.vars)), Box::new(Ex::konst(c, 8, false))), 8, false);
+        *e = Ex::new(ExK::Conv(Box::new(byte)), e.w, e.signed);
     }
 
     fn place(&self, env: &Env, p: &mut Place) {
@@ -266,6 +370,9 @@ impl Pass<'_> {
                 }
             }
         }
+        self.reduce_pow2(env, e);
+        // also the product of a pointer's arithmetic (`&records[i]`), which is no index
+        self.scale_in_byte(env, e);
         // A product is one hardware multiply where both factors are bytes.
         if e.w >= 16
             && let ExK::Bin(BinKind::Mul, a, b) = &mut e.k

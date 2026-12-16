@@ -135,6 +135,13 @@ impl<'p> G<'p> {
         {
             return;
         }
+        // A constant index through a pointer is part of the offset.
+        if let (Base::Ptr(_), Some(i)) = (&p.base, &p.idx)
+            && let Some(k) = i.as_const()
+        {
+            let q = Place { off: p.off.wrapping_add(k) & 0xFFFF, idx: None, ..p.clone() };
+            return self.set_fsr(n, &q);
+        }
         let (l, h) = (format!("FSR{n}L"), format!("FSR{n}H"));
         if self.byte_offset_fsr(n, p) {
             return;
@@ -199,11 +206,21 @@ impl<'p> G<'p> {
             }
             (None, None, Some(v)) => {
                 let m = self.var_mem(v, 0);
+                if n == 0
+                    && let Some(step) = self.fsr0_step(v, &m.sym, p.off)
+                {
+                    self.add_fsr(0, step);
+                    self.fsr0_ptr = Some((v, p.off, self.items.len()));
+                    return;
+                }
                 self.fop("movf", &m, "w");
                 self.ins(format!("movwf {l}"));
                 self.fop("movf", &m.at(1), "w");
                 self.ins(format!("movwf {h}"));
                 self.add_fsr(n, p.off);
+                if n == 0 {
+                    self.fsr0_ptr = Some((v, p.off, self.items.len()));
+                }
             }
             (Some(idx), fl, ptr) if byte_index(idx).is_some() => {
                 // A byte index is added to the base address in WREG, with the carry into the high byte.
@@ -286,6 +303,30 @@ impl<'p> G<'p> {
             }
             _ => self.err("this place cannot be reached through a pointer register"),
         }
+    }
+
+    /// What to add to FSR0 to get from the pointer in `v` plus the offset it was last loaded with to `v` plus `off`,
+    /// when it still holds that: since the load there is only straight-line code that writes neither FSR0 nor `v`.
+    fn fsr0_step(&self, v: VarId, sym: &str, off: u32) -> Option<u32> {
+        let (held, at, from) = self.fsr0_ptr?;
+        let step = off.wrapping_sub(at);
+        // A store through a pointer could change `v` itself only if its address is taken.
+        if !self.tgt.opt || held != v || !(-32..32).contains(&(step as i32)) || self.p.vars[v].volatile || self.addr_taken.contains(&v) {
+            return None;
+        }
+        let kept = |item: &Item| match item {
+            Item::Comment(_) | Item::Fence => true,
+            Item::Ins(t) => {
+                let t = t.as_str();
+                let op = t.split_whitespace().next().unwrap_or("");
+                let names_v = t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == sym);
+                !matches!(op, "call" | "callw" | "goto" | "bra" | "brw" | "return" | "retfie" | "retlw" | "reset")
+                    && (!t.contains("FSR0") || matches!(op, "moviw" | "movwi") && t.contains('['))
+                    && (!names_v || t.ends_with(", w"))
+            }
+            _ => false,
+        };
+        self.items.get(from..)?.iter().all(kept).then_some(step)
     }
 
     /// An element of a variable or constant table of at most 256 bytes, picked by a run-time index: the element lies in
@@ -1256,6 +1297,21 @@ impl<'p> G<'p> {
             self.div_signed_pow2(&a, c.trailing_zeros(), n);
             return;
         }
+        // An unsigned division by a constant power of two is a logical shift right, and the remainder a mask of the low
+        // bits, as in `gen_div` of the PIC18.
+        if self.tgt.opt && matches!(k, BinKind::Div | BinKind::Mod) && !e.signed
+            && let Some(c) = b.as_const()
+            && c.is_power_of_two() && c >= 2
+        {
+            if k == BinKind::Div {
+                let sh = Ex::konst(c.trailing_zeros(), 8, false);
+                self.shift(BinKind::Shr, &a, &sh, e);
+            } else {
+                let mask = Ex::konst(c - 1, e.w, false);
+                self.ev(&Ex::new(ExK::Bin(BinKind::And, Box::new(a), Box::new(mask)), e.w, false));
+            }
+            return;
+        }
         // Multiplication by a power of two is a shift.
         if k == BinKind::Mul && let Some(c) = b.as_const() && c.is_power_of_two() {
             let sh = Ex::konst(c.trailing_zeros(), 8, false);
@@ -1279,6 +1335,50 @@ impl<'p> G<'p> {
             };
             let sum = Ex::new(ExK::Bin(BinKind::Add, Box::new(shl(&a, hi)), Box::new(shl(&a, lo))), e.w, e.signed);
             self.ev(&sum);
+            return;
+        }
+        // The same for an operand that is not read twice: it is evaluated once and copied, `((x << d) + x) << lo`.
+        if self.tgt.opt && k == BinKind::Mul && n <= 2
+            && let Some(c) = b.as_const()
+            && c.count_ones() == 2 && c <= 12
+        {
+            let (lo, hi) = (c.trailing_zeros(), 31 - c.leading_zeros());
+            self.ev(&a);
+            let (a0, b0) = (self.a(0), self.b(0));
+            if n == 1 {
+                self.fo("movwf", &b0);
+                for _ in 0..hi - lo {
+                    self.fop("lslf", &b0, "f");
+                }
+                self.fop("addwf", &b0, "w");
+                if lo > 0 {
+                    self.fo("movwf", &b0);
+                    for _ in 1..lo {
+                        self.fop("lslf", &b0, "f");
+                    }
+                    self.fop("lslf", &b0, "w");
+                }
+            } else {
+                let (a1, b1) = (self.a(1), self.b(1));
+                let shift = |me: &mut Self| {
+                    me.fop("lslf", &a0, "f");
+                    me.fop("rlf", &a1, "f");
+                };
+                for (from, to) in [(&a0, &b0), (&a1, &b1)] {
+                    self.fop("movf", from, "w");
+                    self.fo("movwf", to);
+                }
+                for _ in 0..hi - lo {
+                    shift(self);
+                }
+                self.fop("movf", &b0, "w");
+                self.fop("addwf", &a0, "f");
+                self.fop("movf", &b1, "w");
+                self.fop("addwfc", &a1, "f");
+                for _ in 0..lo {
+                    shift(self);
+                }
+            }
             return;
         }
         // Both operands are already addressed by the read-only paired walk. Load B directly:

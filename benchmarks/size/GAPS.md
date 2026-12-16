@@ -3,6 +3,15 @@
 Measured 2026-12-15 with cpic 0.19.1 and XC8 4.00 `-Os`, on PIC18F45K22 and PIC16F18345. Flash is in bytes on the
 PIC18 and words on the PIC16; RAM is bytes.
 
+## Fixed
+
+2026-12-16: causes 1 and 2 (`opt/byte_range.rs`, `muldiv` in `codegen16/expr.rs`). `thermostat.c` is 991 words on the
+PIC16F18345 (0.99x XC8) and 1682 bytes on the PIC18F45K22 (0.95x). The sections on them below, and the other numbers
+here, are as measured before the fix.
+
+2026-12-16, later: cause 3, and cause 5 on the PIC16 for one field after another. `thermostat.c` is 958 words and 1680
+bytes. Cause 5 remains on the PIC18.
+
 ## Summary
 
 Total flash is behind XC8 in one case: `thermostat.c` on the PIC16 (1108 words against 1000). RAM is behind on
