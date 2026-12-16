@@ -1661,6 +1661,33 @@ impl Lower<'_> {
         Some(if generic { generic_of_data(sum) } else { sum })
     }
 
+    /// A dereference of a constant data address: warns when the part has no memory there. The mid-range parts map more
+    /// than the banked memory above 0x2000, and the dsPIC33 maps program memory into data addresses: only what is
+    /// certain to be missing is named.
+    fn check_constant_target(&mut self, k: i128, pointee: &CTy, q: Quals, span: Span) {
+        // a pointer to `const` holds a data address with bit 23 set, and without it an address of program memory
+        let addr = if !q.is_const {
+            k
+        } else if k & 0x80_0000 != 0 {
+            k & 0x3F_FFFF
+        } else {
+            return;
+        };
+        let known = match self.dev.device.family.as_str() {
+            "pic18" => true,
+            "pic16e" => addr < 0x2000,
+            _ => false,
+        };
+        let (Ok(addr), Some(size)) = (u32::try_from(addr), pointee.size()) else { return };
+        if known && q.space != Space::Rom && !self.in_data_memory(addr, size.max(1)) {
+            self.diags.warn(
+                "W-AT",
+                span,
+                format!("address {addr:#X} is used, where the {} has no RAM or register", self.dev.device.name),
+            );
+        }
+    }
+
     /// The object a pointer value points to. A pointer variable is used in place; any other value goes through a temporary.
     fn deref_lval(&mut self, v: Val, span: Span) -> Option<LVal> {
         let CTy::Ptr(pointee, q) = v.ty.clone() else {
@@ -1678,6 +1705,9 @@ impl Lower<'_> {
         if matches!(*pointee, CTy::Func(_)) {
             self.unsupported(span, "a pointer to a function");
             return None;
+        }
+        if let Some(k) = v.k {
+            self.check_constant_target(k, &pointee, q, span);
         }
         let direct = match &v.ex.k {
             ExK::Load(p)

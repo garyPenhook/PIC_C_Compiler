@@ -1218,6 +1218,28 @@ example.c:1:24: warning[W-AT]: 'z' is placed at address 0, so its address is a n
 
 **What to do.** Place the object at another address. The compiler never places an object whose address is taken at 0 itself.
 
+**An address the part does not have.** An object placed with `__at` where the part has neither RAM nor a register, a `const`
+object past the end of program memory (and below the ID locations), or a constant data address that is dereferenced
+(`*(volatile char *)0x500`) where there is no memory. The program is built as written: what it stores there is lost, and
+what it reads is not the object. This is checked on PIC18 and, below 2000h of data memory, on the mid-range parts.
+
+Example:
+
+<!-- check: warn W-AT -->
+```c
+const unsigned char table __at(0x20000);     /* the PIC18F27Q10 ends at 1FFFFh */
+int main(void) { return table; }
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:1:21: warning[W-AT]: 'table' is placed at 0x20000, past the end of program memory, which is at 0x1FFFF on the PIC18F27Q10
+```
+
+**What to do.** Use an address the part has (its data sheet's memory maps), or build for the part the program was written for.
+
 ### W-PERSISTENT
 
 **`__persistent` on an object with an initial value.** The object is initialised at every start, so it cannot keep a value over

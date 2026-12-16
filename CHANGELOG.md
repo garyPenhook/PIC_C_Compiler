@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* New warning (`W-AT`) for an address the part does not have, which built silently before: an `__at` object where there
+  is no RAM or register, a `const __at` object past the end of program memory, and a dereferenced constant data address
+  with nothing there.
 * PIC18 with at most 64 KB of program memory: a `const` object placed with `__at` above 0xFFFF (the ID locations, a
   configuration word) was read from ordinary flash, because the pointer to it was shortened to two bytes. A program
   that uses such an address now keeps its pointers at three bytes.

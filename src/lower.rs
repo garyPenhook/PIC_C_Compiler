@@ -4006,6 +4006,18 @@ impl<'a> Lower<'a> {
         self.scopes[0].insert(name.to_string(), Sym::Obj(o));
     }
 
+    /// Whether every byte from `addr` is general-purpose RAM or a register of the part.
+    pub(crate) fn in_data_memory(&self, addr: u32, bytes: u32) -> bool {
+        let data = &self.dev.memory.data;
+        (addr..addr.saturating_add(bytes)).all(|a| {
+            data.gpr.iter().any(|g| g.start <= a && a < g.end)
+                || data.sfr.iter().any(|r| r.contains(a))
+                || self.dev.sfr.iter().any(|s| s.addr == a)
+                // the core registers and the common RAM of the mid-range parts are seen in every bank
+                || self.dev.device.family == "pic16e" && (a & 0x7F < 0x0C || a & 0x7F >= 0x70)
+        })
+    }
+
     /// The last address of data memory: the highest special function register or general-purpose byte of the part.
     fn data_end(&self) -> u32 {
         let gpr = self.dev.memory.data.gpr.iter().map(|g| g.end.saturating_sub(1)).max().unwrap_or(0);
@@ -4108,6 +4120,20 @@ impl<'a> Lower<'a> {
                 }
                 return;
             }
+            // above the program memory of the part and below the ID locations there is nothing to read
+            let flash_end = self.dev.memory.program.start + self.dev.memory.program.size;
+            let ids = self.dev.memory.user_id.start;
+            if self.dev.device.family != "dspic33" && a < ids && a + size as u32 > flash_end {
+                self.diags.warn(
+                    "W-AT",
+                    span,
+                    format!(
+                        "'{name}' is placed at {a:#X}, past the end of program memory, which is at {:#X} on the {}",
+                        flash_end - 1,
+                        self.dev.device.name
+                    ),
+                );
+            }
             let ob = Obj { ty, q, loc: Loc::Rom(a), defined: true, has_init: false, bits: None, span };
             self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
             return;
@@ -4193,8 +4219,16 @@ impl<'a> Lower<'a> {
                 format!("'{name}' is placed at address 0, so its address is a null pointer"),
             );
         }
+        let bytes = if bits.is_some() { 1 } else { ty.size().unwrap_or(1).max(1) };
+        if !self.in_data_memory(addr, bytes) {
+            self.diags.warn(
+                "W-AT",
+                span,
+                format!("'{name}' is placed at {addr:#X}, where the {} has no RAM or register", self.dev.device.name),
+            );
+        }
         // in general-purpose RAM the bytes are the program's, as XC8 has it (DS-50002737L 5.4.4.1): nothing else is put there
-        let end = addr + if bits.is_some() { 1 } else { ty.size().unwrap_or(1).max(1) };
+        let end = addr + bytes;
         if self.dev.memory.data.gpr.iter().any(|g| !g.system && addr < g.end && g.start < end) {
             self.at_ranges.push((addr, end));
         } else if self.dev.device.family == "pic16e" {

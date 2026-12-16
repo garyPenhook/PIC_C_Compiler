@@ -1179,6 +1179,9 @@ volatile unsigned int __at(0x310) counter;
   that keeps the power; an initialiser is refused (`E-DECL`).
 * **Address 0.** An object placed at address 0 has an address equal to the null pointer, and is warned about (`W-AT`). XC8's
   guide gives the same advice (DS-50002737L 5.4.4.1).
+* **Missing memory.** An address where the part has neither RAM nor a register is accepted, as XC8 accepts it, and is
+  warned about (`W-AT`), as are a `const` object past the end of program memory and a dereferenced constant data address
+  with nothing there.
 * **Registers.** An object at the address of a special function register is that register; `<cpic.h>` declares the registers
   this way.
 * **Where.** Only at file scope, and the whole object must be in data memory, which ends at 0xFFF on the PIC18F27Q10 and the

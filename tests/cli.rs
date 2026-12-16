@@ -629,6 +629,40 @@ fn an_object_whose_address_is_taken_is_not_at_address_0() {
     assert!(!line.starts_with("C_x equ 0x000 "), "{line}");
 }
 
+/// An address the part has no memory at is warned about (XC8 is silent), and every address it does have is not.
+#[test]
+fn an_address_the_part_does_not_have_is_warned_about() {
+    let d = scratch("missing-address");
+    let src = d.join("x.c");
+    let out = d.join("x.hex");
+    let out = out.to_str().unwrap();
+    let build = |text: &str, device: &str| {
+        std::fs::write(&src, format!("#include <xc.h>\nvolatile unsigned char w;\n{text}\n")).unwrap();
+        let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", device, "-o", out]);
+        assert!(ok, "{err}");
+        err.matches("warning[W-AT]").count()
+    };
+    for text in [
+        "volatile char v __at(0x500); int main(void) { v = 1; return 0; }",
+        "volatile char v[4] __at(0x1FE); int main(void) { v[0] = 1; return 0; }",
+        "volatile __bit b __at(0x500 * 8); int main(void) { b = 1; return 0; }",
+        "const char k __at(0x5000); int main(void) { w = k; return 0; }",
+        "const char k[4] __at(0x1FFE); int main(void) { w = k[0]; return 0; }",
+        "int main(void) { *(volatile char *)0x500 = 1; return 0; }",
+        "int main(void) { ((volatile char *)0x500)[2] |= 4; return 0; }",
+    ] {
+        assert_eq!(build(text, "18F23K22"), 1, "{text}");
+    }
+    // the last RAM byte, registers, the configuration words and the device ID are all there
+    let there = "volatile char v __at(0x1FF); extern const unsigned char c __at(0x300000); extern const unsigned int id __at(0x3FFFFE);\n\
+                 int main(void) { v = 1; w = c; *(volatile char *)0xF81 = 1; *(volatile int *)0x0FE = 2; return (int)id; }";
+    assert_eq!(build(there, "18F23K22"), 0);
+    // mid-range: the common RAM is in every bank, and linear data memory starts at 0x2000
+    let there = "volatile char v __at(0xF0); int main(void) { v = 1; *(volatile char *)0x2000 = 1; return 0; }";
+    assert_eq!(build(there, "16F18076"), 0);
+    assert_eq!(build("const char k __at(0x5000); int main(void) { w = k; return 0; }", "16F18076"), 1);
+}
+
 /// A data address converted to a generic pointer is used twice (the address, and whether it is null); when it comes from a
 /// volatile object it is read once, into a temporary, and the same for a variable argument (which goes as a generic pointer).
 #[test]
