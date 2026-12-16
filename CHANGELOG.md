@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.19.2
 
 * PIC18 and PIC16: a signed `/` or `%` by a power of two, of a value that cannot be negative (`(i + 1) % 8` for a byte
   `i`), is made unsigned, and a remainder by a power of two up to 256 is a mask of the low byte. PIC16: unsigned `/` and

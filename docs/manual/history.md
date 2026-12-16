@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| AI | December 2026 | For `cpic` 0.19.2: version numbers only; the change is to the size of the code generated and the RAM it uses. |
 | AH | December 2026 | For `cpic` 0.19.1: version numbers only; the change is to the size of the code generated. |
 | AG | December 2026 | For `cpic` 0.19.0: variably modified types (section 5.3.9) and `-std=c23` (section 4.6.2); new measurements of `-O2` (section 4.6.10). |
 | AF | December 2026 | For `cpic` 0.18.0: `<assert.h>` (section 9.8.10). |

@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.19.1 (`cpic --version`). On the PIC18, accesses through pointers are 4 words shorter.
+Version 0.19.2 (`cpic --version`). Programs are smaller and need less RAM on the PIC18 and PIC16.
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
