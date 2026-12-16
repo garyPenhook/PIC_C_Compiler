@@ -17,3 +17,9 @@ textproto	18F45K22	xc8	-Os	706	B	42
 textproto	16F18345	cpic		401	words	55
 textproto	16F18345	xc8	-O2	496	words	45
 textproto	16F18345	xc8	-Os	440	words	45
+thermostat	18F45K22	cpic		1758	B	161
+thermostat	18F45K22	xc8	-O2	1904	B	176
+thermostat	18F45K22	xc8	-Os	1764	B	176
+thermostat	16F18345	cpic		1108	words	165
+thermostat	16F18345	xc8	-O2	1165	words	178
+thermostat	16F18345	xc8	-Os	1000	words	175
