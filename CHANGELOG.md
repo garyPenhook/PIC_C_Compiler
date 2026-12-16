@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* PIC18 with at most 64 KB of program memory: a `const` object placed with `__at` above 0xFFFF (the ID locations, a
+  configuration word) was read from ordinary flash, because the pointer to it was shortened to two bytes. A program
+  that uses such an address now keeps its pointers at three bytes.
+
 ## 0.19.2
 
 * PIC18 and PIC16: a signed `/` or `%` by a power of two, of a value that cannot be negative (`(i + 1) % 8` for a byte

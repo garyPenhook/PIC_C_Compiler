@@ -1445,13 +1445,27 @@ fn pointer_spaces(p: &mut Program) -> bool {
         }
         changed
     }
+    struct High(bool);
+    impl Visit for High {
+        fn ex(&mut self, e: &Ex) {
+            // (bit 23 marks a data address, and is set in a negative offset)
+            self.0 |= e.as_const().is_some_and(|k| k > 0xFFFF && k < 0x80_0000);
+        }
+    }
+    let mut h = High(false);
+    for e in w.assigns.values().flatten() {
+        w_ex(&mut h, e);
+    }
+    let high = h.0;
     let vars = p.vars.clone();
     let mut changed = false;
     for (_, body) in all_bodies(p) {
         changed |= rewrite(body, &vars, &sp);
     }
     // Program memory of at most 64 KB: a pointer that only ever holds program-memory addresses keeps two bytes.
-    if p.flash_small {
+    // An address above 0xFFFF (ID locations, configuration words, placed with `__at`) does not fit, however little
+    // program memory the part has: no pointer is narrowed in a program that gives one such an address.
+    if p.flash_small && !high {
         // read or written other than as the whole 24-bit value (a byte of it, a shifted part), once the arms that went are gone
         struct Partial<'a>(&'a [Var], HashSet<VarId>);
         impl Visit for Partial<'_> {

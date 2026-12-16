@@ -74,6 +74,9 @@ to either space), so a pointer that can be null is not narrowed. A variable read
 (a byte of it, a shifted part) is not narrowed. A routine's result is not narrowed. A part with more than 64 KB of
 program memory, and the dsPIC33, keep three bytes (`Program::flash_small`).
 
+The exception is a `const` object placed with `__at` above 0xFFFF (the ID locations, a configuration word): a program that
+gives a pointer such an address narrows no program-memory pointer.
+
 This is the narrowing XC8 does by whole-program inference (guide 5.3.6.3.2), done only where cpic can prove it, and only
 in the two ways it helps: a smaller frame and no third byte to load, step or pass.
 

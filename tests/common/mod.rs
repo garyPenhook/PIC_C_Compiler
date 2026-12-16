@@ -102,9 +102,16 @@ pub fn dspic_oracle(device: &str) -> Option<(PathBuf, PathBuf)> {
     Some((cc, v.pop()?))
 }
 
+/// The PIC18 the execution tests build for: the 27Q10, unless `CPIC_TEST_DEVICE` names another part.
+pub fn default_device() -> &'static str {
+    static DEVICE: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| std::env::var("CPIC_TEST_DEVICE").unwrap_or_else(|_| "18F27Q10".into()));
+    &DEVICE
+}
+
 /// The target vendor's compiler and device pack, used as an oracle when present.
 pub fn oracle() -> Option<(PathBuf, PathBuf)> {
-    oracle_for("18F27Q10")
+    oracle_for(default_device())
 }
 
 /// The vendor compiler and the pack of `device` (the pack and version its description names, else the newest installed).
@@ -236,7 +243,7 @@ pub fn check_on_forced(name: &str, device: &str) {
 }
 
 pub fn cpic_build(src_path: &Path, out_dir: &Path, extra: &[&str]) -> Result<PathBuf, String> {
-    cpic_build_for("18F27Q10", src_path, out_dir, extra)
+    cpic_build_for(default_device(), src_path, out_dir, extra)
 }
 
 pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&str]) -> Result<PathBuf, String> {
@@ -305,7 +312,7 @@ fn run_sim_for(image: &Path, dump: &str, extra: &[&str], halts: bool, max_cycles
 
 /// The bytes of each result variable after the program has run, built by cpic.
 pub fn run_cpic(src_path: &Path, spec: &Spec, name: &str) -> Result<Vec<Vec<u8>>, String> {
-    run_cpic_on(src_path, spec, name, "18F27Q10")
+    run_cpic_on(src_path, spec, name, default_device())
 }
 
 pub fn run_cpic_on(src_path: &Path, spec: &Spec, name: &str, device: &str) -> Result<Vec<Vec<u8>>, String> {
@@ -370,7 +377,7 @@ pub fn try_oracle(
     spec: &Spec,
     name: &str,
 ) -> Result<Option<Vec<Vec<u8>>>, String> {
-    try_oracle_on(src_path, spec, name, "18F27Q10")
+    try_oracle_on(src_path, spec, name, default_device())
 }
 
 pub fn try_oracle_on(
@@ -438,7 +445,7 @@ pub fn try_oracle_on(
     let dump = pieces.iter().map(|(_, d)| d.as_str()).collect::<Vec<_>>().join(",");
     let _ = name;
     let cycles = cycle_limit(&src);
-    let got = if is_pic16(device) { run_sim_for(&elf, &dump, &["--device", device], false, cycles) } else { run_sim_for(&elf, &dump, &[], false, cycles) };
+    let got = run_sim_for(&elf, &dump, &["--device", device], false, cycles);
     let mut out = vec![Vec::new(); spec.results.len()];
     for ((i, _), bytes) in pieces.iter().zip(got) {
         out[*i].extend(bytes);
