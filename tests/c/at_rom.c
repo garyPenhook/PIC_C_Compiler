@@ -4,12 +4,20 @@
 // (XC8 v4.00 drops the member's offset in the static `&mid.b` and reads 0x12, the byte at `mid`, though it reads `mid.b`
 // itself as 0x78)
 // A `const` object placed with `__at` is in program memory (XC8 DS-50002737L 5.4.4.2), read with table reads: here the ID
-// locations (200000h) and a configuration word (300004h, CONFIG3L) that `#pragma config` writes.
+// locations (200000h) and a configuration word (300004h; CONFIG3H, 300005h, on the K22) that `#pragma config` writes.
+#include "parts.h"
+#if defined(PART_K22)
+#pragma config CONFIG3H = 0x9F
+#define CONFIG_AT 0x300005
+#pragma config IDLOC0 = 0x34, IDLOC1 = 0x12, IDLOC2 = 0x78, IDLOC3 = 0x56 /* a byte each */
+#else
 #pragma config WDTE = OFF
+#define CONFIG_AT 0x300004
 #pragma config IDLOC0 = 0x1234, IDLOC1 = 0x5678
+#endif
 extern const unsigned int idloc0 __at(0x200000);
 extern const unsigned char idbytes[4] __at(0x200000);
-extern const volatile unsigned char config3l __at(0x300004);
+extern const volatile unsigned char config3l __at(CONFIG_AT);
 struct two { unsigned char a, b; };
 extern const struct two __at(0x200001) mid;
 /* the address of such an object is a constant, so it can initialise a static pointer */

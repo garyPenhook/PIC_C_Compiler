@@ -8,7 +8,11 @@ GLOBAL C_left, C_right, C_table, C_total, C_calls
 PSECT udata_acs
 held:   DS 1
 index:  DS 1
+#if defined(_18F04Q41) || defined(_18F05Q41) || defined(_18F06Q41) || defined(_18F14Q41) || defined(_18F15Q41) || defined(_18F16Q41)
+PSECT udata_bank5              ; data memory starts at 0500h, below it are the registers
+#else
 PSECT udata_bank0
+#endif
 scratch: DS 64
 
 PSECT modtext,class=CODE,reloc=2,delta=1

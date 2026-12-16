@@ -6,16 +6,16 @@ volatile long res[6];
 
 int main(void)
 {
-    TRISB = 0x0F;                 /* RB0-RB3 inputs, the rest outputs */
-    res[0] = TRISB & 0x0F;
-    LATBbits.LATB0 = 1;
-    res[1] = LATB & 1;
-    res[2] = LATBbits.LATB0;
-    LATBbits.LATB0 = 0;
-    res[3] = LATBbits.LATB0;
-    LATB = 0x00;
-    LATBbits.LATB1 = 1;
-    res[4] = LATB;
-    res[5] = TRISBbits.TRISB0;
+    TRISC = 0x0F;                 /* RC0-RC3 inputs, the rest outputs */
+    res[0] = TRISC & 0x0F;
+    LATCbits.LATC0 = 1;
+    res[1] = LATC & 1;
+    res[2] = LATCbits.LATC0;
+    LATCbits.LATC0 = 0;
+    res[3] = LATCbits.LATC0;
+    LATC = 0x00;
+    LATCbits.LATC1 = 1;
+    res[4] = LATC;
+    res[5] = TRISCbits.TRISC0;
     return 0;
 }

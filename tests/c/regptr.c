@@ -1,5 +1,5 @@
 // results: res:24/4
-// expect: res[0]=1 res[1]=1 res[2]=3 res[3]=3 res[4]=170 res[5]=4
+// expect: res[0]=1 res[1]=1 res[2]=3 res[3]=3 res[4]=34 res[5]=5
 // The address of a device register or of an object placed with __at: a pointer to it reads and writes the register.
 #include <cpic.h>
 volatile long res[6];
@@ -16,16 +16,16 @@ static unsigned char get(const volatile unsigned char *r)
 
 int main(void)
 {
-    volatile unsigned char *p = &LATB;
-    volatile unsigned char *t = &TRISB;
+    volatile unsigned char *p = &LATC;
+    volatile unsigned char *t = &TRISC;
     *p = 0x01;
-    res[0] = LATB;
+    res[0] = LATC;
     set(t, 0x03);
-    res[1] = (TRISB == 3);
-    res[2] = get(&TRISB);
+    res[1] = (TRISC == 3);
+    res[2] = get(&TRISC);
     res[3] = *t;
-    set(&LATC, 0xAA);
-    res[4] = LATC;
-    res[5] = (&LATB - &LATA) + 3;      /* the registers are one byte apart: LATB follows LATA */
+    set(&LATA, 0x22);
+    res[4] = LATA;
+    res[5] = (&LATC - &LATA) + 3;      /* the registers are one byte apart: LATA, LATB, LATC */
     return 0;
 }

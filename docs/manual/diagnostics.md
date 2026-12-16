@@ -599,7 +599,7 @@ cpic: 1 error; nothing was written
 
 ### E-CONFIG
 
-**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location outside IDLOC0 to IDLOC127 or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for an `MVECEN` setting that contradicts the interrupt routines: `OFF` with `irq()`, `ON` without (section 5.2.4).
+**Configuration pragma error.** `#pragma config` is malformed (not `setting = value`), names a setting the device does not have, gives a value that setting does not take, names a register that does not exist, or gives an ID location the part does not have or a value that is not a decimal or `0x` number. The closest names are suggested. It is also the error for `XINST = ON`, and for an `MVECEN` setting that contradicts the interrupt routines: `OFF` with `irq()`, `ON` without (section 5.2.4).
 
 Example:
 

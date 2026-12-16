@@ -240,6 +240,12 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Device {
+    /// The bytes of one `IDLOCn` of a PIC18: one on the K22 parts, whose ID space is 8 bytes (DS40001412H 24.6, the
+    /// pack's `UserIDMemTraits`), a word on the Q10 and Q41.
+    pub fn id_location_bytes(&self) -> u32 {
+        if self.memory.user_id.size <= 8 { 1 } else { 2 }
+    }
+
     pub fn load(path: &Path) -> Result<Device, Error> {
         let text = std::fs::read_to_string(path).map_err(Error::Io)?;
         Device::from_toml(&text)

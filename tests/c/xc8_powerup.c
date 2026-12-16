@@ -3,6 +3,10 @@
 // expect: r[0]=90 r[1]=7
 // XC8's `powerup` routine, in an assembly module: it runs before the start-up code, which then initialises `seven`.
 #include <xc.h>
+#include "parts.h"
+#if defined(PART_Q41)
+#pragma config MVECEN = OFF
+#endif
 
 volatile unsigned char mark __at(0x500);
 volatile unsigned char seven = 7;

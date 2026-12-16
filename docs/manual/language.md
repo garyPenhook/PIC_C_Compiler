@@ -158,8 +158,9 @@ Settings given after it change its fields.
 
 #### 5.2.4.3 ID locations
 
-`IDLOCn = VALUE` (`n` from 0 to 127) sets the ID location `n`, a 16-bit word at 200000h + 2n. The value is decimal or `0x`
-hexadecimal; a value that does not fit 16 bits is cut to its low 16 bits with the warning `W-CONFIG`. Section 3.3.2.2 shows how
+`IDLOCn = VALUE` sets the ID location `n`: on the Q10 and Q41 a 16-bit word at 200000h + 2n, on the K22 parts a byte at
+200000h + n (`n` from 0 to 7). The value is decimal or `0x`
+hexadecimal; a value that does not fit the location is cut to its low 8 or 16 bits with the warning `W-CONFIG`. Section 3.3.2.2 shows how
 to read an ID location from the program.
 
 #### 5.2.4.4 What is written, and the settings the compiler looks after

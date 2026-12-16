@@ -390,6 +390,25 @@ fn id_locations_reach_the_hex_file() {
     assert!(text.contains(":0400000015003412A1"), "{text}");
 }
 
+/// The K22's ID locations are a byte each, eight of them.
+#[test]
+fn byte_wide_id_locations() {
+    let d = scratch("idloc-k22");
+    let src = d.join("x.c");
+    std::fs::write(&src, "#pragma config IDLOC0 = 0x15, IDLOC1 = 0x34, IDLOC7 = 0x5A\nint main(void) { return 0; }\n").unwrap();
+    let hex = d.join("x.hex");
+    let args = [src.to_str().unwrap(), "--device", "18F46K22", "-o", hex.to_str().unwrap()];
+    let (ok, err) = cpic(&args);
+    assert!(ok, "{err}");
+    let text = std::fs::read_to_string(&hex).unwrap();
+    // 15 34 at 200000h, 5A at 200007h
+    assert!(text.contains(":02000000153"), "{text}");
+    assert!(text.contains(":010007005A9E"), "{text}");
+    std::fs::write(&src, "#pragma config IDLOC8 = 1\nint main(void) { return 0; }\n").unwrap();
+    let (ok, err) = cpic(&args);
+    assert!(!ok && err.contains("E-CONFIG"), "{err}");
+}
+
 /// The compiler needs nothing beside it: the chip descriptions are inside the program, so it works from any folder.
 #[test]
 fn builds_from_another_folder_with_the_built_in_devices() {

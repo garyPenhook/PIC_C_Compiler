@@ -5,6 +5,9 @@
 * PIC18 with at most 64 KB of program memory: a `const` object placed with `__at` above 0xFFFF (the ID locations, a
   configuration word) was read from ordinary flash, because the pointer to it was shortened to two bytes. A program
   that uses such an address now keeps its pointers at three bytes.
+* PIC18 K22: `#pragma config IDLOCn` wrote a 16-bit word at 200000h + 2n, but these parts have eight one-byte ID
+  locations, so every location after the first landed in the wrong byte. It now writes the byte at 200000h + n, and an
+  `n` the part does not have is an error (also on the Q41, which has 32).
 
 ## 0.19.2
 

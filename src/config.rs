@@ -180,11 +180,12 @@ impl Lower<'_> {
                 v.map(|v| (r.name.clone(), r.addr, v as u16))
             })
             .collect();
-        // each ID location is a word at 200000h + 2n (XC8 DS-50002737L 5.2.6)
+        // ID location n is at 200000h + n times its width (XC8 DS-50002737L 5.2.6)
+        let step = if dev.device.family == "pic18" { dev.id_location_bytes() } else { 2 };
         words.extend(
             all.ids
                 .into_iter()
-                .map(|(n, v)| (format!("IDLOC{n}"), 0x20_0000 + 2 * n, v as u16)),
+                .map(|(n, v)| (format!("IDLOC{n}"), 0x20_0000 + step * n, v as u16)),
         );
         words
     }
@@ -198,20 +199,25 @@ impl Lower<'_> {
     ) {
         let dev = self.dev;
         if name.len() > 5 && name[..5].eq_ignore_ascii_case("IDLOC") {
-            // `IDLOCn = value`: decimal or 0x hexadecimal, never binary (DS-50002737L 5.2.5); 128 words, 16 bits each
+            // `IDLOCn = value`: decimal or 0x hexadecimal, never binary (DS-50002737L 5.2.5). A PIC18 has as many as its
+            // ID space holds, a byte or a word each
+            let (count, mask) = match dev.device.family.as_str() {
+                "pic18" => (dev.memory.user_id.size / dev.id_location_bytes(), if dev.id_location_bytes() == 1 { 0xFF } else { 0xFFFF }),
+                _ => (128, 0xFFFF),
+            };
             let Ok(n) = name[5..].parse::<u32>() else {
                 self.err(
                     "E-CONFIG",
                     span,
-                    format!("'{name}' is not an ID location (IDLOC0 to IDLOC127)"),
+                    format!("'{name}' is not an ID location (IDLOC0 to IDLOC{})", count.saturating_sub(1)),
                 );
                 return;
             };
-            if n > 127 {
+            if n >= count {
                 self.err(
                     "E-CONFIG",
                     span,
-                    format!("'{name}' is outside the 128 ID locations of the part"),
+                    format!("'{name}' is outside the {count} ID locations of the part"),
                 );
                 return;
             }
@@ -223,17 +229,17 @@ impl Lower<'_> {
                 );
                 return;
             };
-            if v > 0xFFFF {
+            if v > mask {
                 self.diags.warn(
                     "W-CONFIG",
                     span,
                     format!(
                         "{v:#X} does not fit an ID location and is truncated to {:#X}",
-                        v & 0xFFFF
+                        v & mask
                     ),
                 );
             }
-            set.ids.insert(n, v & 0xFFFF);
+            set.ids.insert(n, v & mask);
             return;
         }
         if let Some(i) = dev

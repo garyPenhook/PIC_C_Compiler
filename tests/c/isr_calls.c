@@ -4,6 +4,10 @@
 // registers those functions use (FSR0, the multiplier, TBLPTR through a program-memory table, the scratch bytes) are saved.
 // The main line runs similar code while interrupts arrive.
 #include <cpic.h>
+#include "parts.h"
+#if defined(PART_Q41)
+#pragma config MVECEN = OFF
+#endif
 volatile long res[6];
 volatile unsigned int total;
 volatile unsigned char ticks;
@@ -24,8 +28,8 @@ static void step(void)
 
 void __interrupt() isr(void)
 {
-    if (PIE0bits.TMR0IE && PIR0bits.TMR0IF) {
-        PIR0bits.TMR0IF = 0;
+    if (TMR0_ENABLE && TMR0_FLAG) {
+        TMR0_FLAG = 0;
         ticks++;
         step();
     }
@@ -40,7 +44,7 @@ static unsigned int main_work(unsigned char n)
         for (j = 0; j < 4; j++)
         {
             if (i == 0 && j == 1)
-                PIR0bits.TMR0IF = 1;     /* the interrupt arrives in the middle of this walk */
+                TMR0_FLAG = 1;     /* the interrupt arrives in the middle of this walk */
             s += p[j] * (unsigned int)(j + 1);
         }
     }
@@ -50,16 +54,16 @@ static unsigned int main_work(unsigned char n)
 int main(void)
 {
     unsigned int w, x;
-    PIE0bits.TMR0IE = 1;
-    INTCONbits.PEIE = 1;
-    INTCONbits.GIE = 1;
+    TMR0_ENABLE = 1;
+    PERIPHERALS_ON();
+    GLOBAL_ENABLE = 1;
     w = main_work(1);                  /* 1*1+2*2+3*3+4*4 = 30, an interrupt in the middle */
     while (ticks == 0) ;
-    PIR0bits.TMR0IF = 1;
+    TMR0_FLAG = 1;
     while (ticks == 1) ;
-    PIR0bits.TMR0IF = 1;
+    TMR0_FLAG = 1;
     while (ticks == 2) ;
-    INTCONbits.GIE = 0;
+    GLOBAL_ENABLE = 0;
     res[0] = total;                    /* (1*3+6) + (2*3+7) + (3*3+8) = 9 + 13 + 17 */
     x = w;
     res[1] = ticks;

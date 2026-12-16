@@ -4,8 +4,17 @@
 // Functions run by both the main line and interrupt routines: each handler has a copy of its own, with its own frame
 // (XC8 DS-50002737L 5.9.7). Static objects stay one object. `float` and `long long` arithmetic, `sprintf`, calls through
 // pointers and recursion are copied too. The interrupts come while the main line is in the same functions.
+#if defined(_18F23K22) || defined(_18F24K22) || defined(_18F25K22) || defined(_18F26K22) || defined(_18F43K22) || \
+    defined(_18F44K22) || defined(_18F45K22) || defined(_18F46K22)
+#pragma config WDTEN = OFF
+#else
 #pragma config WDTE = OFF         /* the program runs longer than the watchdog allows */
+#endif
 #include <xc.h>
+#include "parts.h"
+#if defined(PART_Q41)
+#pragma config MVECEN = OFF
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <stdarg.h>
@@ -72,8 +81,8 @@ volatile unsigned int during;
 
 void __interrupt() on_timer(void)
 {
-    if (PIR0bits.TMR0IF) {
-        PIR0bits.TMR0IF = 0;
+    if (TMR0_FLAG) {
+        TMR0_FLAG = 0;
         TMR0H = 0;                      /* the MPLAB X simulator (6.35) overflows a free-running 16-bit Timer0 only once */
         TMR0L = 0;
         if (!work(1, isr_buf))
@@ -87,15 +96,23 @@ int main(void)
     unsigned char i, ok = 1;
     pick = thrice;
     pick = twice;
+#if defined(PART_K22)
+    T0CON = 0x08;                       /* off, 16 bits, Fosc/4, 1:1 */
+#else
     T0CON0 = 0;
     T0CON1 = 0x40;                      /* Fosc/4, 1:1 */
+#endif
     TMR0H = 0xFF;
     TMR0L = 0;
-    PIR0bits.TMR0IF = 0;
-    PIE0bits.TMR0IE = 1;
-    INTCONbits.PEIE = 1;                /* the MPLAB X simulator wants it for Timer0, though DS40002043F p.199 does not */
+    TMR0_FLAG = 0;
+    TMR0_ENABLE = 1;
+    PERIPHERALS_ON();                /* the MPLAB X simulator wants it for Timer0, though DS40002043F p.199 does not */
     ei();
+#if defined(PART_K22)
+    T0CON = 0x88;                       /* on */
+#else
     T0CON0 = 0x90;                      /* 16 bits, on */
+#endif
     /* at least six times, and until two interrupts have come during it, however long `work` takes */
     i = 0;
     do {

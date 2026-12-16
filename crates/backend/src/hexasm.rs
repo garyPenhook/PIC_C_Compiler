@@ -1644,9 +1644,9 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
     }
 
     // As `pic-as`: when any configuration register is set, the others are written with their unprogrammed values.
-    let (field, id_step) = if pic16 { (0x3FFF, 1) } else { (0xFF, 2) };
+    let (field, id_step) = if pic16 { (0x3FFF, 1) } else { (0xFF, dev.id_location_bytes()) };
     let ids = &dev.memory.user_id;
-    // a configuration register or ID location is one byte on the PIC18 (an ID location two) and one word on the PIC16
+    // a configuration register is one byte on the PIC18 (an ID location one or two) and one word on the PIC16
     let word = |image: &mut Image, at: u32, v: u32, bytes: u32| {
         v.to_le_bytes().iter().take(bytes as usize).enumerate().try_for_each(|(k, &b)| image.put(at * unit + k as u32, b))
     };
@@ -1691,8 +1691,12 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
             }
         } else if let Some(n) = name.strip_prefix("IDLOC").and_then(|n| n.parse::<u32>().ok()).filter(|n| n * id_step < ids.size) {
             // `pic-as` keeps the bits an ID word has
-            let mask = if pic16 { 0x3FFF } else { 0xFFFF };
-            asm.within(value, 0, 0, 0xFFFF).and_then(|v| word(&mut image, ids.start + n * id_step, v & mask, 2))
+            let (mask, bytes) = match (pic16, id_step) {
+                (true, _) => (0x3FFF, 2),
+                (false, 1) => (0xFF, 1),
+                _ => (0xFFFF, 2),
+            };
+            asm.within(value, 0, 0, 0xFFFF).and_then(|v| word(&mut image, ids.start + n * id_step, v & mask, bytes))
         } else {
             Err(format!("the device has no configuration register or setting '{name}'"))
         };

@@ -5,15 +5,10 @@
 // after it, and one used in an interrupt routine leaves the enable as it found it.
 #include <cpic.h>
 
-#if defined(_18F16Q41)
-#define FLAG PIR3bits.TMR0IF
-#define ENABLE PIE3bits.TMR0IE
-#define GIE_BIT INTCON0bits.GIE
-#else
-#define FLAG PIR0bits.TMR0IF
-#define ENABLE PIE0bits.TMR0IE
-#define GIE_BIT INTCONbits.GIE
-#endif
+#include "parts.h"
+#define FLAG TMR0_FLAG
+#define ENABLE TMR0_ENABLE
+#define GIE_BIT GLOBAL_ENABLE
 
 volatile unsigned char r[8];
 static volatile unsigned char ticks;
