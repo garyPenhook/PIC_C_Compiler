@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.20.0
 
 * Added `<time.h>` (the program supplies `time` and `clock`), `<signal.h>`, `<fenv.h>`, `<wchar.h>` (without streams) and
   `<wctype.h>`.

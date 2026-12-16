@@ -8,6 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
+| AK | December 2026 | For `cpic` 0.20.0: `_Complex` and `<complex.h>`, `<setjmp.h>` (sections 9.10.5 and 9.10.6), `<time.h>`, `<signal.h>`, `<fenv.h>`, `<wchar.h>` and `<wctype.h>` (section 9.10), and `<tgmath.h>` for complex arguments (section 9.8.9). |
 | AJ | December 2026 | For `cpic` 0.19.3: the `W-AT` warning for an address the part does not have (sections 5.4.5 and `W-AT`), and IDLOC locations of the PIC18 K22 (section 5.2.4.3). |
 | AI | December 2026 | For `cpic` 0.19.2: version numbers only; the change is to the size of the code generated and the RAM it uses. |
 | AH | December 2026 | For `cpic` 0.19.1: version numbers only; the change is to the size of the code generated. |

@@ -1,6 +1,6 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.19.3 (`cpic --version`). Addresses a part does not have are warned about, and two PIC18 address faults are fixed.
+Version 0.20.0 (`cpic --version`). Adds `_Complex`, `<complex.h>`, `<setjmp.h>` and the other missing standard headers.
 
 `cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
