@@ -57,6 +57,8 @@ pub enum BaseTy {
     LongDouble,
     /// `float _Complex` and the `double` forms, which are the same type.
     Complex,
+    /// `nullptr_t` (C23), spelt `__cpic_nullptr_t` for `<stddef.h>`'s typedef.
+    Nullptr,
     Typedef(String),
     /// A `struct` or `union` specifier.
     Agg(std::rc::Rc<AggSpec>),
@@ -307,6 +309,8 @@ pub enum ExprK {
     WChar(i64, WKind),
     /// `u8'x'` (C23): a `char8_t`, which is `unsigned char`.
     Char8(i64),
+    /// `nullptr` (C23), spelt `__cpic_nullptr` after the keywords are read.
+    Nullptr,
     Str(Vec<u8>),
     /// `__func__`: the name of the function being read.
     FuncName(Vec<u8>),

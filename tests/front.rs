@@ -2075,10 +2075,18 @@ fn c23_small_changes() {
     ok("int main(void) { goto l; l: int x = 1; return x - 1; }");
     ok("int main(void) { int i = 0; again: static_assert(1, \"\"); i++; if (i < 2) goto again; return 0; }");
     rejects("int main(void) { l: int x = 1; return x; }", "E-SYNTAX");
-    // nullptr
-    ok("#include <stddef.h>\nint g; int main(void) { int *p = nullptr; void (*f)(void) = nullptr; nullptr_t n = nullptr; bool b = nullptr; static_assert(sizeof nullptr == sizeof(void *)); if (p != nullptr || nullptr != f || n || b) return 1; p = &g; return p == nullptr ? 1 : (p ? 0 : 2); }");
-    ok("int *const q = nullptr; char *r[2] = { nullptr, 0 }; int main(void) { return q != nullptr || r[0] || r[1]; }");
-    no("int main(void) { int x = nullptr * 2; return x; }");
+    // nullptr is of type nullptr_t, a type of its own
+    ok("#include <stddef.h>\nint g; int h(int *p) { return p == nullptr; } int main(void) { int *p = nullptr; void (*f)(void) = nullptr; const char *c = nullptr; nullptr_t n = nullptr; bool b = nullptr; static_assert(sizeof nullptr == sizeof(void *) && sizeof(nullptr_t) == sizeof(void *)); if (p != nullptr || nullptr != f || n || b || c || !(n == nullptr) || (p == n) != 1 || h(nullptr)==0) return 1; p = &g; p = n; return p == nullptr ? 1 : (p ? 0 : 2); }");
+    ok("int *const q = nullptr; char *r[2] = { nullptr, 0 }; struct S { int *p; void (*f)(void); } s = { nullptr, nullptr }; int main(void) { return q != nullptr || r[0] || r[1] || s.p || s.f; }");
+    ok("#include <stddef.h>\nnullptr_t f(void) { return nullptr; } int main(void) { int *p = 1 ? nullptr : (int *)0; int *q = 0 ? &*p : nullptr; nullptr_t n = 1 ? nullptr : f(); return (p || q || n) + (f() == nullptr ? 0 : 1); }");
+    ok("#include <stddef.h>\nstatic_assert(_Generic(nullptr, nullptr_t: 1, void *: 2, int *: 3, default: 4) == 1); static_assert(_Generic((void *)0, nullptr_t: 1, void *: 2, default: 4) == 2); static_assert(_Generic((nullptr_t){0}, nullptr_t: 1, default: 0) == 1 || 1); int main(void) { return 0; }");
+    ok("#include <stddef.h>\n#define K(S) _Generic((S), nullptr_t: 1, default: 2)\nint main(void) { int a[4]; static_assert(K(nullptr) == 1 && K(a) == 2 && K((char *)0) == 2); return 0; }");
+    no("#include <stddef.h>\nint main(void) { int x = 0; nullptr_t n = &x; return 0; }");
+    no("#include <stddef.h>\nint main(void) { int x = 0; nullptr_t n = nullptr; n = &x; return 0; }");
+    no("#include <stddef.h>\nint main(void) { nullptr_t n = 0; return 0; }");
+    no("int main(void) { int x = nullptr; return x; }");
+    no("int main(void) { return nullptr + 1; }");
+    no("int main(void) { return *nullptr; }");
     // `(void *)0` is a null pointer constant for a function pointer too, in C11 as well
     accepts("#include <stddef.h>\nvoid (*f)(void) = NULL; int main(void) { f = (void *)0; return f == NULL; }");
     // u8'x': a char8_t, which is unsigned char

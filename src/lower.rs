@@ -644,6 +644,7 @@ impl<'a> Lower<'a> {
             }
             BaseTy::LongLong(sg) => CTy::ll(*sg),
             BaseTy::Complex => CTy::complex(),
+            BaseTy::Nullptr => CTy::nullptr_t(),
             BaseTy::Float | BaseTy::Double | BaseTy::LongDouble => CTy::Float,
             BaseTy::Typedef(n) => match self.lookup(n) {
                 Some(Sym::Typedef(t, q)) => {
@@ -739,6 +740,7 @@ impl<'a> Lower<'a> {
                     def: std::cell::RefCell::new(None),
                     ll: None,
                     complex: false,
+                    nullptr: false,
                 });
                 self.next_agg += 1;
                 if let Some(k) = &key {

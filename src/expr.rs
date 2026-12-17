@@ -705,6 +705,19 @@ impl Lower<'_> {
     /// Conversions with a pointer on either side (C99 6.5.16.1, 6.3.2.3). `implicit` is an assignment, argument or return;
     /// a cast may do all of these.
     fn convert_ptr(&mut self, v: Val, to: &CTy, span: Span, implicit: bool) -> Option<Val> {
+        // `nullptr_t` converts to any pointer type, to `_Bool` and to itself, and nothing but `nullptr_t` converts to it
+        // (C23 6.3.2.4)
+        if v.ty.is_nullptr() {
+            if to.is_pointer() || *to == CTy::Bool {
+                return Some(self.cv(to.clone(), 0));
+            }
+            self.err("E-TYPE", span, format!("cannot convert 'nullptr_t' to '{}'", to.name()));
+            return None;
+        }
+        if to.is_nullptr() {
+            self.err("E-TYPE", span, format!("cannot convert '{}' to 'nullptr_t': only nullptr does", v.ty.name()));
+            return None;
+        }
         if v.ty.is_fnptr() || to.is_fnptr() {
             return self.convert_fnptr(v, to, span);
         }
@@ -972,6 +985,7 @@ impl Lower<'_> {
             | ExprK::Char(_)
             | ExprK::WChar(..)
             | ExprK::Char8(_)
+            | ExprK::Nullptr
             | ExprK::Str(_)
             | ExprK::FuncName(_)
             | ExprK::WStr(..)
@@ -2293,6 +2307,7 @@ impl Lower<'_> {
             }
             ExprK::FuncName(name) => Some(self.func_name_value(name)),
             ExprK::WChar(v, k) => Some(self.cv(wide_ty(*k), i128::from(*v))),
+            ExprK::Nullptr => Some(self.cv(CTy::nullptr_t(), 0)),
             ExprK::Char8(v) => Some(self.cv(CTy::Int(8, false), i128::from(*v))),
             ExprK::WStr(units, k) => {
                 // the same, with elements of 16 or 32 bits, least significant byte first
@@ -3257,6 +3272,9 @@ impl Lower<'_> {
         } else if va.ty.is_pointer() && vb.ty.is_pointer() {
             // C99 6.5.15p6: `void *` with an object pointer gives `void *`; otherwise the pointees must match, and the result carries both sets of qualifiers
             match (&va.ty, &vb.ty) {
+                // `nullptr_t` with a pointer type gives that pointer type (6.5.16)
+                (a, b) if a.is_nullptr() && !b.is_nullptr() => b.clone(),
+                (a, b) if b.is_nullptr() && !a.is_nullptr() => a.clone(),
                 (CTy::Ptr(x, xq), CTy::Ptr(y, yq))
                     if x == y || **x == CTy::Void || **y == CTy::Void =>
                 {

@@ -4,7 +4,8 @@
 
 * `-std=c23`: `u8'a'`, a constant of type `char8_t` (`unsigned char`, named in `<uchar.h>`). A character that takes several UTF-8
   code units is an error. `u8""` is still `char[]`.
-* `-std=c23`: `nullptr`, and `nullptr_t` in `<stddef.h>`. `nullptr` is `((void *)0)`, so its type is `void *`, not a type of its own.
+* `-std=c23`: `nullptr`, and `nullptr_t` in `<stddef.h>`, a type of its own: it converts to any pointer type and to `bool`, and a
+  `_Generic` tells it from `void *`.
 * `(void *)0`, and so `NULL`, converts to a function pointer; it was refused before, under every `-std`.
 * `-std=c23`: digit separators (`1'000`, which `#` still spells as written), `int f()` meaning `int f(void)`, and a label before a
   declaration. Digit separators under C11 are an error rather than a stray quote.

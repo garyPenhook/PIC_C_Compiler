@@ -46,7 +46,7 @@ const PLACE_KW: &[&str] = &["__persistent", "__near", "__far", "__bank", "__sect
 
 const TYPE_KW: &[&str] = &[
     "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
-    "_Complex", "_Atomic", "_Imaginary", "struct", "union", "enum", "__bit", "__int24", "__uint24",
+    "_Complex", "_Atomic", "_Imaginary", "__cpic_nullptr_t", "struct", "union", "enum", "__bit", "__int24", "__uint24",
 ];
 const QUAL_KW: &[&str] = &["const", "volatile", "restrict", "__restrict", "__rom", "__ram"];
 const STORAGE_KW: &[&str] = &[
@@ -86,13 +86,8 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
         if let Some((_, old)) = C23_SPELLING.iter().find(|s| s.0 == t.text) {
             t.text = old.to_string();
         } else if t.text == "nullptr" {
-            // a null pointer constant: `((void *)0)` (6.4.4.6). Its type is `void *`, not `nullptr_t`
-            for (k, text) in [(Tk::Punct, "("), (Tk::Punct, "("), (Tk::Ident, "void"), (Tk::Punct, "*"), (Tk::Punct, ")"), (Tk::Num, "0"), (Tk::Punct, ")")] {
-                let mut part = t.clone();
-                (part.k, part.text) = (k, text.to_string());
-                out.push(part);
-            }
-            continue;
+            // a null pointer constant of type `nullptr_t` (6.4.4.6)
+            t.text = "__cpic_nullptr".into();
         } else if t.text == "true" || t.text == "false" {
             // a constant of type `bool` (6.4.4.5)
             let value = if t.text == "true" { "1" } else { "0" };
@@ -628,6 +623,12 @@ impl Parser<'_> {
                 "__int24" => kw_24 = Some(true),
                 "__uint24" => kw_24 = Some(false),
                 "_Complex" => kw_complex = true,
+                "__cpic_nullptr_t" if named.is_none() => {
+                    self.next();
+                    named = Some(BaseTy::Nullptr);
+                    any = true;
+                    continue;
+                }
                 "enum" if named.is_none() => {
                     self.next();
                     let e = self.enum_spec(t.span)?;
@@ -1777,6 +1778,10 @@ impl Parser<'_> {
                 if t.text == "_Generic" {
                     return self.generic_selection();
                 }
+                if t.text == "__cpic_nullptr" {
+                    self.next();
+                    return Ok(Expr { k: ExprK::Nullptr, span });
+                }
                 if is_keyword(&t.text) {
                     return self.err(
                         span,
@@ -1851,6 +1856,8 @@ pub fn is_keyword(s: &str) -> bool {
             | "_Atomic"
             | "_Bool"
             | "_Complex"
+            | "__cpic_nullptr"
+            | "__cpic_nullptr_t"
             | "_Generic"
             | "_Imaginary"
             | "_Noreturn"

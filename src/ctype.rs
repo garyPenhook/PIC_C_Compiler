@@ -72,6 +72,8 @@ pub struct AggTy {
     pub ll: Option<bool>,
     /// The built-in `_Complex` type: the real and the imaginary `float`, held and copied as a `long long` is.
     pub complex: bool,
+    /// The marker `nullptr_t` points to (C23): see `CTy::nullptr_t`.
+    pub nullptr: bool,
 }
 
 #[derive(Clone)]
@@ -326,6 +328,7 @@ fn eight_bytes(id: usize, ll: Option<bool>, complex: bool) -> CTy {
         })),
         ll,
         complex,
+        nullptr: false,
     }))
 }
 
@@ -335,6 +338,20 @@ fn ll_type(signed: bool) -> CTy {
 
 thread_local! {
     static COMPLEX_TYPE: CTy = eight_bytes(usize::MAX - 2, None, true);
+    /// `nullptr_t` (C23 6.2.5): a pointer, 16 bits, to a marker that is no type a program can name. It is no other pointer
+    /// type, so `_Generic` tells it apart; a conversion of it to a pointer type or `_Bool` gives null.
+    static NULLPTR_TYPE: CTy = CTy::Ptr(
+        Box::new(CTy::Agg(Rc::new(AggTy {
+            id: usize::MAX - 3,
+            is_union: false,
+            tag: Some("nullptr_t".into()),
+            def: std::cell::RefCell::new(None),
+            ll: None,
+            complex: false,
+            nullptr: true,
+        }))),
+        Quals::default(),
+    );
 }
 
 impl CTy {
@@ -348,6 +365,13 @@ impl CTy {
     /// `_Complex`.
     pub fn complex() -> CTy {
         COMPLEX_TYPE.with(Clone::clone)
+    }
+    /// `nullptr_t`.
+    pub fn nullptr_t() -> CTy {
+        NULLPTR_TYPE.with(Clone::clone)
+    }
+    pub fn is_nullptr(&self) -> bool {
+        matches!(self, CTy::Ptr(p, _) if matches!(&**p, CTy::Agg(a) if a.nullptr))
     }
     pub fn is_complex(&self) -> bool {
         matches!(self, CTy::Agg(a) if a.complex)
@@ -516,6 +540,7 @@ impl CTy {
                 if a.is_union { "union" } else { "struct" },
                 a.tag.as_deref().unwrap_or("<anonymous>")
             ),
+            CTy::Ptr(..) if self.is_nullptr() => "nullptr_t".into(),
             CTy::Ptr(t, q) => format!(
                 "{}{}{} *",
                 if q.is_const { "const " } else { "" },
