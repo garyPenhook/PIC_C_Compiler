@@ -3076,7 +3076,7 @@ impl Lower<'_> {
                         let (CTy::Ptr(x, _), CTy::Ptr(y, _)) = (&a.ty, &b.ty) else {
                             unreachable!()
                         };
-                        if x != y && **x != CTy::Void && **y != CTy::Void {
+                        if x != y && **x != CTy::Void && **y != CTy::Void && !a.ty.is_nullptr() && !b.ty.is_nullptr() {
                             self.diags.warn(
                                 "W-PTR-CMP",
                                 span,

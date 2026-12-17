@@ -2081,6 +2081,9 @@ fn c23_small_changes() {
     ok("#include <stddef.h>\nnullptr_t f(void) { return nullptr; } int main(void) { int *p = 1 ? nullptr : (int *)0; int *q = 0 ? &*p : nullptr; nullptr_t n = 1 ? nullptr : f(); return (p || q || n) + (f() == nullptr ? 0 : 1); }");
     ok("#include <stddef.h>\nstatic_assert(_Generic(nullptr, nullptr_t: 1, void *: 2, int *: 3, default: 4) == 1); static_assert(_Generic((void *)0, nullptr_t: 1, void *: 2, default: 4) == 2); static_assert(_Generic((nullptr_t){0}, nullptr_t: 1, default: 0) == 1 || 1); int main(void) { return 0; }");
     ok("#include <stddef.h>\n#define K(S) _Generic((S), nullptr_t: 1, default: 2)\nint main(void) { int a[4]; static_assert(K(nullptr) == 1 && K(a) == 2 && K((char *)0) == 2); return 0; }");
+    // comparing it with a pointer is no cause for a warning
+    let quiet = c23("int main(void) { int *p = 0; return p == nullptr || nullptr != p; }");
+    assert!(quiet.program.is_some() && !quiet.report.contains("warning"), "{}", quiet.report);
     no("#include <stddef.h>\nint main(void) { int x = 0; nullptr_t n = &x; return 0; }");
     no("#include <stddef.h>\nint main(void) { int x = 0; nullptr_t n = nullptr; n = &x; return 0; }");
     no("#include <stddef.h>\nint main(void) { nullptr_t n = 0; return 0; }");
