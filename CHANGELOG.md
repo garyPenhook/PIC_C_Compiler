@@ -1,13 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
 
 * `<stdckdint.h>` (C23 7.20): `ckd_add`, `ckd_sub` and `ckd_mul` for any integer types, with each argument evaluated once. In C over
   `typeof` and `_Generic`, so no builtin: the arithmetic is done in 16, 32 or 64 bits as the operand and result sizes need.
   `-std=c23` only.
-
-## 0.21.0
-
 * `-std=c23`: the `*_WIDTH` macros of `<limits.h>` (`CHAR_WIDTH` to `ULLONG_WIDTH`, `BOOL_WIDTH`) and `<stdint.h>` (`INT8_WIDTH`
   to `INTMAX_WIDTH`, `PTRDIFF_WIDTH`, `SIZE_WIDTH`, `WCHAR_WIDTH` and the rest); `__STDC_VERSION_<HEADER>_H__` (202311L) in
   the thirteen headers that have one; `FLT_NORM_MAX`, `DBL_NORM_MAX`, `LDBL_NORM_MAX` and `FLT_IS_IEC_60559` (0, as a result

@@ -1,8 +1,8 @@
 # cpic: a C compiler for PIC microcontrollers
 
-Version 0.21.0 (`cpic --version`). Adds `-std=c23`: most of C23's language, preprocessor and freestanding library.
+Version 0.21.0 (`cpic --version`). Adds `-std=c23`: most of C23's language and preprocessor, and its freestanding library (`<stdbit.h>`, `<stdckdint.h>`, the `_WIDTH` macros and more). C11 stays the default.
 
-`cpic` is an optimising C99 and C11 compiler for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
+`cpic` is an optimising C99 and C11 compiler (with most of C23 under `-std=c23`) for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
 microcontrollers. The front end, the optimiser, the code generators, the device descriptions and an assembler for the
 PIC18 and PIC16 are all in this repository. It compiles every source file of a program together, so it gives each
 function its variables at fixed addresses, shares RAM between functions that are never active together, and leaves out
