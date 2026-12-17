@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: attributes `[[...]]` are read wherever C23 allows them, with `__name__` spellings, `prefix::name` and arguments. `noreturn`
+  is applied; the rest, standard or not, are ignored. `__has_c_attribute` gives 202202L, 201904L and 201910L for `noreturn`,
+  `maybe_unused` and `fallthrough`, and 0 for the others.
 * `-std=c23`: a string literal with the prefix `u8` is an array of `char8_t` (`unsigned char`), as is one joined to it, so with
   `-fsigned-char` it is no longer an array of `char`. Under C11 it is still `char[]`.
 * Identifiers may hold letters beyond ASCII, written as UTF-8 or as universal character names (`\u00e9`): `int π = 3;`. A name is

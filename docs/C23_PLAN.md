@@ -100,7 +100,7 @@ of constants is enough; a large file then wants a direct path to the constant ta
 In this order, since each uses the one before.
 
 1. **Variably modified types**: done (ADR 0010). Required in C23 even without variable length arrays.
-2. **Attributes** `[[...]]` (M). Parse them everywhere the grammar allows, `__name__` spellings too. Supporting any one is
+2. **Attributes** `[[...]]` (M). Read everywhere 6.7.13.2 allows (before a declaration, statement or label; after a specifier, a `*`, a declarator's name, array brackets or parameters; after `struct`, `union` or `enum` and their tag; after an enumerator), with `__name__` spellings and arguments of balanced tokens. Applied: `noreturn`. Ignored, though `__has_c_attribute` says 201904L for `maybe_unused` and 201910L for `fallthrough`, as no diagnostic they would silence exists; 0 for `deprecated`, `nodiscard`, `unsequenced`, `reproducible` and every prefixed name, which are read and ignored too. Left: `deprecated` and `nodiscard` need a diagnostic at a use and at a discarded result. Original plan text: Parse them everywhere the grammar allows, `__name__` spellings too. Supporting any one is
    optional, and an unsupported one is ignored (6.7.13.1); `__has_c_attribute` must say which are supported. Start with
    `noreturn`, `nodiscard`, `deprecated`, `maybe_unused`, `fallthrough`; `reproducible` and `unsequenced`, which are of
    function types (6.7.13.8), may stay ignored.

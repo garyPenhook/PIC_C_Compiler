@@ -2157,4 +2157,21 @@ fn c23_small_changes() {
     ok("int main(void) { const unsigned char *p = u8\"x\"; return p[0] - 120; }");
     // plain char strings stay char: signed when plain char is
     assert!(signed("static_assert(_Generic(\"a\", char *: 1, unsigned char *: 3, default: 2) == 1 && _Generic(u8\"a\", char *: 1, unsigned char *: 3, default: 2) == 3); int main(void) { return 0; }").program.is_some());
+    // attributes: read wherever 6.7.13.2 allows them, and ignored but `noreturn`
+    ok("[[deprecated(\"old\")]] int old(void); [[nodiscard]] int f(int a [[maybe_unused]], [[maybe_unused]] int b) [[unsequenced]] { return a; } [[noreturn]] void stop(void); [[noreturn]] void stop(void) { for (;;) { } } int main(void) { return f(0, 0); }");
+    ok("struct [[deprecated]] S { int [[gnu::unused]] a [[x]]; [[maybe_unused]] int b; } s; enum [[a]] E { A [[deprecated]] = 1, B [[deprecated(\"b\")]] } e; int main(void) { return s.a; }");
+    ok("int *[[a]] p; int a[3] [[x]]; int (*f [[y]])(void); int main(void) { return 0; }");
+    ok("int main(void) { int i = 0; switch (i) { case 0: i++; [[fallthrough]]; case 1: i++; break; [[likely]] default: break; } [[maybe_unused]] int u = 1; [[a, b::c, d::e(1, (2), [3], {4})]] i++; [[]] ; [[a,]] ; return i - 2; }");
+    ok("int main(void) { [[a]] label: return 0; goto label; }");
+    ok("int main(void) { for (int i = 0; i < 2; i++) [[a]] { } [[b]] if (1) { } [[c]] while (0) ; return 0; }");
+    // attribute names are not keywords, so macros reach them; the double-underscore forms do not
+    ok("#define deprecated 1\n[[__deprecated__]] int f(void); int main(void) { return 0; }");
+    ok("#define noreturn_x\n[[__noreturn__]] void g(void); int main(void) { return 0; }");
+    no("[[a int x; int main(void) { return 0; }");
+    no("[[a(]] int x; int main(void) { return 0; }");
+    no("[[1]] int x; int main(void) { return 0; }");
+    // and __has_c_attribute says which are applied
+    ok("#if __has_c_attribute(noreturn) != 202202L || __has_c_attribute(__noreturn__) != 202202L || __has_c_attribute(maybe_unused) != 201904L || __has_c_attribute(fallthrough) != 201910L || __has_c_attribute(gnu::used) || __has_c_attribute(nosuch)\n#error\n#endif\nint main(void) { return 0; }");
+    // C11 does not read them
+    rejects("[[maybe_unused]] int x; int main(void) { return 0; }", "E-SYNTAX");
 }

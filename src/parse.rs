@@ -24,6 +24,8 @@ pub struct Parser<'a> {
     c23: bool,
     /// A type name being read may hold the storage class of a compound literal.
     cl_storage: bool,
+    /// `[[noreturn]]` was read in front of a declaration whose specifiers are not read yet.
+    pending_noreturn: bool,
     toks: Vec<Token>,
     pos: usize,
     diags: &'a mut Diagnostics,
@@ -112,6 +114,7 @@ pub fn parse(toks: Vec<Token>, std: Std, diags: &mut Diagnostics) -> Option<Vec<
     let mut p = Parser {
         c23: std == Std::C23,
         cl_storage: false,
+        pending_noreturn: false,
         toks,
         pos: 0,
         diags,
@@ -261,6 +264,7 @@ impl Parser<'_> {
     // ---- declarations ------------------------------------------------------------------------
 
     fn external(&mut self) -> R<Vec<Item>> {
+        self.attributes()?;
         if self.eat(";") {
             return Ok(vec![]);
         }
@@ -407,11 +411,13 @@ impl Parser<'_> {
     fn agg_spec(&mut self, is_union: bool, span: Span) -> R<AggSpec> {
         let id = self.next_tag;
         self.next_tag += 1;
+        self.attributes()?;
         let tag = if self.peek().k == Tk::Ident && !self.is("{") {
             Some(self.ident()?.0)
         } else {
             None
         };
+        self.attributes()?;
         let mut body = None;
         let mut asserts = Vec::new();
         if self.eat("{") {
@@ -480,16 +486,19 @@ impl Parser<'_> {
     fn enum_spec(&mut self, span: Span) -> R<EnumSpec> {
         let id = self.next_tag;
         self.next_tag += 1;
+        self.attributes()?;
         let tag = if self.peek().k == Tk::Ident && !self.is("{") {
             Some(self.ident()?.0)
         } else {
             None
         };
+        self.attributes()?;
         let mut body = None;
         if self.eat("{") {
             let mut list = Vec::new();
             while !self.is("}") {
                 let (name, nspan) = self.ident()?;
+                self.attributes()?;
                 self.declare(&name, false);
                 let value = if self.eat("=") {
                     Some(self.assign_expr()?)
@@ -540,6 +549,10 @@ impl Parser<'_> {
         let (mut kw_bit, mut kw_24): (bool, Option<bool>) = (false, None);
         let mut any = false;
         loop {
+            if self.attr_ahead() {
+                self.attributes()?;
+                continue;
+            }
             let t = self.peek().clone();
             if t.k != Tk::Ident {
                 break;
@@ -765,7 +778,7 @@ impl Parser<'_> {
             base,
             quals,
             inline,
-            noreturn,
+            noreturn: noreturn || std::mem::take(&mut self.pending_noreturn),
             isr,
             vectors,
             align,
@@ -934,6 +947,10 @@ impl Parser<'_> {
             self.next();
             let mut q = Quals::default();
             loop {
+                if self.attr_ahead() {
+                    self.attributes()?;
+                    continue;
+                }
                 match self.peek().text.as_str() {
                     "const" => q.is_const = true,
                     "volatile" => q.is_volatile = true,
@@ -1000,11 +1017,16 @@ impl Parser<'_> {
         } else if t.k == Tk::Ident && !is_keyword(&t.text) {
             self.next();
             d.name = Some((t.text, t.span));
+            self.attributes()?;
         } else if !abstract_ok {
             return self.err(t.span, format!("expected a name but found '{}'", t.text));
         }
         let mut suffix = Vec::new();
         loop {
+            if self.attr_ahead() {
+                self.attributes()?;
+                continue;
+            }
             if self.eat("[") {
                 let mut ap = ArrayParam::default();
                 loop {
@@ -1099,6 +1121,73 @@ impl Parser<'_> {
         })
     }
 
+    /// `[[` under C23: an attribute specifier sequence begins (6.7.13.2).
+    fn attr_ahead(&self) -> bool {
+        self.c23 && self.is("[") && self.peek_at(1).is("[")
+    }
+
+    /// Reads the attribute specifiers that come next, `[[ name, prefix::name, name(arguments) ]]`, and applies none but
+    /// `noreturn`: any other is ignored, as 6.7.13.1 lets an implementation do. `__has_c_attribute` says which are
+    /// recognised.
+    fn attributes(&mut self) -> R<()> {
+        while self.attr_ahead() {
+            self.next();
+            self.next();
+            loop {
+                // an empty attribute is allowed between the commas
+                if self.is(",") {
+                    self.next();
+                    continue;
+                }
+                if self.is("]") {
+                    break;
+                }
+                let name = self.next();
+                if name.k != Tk::Ident {
+                    return self.err(name.span, format!("expected an attribute name but found '{}'", name.text));
+                }
+                let mut prefixed = false;
+                if self.is(":") && self.peek_at(1).is(":") {
+                    self.next();
+                    self.next();
+                    let suffix = self.next();
+                    if suffix.k != Tk::Ident {
+                        return self.err(suffix.span, "expected the name after '::' in an attribute");
+                    }
+                    prefixed = true;
+                }
+                if self.is("(") {
+                    // balanced tokens: any, so long as the brackets pair up
+                    let open = self.next().span;
+                    let mut depth = 1;
+                    while depth > 0 {
+                        let t = self.next();
+                        match t.text.as_str() {
+                            _ if t.k == Tk::Eof => return self.err(open, "the arguments of an attribute are not closed"),
+                            "(" | "[" | "{" => depth += 1,
+                            ")" | "]" | "}" => depth -= 1,
+                            _ => {}
+                        }
+                    }
+                }
+                let bare = name.text.strip_prefix("__").and_then(|x| x.strip_suffix("__")).unwrap_or(&name.text);
+                if !prefixed && bare == "noreturn" {
+                    self.pending_noreturn = true;
+                }
+                if !self.eat(",") {
+                    break;
+                }
+            }
+            if !(self.is("]") && self.peek_at(1).is("]")) {
+                let t = self.peek().clone();
+                return self.err(t.span, format!("expected ']]' to end the attribute but found '{}'", t.text));
+            }
+            self.next();
+            self.next();
+        }
+        Ok(())
+    }
+
     /// After `(`: `static` or `register` that begins the type of a compound literal (C23 6.5.3.6).
     fn cl_storage_ahead(&self) -> bool {
         self.c23 && (self.peek_at(1).is_ident("static") || self.peek_at(1).is_ident("register"))
@@ -1185,6 +1274,7 @@ impl Parser<'_> {
     }
 
     fn block_item(&mut self) -> R<BlockItem> {
+        self.attributes()?;
         if self.is_kw("_Static_assert") {
             return match self.static_assert_item()? {
                 Item::StaticAssert(e, m, s) => Ok(BlockItem::StaticAssert(e, m, s)),
@@ -1218,6 +1308,9 @@ impl Parser<'_> {
     }
 
     fn statement_inner(&mut self) -> R<Stmt> {
+        // an attribute in front of a statement or label: `[[fallthrough]];`
+        self.attributes()?;
+        self.pending_noreturn = false;
         let t = self.peek().clone();
         let span = t.span;
         let mk = |k| Ok(Stmt { k, span });

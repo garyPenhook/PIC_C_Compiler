@@ -1414,7 +1414,7 @@ impl Pp {
                         }
                     }
                 } else {
-                    // no attribute is supported yet, so every one gives 0 (6.10.2)
+                    // the value of each attribute the parser applies (6.10.2); 0 for the rest
                     let ok = match operand {
                         [a] => a.k == Tk::Ident,
                         [a, c, b] => a.k == Tk::Ident && c.is("::") && b.k == Tk::Ident,
@@ -1425,7 +1425,23 @@ impl Pp {
                         self.diags.error("E-PP", t.span, "__has_c_attribute needs an attribute name");
                         return false;
                     }
-                    false
+                    let n = match operand {
+                        [a] => {
+                            let bare = a.text.strip_prefix("__").and_then(|x| x.strip_suffix("__")).unwrap_or(&a.text);
+                            // `noreturn` is applied; `maybe_unused` and `fallthrough` have nothing to do, as no diagnostic
+                            // they would silence is given
+                            match bare {
+                                "noreturn" if self.c23 => "202202",
+                                "maybe_unused" if self.c23 => "201904",
+                                "fallthrough" if self.c23 => "201910",
+                                _ => "0",
+                            }
+                        }
+                        _ => "0",
+                    };
+                    toks.push(Token::new(Tk::Num, if n == "0" { "0".to_string() } else { format!("{n}L") }, t.span));
+                    i = end + 1;
+                    continue;
                 };
                 toks.push(Token::new(Tk::Num, if v { "1" } else { "0" }, t.span));
                 i = end + 1;
