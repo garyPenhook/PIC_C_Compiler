@@ -14,7 +14,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11|c23] [-I DIR] [-D NAME[=VAL]] [-S] [--lst] [--save-temps] [--report] [-O0] [--stack-size BYTES] [--vla-size BYTES] [--devices DIR] [--builtin-assembler] [--pic-as PATH] [--dfp DIR]
   --device NAME   target device, for example 18F27Q10
   -std=c99, -std=c11, -std=c23
-                  the language standard (default c11; of c23 only the keywords so far)
+                  the language standard (default c11; c23 is partly done: see docs/C23_PLAN.md)
   -I DIR          add DIR to the folders searched by #include
   -D NAME[=VAL]   define a macro (VAL defaults to 1)
   -fsigned-char   plain char is signed (default: unsigned, as in the target's own compiler)

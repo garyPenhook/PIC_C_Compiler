@@ -59,15 +59,22 @@ the lowering, L reaches the back ends.
 `typeof_unqual` and `_BitInt` are refused as not supported until their steps. The headers that gave keywords as macros no
 longer do. Left for step 3: the type of `true` is `bool` already, but `static_assert` still needs its message.
 
-### 2. Preprocessor (M)
+### 2. Preprocessor (M): done, bar one gap
+
+Done under `-std=c23` only, so C11 is unchanged: `__has_include` (also found by `#ifdef` and `defined`), `__has_c_attribute`
+(0 for every attribute until step 4.2), and `__VA_OPT__` with `#__VA_OPT__` and `##` next to it. Not yet: either operator
+inside a macro that `#if` expands (they are read before expansion).
+`#embed` and `__has_embed` take the four parameters (also as `__limit__` and so on; a vendor-prefixed one is refused, and
+`__has_embed` says 0 for it). The file is searched for as `#include` does. It becomes one token per byte and per comma, so
+a resource of many kilobytes is slow to preprocess; a direct path to the constant table is still to do.
 
 All of it is in `pp.rs` (6.10).
 
 | Feature | Size |
 |---|---|
-| `__has_include`, `__has_c_attribute` | S |
-| `__VA_OPT__` | S |
-| `#embed` with `limit`, `prefix`, `suffix`, `if_empty`; `__has_embed`; `__STDC_EMBED_NOT_FOUND__`, `_FOUND__`, `_EMPTY__` | M |
+| `__has_include`, `__has_c_attribute` | S, done |
+| `__VA_OPT__` | S, done |
+| `#embed` with `limit`, `prefix`, `suffix`, `if_empty`; `__has_embed`; `__STDC_EMBED_NOT_FOUND__`, `_FOUND__`, `_EMPTY__` | M, done |
 
 `#embed` is worth having early on a microcontroller: fonts and tables go straight to program memory. Expanding it to a list
 of constants is enough; a large file then wants a direct path to the constant table.
@@ -139,5 +146,5 @@ or leaves its feature macro undefined.
 
 ## Decisions to take before starting
 
-1. Whether `-std=c23` becomes the default when the plan is done.
+1. Decided 2026-12-17: C11 stays the default, always. `-std=c23` is never made the default.
 2. Whether `_BitInt` is in the first release.

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* `-std=c23`: the preprocessor has `__has_include` and `__has_c_attribute` (which says 0 for every attribute, as none is
+  supported yet), both found by `#ifdef` and `defined`, and `__VA_OPT__` in variadic macros. `#embed` with `limit`, `prefix`,
+  `suffix` and `if_empty`, `__has_embed`, and `__STDC_EMBED_NOT_FOUND__`, `__STDC_EMBED_FOUND__`, `__STDC_EMBED_EMPTY__`.
+
 ## 0.20.0
 
 * Added `<time.h>` (the program supplies `time` and `clock`), `<signal.h>`, `<fenv.h>`, `<wchar.h>` (without streams) and

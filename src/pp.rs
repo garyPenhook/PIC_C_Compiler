@@ -31,6 +31,16 @@ enum Builtin {
     Counter,
 }
 
+/// What an `#embed` or `__has_embed` asks for.
+struct Embed {
+    name: String,
+    angle: bool,
+    limit: Option<u64>,
+    prefix: Option<Vec<Token>>,
+    suffix: Option<Vec<Token>>,
+    if_empty: Option<Vec<Token>>,
+}
+
 struct FileState {
     toks: Vec<Token>,
     pos: usize,
@@ -243,6 +253,11 @@ impl Pp {
                 pp.define_text(m, "1");
             }
         }
+        if std == Std::C23 {
+            pp.define_text("__STDC_EMBED_NOT_FOUND__", "0");
+            pp.define_text("__STDC_EMBED_FOUND__", "1");
+            pp.define_text("__STDC_EMBED_EMPTY__", "2");
+        }
         for (name, builtin) in [
             ("__LINE__", Builtin::Line),
             ("__FILE__", Builtin::File),
@@ -335,6 +350,12 @@ impl Pp {
     }
 
     // ---- the raw token stream: directives and skipped groups are handled here ----------------
+
+    /// A name that `#ifdef` and `defined` find: a macro, or under C23 one of the operators `__has_include` and
+    /// `__has_c_attribute` (6.10.1).
+    fn is_defined(&self, name: &str) -> bool {
+        self.macros.contains_key(name) || (self.c23 && matches!(name, "__has_include" | "__has_c_attribute" | "__has_embed"))
+    }
 
     fn skipping(&self) -> bool {
         self.conds.last().is_some_and(|c| !c.active)
@@ -437,7 +458,7 @@ impl Pp {
                 if parent {
                     match rest.first() {
                         Some(t) if t.k == Tk::Ident => {
-                            v = self.macros.contains_key(&t.text) == (name.text == "ifdef")
+                            v = self.is_defined(&t.text) == (name.text == "ifdef")
                         }
                         _ => self.diags.error(
                             "E-PP",
@@ -467,7 +488,7 @@ impl Pp {
                     && !taken
                     && match (d, rest.first()) {
                         ("elif", _) => self.eval_if(rest, span),
-                        (_, Some(t)) if t.k == Tk::Ident => self.macros.contains_key(&t.text) == (d == "elifdef"),
+                        (_, Some(t)) if t.k == Tk::Ident => self.is_defined(&t.text) == (d == "elifdef"),
                         _ => {
                             self.diags.error("E-PP", span, format!("#{d} needs a macro name"));
                             false
@@ -504,6 +525,7 @@ impl Pp {
                 _ => self.diags.error("E-PP", span, "#undef needs a macro name"),
             },
             "include" => self.do_include(rest, span),
+            "embed" if self.c23 => self.do_embed(rest, span),
             "error" => {
                 let text = join(rest);
                 self.diags
@@ -569,7 +591,10 @@ impl Pp {
         let Some(name) = rest.first().filter(|t| t.k == Tk::Ident) else {
             return self.diags.error("E-PP", span, "#define needs a macro name");
         };
-        if name.text == "defined" || name.text == "__VA_ARGS__" {
+        if name.text == "defined"
+            || name.text == "__VA_ARGS__"
+            || (self.c23 && matches!(name.text.as_str(), "__VA_OPT__" | "__has_include" | "__has_c_attribute" | "__has_embed"))
+        {
             return self.diags.error(
                 "E-PP",
                 name.span,
@@ -651,6 +676,11 @@ impl Pp {
         if let Some(f) = body.first_mut() {
             f.ws = false;
         }
+        if self.c23
+            && let Err(m) = check_va_opt(&body, variadic)
+        {
+            return self.diags.error("E-PP", span, m);
+        }
         if body.first().is_some_and(|t| t.is("##")) || body.last().is_some_and(|t| t.is("##")) {
             return self.diags.error(
                 "E-PP",
@@ -663,7 +693,7 @@ impl Pp {
                 if t.is("#")
                     && !body
                         .get(k + 1)
-                        .is_some_and(|n| n.k == Tk::Ident && ps.contains(&n.text))
+                        .is_some_and(|n| n.k == Tk::Ident && (ps.contains(&n.text) || (self.c23 && variadic && n.text == "__VA_OPT__")))
                 {
                     return self.diags.error(
                         "E-PP",
@@ -691,41 +721,175 @@ impl Pp {
         self.macros.insert(name.text.clone(), new);
     }
 
-    fn do_include(&mut self, rest: &[Token], span: Span) {
+    /// The bytes of a resource for `#embed`: a file next to the including file or in the `-I` folders, cut to the `limit`.
+    fn embed_bytes(&self, e: &Embed) -> Option<Vec<u8>> {
+        let mut bytes = self
+            .given_headers
+            .iter()
+            .find(|(n, _)| *n == e.name)
+            .map(|(_, text)| text.clone().into_bytes())
+            .or_else(|| self.include_candidates(&e.name, e.angle).iter().find_map(|c| std::fs::read(c).ok()))?;
+        if let Some(n) = e.limit {
+            bytes.truncate(usize::try_from(n).unwrap_or(usize::MAX));
+        }
+        Some(bytes)
+    }
+
+    /// The operand of `#embed` or `__has_embed`: the resource name and the parameters `limit`, `prefix`, `suffix` and
+    /// `if_empty`, each at most once, also spelled `__limit__` and so on (6.10.3).
+    fn parse_embed(&mut self, rest: &[Token], span: Span) -> Result<Embed, String> {
+        let toks = if rest.first().is_some_and(|t| t.k == Tk::Str || t.is("<")) {
+            rest.to_vec()
+        } else {
+            self.expand_tokens(rest.to_vec())
+        };
+        let (name, angle, mut i) = match toks.first() {
+            Some(t) if t.k == Tk::Str => (body_of(&t.text).to_string(), false, 1),
+            Some(t) if t.is("<") => {
+                let end = toks.iter().position(|t| t.is(">")).ok_or("missing > in #embed")?;
+                (toks[1..end].iter().map(|t| t.text.as_str()).collect::<String>(), true, end + 1)
+            }
+            _ => return Err("#embed expects \"file\" or <file>".into()),
+        };
+        let mut e = Embed { name, angle, limit: None, prefix: None, suffix: None, if_empty: None };
+        while i < toks.len() {
+            let t = &toks[i];
+            if t.k != Tk::Ident {
+                return Err(format!("unexpected '{}' in #embed", t.text));
+            }
+            if toks.get(i + 1).is_some_and(|n| n.is("::") || n.is(":")) {
+                return Err(format!("unsupported embed parameter '{}::'", t.text));
+            }
+            if !toks.get(i + 1).is_some_and(|n| n.is("(")) {
+                return Err(format!("embed parameter '{}' needs (...)", t.text));
+            }
+            let mut depth = 0;
+            let mut close = None;
+            for (j, u) in toks.iter().enumerate().skip(i + 1) {
+                if u.is("(") {
+                    depth += 1;
+                } else if u.is(")") {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(j);
+                        break;
+                    }
+                }
+            }
+            let close = close.ok_or("missing ) in #embed")?;
+            let inner = toks[i + 2..close].to_vec();
+            let word = t.text.strip_prefix("__").and_then(|w| w.strip_suffix("__")).unwrap_or(&t.text);
+            let again = || format!("embed parameter '{word}' given twice");
+            match word {
+                "limit" => {
+                    if e.limit.is_some() {
+                        return Err(again());
+                    }
+                    e.limit = Some(self.eval_limit(inner, span)?);
+                }
+                "prefix" | "suffix" | "if_empty" => {
+                    let slot = match word {
+                        "prefix" => &mut e.prefix,
+                        "suffix" => &mut e.suffix,
+                        _ => &mut e.if_empty,
+                    };
+                    if slot.is_some() {
+                        return Err(again());
+                    }
+                    *slot = Some(inner);
+                }
+                _ => return Err(format!("unsupported embed parameter '{}'", t.text)),
+            }
+            i = close + 1;
+        }
+        Ok(e)
+    }
+
+    /// The value of the constant expression in `limit(...)`: not negative.
+    fn eval_limit(&mut self, inner: Vec<Token>, span: Span) -> Result<u64, String> {
+        let toks = self.expand_tokens(inner);
+        if toks.is_empty() {
+            return Err("limit needs a value".into());
+        }
+        let mut ev = IfEval { toks: &toks, pos: 0, errors: Vec::new(), span, live: true, depth: 0 };
+        let v = ev.expr();
+        if ev.pos < toks.len() && ev.errors.is_empty() {
+            ev.errors.push(format!("unexpected '{}' in limit", toks[ev.pos].text));
+        }
+        if let Some(m) = ev.errors.into_iter().next() {
+            return Err(m);
+        }
+        if v.0 < 0 && !v.1 {
+            return Err("limit is negative".into());
+        }
+        Ok(v.0 as u64)
+    }
+
+    /// `#embed`: the bytes of the resource as a list of integer constants, put where the directive was (6.10.3).
+    fn do_embed(&mut self, rest: &[Token], span: Span) {
+        let e = match self.parse_embed(rest, span) {
+            Ok(e) => e,
+            Err(m) => return self.diags.error("E-PP", span, m),
+        };
+        let Some(bytes) = self.embed_bytes(&e) else {
+            let d = self.diags.error_with("E-PP-INCLUDE", span, format!("cannot find the resource '{}'", e.name));
+            d.help("add the folder that holds it with -I");
+            return;
+        };
+        let mut out: Vec<Token> = Vec::new();
+        if bytes.is_empty() {
+            out.extend(e.if_empty.unwrap_or_default());
+        } else {
+            out.extend(e.prefix.unwrap_or_default());
+            for (k, b) in bytes.iter().enumerate() {
+                if k > 0 {
+                    out.push(Token::new(Tk::Punct, ",", span));
+                }
+                out.push(Token::new(Tk::Num, b.to_string(), span));
+            }
+            out.extend(e.suffix.unwrap_or_default());
+        }
+        for t in &mut out {
+            t.bol = false;
+            t.span = span;
+        }
+        let f = self.files.last_mut().unwrap();
+        f.toks.splice(f.pos..f.pos, out);
+    }
+
+    /// The name in an `#include` (or `__has_include`) operand, and whether it was given as `<name>`.
+    fn include_name(&mut self, rest: &[Token]) -> Result<(String, bool), &'static str> {
         let mut toks = rest.to_vec();
         if !(toks.first().is_some_and(|t| t.k == Tk::Str)
             || toks.first().is_some_and(|t| t.is("<")))
         {
             toks = self.expand_tokens(toks);
         }
-        let (name, angle) = match toks.first() {
-            Some(t) if t.k == Tk::Str => (body_of(&t.text).to_string(), false),
+        match toks.first() {
+            Some(t) if t.k == Tk::Str => Ok((body_of(&t.text).to_string(), false)),
             Some(t) if t.is("<") => {
                 let Some(end) = toks.iter().position(|t| t.is(">")) else {
-                    return self.diags.error("E-PP", span, "missing > in #include");
+                    return Err("missing > in #include");
                 };
-                (
-                    toks[1..end]
-                        .iter()
-                        .map(|t| t.text.as_str())
-                        .collect::<String>(),
-                    true,
-                )
+                Ok((toks[1..end].iter().map(|t| t.text.as_str()).collect::<String>(), true))
             }
-            _ => {
-                return self
-                    .diags
-                    .error("E-PP", span, "#include expects \"file\" or <file>");
-            }
-        };
-        if self.depth > 100 || self.files.len() > 100 {
-            return self.diags.error("E-PP", span, "#include nested too deeply");
+            _ => Err("#include expects \"file\" or <file>"),
         }
+    }
+
+    /// Where an include file is, and its text: next to the including file, in the `-I` folders, then the headers the
+    /// compiler carries.
+    fn include_candidates(&self, name: &str, angle: bool) -> Vec<PathBuf> {
         let mut candidates: Vec<PathBuf> = Vec::new();
         if !angle && let Some(f) = self.files.last() {
-            candidates.push(f.dir.join(&name));
+            candidates.push(f.dir.join(name));
         }
-        candidates.extend(self.include_dirs.iter().map(|d| d.join(&name)));
+        candidates.extend(self.include_dirs.iter().map(|d| d.join(name)));
+        candidates
+    }
+
+    fn find_include(&self, name: &str, angle: bool) -> Option<(PathBuf, String)> {
+        let mut candidates = self.include_candidates(name, angle);
         let mut found = self.given_headers.iter().find(|(n, _)| *n == name).map(|(_, text)| (PathBuf::from(format!("<{name}>")), text.clone()));
         if found.is_some() {
             candidates.clear();
@@ -744,6 +908,18 @@ impl Pp {
         if found.is_none() && name == crate::devheader::NAME && !self.device_header.is_empty() {
             found = Some((PathBuf::from(format!("<{name}>")), self.device_header.clone()));
         }
+        found
+    }
+
+    fn do_include(&mut self, rest: &[Token], span: Span) {
+        let (name, angle) = match self.include_name(rest) {
+            Ok(v) => v,
+            Err(m) => return self.diags.error("E-PP", span, m),
+        };
+        if self.depth > 100 || self.files.len() > 100 {
+            return self.diags.error("E-PP", span, "#include nested too deeply");
+        }
+        let found = self.find_include(&name, angle);
         let Some((path, text)) = found else {
             let d = self.diags.error_with(
                 "E-PP-INCLUDE",
@@ -990,7 +1166,13 @@ impl Pp {
         let mut out: Vec<Token> = Vec::new();
         // each argument is expanded once, however often the body names it: a `_Pragma` or `__COUNTER__` in it acts once
         let mut expanded: Vec<Option<Vec<Token>>> = vec![None; args.len()];
-        let body = &m.body;
+        let body_owned;
+        let body = if self.c23 && m.variadic && m.body.iter().any(|t| t.is_ident("__VA_OPT__")) {
+            body_owned = Self::va_opt(&m.body, params, args, at);
+            &body_owned
+        } else {
+            &m.body
+        };
         let mut i = 0;
         while i < body.len() {
             let t = &body[i];
@@ -1068,6 +1250,69 @@ impl Pp {
         out
     }
 
+    /// Replaces each `__VA_OPT__ ( content )` in a body by its content, or by a placemarker when the variable arguments
+    /// hold no tokens (6.10.5.4); `# __VA_OPT__ ( content )` becomes the string of the content, its parameters given as
+    /// the arguments are. `do_define` has checked that the parentheses are balanced and that none is nested.
+    fn va_opt(body: &[Token], params: &[String], args: &[Vec<Token>], at: &Token) -> Vec<Token> {
+        let has_args = args.last().is_some_and(|a| !a.is_empty());
+        let mut out: Vec<Token> = Vec::new();
+        let mut i = 0;
+        while i < body.len() {
+            let stringified = body[i].is("#") && body.get(i + 1).is_some_and(|t| t.is_ident("__VA_OPT__"));
+            let k = i + usize::from(stringified);
+            if !body[k].is_ident("__VA_OPT__") {
+                out.push(body[i].clone());
+                i += 1;
+                continue;
+            }
+            // body[k + 1] is `(`
+            let mut depth = 0;
+            let mut close = k + 1;
+            for (j, t) in body.iter().enumerate().skip(k + 1) {
+                if t.is("(") {
+                    depth += 1;
+                } else if t.is(")") {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = j;
+                        break;
+                    }
+                }
+            }
+            let content = &body[k + 2..close];
+            if stringified {
+                let mut text: Vec<Token> = Vec::new();
+                if has_args {
+                    for t in content {
+                        match params.iter().position(|p| t.k == Tk::Ident && *p == t.text) {
+                            Some(p) => {
+                                let mut a = args[p].clone();
+                                if let Some(f) = a.first_mut() {
+                                    f.ws = t.ws;
+                                }
+                                text.extend(a);
+                            }
+                            None => text.push(t.clone()),
+                        }
+                    }
+                }
+                let mut s = stringify(&text, at.span);
+                s.ws = body[i].ws;
+                out.push(s);
+            } else if has_args && !content.is_empty() {
+                let first = out.len();
+                out.extend(content.iter().cloned());
+                out[first].ws = body[k].ws;
+            } else {
+                let mut p = Token::new(Tk::Other, "", at.span);
+                p.ws = body[k].ws;
+                out.push(p);
+            }
+            i = close + 1;
+        }
+        out
+    }
+
     fn paste(&mut self, a: &Token, b: &Token) -> Token {
         let text = format!("{}{}", a.text, b.text);
         let file = self.sm.add("<pasted>".into(), String::new());
@@ -1122,7 +1367,66 @@ impl Pp {
         let mut i = 0;
         while i < line.len() {
             let t = &line[i];
-            if t.is_ident("defined") {
+            if self.c23 && (t.is_ident("__has_include") || t.is_ident("__has_c_attribute") || t.is_ident("__has_embed")) {
+                // the operand runs to the matching parenthesis
+                let mut end = None;
+                if line.get(i + 1).is_some_and(|p| p.is("(")) {
+                    let mut depth = 0;
+                    for (k, u) in line.iter().enumerate().skip(i + 1) {
+                        if u.is("(") {
+                            depth += 1;
+                        } else if u.is(")") {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = Some(k);
+                                break;
+                            }
+                        }
+                    }
+                }
+                let Some(end) = end else {
+                    self.diags.error("E-PP", t.span, format!("'{}' needs an operand in parentheses", t.text));
+                    return false;
+                };
+                let operand = &line[i + 2..end];
+                let v = if t.text == "__has_embed" {
+                    // 0 for no such resource or a parameter it does not know, 2 for an empty one, 1 otherwise
+                    let n = match self.parse_embed(operand, span) {
+                        Ok(e) => match self.embed_bytes(&e) {
+                            None => 0,
+                            Some(b) if b.is_empty() => 2,
+                            Some(_) => 1,
+                        },
+                        Err(_) => 0,
+                    };
+                    toks.push(Token::new(Tk::Num, n.to_string(), t.span));
+                    i = end + 1;
+                    continue;
+                } else if t.text == "__has_include" {
+                    match self.include_name(operand) {
+                        Ok((name, angle)) => self.find_include(&name, angle).is_some(),
+                        Err(m) => {
+                            self.diags.error("E-PP", t.span, format!("__has_include: {m}"));
+                            return false;
+                        }
+                    }
+                } else {
+                    // no attribute is supported yet, so every one gives 0 (6.10.2)
+                    let ok = match operand {
+                        [a] => a.k == Tk::Ident,
+                        [a, c, b] => a.k == Tk::Ident && c.is("::") && b.k == Tk::Ident,
+                        [a, c, d, b] => a.k == Tk::Ident && c.is(":") && d.is(":") && b.k == Tk::Ident,
+                        _ => false,
+                    };
+                    if !ok {
+                        self.diags.error("E-PP", t.span, "__has_c_attribute needs an attribute name");
+                        return false;
+                    }
+                    false
+                };
+                toks.push(Token::new(Tk::Num, if v { "1" } else { "0" }, t.span));
+                i = end + 1;
+            } else if t.is_ident("defined") {
                 let (name, used) = match (line.get(i + 1), line.get(i + 2), line.get(i + 3)) {
                     (Some(p), Some(n), Some(c)) if p.is("(") && n.k == Tk::Ident && c.is(")") => {
                         (Some(n), 4)
@@ -1135,7 +1439,7 @@ impl Pp {
                         .error("E-PP", t.span, "'defined' needs a macro name");
                     return false;
                 };
-                let v = self.macros.contains_key(&n.text);
+                let v = self.is_defined(&n.text);
                 toks.push(Token::new(Tk::Num, if v { "1" } else { "0" }, t.span));
                 i += used;
             } else {
@@ -1417,6 +1721,49 @@ impl IfEval<'_> {
             }
         }
     }
+}
+
+/// The rules for `__VA_OPT__` in a macro body (6.10.5.4): only in a variadic macro, followed by a parenthesised list that
+/// has no `__VA_OPT__` in it and does not begin or end with `##`.
+fn check_va_opt(body: &[Token], variadic: bool) -> Result<(), String> {
+    let mut i = 0;
+    while i < body.len() {
+        if !body[i].is_ident("__VA_OPT__") {
+            i += 1;
+            continue;
+        }
+        if !variadic {
+            return Err("__VA_OPT__ can only be used in a macro with ... in its parameters".into());
+        }
+        if !body.get(i + 1).is_some_and(|t| t.is("(")) {
+            return Err("__VA_OPT__ must be followed by (".into());
+        }
+        let mut depth = 0;
+        let mut close = None;
+        for (j, t) in body.iter().enumerate().skip(i + 1) {
+            if t.is("(") {
+                depth += 1;
+            } else if t.is(")") {
+                depth -= 1;
+                if depth == 0 {
+                    close = Some(j);
+                    break;
+                }
+            }
+        }
+        let Some(close) = close else {
+            return Err("missing ) after __VA_OPT__(".into());
+        };
+        let content = &body[i + 2..close];
+        if content.iter().any(|t| t.is_ident("__VA_OPT__")) {
+            return Err("__VA_OPT__ cannot be used inside __VA_OPT__".into());
+        }
+        if content.first().is_some_and(|t| t.is("##")) || content.last().is_some_and(|t| t.is("##")) {
+            return Err("'##' cannot appear at either end of __VA_OPT__".into());
+        }
+        i = close + 1;
+    }
+    Ok(())
 }
 
 fn join(toks: &[Token]) -> String {
@@ -1730,5 +2077,110 @@ mod tests {
         }
         let text = ok("__DATE__ __TIME__");
         assert!(text.len() == 24 && text.starts_with('"') && text.ends_with('"'), "{text}");
+    }
+
+    fn run23(src: &str) -> (String, bool) {
+        let mut pp = Pp::new(Std::C23, vec![], &[]);
+        let toks = pp.run_text("t.c", src, PathBuf::new());
+        let s = toks.iter().filter(|t| t.k != Tk::Eof).map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
+        (s, pp.diags.has_errors())
+    }
+    fn ok23(src: &str) -> String {
+        let (s, err) = run23(src);
+        assert!(!err, "{src}");
+        s
+    }
+
+    #[test]
+    fn va_opt() {
+        let def = "#define F(a, ...) f(a __VA_OPT__(,) __VA_ARGS__)\n";
+        assert_eq!(ok23(&format!("{def}F(1) F(1,2,3) F(1,)")), "f ( 1 ) f ( 1 , 2 , 3 ) f ( 1 )");
+        assert_eq!(ok23("#define G(x, ...) x ## __VA_OPT__(_y)\nG(a) G(a,1)"), "a a_y");
+        assert_eq!(ok23("#define S(...) #__VA_OPT__(a b)\nS() S(1)"), "\"\" \"a b\"");
+        assert_eq!(ok23("#define H(...) __VA_OPT__(x ## __VA_ARGS__ y)\nH() H(1)"), "x1 y");
+        for bad in [
+            "#define N(a) __VA_OPT__(a)",
+            "#define N(...) __VA_OPT__",
+            "#define N(...) __VA_OPT__(a",
+            "#define N(...) __VA_OPT__(__VA_OPT__(a))",
+            "#define N(...) __VA_OPT__(## a)",
+            "#define __VA_OPT__ 1",
+        ] {
+            assert!(run23(bad).1, "{bad}");
+        }
+        // under C11 it stays an ordinary name
+        assert_eq!(ok("#define F(...) __VA_OPT__(1)\nF(2)"), "__VA_OPT__ ( 1 )");
+    }
+
+    #[test]
+    fn has_include_and_has_c_attribute() {
+        let mut pp = Pp::new(Std::C23, vec![], &[]);
+        let toks = pp.run_text(
+            "t.c",
+            "#if __has_include(<stdint.h>) && !__has_include(\"nope.h\") && __has_include(<stdio.h>)\nA\n#endif\n\
+             #ifdef __has_include\nB\n#endif\n\
+             #if defined(__has_c_attribute) && !__has_c_attribute(nodiscard) && !__has_c_attribute(gnu::used)\nC\n#endif\n\
+             #define H <stdint.h>\n#if __has_include(H)\nD\n#endif\n\
+             #if 0 && __has_include(\"x\")\n#elif __has_include(\"nope.h\")\n#else\nE\n#endif",
+            PathBuf::new(),
+        );
+        assert!(!pp.diags.has_errors(), "{:?}", pp.diags.items.iter().map(|d| d.msg.clone()).collect::<Vec<_>>());
+        let s: Vec<_> = toks.iter().filter(|t| t.k != Tk::Eof).map(|t| t.text.as_str()).collect();
+        assert_eq!(s, ["A", "B", "C", "D", "E"]);
+        // C11: not there
+        assert_eq!(ok("#ifdef __has_include\nyes\n#else\nno\n#endif"), "no");
+        assert!(run23("#if __has_include\n#endif").1);
+        assert!(run23("#if __has_c_attribute()\n#endif").1);
+        assert!(run23("#define __has_include 1").1);
+    }
+
+    #[test]
+    fn embed() {
+        let dir = std::env::temp_dir().join(format!("cpic_embed_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("b.bin"), [1u8, 2, 255, 0]).unwrap();
+        std::fs::write(dir.join("e.bin"), []).unwrap();
+        let go = |src: &str| {
+            let mut pp = Pp::new(Std::C23, vec![dir.clone()], &[]);
+            let toks = pp.run_text("t.c", src, PathBuf::new());
+            let s = toks.iter().filter(|t| t.k != Tk::Eof).map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
+            (s, pp.diags.has_errors())
+        };
+        let ok = |src: &str| {
+            let (s, err) = go(src);
+            assert!(!err, "{src}");
+            s
+        };
+        assert_eq!(ok("a[] = {\n#embed \"b.bin\"\n};"), "a [ ] = { 1 , 2 , 255 , 0 } ;");
+        assert_eq!(ok("#embed <b.bin> limit(2)"), "1 , 2");
+        assert_eq!(ok("#define N 1 + 1\n#embed \"b.bin\" __limit__(N + 1)"), "1 , 2 , 255");
+        assert_eq!(ok("#embed \"b.bin\" prefix(9,) suffix(,7) if_empty(5)"), "9 , 1 , 2 , 255 , 0 , 7");
+        assert_eq!(ok("#embed \"b.bin\" limit(0) prefix(9,) if_empty(5)"), "5");
+        assert_eq!(ok("#embed \"e.bin\" prefix(9,) if_empty(5)"), "5");
+        assert_eq!(ok("x\n#embed \"e.bin\"\ny"), "x y");
+        assert_eq!(ok("#define R \"b.bin\" limit(1)\n#embed R"), "1");
+        assert_eq!(ok("#define P 3 ,\n#embed \"b.bin\" limit(1) prefix(P)"), "3 , 1");
+        assert_eq!(
+            ok("__has_embed \n#if __has_embed(\"b.bin\") == __STDC_EMBED_FOUND__ && __has_embed(\"e.bin\") == __STDC_EMBED_EMPTY__ \
+                && __has_embed(\"no.bin\") == __STDC_EMBED_NOT_FOUND__ && __has_embed(\"b.bin\" limit(0)) == 2 \
+                && __has_embed(\"b.bin\" nosuch(1)) == 0 && defined(__has_embed)\nyes\n#endif"),
+            "__has_embed yes"
+        );
+        for bad in [
+            "#embed \"nope.bin\"",
+            "#embed \"b.bin\" limit(-1)",
+            "#embed \"b.bin\" limit(1) limit(1)",
+            "#embed \"b.bin\" nosuch(1)",
+            "#embed \"b.bin\" vendor::thing(1)",
+            "#embed \"b.bin\" limit",
+            "#embed b.bin",
+        ] {
+            assert!(go(bad).1, "{bad}");
+        }
+        // C11: not a directive
+        let mut pp = Pp::new(Std::C11, vec![dir.clone()], &[]);
+        pp.run_text("t.c", "#embed \"b.bin\"", PathBuf::new());
+        assert!(pp.diags.has_errors());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
