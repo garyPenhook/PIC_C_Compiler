@@ -47,6 +47,7 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<float.h>` | the characteristics of the floating types | 9.8.5 |
 | `<stdbool.h>` | `bool`, `true`, `false` | 9.8.6 |
 | `<iso646.h>` | `and`, `or`, `not` and the other alternative spellings | 9.8.6 |
+| `<stdbit.h>` | C23: counting and testing bits (`stdc_count_ones` and the rest) | 9.8.11 |
 | `<stdalign.h>`, `<stdnoreturn.h>` | `alignas`, `alignof`, `noreturn` | 9.8.6 |
 | `<uchar.h>` | `char16_t`, `char32_t` | 9.8.6 |
 | `<assert.h>` | `assert`, `static_assert` | 9.8.10 |
@@ -58,7 +59,7 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<setjmp.h>` | `setjmp`, `longjmp` | 9.10.5 |
 | `<complex.h>` | complex numbers | 9.10.6 |
 
-These are all the headers C99 and C11 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
+These are all the headers C99, C11 and C23 ask of a *freestanding* implementation, which is what `cpic` is (C99 4p6), and the
 parts of `<ctype.h>`, `<string.h>`, `<stdlib.h>`, `<stdio.h>`, `<math.h>` and `<errno.h>` that make sense on a PIC18 with no
 operating system, with `<assert.h>`, `<inttypes.h>`, `<locale.h>` and `<tgmath.h>`.
 
@@ -116,6 +117,16 @@ char *strncat(char *d, const char *s, size_t n);
 
 Each returns `d`.
 
+C23 adds `memccpy`, under every `-std`:
+
+<!-- check: skip -->
+```c
+void *memccpy(void *d, const void *s, int c, size_t n);
+```
+
+`memccpy` copies bytes from `s` to `d` up to and including the first byte equal to `(unsigned char)c`, but at most `n`. It
+returns a pointer to the byte after the copied `c` in `d`, or a null pointer if `c` was not among the first `n` bytes.
+
 ### 9.4.2 Comparing
 
 <!-- check: skip -->
@@ -147,10 +158,14 @@ size_t strlen(const char *s);
   pointer.
 * `strlen` returns the number of characters before the terminating 0.
 
-**The search functions return pointers to `const`.** C99 has them return `char *` and `void *`, which would let a program write
+**The search functions return pointers to `const` (under C99 and C11).** C99 has them return `char *` and `void *`, which would let a program write
 through a pointer into a string literal. Here the string may be in program memory (section 5.3.12), so they return `const char
 *` and `const void *`, which reach both memories. Assign the result to a `const` pointer; to change the character found in an
-array of your own, use its index:
+array of your own, use its index. Under `-std=c23` `memchr`, `strchr`, `strpbrk`, `strrchr` and `strstr` are macros over
+these functions that keep the `const` of the argument (C23 7.26.5): a plain `char *` argument gives a plain `char *` result,
+so `char *p = strchr(buf, 'x');` needs no cast, and a `const` argument gives a pointer to `const`. `(strchr)` and `&strchr`
+still name the function. The argument is evaluated once. `memchr` tells the scalar pointer types apart; for a pointer to a
+structure or a `volatile` object the result keeps `const`.
 
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c
@@ -178,6 +193,16 @@ void *memset(void *d, int c, size_t n);
 ```
 
 Stores `(unsigned char)c` in each of the `n` bytes at `d`, and returns `d`.
+
+C23 adds `memset_explicit`, under every `-std`:
+
+<!-- check: skip -->
+```c
+void memset_explicit(void *d, int c, size_t n);
+```
+
+It stores like `memset`, through a volatile pointer, so the stores stay when the buffer is not read again: use it to clear a
+key or a password. It returns nothing.
 
 ### 9.4.5 Spans, tokens and the locale functions
 
@@ -211,6 +236,9 @@ typedef struct { long long quot; long long rem; } lldiv_t;
 ```
 
 `<stdlib.h>` includes `<stddef.h>` and `<ctype.h>`.
+
+C23 adds `size_t memalignment(const void *p)`: the largest power of two that divides the address `p`, which is 0 for a null
+pointer and at most 0x8000. It is a function of the address the linker gave the object, so a program uses it as a test.
 
 ### 9.5.1 Arithmetic
 
@@ -1271,6 +1299,8 @@ same type here, so `float` is allowed).
 | `max_align_t` | `char` (C11): nothing is aligned to more than a byte |
 | `NULL` | `((void *)0)` |
 | `offsetof(type, member)` | the offset in bytes of `member` in the structure `type` |
+| `nullptr_t` | C23: the type of `nullptr`, 16 bits wide |
+| `unreachable()` | C23 (`-std=c23`): marks a point the program cannot reach. Reaching it stops the program in a loop, as `abort` does |
 
 ### 9.8.3 `<stdint.h>`
 
@@ -1288,6 +1318,10 @@ in `<stdint.h>`: use `__int24` and `__uint24` (section 5.3.1). The limits (`INT8
 `PTRDIFF_MAX`, `SIZE_MAX` = 65535, `WCHAR_MIN`, `WCHAR_MAX`, `WINT_MIN`, `WINT_MAX`, `SIG_ATOMIC_MIN`, `SIG_ATOMIC_MAX`) and the
 constant macros (`INT8_C` ... `UINTMAX_C`) are those of C99 7.18 for these widths.
 
+Under `-std=c23` the widths themselves are macros too (C23 7.22.2): `INT8_WIDTH`, `INT16_WIDTH`, `INT32_WIDTH`, `INT64_WIDTH`,
+the `INT_LEAST` and `INT_FAST` forms of each, `INTPTR_WIDTH` and `PTRDIFF_WIDTH` and `SIZE_WIDTH` (16), `INTMAX_WIDTH` (64),
+`WCHAR_WIDTH` (32), `WINT_WIDTH` (16) and `SIG_ATOMIC_WIDTH` (8).
+
 ### 9.8.4 `<limits.h>`
 
 | Macro | Value |
@@ -1300,7 +1334,14 @@ constant macros (`INT8_C` ... `UINTMAX_C`) are those of C99 7.18 for these width
 | `INT_MIN`, `INT_MAX`, `UINT_MAX` | -32768, 32767, 65535 |
 | `LONG_MIN`, `LONG_MAX`, `ULONG_MAX` | -2147483648, 2147483647, 4294967295 |
 | `LLONG_MIN`, `LLONG_MAX`, `ULLONG_MAX` | -2<sup>63</sup>, 2<sup>63</sup>-1, 2<sup>64</sup>-1 |
+| `CHAR_WIDTH`, `SCHAR_WIDTH`, `UCHAR_WIDTH` (C23) | 8 |
+| `SHRT_WIDTH`, `USHRT_WIDTH`, `INT_WIDTH`, `UINT_WIDTH` (C23) | 16 |
+| `LONG_WIDTH`, `ULONG_WIDTH` (C23) | 32 |
+| `LLONG_WIDTH`, `ULLONG_WIDTH` (C23) | 64 |
+| `BOOL_WIDTH` (C23) | 1 |
+| `BITINT_MAXWIDTH` (C23) | 32: the widest `_BitInt` (Appendix F), where C23 asks at least 64 |
 
+The `_WIDTH` macros and `BITINT_MAXWIDTH` exist under `-std=c23` only, so a C11 program may use those names for its own.
 ### 9.8.5 `<float.h>`
 
 `float`, `double` and `long double` are all IEEE 754 single precision (section 5.3.2), so the `DBL_` and `LDBL_` values are the
@@ -1320,6 +1361,10 @@ constant macros (`INT8_C` ... `UINTMAX_C`) are those of C99 7.18 for these width
 | `FLT_EVAL_METHOD` | 0 (each operation in its own type) |
 | `DECIMAL_DIG`, and in C11 `FLT_DECIMAL_DIG` | 9 |
 | `FLT_HAS_SUBNORM` (C11) | 0: there are no subnormal numbers, so `FLT_TRUE_MIN` is `FLT_MIN` |
+
+Under `-std=c23` `<float.h>` adds `FLT_NORM_MAX` (and the `DBL_` and `LDBL_` forms), which is `FLT_MAX` since there are no
+subnormal numbers, and `FLT_IS_IEC_60559`, which is 0: the format is IEC 60559 binary32, but a result too small is zero, not
+subnormal. `FLT_SNAN` and its relatives are not defined, as there is no signalling NaN.
 
 C asks a little more of `double` than single precision gives (`DBL_DIG` of at least 10); XC8's `double` is single precision
 too.
@@ -1455,6 +1500,32 @@ int main(void)
     return 0;
 }
 ```
+
+### 9.8.11 `<stdbit.h>`
+
+C23, in C, written for the `<stdbit.h>` of 7.18. The fourteen operations exist for `unsigned char` (`_uc`), `unsigned short`
+(`_us`), `unsigned int` (`_ui`), `unsigned long` (`_ul`) and `unsigned long long` (`_ull`):
+
+| Operation | Result |
+|---|---|
+| `stdc_leading_zeros`, `stdc_leading_ones`, `stdc_trailing_zeros`, `stdc_trailing_ones` | the count of zero or one bits at the top or bottom |
+| `stdc_first_leading_zero`, `stdc_first_leading_one`, `stdc_first_trailing_zero`, `stdc_first_trailing_one` | the 1-based place of that bit, 0 if there is none |
+| `stdc_count_zeros`, `stdc_count_ones` | the number of zero or one bits |
+| `stdc_has_single_bit` | whether exactly one bit is set |
+| `stdc_bit_width` | the number of bits needed for the value, 0 for 0 |
+| `stdc_bit_floor`, `stdc_bit_ceil` | the largest power of two not above, and the smallest not below, the value |
+
+`stdc_count_ones_ul(x)` is the function; `stdc_count_ones(x)` picks the one for the type of `x`. `short` and `int` are one
+type to the compiler, so both pick `_ui`. The macros do not take a `_BitInt`. The header also defines
+`__STDC_ENDIAN_LITTLE__`, `__STDC_ENDIAN_BIG__` and `__STDC_ENDIAN_NATIVE__` (little). A function nothing calls costs no
+program memory.
+
+### 9.8.12 `__STDC_VERSION_<HEADER>_H__`
+
+Under `-std=c23` each of `<assert.h>`, `<fenv.h>`, `<float.h>`, `<inttypes.h>`, `<limits.h>`, `<math.h>`, `<stdarg.h>`,
+`<stdbit.h>`, `<stddef.h>`, `<stdint.h>`, `<stdlib.h>`, `<string.h>`, `<tgmath.h>` and `<time.h>` defines
+`__STDC_VERSION_<NAME>_H__` as `202311L`, for instance `__STDC_VERSION_LIMITS_H__` (C23 7.1.2). `<stdckdint.h>` is not
+provided.
 
 ## 9.9 `<math.h>` and `<errno.h>`
 
@@ -1678,7 +1749,10 @@ int main(void)
 | `acos` ... `trunc`, `errno` | `<math.h>`, `<errno.h>` | 9.9 |
 | `imaxabs`, `imaxdiv`, `strtoimax`, `strtoumax`, the `PRI` macros | `<inttypes.h>` | 9.8.7 |
 | `malloc`, `calloc`, `realloc`, `free` | `<stdlib.h>` | 9.5.7 |
+| `memalignment` | `<stdlib.h>` | 9.5 |
+| `memccpy` | `<string.h>` | 9.4.1 |
 | `memchr`, `memcmp`, `memcpy`, `memmove`, `memset` | `<string.h>` | 9.4 |
+| `memset_explicit` | `<string.h>` | 9.4.4 |
 | `setlocale`, `localeconv` | `<locale.h>` | 9.8.8 |
 | `NOP` | `<cpic.h>` | 9.7.7 |
 | `offsetof` | `<stddef.h>` | 9.8.2 |
@@ -1690,6 +1764,7 @@ int main(void)
 | `RESET`, `SLEEP` | `<cpic.h>` | 9.7.8, 9.7.9 |
 | `snprintf`, `sprintf` | `<stdio.h>` | 9.6.3 |
 | `signal`, `raise` | `<signal.h>` | 9.10.2 |
+| `stdc_count_ones`, `stdc_bit_width` and the other `stdc_` operations | `<stdbit.h>` | 9.8.11 |
 | `strftime`, `mktime`, `gmtime`, `localtime`, `asctime`, `ctime`, `difftime` | `<time.h>` | 9.10.1 |
 | `strcat`, `strncat`, `strcpy`, `strncpy` | `<string.h>` | 9.4.1 |
 | `strchr`, `strrchr`, `strstr`, `strlen` | `<string.h>` | 9.4.3 |
@@ -1697,6 +1772,7 @@ int main(void)
 | `strcoll`, `strcspn`, `strerror`, `strpbrk`, `strspn`, `strtok`, `strxfrm` | `<string.h>` | 9.4.5 |
 | `strtof`, `strtod`, `strtol`, `strtoll`, `strtoul`, `strtoull` | `<stdlib.h>` | 9.5.2 |
 | `tolower`, `toupper` | `<ctype.h>` | 9.3 |
+| `unreachable` | `<stddef.h>` | 9.8.2 |
 | `va_arg`, `va_copy`, `va_end`, `va_start` | `<stdarg.h>` | 9.8.1, 5.8.5 |
 | `vprintf`, `vsnprintf`, `vsprintf` | `<stdio.h>` | 9.6.5 |
 | `setjmp`, `longjmp` | `<setjmp.h>` | 9.10.5 |

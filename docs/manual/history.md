@@ -8,7 +8,7 @@ change (section 1.4).
 
 | Revision | Date | Description |
 |---|---|---|
-| AL | December 2026 | For `cpic` 0.21.0: Appendix F, new, lists what `cpic` supports of C11 and of C23, feature by feature; `-std=c23` now has most of C23's language and preprocessor (sections 2.2, 4.6.2 and 5.1). |
+| AL | December 2026 | For `cpic` 0.21.0: Appendix F, new, lists what `cpic` supports of C11 and of C23, feature by feature; `-std=c23` now has most of C23's language and preprocessor (sections 2.2, 4.6.2 and 5.1) and its freestanding library: `<stdbit.h>`, `memccpy`, `memset_explicit`, `memalignment`, `unreachable`, the `const`-keeping string searches, the `_WIDTH` macros, the new `<float.h>` macros and `__STDC_VERSION_<HEADER>_H__` (sections 9.4, 9.5, 9.8.2 to 9.8.5, 9.8.11 and 9.8.12). |
 | AK | December 2026 | For `cpic` 0.20.0: `_Complex` and `<complex.h>`, `<setjmp.h>` (sections 9.10.5 and 9.10.6), `<time.h>`, `<signal.h>`, `<fenv.h>`, `<wchar.h>` and `<wctype.h>` (section 9.10), and `<tgmath.h>` for complex arguments (section 9.8.9). |
 | AJ | December 2026 | For `cpic` 0.19.3: the `W-AT` warning for an address the part does not have (sections 5.4.5 and `W-AT`), and IDLOC locations of the PIC18 K22 (section 5.2.4.3). |
 | AI | December 2026 | For `cpic` 0.19.2: version numbers only; the change is to the size of the code generated and the RAM it uses. |
