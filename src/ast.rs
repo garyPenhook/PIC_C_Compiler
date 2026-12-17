@@ -312,6 +312,8 @@ pub enum ExprK {
     /// `nullptr` (C23), spelt `__cpic_nullptr` after the keywords are read.
     Nullptr,
     Str(Vec<u8>),
+    /// A string with a `u8` prefix under C23: an array of `char8_t`, which is `unsigned char`.
+    Str8(Vec<u8>),
     /// `__func__`: the name of the function being read.
     FuncName(Vec<u8>),
     /// `L"..."`, `u"..."` or `U"..."`: the units without the terminating zero.

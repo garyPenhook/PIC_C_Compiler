@@ -84,7 +84,7 @@ of constants is enough; a large file then wants a direct path to the constant ta
 | Feature | Note |
 |---|---|
 | digit separators `1'000` | `lex.rs`; done |
-| `u8'a'` of type `char8_t`; `u8""` of `char8_t` | `char8_t` is `unsigned char`. `u8'a'` is done, with `char8_t` in `<uchar.h>`. `u8""` is still `char[]`, which is the same thing while plain `char` is unsigned (the default); with `-fsigned-char` it is not |
+| `u8'a'` of type `char8_t`; `u8""` of `char8_t` | `char8_t` is `unsigned char`. Done: `u8'a'`, and a string with a `u8` prefix (also one joined to a plain one) is an array of `unsigned char` under C23, whatever plain `char` is; `char8_t` is in `<uchar.h>`. An array of either kind of character takes it as an initialiser |
 | `nullptr`, `nullptr_t` | 6.3.2.4; done. `nullptr_t` is a type of its own (`CTy::nullptr_t`: a 16-bit pointer to a marker no program can name), so `_Generic` tells it from every pointer type (*Modern C* 18.3). It converts to any pointer type and to `bool`; nothing else converts to it; `?:` of it and a pointer gives the pointer. It takes no integer cast yet |
 | `static_assert` with no message; `thread_local` | the message was optional already, done; `thread_local` stays refused (`__STDC_NO_THREADS__`) |
 | a label before a declaration | parser; done |

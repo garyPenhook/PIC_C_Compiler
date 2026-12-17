@@ -2148,4 +2148,13 @@ fn c23_small_changes() {
     no("int main(void) { int \\u0041 = 0; return 0; }");
     // the same under C11, where they are implementation-defined
     accepts("int π = 3; int main(void) { return π - 3; }");
+    // u8"..." is an array of char8_t, which is unsigned char, whatever plain char is
+    let signed = |src: &str| build_with(src, |o| { o.std = Std::C23; o.unsigned_char = false; });
+    let types = "#include <uchar.h>\nstatic_assert(_Generic(u8\"a\", char8_t *: 1, default: 3) == 1 && sizeof u8\"ab\" == 3 && sizeof(u8\"é\") == 3 && _Generic(\"a\" u8\"b\", unsigned char *: 1, default: 2) == 1); int main(void) { char8_t s[] = u8\"ab\"; char c[] = u8\"é\"; unsigned char u[3] = u8\"é\"; return s[1] - 98 + (c[0] != u[0]); }";
+    ok(types);
+    let o = signed(types);
+    assert!(o.program.is_some(), "{}", o.report);
+    ok("int main(void) { const unsigned char *p = u8\"x\"; return p[0] - 120; }");
+    // plain char strings stay char: signed when plain char is
+    assert!(signed("static_assert(_Generic(\"a\", char *: 1, unsigned char *: 3, default: 2) == 1 && _Generic(u8\"a\", char *: 1, unsigned char *: 3, default: 2) == 3); int main(void) { return 0; }").program.is_some());
 }

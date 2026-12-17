@@ -14,6 +14,8 @@ type R<T> = Result<T, ()>;
 /// The text of adjacent string literals.
 enum StrLit {
     Narrow(Vec<u8>),
+    /// Some part had the prefix `u8`, under C23.
+    Utf8(Vec<u8>),
     Wide(Vec<u32>, WKind),
 }
 
@@ -1694,7 +1696,7 @@ impl Parser<'_> {
     fn string_literal(&mut self) -> R<Vec<u8>> {
         let span = self.peek().span;
         match self.string_literal_any()? {
-            StrLit::Narrow(b) => Ok(b),
+            StrLit::Narrow(b) | StrLit::Utf8(b) => Ok(b),
             StrLit::Wide(..) => self.err(span, "a wide string literal is not allowed here"),
         }
     }
@@ -1728,7 +1730,7 @@ impl Parser<'_> {
                 for (t, _, _) in &parts {
                     out.extend(unescape(body_of(&t.text), t.span, self.diags));
                 }
-                Ok(StrLit::Narrow(out))
+                Ok(if self.c23 && parts.iter().any(|p| p.2) { StrLit::Utf8(out) } else { StrLit::Narrow(out) })
             }
             Some(k) => {
                 let mut out = Vec::new();
@@ -1807,6 +1809,7 @@ impl Parser<'_> {
             Tk::Str => Ok(Expr {
                 k: match self.string_literal_any()? {
                     StrLit::Narrow(b) => ExprK::Str(b),
+                    StrLit::Utf8(b) => ExprK::Str8(b),
                     StrLit::Wide(u, k) => ExprK::WStr(u, k),
                 },
                 span,

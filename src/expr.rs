@@ -987,6 +987,7 @@ impl Lower<'_> {
             | ExprK::Char8(_)
             | ExprK::Nullptr
             | ExprK::Str(_)
+            | ExprK::Str8(_)
             | ExprK::FuncName(_)
             | ExprK::WStr(..)
             | ExprK::Ident(_)
@@ -1053,9 +1054,9 @@ impl Lower<'_> {
             }
             _ => {}
         }
-        if let ExprK::Str(b) | ExprK::FuncName(b) = &e.k {
+        if let ExprK::Str(b) | ExprK::Str8(b) | ExprK::FuncName(b) = &e.k {
             return Some(CTy::Array(
-                Box::new(CTy::Int(8, !self.opts.unsigned_char)),
+                Box::new(CTy::Int(8, !self.opts.unsigned_char && !matches!(e.k, ExprK::Str8(_)))),
                 Len::Known(b.len() as u32 + 1),
             ));
         }
@@ -2298,11 +2299,12 @@ impl Lower<'_> {
                 };
                 Some(self.cv(INT, k))
             }
-            ExprK::Str(bytes) => {
-                // a string literal is an array of `char` in program memory; used as a value it is a pointer to its first byte
+            ExprK::Str(bytes) | ExprK::Str8(bytes) => {
+                // a string literal is an array of `char` in program memory; used as a value it is a pointer to its first byte.
+                // `u8"..."` is one of `char8_t`, which is `unsigned char` (C23)
                 let mut data = bytes.clone();
                 data.push(0);
-                let ch = CTy::Int(8, !self.opts.unsigned_char);
+                let ch = CTy::Int(8, !self.opts.unsigned_char && !matches!(e.k, ExprK::Str8(_)));
                 Some(self.flash_string(data, ch))
             }
             ExprK::FuncName(name) => Some(self.func_name_value(name)),
@@ -2432,11 +2434,11 @@ impl Lower<'_> {
         };
         let r = if is_obj {
             self.lval(e).map(|l| (l.ty, l.q))
-        } else if let ExprK::Str(b) | ExprK::FuncName(b) = &e.k {
+        } else if let ExprK::Str(b) | ExprK::Str8(b) | ExprK::FuncName(b) = &e.k {
             // a literal is a `char` array, `__func__` a `const char` one
             Some((
                 CTy::Array(
-                    Box::new(CTy::Int(8, !self.opts.unsigned_char)),
+                    Box::new(CTy::Int(8, !self.opts.unsigned_char && !matches!(e.k, ExprK::Str8(_)))),
                     Len::Known(b.len() as u32 + 1),
                 ),
                 Quals { is_const: matches!(e.k, ExprK::FuncName(_)), ..Quals::default() },
@@ -2738,10 +2740,10 @@ impl Lower<'_> {
             UnOp::AddrOf if matches!(&x.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) => {
                 self.rv(x)
             }
-            UnOp::AddrOf if matches!(x.k, ExprK::Str(_) | ExprK::FuncName(_) | ExprK::WStr(..)) => {
+            UnOp::AddrOf if matches!(x.k, ExprK::Str(_) | ExprK::Str8(_) | ExprK::FuncName(_) | ExprK::WStr(..)) => {
                 // `&"ab"`, and so `&__func__`: a pointer to the whole array
                 let n = match &x.k {
-                    ExprK::Str(b) | ExprK::FuncName(b) => b.len(),
+                    ExprK::Str(b) | ExprK::Str8(b) | ExprK::FuncName(b) => b.len(),
                     ExprK::WStr(u, _) => u.len(),
                     _ => unreachable!(),
                 } as u32 + 1;
@@ -4697,7 +4699,7 @@ impl Lower<'_> {
             self.err("E-ARGS", span, format!("'{name}' needs a format string"));
             return None;
         };
-        let (ExprK::Str(fmt) | ExprK::FuncName(fmt)) = &fe.k else {
+        let (ExprK::Str(fmt) | ExprK::Str8(fmt) | ExprK::FuncName(fmt)) = &fe.k else {
             let d = self.diags.error_with(
                 "E-PRINTF",
                 fe.span,

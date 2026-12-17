@@ -2298,7 +2298,7 @@ impl<'a> Lower<'a> {
             && let Some(slots) = self.quietly(|l| l.flat_init(&ty, init, span, true))
             && slots.iter().all(|s| match s {
                 None | Some(Slot::Const(0)) => true,
-                Some(Slot::Expr(e)) => matches!(e.k, ExprK::Str(_)),
+                Some(Slot::Expr(e)) => matches!(e.k, ExprK::Str(_) | ExprK::Str8(_)),
                 _ => false,
             })
             && slots.iter().any(|s| matches!(s, Some(Slot::Expr(_))))
@@ -2496,7 +2496,7 @@ impl<'a> Lower<'a> {
         };
         let one = match ty {
             CTy::Array(el, _) => match &e.k {
-                ExprK::Str(_) => matches!(**el, CTy::Int(8, _)),
+                ExprK::Str(_) | ExprK::Str8(_) => matches!(**el, CTy::Int(8, _)),
                 ExprK::WStr(_, w) => **el == wide_ty(*w),
                 _ => false,
             },
@@ -2545,7 +2545,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn infer_len(&mut self, elem: &CTy, init: &Init) -> Option<u32> {
         match unbraced(elem, init) {
             Init::Expr(Expr {
-                k: ExprK::Str(s), ..
+                k: ExprK::Str(s) | ExprK::Str8(s), ..
             }) if matches!(elem, CTy::Int(8, _)) => Some(s.len() as u32 + 1),
             Init::Expr(Expr {
                 k: ExprK::WStr(u, w),
@@ -2612,7 +2612,7 @@ impl<'a> Lower<'a> {
             (
                 CTy::Array(..),
                 Init::Expr(Expr {
-                    k: ExprK::Str(s),
+                    k: ExprK::Str(s) | ExprK::Str8(s),
                     span: ssp,
                 }),
             ) => {
@@ -2766,7 +2766,7 @@ impl<'a> Lower<'a> {
                 (
                     CTy::Array(..),
                     Init::Expr(Expr {
-                        k: ExprK::Str(s),
+                        k: ExprK::Str(s) | ExprK::Str8(s),
                         span,
                     }),
                 ) => {
@@ -3356,7 +3356,7 @@ impl<'a> Lower<'a> {
                     *pos += 1;
                 }
                 Init::Expr(Expr {
-                    k: ExprK::Str(s),
+                    k: ExprK::Str(s) | ExprK::Str8(s),
                     span,
                 }) if matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _))) => {
                     let n = ty.size()? as usize;
@@ -6036,7 +6036,7 @@ fn unbraced<'a>(elem: &CTy, init: &'a Init) -> &'a Init {
         && desig.is_empty()
         && match &e.k {
             // `__func__` as well, to be refused as an array's initialiser rather than taken for its first element
-            ExprK::Str(_) | ExprK::FuncName(_) => matches!(elem, CTy::Int(8, _)),
+            ExprK::Str(_) | ExprK::Str8(_) | ExprK::FuncName(_) => matches!(elem, CTy::Int(8, _)),
             ExprK::WStr(_, w) => *elem == wide_ty(*w),
             _ => false,
         }
