@@ -92,7 +92,7 @@ of constants is enough; a large file then wants a direct path to the constant ta
 | `int f()` means `int f(void)` | a call with arguments is an error under C23; done |
 | a storage class in a compound literal | `static`, `register`, `constexpr`. `static` and `register` done (*Modern C* 13.2, `tests/c/conf23_literals.c`); `constexpr` comes with step 4.6 |
 | `int a[n] = {}` | the one initialiser a variable length array may have (6.7.11). Done: a loop that zeroes the bytes once their number is known (`tests/c/conf23_vla.c`) |
-| the same tag declared again with the same members | 6.2.7; refused today. Needs the compatibility rules |
+| the same tag declared again with the same members | 6.7.3.4, 6.2.7. Done in one scope: a second definition with the same members is the first type (a header read twice, a copied definition). Not done across scopes: `struct S` defined again inside a function is a type of its own, so a pointer to it and one to the outer `struct S` do not convert. Equality of `CTy::Agg` is by definition, and 6.2.7 would make it by members |
 | identifiers with `XID_Start`/`XID_Continue` characters, as UTF-8 or `\u` | 6.4.2; refused today. Needed by C99 as well |
 
 ### 4. Types (L)

@@ -2124,4 +2124,18 @@ fn c23_small_changes() {
     no("int f(int n) { int a[n] = { 1 }; return a[0]; } int main(void) { return f(2); }");
     no("int f(int n) { int a[n] = 0; return a[0]; } int main(void) { return f(2); }");
     rejects("int f(int n) { int a[n] = {}; return a[0]; } int main(void) { return f(2); }", "E-VLA");
+    // a tag defined again with the same members is the same type
+    ok("struct S { int a; char b; }; struct S { int a; char b; }; int main(void) { struct S x = { 1, 2 }; return x.a - 1; }");
+    ok("struct N { struct N *next; int v; }; struct N { struct N *next; int v; }; static_assert(sizeof(struct N) == sizeof(struct N)); int main(void) { struct N a = { 0, 1 }; return a.next != nullptr; }");
+    ok("union U { int i; char c[2]; }; union U { int i; char c[2]; }; int main(void) { union U u = { 3 }; return u.i - 3; }");
+    ok("struct S { int a; }; void f(struct S *p) { p->a = 1; } struct S { int a; }; int main(void) { struct S s; f(&s); return s.a - 1; }");
+    ok("struct B { int x : 3; unsigned y : 5; }; struct B { int x : 3; unsigned y : 5; }; int main(void) { struct B b = { 1, 2 }; return b.y - 2; }");
+    ok("int main(void) { struct S { int a; }; struct S { int a; }; struct S s = { 1 }; return s.a - 1; }");
+    no("struct S { int a; }; struct S { int a; int b; }; int main(void) { return 0; }");
+    no("struct S { int a; char b; }; struct S { char b; int a; }; int main(void) { return 0; }");
+    no("struct S { int a; }; struct S { long a; }; int main(void) { return 0; }");
+    no("struct S { int a; }; struct S { int b; }; int main(void) { return 0; }");
+    no("struct S { int a; }; union S { int a; }; int main(void) { return 0; }");
+    // C11 still refuses it
+    rejects("struct S { int a; }; struct S { int a; }; int main(void) { return 0; }", "E-DECL");
 }

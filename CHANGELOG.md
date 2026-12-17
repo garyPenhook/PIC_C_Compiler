@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `-std=c23`: a `struct` or `union` defined again in the same scope, with the same members, is the type already defined; with
+  other members it is still an error. Under C11 any second definition is an error.
 * `-std=c23`: a variable length array may be initialised with `{}`, which zeroes it. Any other initialiser is still an error.
 * `-std=c23`: a compound literal may have the storage class `static` or `register`: `&(static int){ 0 }` is one object that keeps
   its value from visit to visit. In a cast, `sizeof` or any other type name a storage class is still an error.

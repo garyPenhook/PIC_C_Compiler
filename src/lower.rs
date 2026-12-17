@@ -752,7 +752,26 @@ impl<'a> Lower<'a> {
         let ty = CTy::Agg(rc.clone());
         self.agg_types.insert(a.id, ty.clone());
         let Some(body) = &a.body else { return Some(ty) };
-        if rc.def.borrow().is_some() || self.defining.contains(&rc.id) {
+        // C23 (6.7.3.4): a definition of the same tag again, with the same members, declares the same type. It is laid out
+        // as a type of its own, and compared with the first when it is done
+        let mut redef = None;
+        let (rc, ty) = if self.opts.std == Std::C23 && rc.def.borrow().is_some() && !self.defining.contains(&rc.id) {
+            let fresh = Rc::new(AggTy {
+                id: self.next_agg,
+                is_union: a.is_union,
+                tag: a.tag.clone(),
+                def: std::cell::RefCell::new(None),
+                ll: None,
+                complex: false,
+                nullptr: false,
+            });
+            self.next_agg += 1;
+            redef = Some(ty.clone());
+            (fresh.clone(), CTy::Agg(fresh))
+        } else {
+            (rc, ty)
+        };
+        if redef.is_none() && (rc.def.borrow().is_some() || self.defining.contains(&rc.id)) {
             self.err(
                 "E-DECL",
                 a.span,
@@ -896,6 +915,14 @@ impl<'a> Lower<'a> {
             flexible,
             align,
         });
+        if let Some(first) = redef {
+            if !compatible(&first, &ty) {
+                self.err("E-DECL", a.span, format!("the {kind} '{tag}' is already defined, and with other members"));
+                return None;
+            }
+            self.agg_types.insert(a.id, first.clone());
+            return Some(first);
+        }
         self.complete_objects(&ty);
         Some(ty)
     }
