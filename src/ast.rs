@@ -305,6 +305,8 @@ pub enum ExprK {
     Char(i64),
     /// `L'x'`, `u'x'` or `U'x'`: the code, and which of the three.
     WChar(i64, WKind),
+    /// `u8'x'` (C23): a `char8_t`, which is `unsigned char`.
+    Char8(i64),
     Str(Vec<u8>),
     /// `__func__`: the name of the function being read.
     FuncName(Vec<u8>),

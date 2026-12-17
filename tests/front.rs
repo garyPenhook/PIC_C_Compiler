@@ -2081,4 +2081,10 @@ fn c23_small_changes() {
     no("int main(void) { int x = nullptr * 2; return x; }");
     // `(void *)0` is a null pointer constant for a function pointer too, in C11 as well
     accepts("#include <stddef.h>\nvoid (*f)(void) = NULL; int main(void) { f = (void *)0; return f == NULL; }");
+    // u8'x': a char8_t, which is unsigned char
+    ok("#include <uchar.h>\nstatic_assert(u8'a' == 97 && u8'\\xFF' == 255 && sizeof u8'a' == 1 && _Generic(u8'a', unsigned char: 1, default: 0) && _Generic(u8'a', char8_t: 1, default: 0), \"u8\"); int main(void) { return 0; }");
+    ok("#if u8'a' != 97\n#error\n#endif\nint main(void) { unsigned char c = u8'z'; return c - 122; }");
+    no("int main(void) { return u8'\\u00e9'; }");
+    no("int main(void) { return u8''; }");
+    rejects("int main(void) { return u8'a'; }", "E-SYNTAX");
 }

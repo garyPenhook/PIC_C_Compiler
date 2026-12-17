@@ -503,12 +503,19 @@ pub fn body_of(text: &str) -> &str {
 pub fn char_value(text: &str, span: Span, diags: &mut Diagnostics) -> i64 {
     if !text.starts_with('\'') {
         let Some(kind) = wide_kind(prefix_of(text)) else {
-            diags.error(
-                "E-LEX",
-                span,
-                "a character constant with the prefix 'u8' is not supported (it is C23)",
-            );
-            return 0;
+            // `u8'x'` (C23 6.4.5): one UTF-8 code unit, a `char8_t`
+            let bytes = unescape(body_of(text), span, diags);
+            return match bytes.as_slice() {
+                [b] => i64::from(*b),
+                [] => {
+                    diags.error("E-LEX", span, "empty character constant");
+                    0
+                }
+                _ => {
+                    diags.error("E-LEX", span, "this character does not fit one char8_t (it is several UTF-8 code units)");
+                    0
+                }
+            };
         };
         return wide_char_value(text, kind, span, diags);
     }

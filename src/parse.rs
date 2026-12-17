@@ -1754,9 +1754,14 @@ impl Parser<'_> {
             }
             Tk::Char => {
                 self.next();
+                let u8_prefix = prefix_of(&t.text) == "u8";
+                if u8_prefix && !self.c23 {
+                    return self.err(span, "a character constant with the prefix 'u8' is C23 (-std=c23)");
+                }
                 let v = char_value(&t.text, span, self.diags);
                 let k = match wide_kind(prefix_of(&t.text)) {
                     Some(w) => ExprK::WChar(v, w),
+                    None if u8_prefix => ExprK::Char8(v),
                     None => ExprK::Char(v),
                 };
                 Ok(Expr { k, span })

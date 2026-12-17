@@ -971,6 +971,7 @@ impl Lower<'_> {
             | ExprK::Float(..)
             | ExprK::Char(_)
             | ExprK::WChar(..)
+            | ExprK::Char8(_)
             | ExprK::Str(_)
             | ExprK::FuncName(_)
             | ExprK::WStr(..)
@@ -2292,6 +2293,7 @@ impl Lower<'_> {
             }
             ExprK::FuncName(name) => Some(self.func_name_value(name)),
             ExprK::WChar(v, k) => Some(self.cv(wide_ty(*k), i128::from(*v))),
+            ExprK::Char8(v) => Some(self.cv(CTy::Int(8, false), i128::from(*v))),
             ExprK::WStr(units, k) => {
                 // the same, with elements of 16 or 32 bits, least significant byte first
                 let el = wide_ty(*k);
