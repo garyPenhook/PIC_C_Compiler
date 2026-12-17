@@ -268,4 +268,22 @@ static const char *strerror(int e)
     default: return "unknown error";
     }
 }
+
+#if __STDC_VERSION__ >= 202311L
+/* C23 7.26.5: the search functions return a pointer to `const` for a pointer to `const` and to a plain object for a plain
+   one. The functions above return `const` (a `const` pointer reaches both RAM and program memory, ADR 0003), so these
+   macros give the result the qualifier of the argument; `(strchr)(...)` and `&strchr` still name the function. The
+   argument is evaluated once. A type that is not listed (a `volatile char *`) keeps the `const` result. */
+#define __STRING_SEARCH(T, fn, s, ...) _Generic((s), T *: (T *)fn(s, __VA_ARGS__), default: fn(s, __VA_ARGS__))
+/* memchr takes any object pointer: those of the scalar types are told apart; a structure pointer keeps the `const` result */
+#define memchr(s, c, n) \
+    _Generic((s), void *: (void *)memchr(s, c, n), char *: (void *)memchr(s, c, n), int *: (void *)memchr(s, c, n), \
+        unsigned int *: (void *)memchr(s, c, n), long *: (void *)memchr(s, c, n), \
+        unsigned long *: (void *)memchr(s, c, n), long long *: (void *)memchr(s, c, n), \
+        unsigned long long *: (void *)memchr(s, c, n), float *: (void *)memchr(s, c, n), default: memchr(s, c, n))
+#define strchr(s, c) __STRING_SEARCH(char, strchr, s, c)
+#define strrchr(s, c) __STRING_SEARCH(char, strrchr, s, c)
+#define strpbrk(s, set) __STRING_SEARCH(char, strpbrk, s, set)
+#define strstr(s, sub) __STRING_SEARCH(char, strstr, s, sub)
+#endif
 #endif

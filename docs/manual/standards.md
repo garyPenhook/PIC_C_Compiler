@@ -190,6 +190,7 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `<uchar.h>`: `char8_t` (7.30) | Supported | |
 | `<stdbit.h>` (7.18) | Built in, in C: all operations for `unsigned char`, `short`/`int`, `long` and `long long`, and the type-generic macros (not for bit-precise integers) | `exec::conf23_stdbit` |
 | `<stdckdint.h>` (7.20) | Not provided | |
+| `<string.h>`: `memchr`, `strchr`, `strpbrk`, `strrchr`, `strstr` keep the `const` of the argument (7.26.5) | Supported | `-std=c23` only, as macros; `exec::conf23_strconst` |
 | `<string.h>`: `memccpy`, `memset_explicit` | Supported, under every `-std` | `exec::conf23_string` |
 | `<string.h>`: `strdup`, `strndup` | Not provided | Need the heap; not asked of a freestanding implementation |
 | `<stdlib.h>`: `memalignment` | Supported | `exec::conf23_memalign` |

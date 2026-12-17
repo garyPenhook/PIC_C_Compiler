@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* `-std=c23`: `memchr`, `strchr`, `strpbrk`, `strrchr` and `strstr` return a pointer to a plain object for a plain argument and
+  a pointer to `const` for a `const` one, so `char *p = strchr(buf, 'x');` needs no cast. They are macros over the functions,
+  which `(strchr)` and `&strchr` still name; the argument is evaluated once. `memchr` tells the scalar pointer types apart; a
+  pointer to a structure or a `volatile` object keeps the `const` result. Under C99 and C11 they return `const` as before.
 * `<stdlib.h>`: `memalignment` (C23), the largest power of two that divides an address (0 for a null pointer, at most 0x8000).
   `<stddef.h>`: `unreachable()` under `-std=c23`; reaching it stops the program in a loop, as `abort` does.
 * `<string.h>`: `memccpy` and `memset_explicit` (C23), both required of a freestanding implementation. `memset_explicit` stores
