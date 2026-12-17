@@ -91,7 +91,7 @@ of constants is enough; a large file then wants a direct path to the constant ta
 | `void f(...)`; `va_start(ap)` | only the first argument of `va_start` is evaluated (7.16.1.4); ADR 0006: the argument area no longer follows a named parameter. Done, with `tests/c/conf23_varargs.c` run in the simulator (a `// std: c23` line in a test's header selects the standard) |
 | `int f()` means `int f(void)` | a call with arguments is an error under C23; done |
 | a storage class in a compound literal | `static`, `register`, `constexpr`. `static` and `register` done (*Modern C* 13.2, `tests/c/conf23_literals.c`); `constexpr` comes with step 4.6 |
-| `int a[n] = {}` | the one initialiser a variable length array may have (6.7.11); refused today, as C11 requires |
+| `int a[n] = {}` | the one initialiser a variable length array may have (6.7.11). Done: a loop that zeroes the bytes once their number is known (`tests/c/conf23_vla.c`) |
 | the same tag declared again with the same members | 6.2.7; refused today. Needs the compatibility rules |
 | identifiers with `XID_Start`/`XID_Continue` characters, as UTF-8 or `\u` | 6.4.2; refused today. Needed by C99 as well |
 

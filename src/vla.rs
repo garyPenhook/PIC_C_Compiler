@@ -14,7 +14,7 @@
 //! scope they leave (`vla_release`). A pool that is too small makes the program reset, as an overflow of the software stack
 //! does (ADR 0008).
 //!
-//! A variable length array cannot be initialised, `static`, `extern`, a member, or reach an interrupt routine, and a
+//! A variable length array cannot be initialised (C23 allows `= {}`, which zeroes it), `static`, `extern`, a member, or reach an interrupt routine, and a
 //! variably modified type cannot have linkage (all diagnosed, E-VLA). A parameter `int a[n]` is a pointer, as always, and
 //! its `n` is not evaluated.
 //!
@@ -338,7 +338,7 @@ impl Lower<'_> {
     }
 
     /// `T name[n];` in a function: `ty` is the array, its size already worked out.
-    pub(crate) fn declare_vla(&mut self, name: &str, span: Span, ty: CTy, q: Quals) {
+    pub(crate) fn declare_vla(&mut self, name: &str, span: Span, ty: CTy, q: Quals, zero: bool) {
         let CTy::Array(elem, Len::Runtime(Some(bytes))) = &ty else {
             return;
         };
@@ -402,6 +402,27 @@ impl Lower<'_> {
         self.emit(St::Assign(var_place(top, 16), bin(BinKind::Add, load16(top), load16(bytes), 16)));
         let number = self.vm_name();
         self.vm_base.insert(number, p);
+        if zero {
+            // `= {}` (C23 6.7.11): every byte is zero. A loop over the bytes, since their number is known only now
+            let i = self.temp(16, false);
+            self.span = span;
+            self.emit(St::Assign(var_place(i, 16), konst(0, 16, false)));
+            let byte = Place {
+                base: Base::Ptr(p),
+                off: 0,
+                bit: None,
+                idx: Some(Box::new(load16(i))),
+                dbit: None,
+                ty: Ty::Int(8, false),
+            };
+            let at = |st| S { st, span };
+            let body = vec![
+                at(St::Assign(byte, konst(0, 8, false))),
+                at(St::Assign(var_place(i, 16), bin(BinKind::Add, load16(i), konst(1, 16, false), 16))),
+            ];
+            let more = Ex::boolean(ExK::Cmp(CmpKind::Lt, Box::new(load16(i)), Box::new(load16(bytes))));
+            self.emit(St::While(more, body));
+        }
         let ob = Obj {
             ty,
             q,

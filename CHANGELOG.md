@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* `-std=c23`: a variable length array may be initialised with `{}`, which zeroes it. Any other initialiser is still an error.
 * `-std=c23`: a compound literal may have the storage class `static` or `register`: `&(static int){ 0 }` is one object that keeps
   its value from visit to visit. In a cast, `sizeof` or any other type name a storage class is still an error.
 * `-std=c23`: `va_start(ap)` with no second argument (one given is not used, and need not name a parameter), and a variadic

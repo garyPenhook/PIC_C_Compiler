@@ -3708,15 +3708,14 @@ impl<'a> Lower<'a> {
                 continue;
             }
             if self.fid.is_some() && ty.is_vla() {
-                if it.init.is_some() {
-                    self.err(
-                        "E-VLA",
-                        nspan,
-                        format!("the variable length array '{name}' cannot be initialised"),
-                    );
+                // C23 gives it one initialiser: `{}` (6.7.11)
+                let empty = matches!(&it.init, Some(Init::List(items, _)) if items.is_empty());
+                if it.init.is_some() && !(empty && self.opts.std == Std::C23) {
+                    let why = if empty { "cannot be initialised before C23" } else { "can only be initialised with {} (C23)" };
+                    self.err("E-VLA", nspan, format!("the variable length array '{name}' {why}"));
                     continue;
                 }
-                self.declare_vla(&name, nspan, ty, q);
+                self.declare_vla(&name, nspan, ty, q, empty);
                 continue;
             }
             // the initialiser of a type that lost a member would only be told that it does not fit

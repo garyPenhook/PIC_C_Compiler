@@ -28,7 +28,7 @@ globals: `__vla_pool`, `--vla-size` bytes (256 by default), and `__vla_top`, the
   filled in once the label has been seen. A `for` is a scope of its own, for an array declared in its first clause.
 * Any dimension may vary, in pointers, typedefs and parameters too (C23 requires these types even where it lets a compiler
   leave out the arrays). As C99 6.7.5.2 and 6.8.6.1 say, only a name without linkage has such a type, a variable length
-  array is automatic, and no jump enters the scope of a name declared with one. It cannot be initialised or be a member.
+  array is automatic, and no jump enters the scope of a name declared with one. It cannot be initialised (under C23 `= {}` zeroes it) or be a member.
   A parameter `int a[n]` is the pointer it always was, and that `n` is not evaluated.
 * The pool and its offset are shared by the whole program, so a function an interrupt routine can reach may not declare an
   array (`E-VLA`).

@@ -2118,4 +2118,10 @@ fn c23_small_changes() {
     no("int main(void) { int *p = &(register int){ 1 }; return *p; }");
     // C11: a type name takes no storage class
     rejects("int main(void) { int *q = &(static int){ 1 }; return *q; }", "E-SYNTAX");
+    // a variable length array may be initialised with {} only
+    ok("int f(int n) { int a[n] = {}; return a[0]; } int main(void) { return f(2); }");
+    ok("int f(int n, int m) { int a[n][m] = {}; return a[0][0]; } int main(void) { return f(2, 3); }");
+    no("int f(int n) { int a[n] = { 1 }; return a[0]; } int main(void) { return f(2); }");
+    no("int f(int n) { int a[n] = 0; return a[0]; } int main(void) { return f(2); }");
+    rejects("int f(int n) { int a[n] = {}; return a[0]; } int main(void) { return f(2); }", "E-VLA");
 }
