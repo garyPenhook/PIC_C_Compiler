@@ -83,13 +83,13 @@ of constants is enough; a large file then wants a direct path to the constant ta
 
 | Feature | Note |
 |---|---|
-| digit separators `1'000` | `lex.rs` |
+| digit separators `1'000` | `lex.rs`; done |
 | `u8'a'` of type `char8_t`; `u8""` of `char8_t` | `char8_t` is `unsigned char` |
 | `nullptr`, `nullptr_t` | 6.3.2.4; converts to any pointer and to `bool` |
-| `static_assert` with no message; `thread_local` | `thread_local` stays refused (`__STDC_NO_THREADS__`) |
-| a label before a declaration | parser |
+| `static_assert` with no message; `thread_local` | the message was optional already, done; `thread_local` stays refused (`__STDC_NO_THREADS__`) |
+| a label before a declaration | parser; done |
 | `void f(...)`; `va_start(ap)` | only the first argument of `va_start` is evaluated (7.16.1.4); ADR 0006: the argument area no longer follows a named parameter |
-| `int f()` means `int f(void)` | a call with arguments is an error under C23 |
+| `int f()` means `int f(void)` | a call with arguments is an error under C23; done |
 | a storage class in a compound literal | `static`, `register`, `constexpr` |
 | `int a[n] = {}` | the one initialiser a variable length array may have (6.7.11); refused today, as C11 requires |
 | the same tag declared again with the same members | 6.2.7; refused today. Needs the compatibility rules |

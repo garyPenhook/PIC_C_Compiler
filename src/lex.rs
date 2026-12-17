@@ -255,9 +255,14 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
             i += 1;
             while i < cs.len() {
                 let d = cs[i].0;
+                // a digit separator (C23 6.4.4.1): `'` between two digits, kept in the spelling
+                let separator = d == '\''
+                    && cs[i - 1].0.is_ascii_hexdigit()
+                    && at(i + 1).is_some_and(|n| n.is_ascii_hexdigit());
                 if (matches!(d, '+' | '-') && matches!(cs[i - 1].0, 'e' | 'E' | 'p' | 'P'))
                     || is_id(d)
                     || d == '.'
+                    || separator
                 {
                     i += 1;
                 } else {
@@ -568,6 +573,8 @@ pub enum Number {
 
 /// Interprets a preprocessing number as an integer or floating constant; `Err` carries the message.
 pub fn parse_number(t: &str) -> Result<Number, String> {
+    // digit separators do not count (C23 6.4.4.1)
+    let t = &t.replace('\'', "");
     let lower = t.to_ascii_lowercase();
     let is_hex = lower.starts_with("0x");
     let is_float = if is_hex {

@@ -403,6 +403,9 @@ impl Pp {
             if self.skipping() {
                 continue;
             }
+            if t.k == Tk::Num && !self.c23 && t.text.contains('\'') {
+                self.diags.error("E-LEX", t.span, format!("'{}': digit separators are C23 (-std=c23)", t.text));
+            }
             if t.k == Tk::Other && (t.text == "\"" || t.text == "'") {
                 // an unmatched quote in text that is compiled (in a skipped group it is harmless)
                 self.diags.error(

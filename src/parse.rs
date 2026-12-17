@@ -18,6 +18,8 @@ enum StrLit {
 }
 
 pub struct Parser<'a> {
+    /// `-std=c23`.
+    c23: bool,
     toks: Vec<Token>,
     pos: usize,
     diags: &'a mut Diagnostics,
@@ -101,6 +103,7 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
 pub fn parse(toks: Vec<Token>, std: Std, diags: &mut Diagnostics) -> Option<Vec<Item>> {
     let toks = if std == Std::C23 { c23_keywords(toks, diags)? } else { toks };
     let mut p = Parser {
+        c23: std == Std::C23,
         toks,
         pos: 0,
         diags,
@@ -1044,10 +1047,11 @@ impl Parser<'_> {
 
     fn param_list(&mut self) -> R<Derive> {
         if self.eat(")") {
+            // `()` is `(void)` in C23 (6.7.7.4)
             return Ok(Derive::Func {
                 params: vec![],
                 variadic: false,
-                unspecified: true,
+                unspecified: !self.c23,
             });
         }
         if self.is_kw("void") && self.peek_at(1).is(")") {
@@ -1299,7 +1303,9 @@ impl Parser<'_> {
                 s if !is_keyword(s) && self.peek_at(1).is(":") => {
                     self.next();
                     self.next();
-                    let inner = Box::new(if self.is("}") {
+                    // a label may stand before a declaration in C23 (6.8.2): it labels a null statement
+                    let before_decl = self.c23 && (self.is_type_start(0) || self.is_kw("_Static_assert"));
+                    let inner = Box::new(if self.is("}") || before_decl {
                         Stmt {
                             k: StmtK::Expr(None),
                             span,

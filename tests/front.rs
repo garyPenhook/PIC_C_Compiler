@@ -2048,3 +2048,31 @@ fn redeclared_names_are_refused() {
          int main(void) { typedef char t; typedef char t; t x = 1; return x; }",
     );
 }
+
+#[test]
+fn c23_small_changes() {
+    let c23 = |src: &str| build_with(src, |o| o.std = Std::C23);
+    let ok = |src: &str| {
+        let o = c23(src);
+        assert!(o.program.is_some(), "{src}\n{}", o.report);
+    };
+    let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // digit separators
+    ok("static_assert(1'000 == 1000 && 0x1'F == 31 && 0b1'01 == 5 && 1'0.5'0 > 10.4 && 0'7 == 7, \"sep\"); int main(void) { return 0; }");
+    ok("#if 1'000 != 1000\n#error\n#endif\nint main(void) { return 0; }");
+    ok("#define S(x) #x\nstatic_assert(sizeof S(1'000) == 6, \"spelling kept\"); int main(void) { return 0; }");
+    no("int main(void) { return 1'; }");
+    no("int main(void) { return 1''0; }");
+    rejects("int main(void) { return 1'0; }", "E-LEX");
+    // `int f()` is `int f(void)`
+    ok("int f() { return 1; } int main(void) { return f(); }");
+    no("int f(); int main(void) { return f(1); }");
+    rejects("int f(); int main(void) { return f(1); } int f(int a) { return a; }", "E-ARGS");
+    ok("int f(); int main(void) { return f(); } int f(void) { return 0; }");
+    // `static_assert` with no message
+    ok("static_assert(1); int main(void) { static_assert(sizeof(int) == 2); return 0; }");
+    // a label before a declaration
+    ok("int main(void) { goto l; l: int x = 1; return x - 1; }");
+    ok("int main(void) { int i = 0; again: static_assert(1, \"\"); i++; if (i < 2) goto again; return 0; }");
+    rejects("int main(void) { l: int x = 1; return x; }", "E-SYNTAX");
+}
