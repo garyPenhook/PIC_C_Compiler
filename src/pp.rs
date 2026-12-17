@@ -87,6 +87,7 @@ const BUILTIN_HEADERS: &[(&str, &str)] = &[
     ("float.h", include_str!("../include/float.h")),
     ("stdarg.h", include_str!("../include/stdarg.h")),
     ("stdalign.h", include_str!("../include/stdalign.h")),
+    ("stdbit.h", include_str!("../include/stdbit.h")),
     ("uchar.h", include_str!("../include/uchar.h")),
     ("stdnoreturn.h", include_str!("../include/stdnoreturn.h")),
     ("iso646.h", include_str!("../include/iso646.h")),

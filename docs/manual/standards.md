@@ -188,7 +188,7 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `<stddef.h>`: `nullptr_t` | Supported | |
 | `<stddef.h>`: `unreachable` (7.21) | Not provided | |
 | `<uchar.h>`: `char8_t` (7.30) | Supported | |
-| `<stdbit.h>` (7.18a) | Not provided | |
+| `<stdbit.h>` (7.18) | Built in, in C: all operations for `unsigned char`, `short`/`int`, `long` and `long long`, and the type-generic macros (not for bit-precise integers) | `exec::conf23_stdbit` |
 | `<stdckdint.h>` (7.20) | Not provided | |
 | `<string.h>`: `memccpy`, `memset_explicit`; `strdup`, `strndup` | Not provided | |
 | `<stdlib.h>`: `memalignment`, `free_sized`, `free_aligned_sized` | Not provided | |

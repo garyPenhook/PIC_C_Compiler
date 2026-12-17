@@ -118,7 +118,7 @@ In this order, since each uses the one before.
 
 | Item | Required of freestanding? |
 |---|---|
-| `<stdbit.h>`: in C first, then builtins where the PIC18 does better | yes |
+| `<stdbit.h>`: in C first, then builtins where the PIC18 does better | yes; done in C (`tests/c/conf23_stdbit.c`); no builtins yet; the generic macros skip `_BitInt` |
 | `memccpy`, `memset_explicit` (which must survive the optimiser) | yes |
 | `memchr`, `strchr`, `strpbrk`, `strrchr`, `strstr` keep the `const` of their argument (macros) | yes |
 | `memalignment` | yes |

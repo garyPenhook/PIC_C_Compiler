@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* `<stdbit.h>` (C23 7.18), in C: the fourteen operations (`stdc_leading_zeros` to `stdc_bit_ceil`) for `unsigned char`, `int`,
+  `long` and `long long` (`_uc`, `_us`, `_ui`, `_ul`, `_ull`), the type-generic macros (`short` and `int` are one type to
+  the compiler, so both pick `_ui`), `__STDC_VERSION_STDBIT_H__` and `__STDC_ENDIAN_*__`. An unused function costs nothing.
+  Bit-precise integers are not selected by the macros.
 * `-std=c23`: `[[deprecated]]` and `[[nodiscard]]`, with or without a message. A use of a deprecated function or object gives
   `W-DEPRECATED`; a call of a `nodiscard` function whose result is dropped gives `W-NODISCARD` (`(void)f();` is not warned about).
   `__has_c_attribute` says 201904L and 202003L. On types, `typedef`s, members and enumerators they are still ignored.
