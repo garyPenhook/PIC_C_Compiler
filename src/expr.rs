@@ -2563,7 +2563,12 @@ impl Lower<'_> {
         }
         let name = self.unique("__cl".to_string());
         let errors = self.diags.error_count();
-        self.declare_object(&name, span, ty, q, Storage::None, Some(init));
+        let storage = match t.spec.storage {
+            Storage::Static => Storage::Static,
+            Storage::Register => Storage::Register,
+            _ => Storage::None,
+        };
+        self.declare_object(&name, span, ty, q, storage, Some(init));
         if self.diags.error_count() > errors {
             return None;
         }

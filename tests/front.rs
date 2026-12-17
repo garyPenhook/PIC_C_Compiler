@@ -2106,4 +2106,16 @@ fn c23_small_changes() {
     rejects("#include <stdarg.h>\nint f(int n, ...) { va_list ap; va_start(ap); return 0; } int main(void) { return f(1, 2); }", "E-PP");
     rejects("int f(...) { return 0; } int main(void) { return f(1); }", "E-DECL");
     no("#include <stdarg.h>\nint f(int n) { va_list ap; va_start(ap); return 0; } int main(void) { return f(1); }");
+    // a storage class in a compound literal
+    ok("int *p = &(static int){ 7 }; int main(void) { int *q = &(static int){ 1 }; (*q)++; int *r = (static int[]){ 1, 2, 3 }; return *p + r[2] + *q; }");
+    ok("struct S { int a, b; }; int f(void) { struct S *s = &(static struct S){ .b = 2 }; s->a++; return s->a; } int main(void) { return f() + f(); }");
+    ok("int main(void) { int x = (register int){ 3 }; return x - 3 + sizeof(int); }");
+    no("int main(void) { int n = 2; int *p = &(static int){ n }; return *p; }");
+    no("int main(void) { return (extern int){ 1 }; }");
+    no("int main(void) { return (typedef int){ 1 }; }");
+    no("int main(void) { return sizeof(static int); }");
+    no("int main(void) { return (static int)1; }");
+    no("int main(void) { int *p = &(register int){ 1 }; return *p; }");
+    // C11: a type name takes no storage class
+    rejects("int main(void) { int *q = &(static int){ 1 }; return *q; }", "E-SYNTAX");
 }

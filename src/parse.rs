@@ -20,6 +20,8 @@ enum StrLit {
 pub struct Parser<'a> {
     /// `-std=c23`.
     c23: bool,
+    /// A type name being read may hold the storage class of a compound literal.
+    cl_storage: bool,
     toks: Vec<Token>,
     pos: usize,
     diags: &'a mut Diagnostics,
@@ -107,6 +109,7 @@ pub fn parse(toks: Vec<Token>, std: Std, diags: &mut Diagnostics) -> Option<Vec<
     let toks = if std == Std::C23 { c23_keywords(toks, diags)? } else { toks };
     let mut p = Parser {
         c23: std == Std::C23,
+        cl_storage: false,
         toks,
         pos: 0,
         diags,
@@ -1094,9 +1097,39 @@ impl Parser<'_> {
         })
     }
 
+    /// After `(`: `static` or `register` that begins the type of a compound literal (C23 6.5.3.6).
+    fn cl_storage_ahead(&self) -> bool {
+        self.c23 && (self.peek_at(1).is_ident("static") || self.peek_at(1).is_ident("register"))
+    }
+
+    /// A type name that may begin with the storage class of a compound literal, which `)` and a `{` show it is.
+    fn type_name_or_literal(&mut self) -> R<TypeName> {
+        self.cl_storage = self.c23;
+        let r = self.type_name();
+        self.cl_storage = false;
+        r
+    }
+
+    fn check_literal_storage(&mut self, ty: &TypeName) -> R<()> {
+        if !matches!(ty.spec.storage, Storage::None | Storage::Static | Storage::Register) {
+            let sp = ty.spec.span;
+            return self.err(sp, "a compound literal may have the storage class static or register only");
+        }
+        Ok(())
+    }
+
+    /// A storage class is no part of the type of a cast, `sizeof` or `_Alignof`.
+    fn no_storage(&mut self, ty: &TypeName) -> R<()> {
+        if ty.spec.storage != Storage::None {
+            let sp = ty.spec.span;
+            return self.err(sp, "a storage class is allowed in a compound literal only");
+        }
+        Ok(())
+    }
+
     fn type_name(&mut self) -> R<TypeName> {
         let spec = self.decl_specs()?;
-        if spec.storage != Storage::None {
+        if spec.storage != Storage::None && !self.cl_storage {
             let sp = spec.span;
             return self.err(sp, "a storage class is not allowed in a type name");
         }
@@ -1523,17 +1556,18 @@ impl Parser<'_> {
                     };
                     return Ok(un(op, e));
                 }
-                "(" if self.is_type_start(1) => return self.cast_expr(),
+                "(" if self.is_type_start(1) || self.cl_storage_ahead() => return self.cast_expr(),
                 _ => {}
             }
         }
         if t.is_ident("sizeof") {
             self.next();
-            if self.is("(") && self.is_type_start(1) {
+            if self.is("(") && (self.is_type_start(1) || self.cl_storage_ahead()) {
                 self.next();
-                let ty = self.type_name()?;
+                let ty = self.type_name_or_literal()?;
                 self.expect(")")?;
                 if self.is("{") {
+                    self.check_literal_storage(&ty)?;
                     // `sizeof (int[]){1, 2}`: the operand is a compound literal
                     let lit = self.compound_literal(span, ty)?;
                     let e = self.postfix_rest(lit)?;
@@ -1542,6 +1576,7 @@ impl Parser<'_> {
                         span,
                     });
                 }
+                self.no_storage(&ty)?;
                 return Ok(Expr {
                     k: ExprK::SizeofType(Box::new(ty)),
                     span,
@@ -1567,14 +1602,16 @@ impl Parser<'_> {
     }
 
     fn cast_expr(&mut self) -> R<Expr> {
-        if self.is("(") && self.is_type_start(1) {
+        if self.is("(") && (self.is_type_start(1) || self.cl_storage_ahead()) {
             let span = self.next().span;
-            let ty = self.type_name()?;
+            let ty = self.type_name_or_literal()?;
             self.expect(")")?;
             if self.is("{") {
+                self.check_literal_storage(&ty)?;
                 let lit = self.compound_literal(span, ty)?;
                 return self.postfix_rest(lit);
             }
+            self.no_storage(&ty)?;
             let e = self.cast_expr()?;
             return Ok(Expr {
                 k: ExprK::Cast(Box::new(ty), Box::new(e)),

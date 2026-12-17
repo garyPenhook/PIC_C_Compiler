@@ -106,6 +106,7 @@ exec_tests!(
     varargs,
     varargs_ptr,
     conf23_varargs,
+    conf23_literals,
     at,
     xchdr,
     isr,
