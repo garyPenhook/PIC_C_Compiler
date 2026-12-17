@@ -190,7 +190,8 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `<uchar.h>`: `char8_t` (7.30) | Supported | |
 | `<stdbit.h>` (7.18) | Built in, in C: all operations for `unsigned char`, `short`/`int`, `long` and `long long`, and the type-generic macros (not for bit-precise integers) | `exec::conf23_stdbit` |
 | `<stdckdint.h>` (7.20) | Not provided | |
-| `<string.h>`: `memccpy`, `memset_explicit`; `strdup`, `strndup` | Not provided | |
+| `<string.h>`: `memccpy`, `memset_explicit` | Supported, under every `-std` | `exec::conf23_string` |
+| `<string.h>`: `strdup`, `strndup` | Not provided | Need the heap; not asked of a freestanding implementation |
 | `<stdlib.h>`: `memalignment`, `free_sized`, `free_aligned_sized` | Not provided | |
 | The `*_WIDTH` macros in `<limits.h>` and `<stdint.h>` (5.2.4.2.1) | Not provided | |
 | `BITINT_MAXWIDTH` in `<limits.h>` (5.2.4.2.1) | Partly | 32, where C23 asks at least 64 |

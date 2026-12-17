@@ -59,6 +59,31 @@ static const void *memchr(const void *s, int c, size_t n)
     return 0;
 }
 
+/* C23 7.26.2.2: copies up to `n` bytes, stopping after the first one equal to `c`; the result points just past it in the
+   destination, or is null when `n` bytes held none. */
+static void *memccpy(void *d, const void *s, int c, size_t n)
+{
+    size_t i;
+    unsigned char uc = (unsigned char)c;
+    for (i = 0; i < n; i++) {
+        unsigned char b = ((const unsigned char *)s)[i];
+        ((unsigned char *)d)[i] = b;
+        if (b == uc)
+            return (unsigned char *)d + i + 1;
+    }
+    return 0;
+}
+
+/* C23 7.26.6.2: memset whose stores are not removed as dead (a key or a password wiped before a buffer goes out of scope),
+   so each goes through a volatile pointer. */
+static void memset_explicit(void *d, int c, size_t n)
+{
+    volatile unsigned char *p = (volatile unsigned char *)d;
+    size_t i;
+    for (i = 0; i < n; i++)
+        p[i] = (unsigned char)c;
+}
+
 static size_t strlen(const char *s)
 {
     size_t n = 0;

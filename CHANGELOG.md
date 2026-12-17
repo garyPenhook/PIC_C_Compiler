@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `<string.h>`: `memccpy` and `memset_explicit` (C23), both required of a freestanding implementation. `memset_explicit` stores
+  through a volatile pointer, so the stores stay when the buffer is not read again.
 * `<stdbit.h>` (C23 7.18), in C: the fourteen operations (`stdc_leading_zeros` to `stdc_bit_ceil`) for `unsigned char`, `int`,
   `long` and `long long` (`_uc`, `_us`, `_ui`, `_ul`, `_ull`), the type-generic macros (`short` and `int` are one type to
   the compiler, so both pick `_ui`), `__STDC_VERSION_STDBIT_H__` and `__STDC_ENDIAN_*__`. An unused function costs nothing.
