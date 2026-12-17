@@ -1524,9 +1524,8 @@ program memory.
 ### 9.8.12 `__STDC_VERSION_<HEADER>_H__`
 
 Under `-std=c23` each of `<assert.h>`, `<fenv.h>`, `<float.h>`, `<inttypes.h>`, `<limits.h>`, `<math.h>`, `<stdarg.h>`,
-`<stdbit.h>`, `<stddef.h>`, `<stdint.h>`, `<stdlib.h>`, `<string.h>`, `<tgmath.h>` and `<time.h>` defines
-`__STDC_VERSION_<NAME>_H__` as `202311L`, for instance `__STDC_VERSION_LIMITS_H__` (C23 7.1.2); so does `<stdckdint.h>`
-(section 9.8.13).
+`<stdbit.h>`, `<stdckdint.h>`, `<stddef.h>`, `<stdint.h>`, `<stdlib.h>`, `<string.h>`, `<tgmath.h>` and `<time.h>` defines
+`__STDC_VERSION_<NAME>_H__` as `202311L`, for instance `__STDC_VERSION_LIMITS_H__` (C23 7.1.2).
 
 ### 9.8.13 `<stdckdint.h>`
 

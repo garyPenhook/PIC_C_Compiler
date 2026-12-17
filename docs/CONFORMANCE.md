@@ -46,7 +46,7 @@ with fixed-width types.
 | 6.10 preprocessing | `#elifdef`, `#elifndef`, `#embed`, `__has_include`, `__has_c_attribute`, `__VA_OPT__`, `#warning` | `__has_include` is not recognised in a macro that `#if` expands | `exec::conf_pp`, unit `pp` |
 | 7.16 `<stdarg.h>` | `va_start(ap)` with one argument; `void f(...)` | | `exec::conf23_varargs` |
 | 7.18 `<stdbit.h>` | all operations for `unsigned char` to `unsigned long long`, and the type-generic macros | the macros skip `_BitInt`; no PIC18 builtins yet | `exec::conf23_stdbit` |
-| 7.1.2, 7.21 `<stddef.h>`, `<stdlib.h>`, `<string.h>` | `__STDC_VERSION_*_H__` in thirteen headers; `<stdckdint.h>`, `unreachable`, `memalignment`, `memccpy`, `memset_explicit`; the `const`-keeping search functions | `strdup`, `strndup`, `free_sized`; the C23 `<math.h>` functions | `exec::conf23_widths`, `conf23_memalign`, `conf23_string`, `conf23_strconst`, `conf23_ckdint` |
+| 7.1.2, 7.21 `<stddef.h>`, `<stdlib.h>`, `<string.h>` | `__STDC_VERSION_*_H__` in fifteen headers; `<stdckdint.h>`, `unreachable`, `memalignment`, `memccpy`, `memset_explicit`; the `const`-keeping search functions | `strdup`, `strndup`, `free_sized`; the C23 `<math.h>` functions | `exec::conf23_widths`, `conf23_memalign`, `conf23_string`, `conf23_strconst`, `conf23_ckdint` |
 
 Where the target's own compiler and the standard differ (plain `char`, recursion, shifts of out-of-range counts) the choice is in `DIALECT.md`.
 Known faults of that compiler found while testing are in `tests/fuzz.rs` (printed as notes) and in the test comments.
