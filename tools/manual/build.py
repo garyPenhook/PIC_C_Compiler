@@ -36,6 +36,7 @@ PARTS = [
     ("glossary", DOCS / "manual/glossary.md", 0),
     ("agent", DOCS / "manual/agent-tools.md", 0),
     ("assembler", DOCS / "manual/assembler.md", 0),
+    ("standards", DOCS / "manual/standards.md", 0),
 ]
 
 

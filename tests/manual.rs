@@ -8,7 +8,7 @@
 //! * `nomain`: no `main` is added.
 //! * `skip`: not compiled (a piece of a larger example, or code that is shown to be wrong in a way no message reports).
 //! * `error E-CODE`: the build fails with that code; `warn W-CODE`: it builds and reports that code.
-//! * `device NAME`, `args A B ...`: the part and further options.
+//! * `device NAME`, `args A B ...`: the part and further options (of these a run in the simulator takes only `-std=`).
 //! * `as NAME`: the example is the file NAME (default `example.c`); `file NAME`: only stored, for a later example that names
 //!   it with `with NAME ...` (the stored files are compiled with it; a stored header is found by `#include "NAME"`).
 //! * `results name:bytes ...` and `expect name=value ...`: the program is run in the simulator and the globals named must
@@ -180,6 +180,10 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
             head.push_str(&format!("// expect: {x}\n"));
         }
         head.push_str("// no-oracle\n");
+        // the simulator tests read the standard from a header line, not from the options
+        for a in e.args.iter().filter_map(|a| a.strip_prefix("-std=")) {
+            head.push_str(&format!("// std: {a}\n"));
+        }
         let also: Vec<&str> = with.iter().map(|(n, _)| n.as_str()).filter(|n| n.ends_with(".c")).collect();
         if !also.is_empty() {
             head.push_str(&format!("// also: {}\n", also.join(" ")));

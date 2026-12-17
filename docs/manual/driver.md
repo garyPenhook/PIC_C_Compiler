@@ -265,11 +265,11 @@ Selects the C standard. The default is C11. The choice sets `__STDC_VERSION__` (
 macros C11 defines (`__STDC_NO_VLA__`, `__STDC_UTF_16__`, ...; section 4.6.18). C99 and C11 accept the same language, so C11
 keywords such as `_Static_assert` and `_Generic` are also accepted with `-std=c99`.
 
-`-std=c23` is the start of C23 support ([`C23_PLAN.md`](../C23_PLAN.md)), and adds only its keywords: `bool`, `true`,
-`false`, `alignas`, `alignof`, `static_assert` and `thread_local` need no header (`thread_local` is refused, as threads are
-not provided), and `<stdbool.h>` and `<stdalign.h>` no longer define them as macros. `constexpr`, `nullptr`, `typeof`,
-`typeof_unqual` and `_BitInt` are reserved and refused as not supported. So a program that uses one of these words as a
-name builds under C11 and not under C23.
+`-std=c23` selects C23, most of whose language and preprocessor `cpic` has: Appendix F lists, feature by feature, what it
+does and does not support, and what changes from C11. The keywords `bool`, `true`, `false`, `alignas`, `alignof`,
+`static_assert` and `nullptr` need no header, and `<stdbool.h>` and `<stdalign.h>` no longer define the first five as
+macros; `thread_local`, `constexpr`, `typeof`, `typeof_unqual` and `_BitInt` are reserved and refused as not supported. So a
+program that uses one of these words as a name builds under C11 and not under C23.
 
 Code that must build under both can test
 the version:

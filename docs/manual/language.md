@@ -12,7 +12,7 @@ are those of chapter 5 of the XC8 user's guide, in the same order.
 
 `cpic` compiles C99 (ISO/IEC 9899:1999) and C11 (ISO/IEC 9899:2011) as a *freestanding implementation* (C99 4p6): a program
 starts at `main`, and the library is the freestanding headers with much of the hosted library besides (chapter 9). The
-standard is chosen with `-std=` (section 4.6.2); C11 is the default. [`CONFORMANCE.md`](../CONFORMANCE.md) goes through the
+standard is chosen with `-std=` (section 4.6.2); C11 is the default and stays the default; `-std=c23` adds most of C23's language, and Appendix F lists, feature by feature, what is supported of C11 and of C23. [`CONFORMANCE.md`](../CONFORMANCE.md) goes through the
 standard clause by clause, with the tests that check each.
 
 The whole language is supported, with the exceptions of section 5.1.3. In particular, these are all supported, each in its
@@ -45,7 +45,7 @@ compiled as something else.
 | `_Atomic`, `_Thread_local`, `<threads.h>` | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__` are 1 |
 | `_Alignas` of more than 1 | data is never aligned |
 | Hexadecimal floating constants, `0x1.8p3` | |
-| Universal character names in identifiers | allowed in literals |
+| `typeof`, `constexpr`, `_BitInt`, `auto` as type inference (C23) | Appendix F |
 | A call through a pointer to a variadic function | |
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |
@@ -1061,8 +1061,9 @@ int main(void)
 
 ### 5.3.16 Identifiers
 
-Identifiers may hold letters, digits, `_` and `$`, and are significant over their whole length. Universal character names in
-identifiers are refused. The names `C_...` and `__...` are those of the compiler's assembly (section 6.3); a C identifier never
+Identifiers may hold letters, digits, `_` and `$`, and are significant over their whole length. Letters beyond ASCII are
+allowed, as UTF-8 or as universal character names (`\u00e9`), under every `-std`; the compiler writes one as `__u00E9_` in
+its assembly and diagnostics show it as written (Appendix F). The names `C_...` and `__...` are those of the compiler's assembly (section 6.3); a C identifier never
 clashes with them, because every C name is given the prefix `C_`.
 
 ## 5.4 Memory Allocation and Access

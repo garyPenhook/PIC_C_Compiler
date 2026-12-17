@@ -208,7 +208,11 @@ XC8: the size of an enumeration, bit-field layout, `__STDC_HOSTED__`).
 operating system, where the program starts at `main` and the standard library is the part the standard requires of a
 freestanding implementation (`<float.h>`, `<iso646.h>`, `<limits.h>`, `<stdalign.h>`, `<stdarg.h>`, `<stdbool.h>`,
 `<stddef.h>`, `<stdint.h>`, `<stdnoreturn.h>`), together with much of `<string.h>`, `<stdlib.h>`, `<ctype.h>` and the output
-half of `<stdio.h>`. `-std=c11` is the default; `-std=c99` selects C99.
+half of `<stdio.h>`. `-std=c11` is the default and stays the default; `-std=c99` selects C99.
+
+`-std=c23` selects C23 (ISO/IEC 9899:2024), of which `cpic` has the larger part of the language and the preprocessor and
+little of the library, and does not claim conformance. Appendix F lists, feature by feature, what it supports of C11 and of
+C23 and what it refuses.
 
 What is supported, clause by clause, is in [`CONFORMANCE.md`](../CONFORMANCE.md); section 5.1 summarises it, and lists what
 is refused. The choices the standard leaves to an implementation are in chapter 11.

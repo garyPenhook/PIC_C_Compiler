@@ -1,15 +1,15 @@
 # cpic C Compiler User's Guide
 
-`cpic` compiles C99 and C11 programs for PIC18, enhanced mid-range PIC16 and dsPIC33 microcontrollers. This guide describes it completely: how to install and run it,
+`cpic` compiles C99 and C11 programs, and part of C23, for PIC18, enhanced mid-range PIC16 and dsPIC33 microcontrollers. This guide describes it completely: how to install and run it,
 every option, every language feature and extension, the code and files it produces, its library, every message, and every
 choice the C standard leaves to it.
 
 The guide is organised after the *MPLAB XC8 C Compiler User's Guide for PIC MCU* (DS-50002737L), chapter for chapter, so that
 someone who knows that compiler finds each topic where they expect it. Where `cpic` behaves differently from XC8 the text says
 so, and chapter 12 collects the differences. Chapter 1 explains the conventions, and chapter 3 answers the common questions
-with an example each. Appendix C defines the terms, and chapter 13 lists the revisions of the guide.
+with an example each. Appendix C defines the terms, Appendix F lists what it supports of C11 and C23, and chapter 13 lists the revisions of the guide.
 
-*Document CPIC-UG, revision AK, December 2026; for `cpic` 0.20.0. See the [Notice to Readers](manual/notice.md)
+*Document CPIC-UG, revision AL, December 2026; for `cpic` after 0.20.0. See the [Notice to Readers](manual/notice.md)
 for the licence, warranty and trademarks.*
 
 Every C example in the guide is compiled, and most are run in a simulator, by the test suite, so the guide describes the
@@ -52,6 +52,8 @@ compiler as it is (section 1.1.3).
   [D.1 What it contains](manual/agent-tools.md#d1-what-it-contains) · [D.2 What you need](manual/agent-tools.md#d2-what-you-need) · [D.3 Installing it into a project](manual/agent-tools.md#d3-installing-it-into-a-project) · [D.4 Using it](manual/agent-tools.md#d4-using-it) · [D.5 The tools](manual/agent-tools.md#d5-the-tools) · [D.6 Simulating](manual/agent-tools.md#d6-simulating) · [D.7 Programming a board with a PICkit 4](manual/agent-tools.md#d7-programming-a-board-with-a-pickit-4) · [D.8 The skills](manual/agent-tools.md#d8-the-skills) · [D.9 The examples](manual/agent-tools.md#d9-the-examples) · [D.10 When something does not work](manual/agent-tools.md#d10-when-something-does-not-work)
 * **[Appendix E. The Built-in Assembler](manual/assembler.md)**
   [E.1 When it is used](manual/assembler.md#e1-when-it-is-used) · [E.2 What it writes](manual/assembler.md#e2-what-it-writes) · [E.3 A worked example](manual/assembler.md#e3-a-worked-example) · [E.4 A program all in assembly](manual/assembler.md#e4-a-program-all-in-assembly) · [E.5 Source lines](manual/assembler.md#e5-source-lines) · [E.6 Numbers and expressions](manual/assembler.md#e6-numbers-and-expressions) · [E.7 Symbols](manual/assembler.md#e7-symbols) · [E.8 PIC18 instructions](manual/assembler.md#e8-pic18-instructions) · [E.9 PIC16 (enhanced mid-range) instructions](manual/assembler.md#e9-pic16-enhanced-mid-range-instructions) · [E.10 Banks, pages and far calls](manual/assembler.md#e10-banks-pages-and-far-calls) · [E.11 Sections](manual/assembler.md#e11-sections) · [E.12 Data and position](manual/assembler.md#e12-data-and-position) · [E.13 Conditions, macros and repeats](manual/assembler.md#e13-conditions-macros-and-repeats) · [E.14 The preprocessor and the other directives](manual/assembler.md#e14-the-preprocessor-and-the-other-directives) · [E.15 Linking](manual/assembler.md#e15-linking) · [E.16 Differences from `pic-as`](manual/assembler.md#e16-differences-from-pic-as) · [E.17 Messages](manual/assembler.md#e17-messages) · [E.18 How it is checked](manual/assembler.md#e18-how-it-is-checked)
+* **[Appendix F. C11 and C23 Support](manual/standards.md)**
+  [F.1 Choosing a standard](manual/standards.md#f1-choosing-a-standard) · [F.2 C11](manual/standards.md#f2-c11) · [F.3 C23: the language](manual/standards.md#f3-c23-the-language) · [F.4 C23: the preprocessor and the library](manual/standards.md#f4-c23-the-preprocessor-and-the-library) · [F.5 What is not claimed](manual/standards.md#f5-what-is-not-claimed) · [F.6 Examples](manual/standards.md#f6-examples)
 
 ## Other documents
 
