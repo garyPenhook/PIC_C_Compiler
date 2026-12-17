@@ -260,6 +260,10 @@ pub fn cpic_build_for(device: &str, src_path: &Path, out_dir: &Path, extra: &[&s
         .args(["--device", device, "--save-temps", "-o"])
         .arg(&hex)
         .args(extra);
+    // `// std: c23`: a program of the newer standard
+    if let Some(std) = std::fs::read_to_string(src_path).ok().and_then(|t| t.lines().find_map(|l| l.strip_prefix("// std:").map(|s| s.trim().to_string()))) {
+        cmd.arg(format!("-std={std}"));
+    }
     if SPEED.get() {
         cmd.arg("-O2");
     }

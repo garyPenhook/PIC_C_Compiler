@@ -9,7 +9,12 @@
 #ifndef _CPIC_STDARG_H
 #define _CPIC_STDARG_H
 typedef unsigned char *va_list;
+#if __STDC_VERSION__ >= 202311L
+/* C23: the second argument is not needed, and is not used if given (7.16.1.4) */
+#define va_start(ap, ...) ((void)((ap) = __builtin_va_start(__VA_ARGS__)))
+#else
 #define va_start(ap, last) ((void)((ap) = __builtin_va_start(last)))
+#endif
 #define va_arg(ap, T) (*__builtin_va_arg(&(ap), (T *)0))
 #define va_end(ap) ((void)(ap))
 #define va_copy(dst, src) ((void)((dst) = (src)))

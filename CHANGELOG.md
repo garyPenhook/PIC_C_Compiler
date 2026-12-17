@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `-std=c23`: `va_start(ap)` with no second argument (one given is not used, and need not name a parameter), and a variadic
+  function with no named parameter, `int f(...)`.
 * `-std=c23`: `u8'a'`, a constant of type `char8_t` (`unsigned char`, named in `<uchar.h>`). A character that takes several UTF-8
   code units is an error. `u8""` is still `char[]`.
 * `-std=c23`: `nullptr`, and `nullptr_t` in `<stddef.h>`, a type of its own: it converts to any pointer type and to `bool`, and a

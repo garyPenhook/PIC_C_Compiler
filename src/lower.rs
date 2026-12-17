@@ -1345,8 +1345,9 @@ impl<'a> Lower<'a> {
                         self.err("E-REDECL", *sp, format!("two parameters are named '{n}'"));
                         return None;
                     }
-                    if *variadic && params.is_empty() {
-                        // C99 6.7.5.3: `...` follows at least one parameter (va_start names the last of them)
+                    if *variadic && params.is_empty() && self.opts.std != Std::C23 {
+                        // C99 6.7.5.3: `...` follows at least one parameter (va_start names the last of them); C23 does not
+                        // need one, as va_start no longer names it (6.7.7.4)
                         self.err("E-DECL", span, "a variadic function needs a named parameter before '...'");
                         return None;
                     }

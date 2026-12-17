@@ -4431,7 +4431,9 @@ impl Lower<'_> {
         };
         let fid = self.fid?;
         let last = self.fsyms[fid].params.last().map(|v| self.vars[*v].name.clone());
+        // under C23 `va_start(ap)` has no second argument, and any it has is not used (7.16.1.4)
         match args {
+            _ if self.opts.std == crate::pp::Std::C23 => {}
             [Expr { k: ExprK::Ident(n), .. }] if Some(n) == last.as_ref() => {}
             [a] => self.diags.warn(
                 "W-VA",

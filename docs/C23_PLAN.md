@@ -88,7 +88,7 @@ of constants is enough; a large file then wants a direct path to the constant ta
 | `nullptr`, `nullptr_t` | 6.3.2.4; done. `nullptr_t` is a type of its own (`CTy::nullptr_t`: a 16-bit pointer to a marker no program can name), so `_Generic` tells it from every pointer type (*Modern C* 18.3). It converts to any pointer type and to `bool`; nothing else converts to it; `?:` of it and a pointer gives the pointer. It takes no integer cast yet |
 | `static_assert` with no message; `thread_local` | the message was optional already, done; `thread_local` stays refused (`__STDC_NO_THREADS__`) |
 | a label before a declaration | parser; done |
-| `void f(...)`; `va_start(ap)` | only the first argument of `va_start` is evaluated (7.16.1.4); ADR 0006: the argument area no longer follows a named parameter |
+| `void f(...)`; `va_start(ap)` | only the first argument of `va_start` is evaluated (7.16.1.4); ADR 0006: the argument area no longer follows a named parameter. Done, with `tests/c/conf23_varargs.c` run in the simulator (a `// std: c23` line in a test's header selects the standard) |
 | `int f()` means `int f(void)` | a call with arguments is an error under C23; done |
 | a storage class in a compound literal | `static`, `register`, `constexpr` |
 | `int a[n] = {}` | the one initialiser a variable length array may have (6.7.11); refused today, as C11 requires |

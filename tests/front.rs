@@ -2098,4 +2098,12 @@ fn c23_small_changes() {
     no("int main(void) { return u8'\\u00e9'; }");
     no("int main(void) { return u8''; }");
     rejects("int main(void) { return u8'a'; }", "E-SYNTAX");
+    // va_start without its second argument, and a variadic function with no named parameter
+    ok("#include <stdarg.h>\nint sum(int n, ...) { va_list ap; va_start(ap); int t = 0; while (n--) t += va_arg(ap, int); va_end(ap); return t; } int first(...) { va_list ap; va_start(ap); int t = va_arg(ap, int); va_end(ap); return t; } int old(int n, ...) { va_list ap; va_start(ap, n); int t = va_arg(ap, int); va_end(ap); return t + n; } int main(void) { return sum(2, 1, 2) + first(3) + old(1, 2); }");
+    // an extra argument of va_start is not used, so it need not be a name
+    ok("#include <stdarg.h>\nint f(int n, ...) { va_list ap; va_start(ap, n, 0); int t = va_arg(ap, int); va_end(ap); return t; } int main(void) { return f(1, 2); }");
+    // C11 keeps the second argument, and wants a named parameter
+    rejects("#include <stdarg.h>\nint f(int n, ...) { va_list ap; va_start(ap); return 0; } int main(void) { return f(1, 2); }", "E-PP");
+    rejects("int f(...) { return 0; } int main(void) { return f(1); }", "E-DECL");
+    no("#include <stdarg.h>\nint f(int n) { va_list ap; va_start(ap); return 0; } int main(void) { return f(1); }");
 }

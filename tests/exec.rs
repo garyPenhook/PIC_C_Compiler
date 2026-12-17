@@ -105,6 +105,7 @@ exec_tests!(
     flexible,
     varargs,
     varargs_ptr,
+    conf23_varargs,
     at,
     xchdr,
     isr,
