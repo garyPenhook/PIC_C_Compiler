@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: `typeof` and `typeof_unqual`, of a type name or of an expression, which is not evaluated. `typeof` keeps the
+  qualifiers of an object and `typeof_unqual` drops them; the type of a function is the function's own. A variable length array
+  type is refused (`E-UNSUPPORTED`).
 * `-std=c23`: attributes `[[...]]` are read wherever C23 allows them, with `__name__` spellings, `prefix::name` and arguments. `noreturn`
   is applied; the rest, standard or not, are ignored. `__has_c_attribute` gives 202202L, 201904L and 201910L for `noreturn`,
   `maybe_unused` and `fallthrough`, and 0 for the others.

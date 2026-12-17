@@ -667,6 +667,18 @@ impl<'a> Lower<'a> {
                     return None;
                 }
             },
+            BaseTy::Typeof(a, unqual) => {
+                let (ty, q) = self.typeof_type(a, *unqual, sp)?;
+                return Some((
+                    ty,
+                    Quals {
+                        is_const: q.is_const || spec.quals.is_const,
+                        is_volatile: q.is_volatile || spec.quals.is_volatile,
+                        is_restrict: false,
+                        space: if q.space == Space::Any { spec.quals.space } else { q.space },
+                    },
+                ));
+            }
             BaseTy::Enum(e) => {
                 let ty = self.enum_type(e)?;
                 return Some((ty, spec.quals));

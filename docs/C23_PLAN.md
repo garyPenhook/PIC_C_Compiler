@@ -104,7 +104,7 @@ In this order, since each uses the one before.
    optional, and an unsupported one is ignored (6.7.13.1); `__has_c_attribute` must say which are supported. Start with
    `noreturn`, `nodiscard`, `deprecated`, `maybe_unused`, `fallthrough`; `reproducible` and `unsequenced`, which are of
    function types (6.7.13.8), may stay ignored.
-3. **`typeof`, `typeof_unqual`** (S).
+3. **`typeof`, `typeof_unqual`** (S). Done: of a type name or an expression (unevaluated, so no call is counted); `typeof` keeps an object's qualifiers, `typeof_unqual` drops them. A variable length array type is refused.
 4. **`auto`** type inference (S).
 5. **Enumerations**: a fixed type `enum e : uint8_t`, and the types of constants beyond `int` (6.7.3.3) (M). The size of a
    plain `enum` stays as DIALECT.md has it, if the clause allows it.

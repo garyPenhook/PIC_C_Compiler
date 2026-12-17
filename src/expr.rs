@@ -2423,6 +2423,17 @@ impl Lower<'_> {
             let pick = self.generic_pick(c, assocs, e.span)?;
             return self.generic_ctrl_type(pick);
         }
+        let (ty, q) = self.unevaluated(e)?;
+        Some(match ty {
+            CTy::Array(el, _) => CTy::Ptr(el, Quals { is_restrict: false, ..q }),
+            CTy::Func(_) => CTy::Ptr(Box::new(ty), Quals::default()),
+            t => t,
+        })
+    }
+
+    /// The type and qualifiers of an expression that is not evaluated: no code is kept, no call counted. An array or a
+    /// function keeps its own type.
+    fn unevaluated(&mut self, e: &Expr) -> Option<(CTy, Quals)> {
         let mark = self.cur.len();
         let called: Vec<bool> = self.fsyms.iter().map(|f| f.called).collect();
         let edges = self.call_edges.len();
@@ -2450,6 +2461,12 @@ impl Lower<'_> {
             ))
         } else if let ExprK::CompoundLit(..) = &e.k {
             self.type_of(e).map(|t| (t, Quals::default()))
+        } else if matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) {
+            // a function designator has the function's own type, which `rv` has already turned into a pointer
+            self.rv(e).map(|v| match v.ty {
+                CTy::Ptr(f, _) if matches!(*f, CTy::Func(_)) => (*f, Quals::default()),
+                t => (t, Quals::default()),
+            })
         } else {
             self.rv(e).map(|v| (v.ty, Quals::default()))
         };
@@ -2459,12 +2476,25 @@ impl Lower<'_> {
         }
         self.call_edges.truncate(edges);
         self.va_ptrs.truncate(va_marks);
-        let (ty, q) = r?;
-        Some(match ty {
-            CTy::Array(el, _) => CTy::Ptr(el, Quals { is_restrict: false, ..q }),
-            CTy::Func(_) => CTy::Ptr(Box::new(ty), Quals::default()),
-            t => t,
-        })
+        r
+    }
+
+    /// The type `typeof` and `typeof_unqual` name (C23 6.7.3.6): that of a type name, or of an expression, which is not
+    /// evaluated. `typeof_unqual` drops the qualifiers.
+    pub(crate) fn typeof_type(&mut self, arg: &TypeofArg, unqual: bool, span: Span) -> Option<(CTy, Quals)> {
+        let (ty, q) = match arg {
+            TypeofArg::Type(t) => self.resolve(&t.spec, &t.decl)?,
+            TypeofArg::Expr(e) => {
+                let (ty, q) = self.unevaluated(e)?;
+                // the type of an rvalue has no qualifiers, and an lvalue's are those of the object
+                (ty, q)
+            }
+        };
+        if ty.is_vla() {
+            self.err("E-UNSUPPORTED", span, "'typeof' of a variable length array type is not supported");
+            return None;
+        }
+        Some((ty, if unqual { Quals::default() } else { Quals { is_restrict: false, ..q } }))
     }
 
     /// The expression a `_Generic` selects (C11 6.5.1.1). Types here are the compiler's own, which cannot tell `char` from

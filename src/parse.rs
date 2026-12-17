@@ -75,7 +75,7 @@ const C23_SPELLING: &[(&str, &str)] = &[
 ];
 
 /// The C23 keywords for what is not provided: they are no names all the same.
-const C23_NOT_YET: &[&str] = &["constexpr", "typeof", "typeof_unqual", "_BitInt"];
+const C23_NOT_YET: &[&str] = &["constexpr", "_BitInt"];
 
 /// Puts the C23 keywords in the terms of the rest of the parser, which reads none of them.
 fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>> {
@@ -91,6 +91,8 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
         }
         if let Some((_, old)) = C23_SPELLING.iter().find(|s| s.0 == t.text) {
             t.text = old.to_string();
+        } else if t.text == "typeof" || t.text == "typeof_unqual" {
+            t.text = format!("__cpic_{}", t.text);
         } else if t.text == "nullptr" {
             // a null pointer constant of type `nullptr_t` (6.4.4.6)
             t.text = "__cpic_nullptr".into();
@@ -254,6 +256,8 @@ impl Parser<'_> {
             || STORAGE_KW.contains(&s)
             || FN_KW.contains(&s)
             || s == "_Alignas"
+            || s == "__cpic_typeof"
+            || s == "__cpic_typeof_unqual"
             || s == "__attribute__"
             || s == "__interrupt"
             || PLACE_KW.contains(&s)
@@ -641,6 +645,19 @@ impl Parser<'_> {
                 "__int24" => kw_24 = Some(true),
                 "__uint24" => kw_24 = Some(false),
                 "_Complex" => kw_complex = true,
+                "__cpic_typeof" | "__cpic_typeof_unqual" if named.is_none() => {
+                    self.next();
+                    self.expect("(")?;
+                    let arg = if self.is_type_start(0) {
+                        TypeofArg::Type(self.type_name()?)
+                    } else {
+                        TypeofArg::Expr(self.expr()?)
+                    };
+                    self.expect(")")?;
+                    named = Some(BaseTy::Typeof(std::rc::Rc::new(arg), s == "__cpic_typeof_unqual"));
+                    any = true;
+                    continue;
+                }
                 "__cpic_nullptr_t" if named.is_none() => {
                     self.next();
                     named = Some(BaseTy::Nullptr);

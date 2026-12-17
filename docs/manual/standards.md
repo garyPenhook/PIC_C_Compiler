@@ -110,7 +110,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `alignas`, `alignof`, `static_assert` as keywords (6.4.1) | Supported | the same as `_Alignas`, `_Alignof` and `_Static_assert` |
 | `thread_local` (6.7.1) | Refused | `E-UNSUPPORTED`; threads are not provided |
 | `nullptr`, `nullptr_t` (6.4.4.6, 7.21) | Supported | `nullptr_t` is a type of its own, 16 bits wide, in `<stddef.h>`. `nullptr` converts to any pointer type and to `bool`; nothing else converts to `nullptr_t`, and an explicit cast of it to an integer is not accepted. `_Generic` tells it from `void *` |
-| `typeof`, `typeof_unqual` (6.7.3.6) | Refused | `E-UNSUPPORTED` |
+| `typeof`, `typeof_unqual` (6.7.3.6) | Partly | of a type name or an expression, which is not evaluated; usable wherever a type is, including casts, `sizeof`, `_Generic` and declarations in macros. `typeof` keeps the qualifiers of an object, `typeof_unqual` drops them; `typeof(f)` is the type of the function. A variable length array type is `E-UNSUPPORTED`. Under C11 both are ordinary names |
 | `auto` as type inference (6.7.10) | Refused | `E-SYNTAX` |
 | `constexpr` (6.7.2, 6.7.5) | Refused | `E-UNSUPPORTED` |
 | `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Refused | `E-UNSUPPORTED` and `E-SYNTAX` |
@@ -350,18 +350,26 @@ int main(void)
 }
 ```
 
-What is refused is refused with a message. `typeof`:
+`typeof` and `typeof_unqual`:
 
-<!-- check: args -std=c23; error E-UNSUPPORTED -->
+<!-- check: args -std=c23 -->
 ```c
+#define SWAP(a, b) do { typeof(a) t_ = (a); (a) = (b); (b) = t_; } while (0)
+
+const int fixed = 6;
+
 int main(void)
 {
-    typeof(1) x = 0;
-    return x;
+    int x = 1, y = 2;
+    typeof_unqual(fixed) copy = fixed;   /* an int that can be changed */
+    typeof(fixed) *p = &fixed;           /* a pointer to const int */
+    SWAP(x, y);
+    copy++;
+    return x + y + copy - 10 - (*p - 6);
 }
 ```
 
-`constexpr`:
+What is refused is refused with a message. `constexpr`:
 
 <!-- check: args -std=c23; error E-UNSUPPORTED -->
 ```c

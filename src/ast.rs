@@ -60,6 +60,8 @@ pub enum BaseTy {
     /// `nullptr_t` (C23), spelt `__cpic_nullptr_t` for `<stddef.h>`'s typedef.
     Nullptr,
     Typedef(String),
+    /// `typeof(...)` or `typeof_unqual(...)` (C23); true for the second.
+    Typeof(std::rc::Rc<TypeofArg>, bool),
     /// A `struct` or `union` specifier.
     Agg(std::rc::Rc<AggSpec>),
     Enum(std::rc::Rc<EnumSpec>),
@@ -207,6 +209,19 @@ pub struct Declarator {
     pub derive: Vec<Derive>,
     /// XC8 `__at(address)` after the declarator: the object lives at that fixed address (bit address for `__bit`).
     pub at: Option<Box<Expr>>,
+}
+
+/// The operand of `typeof`: a type name or an expression.
+#[derive(Debug)]
+pub enum TypeofArg {
+    Type(TypeName),
+    Expr(Expr),
+}
+
+impl PartialEq for TypeofArg {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
 }
 
 #[derive(Clone, Debug)]

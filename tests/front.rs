@@ -402,13 +402,13 @@ fn c23_keywords() {
         ok(&format!("#include <{h}.h>\nint main(void) {{ return 0; }}"));
     }
     // a keyword is no name
-    for name in ["bool", "true", "false", "nullptr", "typeof", "constexpr", "alignof", "static_assert"] {
+    for name in ["bool", "true", "false", "nullptr", "typeof", "typeof_unqual", "constexpr", "alignof", "static_assert"] {
         let src = format!("int main(void) {{ int {name} = 0; return 0; }}");
         assert!(c23(&src).program.is_none(), "{src}");
         // and under C11 it is one
         accepts(&src);
     }
-    for word in ["constexpr", "typeof", "typeof_unqual", "_BitInt"] {
+    for word in ["constexpr", "_BitInt"] {
         let o = c23(&format!("int main(void) {{ {word}; return 0; }}"));
         assert!(o.codes.contains(&"E-UNSUPPORTED"), "{word}\n{}", o.report);
     }
@@ -2056,6 +2056,13 @@ fn c23_small_changes() {
         assert!(o.program.is_some(), "{src}\n{}", o.report);
     };
     let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // typeof and typeof_unqual
+    ok("int g; typeof(g) h; typeof(int[3]) a; typeof(&g) p = &g; typeof(g + 1L) w; static_assert(sizeof(w) == 4 && sizeof(a) == 6, \"t\"); int main(void) { return 0; }");
+    ok("const int c = 1; typeof(c) d = 2; typeof_unqual(c) e; int main(void) { e = 1; return 0; }");
+    no("const int c = 1; typeof(c) d = 2; int main(void) { d = 3; return 0; }");
+    no("int main(void) { typeof(undeclared) x; return 0; }");
+    ok("int f(int); typeof(f) g; int main(void) { return 0; }");
+    ok("int main(void) { int n = 3; typeof(n++) m = 0; return n - 3 + m; }");
     // digit separators
     ok("static_assert(1'000 == 1000 && 0x1'F == 31 && 0b1'01 == 5 && 1'0.5'0 > 10.4 && 0'7 == 7, \"sep\"); int main(void) { return 0; }");
     ok("#if 1'000 != 1000\n#error\n#endif\nint main(void) { return 0; }");
