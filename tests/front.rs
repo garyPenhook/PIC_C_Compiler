@@ -2056,6 +2056,19 @@ fn c23_small_changes() {
         assert!(o.program.is_some(), "{src}\n{}", o.report);
     };
     let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // auto
+    ok("int main(void) { auto x = 1; auto y = x + 1L; static auto z = 2; const auto w = 3; return x + y + z + w - 8; }");
+    ok("int main(void) { int a[2] = {0}; auto p = a; return *p; }");
+    ok("static auto g = 4; int main(void) { return g - 4; }");
+    ok("int main(void) { for (auto i = 0; i < 2; i++) { } return 0; }");
+    no("int main(void) { auto x; return 0; }");
+    no("int main(void) { auto x = {1}; return 0; }");
+    no("int main(void) { auto *p = 0; return 0; }");
+    no("int main(void) { auto a = 1, b = 2; return 0; }");
+    no("int f(auto x) { return 0; } int main(void) { return 0; }");
+    no("int main(void) { const int c = 1; auto x = c; x = 1; c = 2; return 0; }");
+    // auto is C23 only: C11 has no implicit int
+    rejects("int main(void) { auto x = 1; return x; }", "E-SYNTAX");
     // typeof and typeof_unqual
     ok("int g; typeof(g) h; typeof(int[3]) a; typeof(&g) p = &g; typeof(g + 1L) w; static_assert(sizeof(w) == 4 && sizeof(a) == 6, \"t\"); int main(void) { return 0; }");
     ok("const int c = 1; typeof(c) d = 2; typeof_unqual(c) e; int main(void) { e = 1; return 0; }");

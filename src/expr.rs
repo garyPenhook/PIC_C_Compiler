@@ -2484,11 +2484,10 @@ impl Lower<'_> {
     pub(crate) fn typeof_type(&mut self, arg: &TypeofArg, unqual: bool, span: Span) -> Option<(CTy, Quals)> {
         let (ty, q) = match arg {
             TypeofArg::Type(t) => self.resolve(&t.spec, &t.decl)?,
-            TypeofArg::Expr(e) => {
-                let (ty, q) = self.unevaluated(e)?;
-                // the type of an rvalue has no qualifiers, and an lvalue's are those of the object
-                (ty, q)
-            }
+            // the type of an rvalue has no qualifiers, and an lvalue's are those of the object
+            TypeofArg::Expr(e) => self.unevaluated(e)?,
+            // an array or a function becomes a pointer, and the qualifiers of the top level are dropped (6.7.10p4)
+            TypeofArg::Auto(e) => (self.generic_ctrl_type(e)?, Quals::default()),
         };
         if ty.is_vla() {
             self.err("E-UNSUPPORTED", span, "'typeof' of a variable length array type is not supported");

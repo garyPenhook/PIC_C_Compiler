@@ -343,7 +343,8 @@ impl Parser<'_> {
     }
 
     /// The declarators after the first one, the initialisers and the closing `;`.
-    fn decl_rest(&mut self, spec: DeclSpec, first: Declarator) -> R<Decl> {
+    fn decl_rest(&mut self, mut spec: DeclSpec, first: Declarator) -> R<Decl> {
+        let infer = spec.base == BaseTy::Infer;
         let mut items = Vec::new();
         let mut decl = first;
         loop {
@@ -356,6 +357,23 @@ impl Parser<'_> {
             } else {
                 None
             };
+            if infer {
+                // `auto x = e;` (6.7.10): the type is that of the initialiser, for a plain name and nothing else
+                let at = decl.name.as_ref().map_or(spec.span, |n| n.1);
+                match (&init, decl.derive.is_empty() && decl.name.is_some(), items.is_empty()) {
+                    (Some(Init::Expr(e)), true, true) => {
+                        spec.base = BaseTy::Typeof(std::rc::Rc::new(TypeofArg::Auto(e.clone())), false);
+                    }
+                    (Some(Init::List(..)), ..) => {
+                        return self.err(at, "an 'auto' declaration cannot take a braced initialiser");
+                    }
+                    (None, ..) => return self.err(at, "an 'auto' declaration needs an initialiser"),
+                    (_, false, _) => {
+                        return self.err(at, "'auto' is for a plain name: no '*', '[]' or '()' in the declarator");
+                    }
+                    _ => return self.err(at, "'auto' declares one name at a time"),
+                }
+            }
             items.push(InitDecl { decl, init });
             if self.eat(",") {
                 decl = self.declarator(false)?;
@@ -543,6 +561,7 @@ impl Parser<'_> {
         let mut vectors: Option<Box<IsrVectors>> = None;
         let mut align: Vec<AlignAs> = Vec::new();
         let mut persistent: Option<Span> = None;
+        let mut auto_seen = false;
         let mut eeprom: Option<Span> = None;
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
         let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
@@ -574,8 +593,17 @@ impl Parser<'_> {
                 "__persistent" => persistent = Some(t.span),
                 "__eeprom" => eeprom = Some(t.span),
                 "typedef" | "extern" | "static" | "auto" | "register" => {
-                    if storage != Storage::None {
+                    // C23 6.7.2: `auto` may come with another storage class, as `static auto x = 1;`
+                    let with_auto = self.c23 && (s == "auto" || auto_seen);
+                    if s == "auto" {
+                        auto_seen = true;
+                    }
+                    if storage != Storage::None && !(with_auto && (s == "auto" || storage == Storage::Auto)) {
                         return self.err(t.span, "more than one storage class in a declaration");
+                    }
+                    if s == "auto" && storage != Storage::None {
+                        self.next();
+                        continue;
                     }
                     storage = match s {
                         "typedef" => Storage::Typedef,
@@ -783,6 +811,8 @@ impl Parser<'_> {
                 BaseTy::Long(sign)
             } else if kw_int || signed || unsigned {
                 BaseTy::Int(sign)
+            } else if self.c23 && auto_seen {
+                BaseTy::Infer
             } else {
                 return self.err(
                     span,

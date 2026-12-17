@@ -60,6 +60,9 @@ pub enum BaseTy {
     /// `nullptr_t` (C23), spelt `__cpic_nullptr_t` for `<stddef.h>`'s typedef.
     Nullptr,
     Typedef(String),
+    /// `auto` with no type (C23): the declaration's initialiser gives the type. The parser replaces it with `Typeof` of
+    /// a `TypeofArg::Auto`; one that remains has no initialiser.
+    Infer,
     /// `typeof(...)` or `typeof_unqual(...)` (C23); true for the second.
     Typeof(std::rc::Rc<TypeofArg>, bool),
     /// A `struct` or `union` specifier.
@@ -216,6 +219,8 @@ pub struct Declarator {
 pub enum TypeofArg {
     Type(TypeName),
     Expr(Expr),
+    /// The initialiser of an `auto` declaration: its type after lvalue conversion, unqualified.
+    Auto(Expr),
 }
 
 impl PartialEq for TypeofArg {

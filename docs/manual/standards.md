@@ -111,7 +111,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `thread_local` (6.7.1) | Refused | `E-UNSUPPORTED`; threads are not provided |
 | `nullptr`, `nullptr_t` (6.4.4.6, 7.21) | Supported | `nullptr_t` is a type of its own, 16 bits wide, in `<stddef.h>`. `nullptr` converts to any pointer type and to `bool`; nothing else converts to `nullptr_t`, and an explicit cast of it to an integer is not accepted. `_Generic` tells it from `void *` |
 | `typeof`, `typeof_unqual` (6.7.3.6) | Partly | of a type name or an expression, which is not evaluated; usable wherever a type is, including casts, `sizeof`, `_Generic` and declarations in macros. `typeof` keeps the qualifiers of an object, `typeof_unqual` drops them; `typeof(f)` is the type of the function. A variable length array type is `E-UNSUPPORTED`. Under C11 both are ordinary names |
-| `auto` as type inference (6.7.10) | Refused | `E-SYNTAX` |
+| `auto` as type inference (6.7.10) | Partly | `auto x = e;` takes the type of `e` after lvalue conversion: an array or function becomes a pointer, and top-level qualifiers are dropped. It comes with `static`, `register` and `const`, and works in a `for` and in a macro. One plain name and one expression initialiser: `auto *p`, `auto x;`, `auto x = {1};`, a parameter and `auto a = 1, b = 2;` (which C23 allows when the types agree) are `E-DECL` or `E-SYNTAX`. Under C11 it is `E-SYNTAX`: no implicit `int` |
 | `constexpr` (6.7.2, 6.7.5) | Refused | `E-UNSUPPORTED` |
 | `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Refused | `E-UNSUPPORTED` and `E-SYNTAX` |
 | `char8_t` (7.30) | Supported | `unsigned char`, in `<uchar.h>`; the type of `u8'a'` and of the elements of `u8""` |
@@ -366,6 +366,25 @@ int main(void)
     SWAP(x, y);
     copy++;
     return x + y + copy - 10 - (*p - 6);
+}
+```
+
+`auto`:
+
+<!-- check: args -std=c23 -->
+```c
+#define SWAP(X, Y) do { auto const p1 = &(X); auto const p2 = &(Y); auto tmp = *p1; *p1 = *p2; *p2 = tmp; } while (0)
+
+int main(void)
+{
+    int x = 1, y = 2, sum = 0;
+    auto big = 70000L;                   /* long */
+    int table[3] = { 1, 2, 3 };
+    auto first = table;                  /* int *, as an array becomes a pointer */
+    SWAP(x, y);
+    for (auto i = 0; i < 3; i++)
+        sum += first[i];
+    return x + y + sum - 9 - (int)(big - 70000L);
 }
 ```
 

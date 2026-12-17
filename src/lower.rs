@@ -667,6 +667,10 @@ impl<'a> Lower<'a> {
                     return None;
                 }
             },
+            BaseTy::Infer => {
+                self.err("E-DECL", sp, "'auto' with no type needs an initialiser to take its type from, in a declaration of one name");
+                return None;
+            }
             BaseTy::Typeof(a, unqual) => {
                 let (ty, q) = self.typeof_type(a, *unqual, sp)?;
                 return Some((

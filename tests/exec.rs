@@ -109,6 +109,7 @@ exec_tests!(
     conf23_literals,
     conf23_vla,
     conf23_typeof,
+    conf23_auto,
     conf23_ident,
     at,
     xchdr,

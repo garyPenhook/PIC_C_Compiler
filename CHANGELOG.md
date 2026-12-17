@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: `auto` with no type takes the type of its initialiser, after lvalue conversion (an array becomes a pointer, the
+  top-level qualifiers go): `auto x = 3L;`, `static auto y = 1;`, `for (auto i = 0; ...)`. One plain name per declaration, with a
+  single initialiser expression; `auto *p`, `auto a = 1, b = 2;`, `auto x;` and `auto x = {1};` are refused.
 * `-std=c23`: `typeof` and `typeof_unqual`, of a type name or of an expression, which is not evaluated. `typeof` keeps the
   qualifiers of an object and `typeof_unqual` drops them; the type of a function is the function's own. A variable length array
   type is refused (`E-UNSUPPORTED`).
