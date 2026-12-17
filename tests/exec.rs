@@ -108,6 +108,7 @@ exec_tests!(
     conf23_varargs,
     conf23_literals,
     conf23_vla,
+    conf23_ident,
     at,
     xchdr,
     isr,

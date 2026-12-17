@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Identifiers may hold letters beyond ASCII, written as UTF-8 or as universal character names (`\u00e9`): `int π = 3;`. A name is
+  one identifier however it is spelt. Letters and digits are those of `XID_Start` and `XID_Continue`. Before, such a character
+  was an error; this holds under every `-std`. The program names things in ASCII, so `__func__` and the map file show `π`
+  as `__u03C0_`. This adds the crate `unicode-ident`.
 * `-std=c23`: a `struct` or `union` defined again in the same scope, with the same members, is the type already defined; with
   other members it is still an error. Under C11 any second definition is an error.
 * `-std=c23`: a variable length array may be initialised with `{}`, which zeroes it. Any other initialiser is still an error.

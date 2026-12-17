@@ -1575,10 +1575,9 @@ fn what_the_conformance_table_refuses_is_refused() {
         errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
     }
     rejects(&main_of("int i = 0; switch (i) { case 0: if (i) { case 1: i++; } }"), "E-UNSUPPORTED");
-    // K&R parameter lists, hexadecimal floating constants, universal character names
+    // K&R parameter lists, hexadecimal floating constants
     rejects("int f(a) int a; { return a; } int main(void) { return 0; }", "E-SYNTAX");
     rejects("float x = 0x1.8p1f; int main(void) { return 0; }", "E-SYNTAX");
-    rejects("int caf\\u00e9; int main(void) { return 0; }", "E-SYNTAX");
     // `_Complex`: a type of `float` or `double`, with no order, remainder or bits
     accepts("#include <complex.h>\nstatic const double complex z = 2 + 3 * I;\nint main(void) { return creal(z * conj(z)) != 13; }");
     accepts("float _Complex z; int main(void) { return z == 0; }");
@@ -2138,4 +2137,15 @@ fn c23_small_changes() {
     no("struct S { int a; }; union S { int a; }; int main(void) { return 0; }");
     // C11 still refuses it
     rejects("struct S { int a; }; struct S { int a; }; int main(void) { return 0; }", "E-DECL");
+    // identifiers of UTF-8 letters or universal character names: one character, one identifier
+    ok("int π = 3; int größe(int ä) { return ä + π; } int main(void) { return größe(1) - 4; }");
+    ok("int caf\\u00e9 = 2; int main(void) { return café - 2; }");
+    ok("int x\\U0001D7D8; int main(void) { int a\\u0301 = 1; return a\\u0301 - 1; }");
+    ok("#define 名前 7\nint main(void) { return 名前 - 7; }");
+    ok("struct 点 { int x; } p = { 1 }; static int 値(void) { return p.x; } int main(void) { return 値() - 1; }");
+    no("int main(void) { int 1é = 0; return 0; }");
+    no("int main(void) { int a = 0; return a€; }");
+    no("int main(void) { int \\u0041 = 0; return 0; }");
+    // the same under C11, where they are implementation-defined
+    accepts("int π = 3; int main(void) { return π - 3; }");
 }

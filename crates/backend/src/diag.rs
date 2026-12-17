@@ -179,6 +179,38 @@ fn source_line(f: &mut fmt::Formatter<'_>, sm: &SourceMap, span: Span) -> fmt::R
     Ok(())
 }
 
+/// A name as the source spelt it: the lexer writes a character beyond ASCII in an identifier as `__uXXXX_` (`__UXXXXXXXX_`
+/// above U+FFFF), which is turned back into the character in what is shown.
+pub fn demangle(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains("__u") && !text.contains("__U") {
+        return text.into();
+    }
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < text.len() {
+        let digits = match b.get(i..i + 3) {
+            Some(b"__u") => 4,
+            Some(b"__U") => 8,
+            _ => 0,
+        };
+        let hex = text.get(i + 3..i + 3 + digits).filter(|h| digits > 0 && h.bytes().all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c)));
+        let ch = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32).filter(|c| !c.is_ascii());
+        match (ch, b.get(i + 3 + digits)) {
+            (Some(c), Some(b'_')) => {
+                out.push(c);
+                i += 4 + digits;
+            }
+            _ => {
+                let c = text[i..].chars().next().unwrap();
+                out.push(c);
+                i += c.len_utf8();
+            }
+        }
+    }
+    out.into()
+}
+
 impl fmt::Display for Render<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (d, sm) = (self.0, self.1);
@@ -186,18 +218,18 @@ impl fmt::Display for Render<'_> {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        write!(f, "{}:{}:{}: {sev}[{}]: {}", sm.name(d.span.file), d.span.line, d.span.col, d.code, d.msg)?;
+        write!(f, "{}:{}:{}: {sev}[{}]: {}", sm.name(d.span.file), d.span.line, d.span.col, d.code, demangle(&d.msg))?;
         source_line(f, sm, d.span)?;
         for h in &d.help {
-            write!(f, "\n  = help: {h}")?;
+            write!(f, "\n  = help: {}", demangle(h))?;
         }
         for n in &d.notes {
             match n.span {
                 Some(s) => {
-                    write!(f, "\n{}:{}:{}: note: {}", sm.name(s.file), s.line, s.col, n.msg)?;
+                    write!(f, "\n{}:{}:{}: note: {}", sm.name(s.file), s.line, s.col, demangle(&n.msg))?;
                     source_line(f, sm, s)?;
                 }
-                None => write!(f, "\n  = note: {}", n.msg)?,
+                None => write!(f, "\n  = note: {}", demangle(&n.msg))?,
             }
         }
         Ok(())
@@ -206,7 +238,17 @@ impl fmt::Display for Render<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LINE_SHOWN, excerpt, token_width};
+    use super::{LINE_SHOWN, demangle, excerpt, token_width};
+
+    #[test]
+    fn mangled_names_are_shown_as_written() {
+        assert_eq!(demangle("'undefined___u00E9_' is not declared"), "'undefined_é' is not declared");
+        assert_eq!(demangle("__U0001D7D8_x __u03C0_"), "\u{1D7D8}x π");
+        // not a mangled name: ASCII, a short or lower-case number, no closing underscore
+        for s in ["__u0041_", "__u00e9_", "__u00E9", "__user_", "a__u", "plain"] {
+            assert_eq!(demangle(s), s);
+        }
+    }
 
     #[test]
     fn a_long_line_is_shown_around_the_place() {

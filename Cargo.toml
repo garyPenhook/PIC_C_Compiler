@@ -18,3 +18,4 @@ path = "src/main.rs"
 [dependencies]
 devdesc = { path = "crates/devdesc" }
 backend = { path = "crates/backend" }
+unicode-ident = "1"

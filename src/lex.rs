@@ -175,6 +175,49 @@ pub(crate) fn is_id(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_' || c == '$'
 }
 
+/// A character beyond ASCII that may be in an identifier (C23 6.4.3): `XID_Start` first, `XID_Continue` after.
+fn xid(c: char, first: bool) -> bool {
+    !c.is_ascii() && if first { unicode_ident::is_xid_start(c) } else { unicode_ident::is_xid_continue(c) }
+}
+
+/// The character a universal character name `\uXXXX` or `\UXXXXXXXX` at `cs[i]` names, and the characters it takes.
+fn ucn_at(cs: &[(char, u32, u32)], i: usize) -> Option<(char, usize)> {
+    if cs.get(i)?.0 != '\\' {
+        return None;
+    }
+    let digits = match cs.get(i + 1)?.0 {
+        'u' => 4,
+        'U' => 8,
+        _ => return None,
+    };
+    let hex: String = cs.get(i + 2..i + 2 + digits)?.iter().map(|x| x.0).collect();
+    if hex.len() != digits || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?, 2 + digits))
+}
+
+/// The identifier character at `cs[i]`, as the character and the characters it takes: ASCII, a UTF-8 letter or a universal
+/// character name. The two spellings of one character are one identifier.
+fn id_char(cs: &[(char, u32, u32)], i: usize, first: bool) -> Option<(char, usize)> {
+    let c = cs.get(i)?.0;
+    if if first { is_id_start(c) } else { is_id(c) } || xid(c, first) {
+        return Some((c, 1));
+    }
+    ucn_at(cs, i).filter(|(u, _)| xid(*u, first))
+}
+
+/// An identifier's text for the rest of the compiler, which names things in ASCII: a character beyond ASCII is written
+/// `__uXXXX_` (`__UXXXXXXXX_` above U+FFFF). Diagnostics, `__func__` and the map file show that spelling.
+fn push_id_char(word: &mut String, c: char) {
+    use std::fmt::Write;
+    match c as u32 {
+        _ if c.is_ascii() => word.push(c),
+        v if v <= 0xFFFF => write!(word, "__u{v:04X}_").unwrap(),
+        v => write!(word, "__U{v:08X}_").unwrap(),
+    }
+}
+
 /// Splits `src` into tokens. Newlines are not tokens; `bol` marks the first token of each line.
 pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
     let mut trigraphs = Trigraphs::default();
@@ -230,12 +273,17 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
         }
         let start = i;
         let k;
-        if is_id_start(c) {
+        let mut ident_text: Option<String> = None;
+        if id_char(&cs, i, true).is_some() {
             // string and character prefixes are lexed as part of the literal
-            while i < cs.len() && is_id(cs[i].0) {
-                i += 1;
+            let mut word = String::new();
+            let mut first = true;
+            while let Some((ch, n)) = id_char(&cs, i, first) {
+                push_id_char(&mut word, ch);
+                i += n;
+                first = false;
             }
-            let word: String = cs[start..i].iter().map(|x| x.0).collect();
+            ident_text = Some(word.clone());
             let quoted = if matches!(at(i), Some('"') | Some('\''))
                 && matches!(word.as_str(), "L" | "u" | "U" | "u8")
             {
@@ -297,7 +345,10 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
         if matches!(k, Tk::Str | Tk::Char) && !trigraphs.at.is_empty() && (start..i).any(|j| trigraphs.at.contains(&j)) {
             diags.warn("W-TRIGRAPH", span, "a trigraph is replaced in this literal (write '?\\?' to keep the two question marks)");
         }
-        let raw: String = cs[start..i].iter().map(|x| x.0).collect();
+        let mut raw: String = cs[start..i].iter().map(|x| x.0).collect();
+        if k == Tk::Ident {
+            raw = ident_text.take().unwrap_or(raw);
+        }
         let digraph = k == Tk::Punct && canonical(&raw) != raw;
         let text = if k == Tk::Punct {
             canonical(&raw).to_string()
