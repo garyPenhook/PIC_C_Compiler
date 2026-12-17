@@ -129,6 +129,8 @@ In this order, since each uses the one before.
 
 ### 6. Close (S)
 
+Done: the C23 table in `CONFORMANCE.md`, the C23 rows of `DIALECT.md`, and release 0.21.0.
+
 A C23 column in `CONFORMANCE.md`, the manual's language chapters, `DIALECT.md` for each implementation-defined choice
 (clause 4 requires them documented), and a release.
 

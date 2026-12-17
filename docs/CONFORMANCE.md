@@ -1,4 +1,4 @@
-# Conformance (C99 and C11)
+# Conformance (C99, C11 and C23)
 
 One line per area of the standard: what `cpic` does and what is still open.
 The table was last checked row by row on 2026-12-04 and brought up to date the same day, when the last of the C99 items it listed as open were built, with a program for each area (`tests/c/conf_*.c`, built, run in the
@@ -28,6 +28,25 @@ the construct, unless the row gives another code. Tests are in `tests/` (`exec` 
 | 7.x library | `<stdint.h>` (with the 64-bit types), `<stdbool.h>`, `<stddef.h>` (`size_t`, `ptrdiff_t`, `wchar_t`, `offsetof`; `max_align_t` in C11), `<limits.h>`, `<float.h>`, `<stdarg.h>`, `<stdalign.h>`, `<stdnoreturn.h>`, `<iso646.h>`, `<stdbit.h>` (C23), so every header a freestanding implementation must have; the types of `<uchar.h>`; `<ctype.h>`; part of `<string.h>` and `<stdlib.h>`, the output half of `<stdio.h>` (with `snprintf` and the `v` forms), `<math.h>`, `<errno.h>`, `<assert.h>`, `<inttypes.h>` (no `SCN` macros), `<locale.h>` (the "C" locale) and `<tgmath.h>`; `<time.h>`, `<signal.h>`, `<fenv.h>`, `<wchar.h>` (no streams) and `<wctype.h>`; `<setjmp.h>` (not from interrupts or a recursive caller) and `<complex.h>`; a heap in `<stdlib.h>` (manual, chapter 9) | | `exec::conf_limits`, `exec::conf_func`, `exec::varargs`, `exec::conf_c11`, `exec::conf23_stdbit`, `exec::hdr_time`, `exec::hdr_wchar`, `exec::hdr_misc`, `exec::sig_abort`, `exec::setjmp`, `exec::complex_lib`, `exec::complex_use`, `exec::assert`, `exec::string`, `exec::stdlib`, `exec::printf`, `front::stdio_alone_needs_no_putch`, `tests/mathlib.rs` |
 | Annex F, G (floating, complex) | not claimed (`__STDC_IEC_559__` is not defined; `float` is IEEE single precision with the departures of DIALECT.md); `_Complex` without Annex G's rules | | `front::std_macros` |
 | C11 6.10.8.3 optional features | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__`, `__STDC_NO_VLA__` are 1 | variably modified types and automatic variable length arrays are supported (ADR 0010); the macro stays 1 because the arrays are limited to a pool | `exec::conf_c11`, `front::std_macros`, `exec::vla`, `exec::vm_types`, `front::variably_modified_types_are_checked` |
+
+## C23 (`-std=c23`)
+
+C11 stays the default; every row here applies only under `-std=c23`, except where it says otherwise. The feature-by-feature
+list, with the notes, is manual Appendix F; this table is the clause view. Conformance to C23 is not claimed (Appendix F.5).
+The tests run in the simulator without an oracle: XC8 has no C23, so the expected values come from the host's `gcc -std=c23`
+with fixed-width types.
+
+| Clause | Status | Open | Tests |
+|---|---|---|---|
+| 5.2.4.2 limits | the `*_WIDTH` macros of `<limits.h>` and `<stdint.h>`; `FLT_NORM_MAX`, `FLT_IS_IEC_60559` (0) and the `DBL_`, `LDBL_` forms in `<float.h>`; `BITINT_MAXWIDTH` | `BITINT_MAXWIDTH` is 32 where C23 asks 64 (ADR 0013); `DBL_DIG` is 6 where C23 asks 10; no `FLT_SNAN` | `exec::conf23_widths` |
+| 6.2.5, 6.7.3.3 types | `bool`, `true`, `false` as keywords; `nullptr` and `nullptr_t`; `_BitInt(N)` up to 32 bits; `char8_t`; enumerations with a fixed type and constants beyond `int` | `_BitInt` bit-fields and `printf` `%wN`; decimal floating types (refused) | `exec::conf23_bitint`, `exec::conf23_enum`, `front::c23_keywords` |
+| 6.4 lexical | digit separators, `0b` constants, `u8` character constants, the `wb` and `uwb` suffixes, letters beyond ASCII in identifiers | hexadecimal floating constants (refused) | `exec::conf23_literals`, `exec::conf23_ident` |
+| 6.7 declarations | `typeof`, `typeof_unqual`, `auto`, `constexpr` for scalars, `{}` initialisers, `int f()` as `int f(void)`, labels before declarations, `[[...]]` attributes everywhere, `noreturn`, `deprecated`, `nodiscard` | `constexpr` arrays, structures and compound literals; `thread_local` (refused) | `exec::conf23_typeof`, `conf23_auto`, `conf23_constexpr`, `front::c23_keywords` |
+| 6.7.6.2 variably modified types | required in C23 and supported, as in C11 (ADR 0010) | `__STDC_NO_VLA__` stays 1: the arrays come from a pool | `exec::conf23_vla` |
+| 6.10 preprocessing | `#elifdef`, `#elifndef`, `#embed`, `__has_include`, `__has_c_attribute`, `__VA_OPT__`, `#warning` | `__has_include` is not recognised in a macro that `#if` expands | `exec::conf_pp`, unit `pp` |
+| 7.16 `<stdarg.h>` | `va_start(ap)` with one argument; `void f(...)` | | `exec::conf23_varargs` |
+| 7.18 `<stdbit.h>` | all operations for `unsigned char` to `unsigned long long`, and the type-generic macros | the macros skip `_BitInt`; no PIC18 builtins yet | `exec::conf23_stdbit` |
+| 7.1.2, 7.21 `<stddef.h>`, `<stdlib.h>`, `<string.h>` | `__STDC_VERSION_*_H__` in thirteen headers; `unreachable`, `memalignment`, `memccpy`, `memset_explicit`; the `const`-keeping search functions | `<stdckdint.h>`, `strdup`, `strndup`, `free_sized`; the C23 `<math.h>` functions | `exec::conf23_widths`, `conf23_memalign`, `conf23_string`, `conf23_strconst` |
 
 Where the target's own compiler and the standard differ (plain `char`, recursion, shifts of out-of-range counts) the choice is in `DIALECT.md`.
 Known faults of that compiler found while testing are in `tests/fuzz.rs` (printed as notes) and in the test comments.

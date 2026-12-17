@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.21.0
 
 * `-std=c23`: the `*_WIDTH` macros of `<limits.h>` (`CHAR_WIDTH` to `ULLONG_WIDTH`, `BOOL_WIDTH`) and `<stdint.h>` (`INT8_WIDTH`
   to `INTMAX_WIDTH`, `PTRDIFF_WIDTH`, `SIZE_WIDTH`, `WCHAR_WIDTH` and the rest); `__STDC_VERSION_<HEADER>_H__` (202311L) in
