@@ -6,6 +6,9 @@
    a result that underflows sets ERANGE and returns zero. There are no floating-point exception flags. */
 #ifndef _CPIC_MATH_H
 #define _CPIC_MATH_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_MATH_H__ 202311L
+#endif
 
 #ifndef _CPIC_ERRNO_OBJECT
 #define _CPIC_ERRNO_OBJECT

@@ -3,6 +3,9 @@
    zone, so `localtime` is `gmtime`. */
 #ifndef _CPIC_TIME_H
 #define _CPIC_TIME_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_TIME_H__ 202311L
+#endif
 #include <stddef.h>
 
 typedef unsigned long time_t;

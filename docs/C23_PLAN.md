@@ -123,7 +123,7 @@ In this order, since each uses the one before.
 | `memchr`, `strchr`, `strpbrk`, `strrchr`, `strstr` keep the `const` of their argument (macros) | yes; done under `-std=c23` (`tests/c/conf23_strconst.c`); `memchr` of a structure pointer keeps `const` |
 | `memalignment` | yes; done (`tests/c/conf23_memalign.c`) |
 | `<stddef.h>`: `unreachable`, `nullptr_t` | yes; both done |
-| `*_WIDTH` macros, `__STDC_VERSION_*_H__`, the new `<float.h>` macros | yes |
+| `*_WIDTH` macros, `__STDC_VERSION_*_H__`, the new `<float.h>` macros | yes; done under `-std=c23` (`tests/c/conf23_widths.c`); `FLT_SNAN` is left undefined (no signalling NaN) and `FLT_IS_IEC_60559` is 0 (no subnormal results) |
 | `<stdckdint.h>` (type-generic overflow tests, needs a builtin) | no |
 | `strdup`, `strndup`, `printf` `%b` and `%wN`, `%wfN` | no |
 

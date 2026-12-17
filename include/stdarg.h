@@ -8,6 +8,9 @@
    va_end(ap)          nothing is left to do; written for portability. */
 #ifndef _CPIC_STDARG_H
 #define _CPIC_STDARG_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_STDARG_H__ 202311L
+#endif
 typedef unsigned char *va_list;
 #if __STDC_VERSION__ >= 202311L
 /* C23: the second argument is not needed, and is not used if given (7.16.1.4) */

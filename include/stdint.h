@@ -1,6 +1,9 @@
 /* <stdint.h> for cpic (C99 7.18). int is 16 bits, long is 32 bits, long long 64 (ADR 0005). */
 #ifndef _CPIC_STDINT_H
 #define _CPIC_STDINT_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_STDINT_H__ 202311L
+#endif
 
 typedef signed char int8_t;
 typedef unsigned char uint8_t;
@@ -86,6 +89,29 @@ typedef unsigned long long uintmax_t;
 #define WINT_MAX UINT16_MAX
 #define SIG_ATOMIC_MIN INT8_MIN
 #define SIG_ATOMIC_MAX INT8_MAX
+
+#if __STDC_VERSION__ >= 202311L
+/* C23 7.22.2: the widths in bits, of the types the limits above are of */
+#define INT8_WIDTH 8
+#define INT16_WIDTH 16
+#define INT32_WIDTH 32
+#define INT64_WIDTH 64
+#define INT_LEAST8_WIDTH 8
+#define INT_LEAST16_WIDTH 16
+#define INT_LEAST32_WIDTH 32
+#define INT_LEAST64_WIDTH 64
+#define INT_FAST8_WIDTH 8
+#define INT_FAST16_WIDTH 16
+#define INT_FAST32_WIDTH 32
+#define INT_FAST64_WIDTH 64
+#define INTPTR_WIDTH 16
+#define INTMAX_WIDTH 64
+#define PTRDIFF_WIDTH 16
+#define SIZE_WIDTH 16
+#define WCHAR_WIDTH 32
+#define WINT_WIDTH 16
+#define SIG_ATOMIC_WIDTH 8
+#endif
 
 #define INT8_C(c) c
 #define UINT8_C(c) c

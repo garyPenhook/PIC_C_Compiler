@@ -2,6 +2,9 @@
    <math.h>; a complex one takes that of <complex.h>. */
 #ifndef _CPIC_TGMATH_H
 #define _CPIC_TGMATH_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_TGMATH_H__ 202311L
+#endif
 #include <complex.h>
 
 #define __tg(f, c, x) _Generic((x), float _Complex: c, default: f)(x)

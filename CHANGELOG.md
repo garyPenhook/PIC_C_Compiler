@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* `-std=c23`: the `*_WIDTH` macros of `<limits.h>` (`CHAR_WIDTH` to `ULLONG_WIDTH`, `BOOL_WIDTH`) and `<stdint.h>` (`INT8_WIDTH`
+  to `INTMAX_WIDTH`, `PTRDIFF_WIDTH`, `SIZE_WIDTH`, `WCHAR_WIDTH` and the rest); `__STDC_VERSION_<HEADER>_H__` (202311L) in
+  the thirteen headers that have one; `FLT_NORM_MAX`, `DBL_NORM_MAX`, `LDBL_NORM_MAX` and `FLT_IS_IEC_60559` (0, as a result
+  too small is zero, not subnormal) in `<float.h>`. `FLT_SNAN` is not defined: there is no signalling NaN.
 * `-std=c23`: `memchr`, `strchr`, `strpbrk`, `strrchr` and `strstr` return a pointer to a plain object for a plain argument and
   a pointer to `const` for a `const` one, so `char *p = strchr(buf, 'x');` needs no cast. They are macros over the functions,
   which `(strchr)` and `&strchr` still name; the argument is evaluated once. `memchr` tells the scalar pointer types apart; a

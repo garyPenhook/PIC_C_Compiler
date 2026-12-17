@@ -195,12 +195,12 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `<string.h>`: `strdup`, `strndup` | Not provided | Need the heap; not asked of a freestanding implementation |
 | `<stdlib.h>`: `memalignment` | Supported | `exec::conf23_memalign` |
 | `<stdlib.h>`: `free_sized`, `free_aligned_sized` | Not provided | |
-| The `*_WIDTH` macros in `<limits.h>` and `<stdint.h>` (5.2.4.2.1) | Not provided | |
+| The `*_WIDTH` macros in `<limits.h>` and `<stdint.h>` (5.2.4.2.1, 7.22.2) | Supported | `-std=c23` only; `exec::conf23_widths` |
 | `BITINT_MAXWIDTH` in `<limits.h>` (5.2.4.2.1) | Partly | 32, where C23 asks at least 64 |
-| `<float.h>`: `FLT_NORM_MAX`, `FLT_SNAN`, `FLT_IS_IEC_60559` and the other new macros (5.2.4.2.2) | Not provided | |
+| `<float.h>`: `FLT_NORM_MAX`, `FLT_IS_IEC_60559` and the other new macros (5.2.4.2.2) | Supported | `-std=c23` only. `FLT_IS_IEC_60559` is 0 (a result too small is zero, not subnormal); `FLT_SNAN` is not defined, as no signalling NaN exists |
 | `<math.h>` of C23: `fmaximum`, `exp10`, `sinpi` and the rest | Not provided | |
 | `printf` `%b`, `%B`, `%wN`, `%wfN` | Refused | `E-UNSUPPORTED` |
-| `__STDC_VERSION_STDDEF_H__` and the like (7.1.2) | Not provided | |
+| `__STDC_VERSION_STDDEF_H__` and the like (7.1.2) | Supported | `202311L` in each of the headers the standard names that this library has, `-std=c23` only |
 
 ## F.5 What is not claimed
 

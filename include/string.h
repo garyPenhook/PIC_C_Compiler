@@ -2,6 +2,9 @@
    The source arguments are `const` pointers, which reach both RAM and program memory (ADR 0003). */
 #ifndef _CPIC_STRING_H
 #define _CPIC_STRING_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_STRING_H__ 202311L
+#endif
 #include <stddef.h>
 
 /* The copies and the fill index the arguments: a call that passes the address of an object (and a constant size) then

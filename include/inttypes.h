@@ -1,6 +1,9 @@
 /* <inttypes.h> (C99 7.8). The `SCN` macros are not provided: there is no `scanf`. */
 #ifndef _CPIC_INTTYPES_H
 #define _CPIC_INTTYPES_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_INTTYPES_H__ 202311L
+#endif
 #include <stdint.h>
 #include <stddef.h>
 #include <__strtoll.h>

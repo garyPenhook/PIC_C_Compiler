@@ -1,6 +1,9 @@
 /* <stddef.h> (C99 7.17). */
 #ifndef _CPIC_STDDEF_H
 #define _CPIC_STDDEF_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_STDDEF_H__ 202311L
+#endif
 typedef unsigned int size_t;
 typedef int ptrdiff_t;
 /* 32 bits, signed: the type of L'x' and the element of L"x" (as in XC8) */

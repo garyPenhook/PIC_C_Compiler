@@ -2,6 +2,9 @@
    `putch`, which the program defines as for <stdio.h>, and stops as `abort` does. */
 #ifndef _CPIC_ASSERT_H
 #define _CPIC_ASSERT_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_ASSERT_H__ 202311L
+#endif
 
 void putch(char c);
 

@@ -1,6 +1,9 @@
 /* <stdlib.h> (C99 7.20), the parts that need no operating system. */
 #ifndef _CPIC_STDLIB_H
 #define _CPIC_STDLIB_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_STDLIB_H__ 202311L
+#endif
 #include <stddef.h>
 #include <ctype.h>
 

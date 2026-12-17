@@ -2,6 +2,9 @@
    no exception, so no exception macro is defined (7.6p5) and only `FE_TONEAREST` of the rounding directions. */
 #ifndef _CPIC_FENV_H
 #define _CPIC_FENV_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_FENV_H__ 202311L
+#endif
 
 typedef unsigned char fenv_t;
 typedef unsigned char fexcept_t;

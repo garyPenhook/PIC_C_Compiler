@@ -7,6 +7,9 @@
    1E-9): this target's `double` is single precision, as the target's own compiler makes it. */
 #ifndef _CPIC_FLOAT_LIMITS_H
 #define _CPIC_FLOAT_LIMITS_H
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_FLOAT_H__ 202311L
+#endif
 
 #define FLT_ROUNDS 1
 #define FLT_EVAL_METHOD 0
@@ -53,6 +56,18 @@
 #define FLT_TRUE_MIN FLT_MIN
 #define DBL_TRUE_MIN DBL_MIN
 #define LDBL_TRUE_MIN LDBL_MIN
+#endif
+
+#if __STDC_VERSION__ >= 202311L
+/* C23 5.2.4.2.2. With no subnormal numbers the largest normal number is the largest number. The format is IEC 60559 binary32,
+   but the arithmetic is not all of it (no subnormal results), so the _IS_IEC_60559 macros say 0; no signalling NaN is
+   supported, so the _SNAN macros stay undefined. */
+#define FLT_NORM_MAX FLT_MAX
+#define DBL_NORM_MAX DBL_MAX
+#define LDBL_NORM_MAX LDBL_MAX
+#define FLT_IS_IEC_60559 0
+#define DBL_IS_IEC_60559 0
+#define LDBL_IS_IEC_60559 0
 #endif
 
 #endif
