@@ -27,6 +27,7 @@ pub struct Parser<'a> {
     cl_storage: bool,
     /// `[[noreturn]]` was read in front of a declaration whose specifiers are not read yet.
     pending_noreturn: bool,
+    pending_attrs: Attrs,
     toks: Vec<Token>,
     pos: usize,
     diags: &'a mut Diagnostics,
@@ -121,6 +122,7 @@ pub fn parse(toks: Vec<Token>, std: Std, diags: &mut Diagnostics) -> Option<Vec<
         c23: std == Std::C23,
         cl_storage: false,
         pending_noreturn: false,
+        pending_attrs: Attrs::default(),
         toks,
         pos: 0,
         diags,
@@ -387,6 +389,7 @@ impl Parser<'_> {
             }
         }
         self.expect(";")?;
+        self.pending_attrs = Attrs::default();
         Ok(Decl {
             span: spec.span,
             spec,
@@ -435,7 +438,15 @@ impl Parser<'_> {
     }
 
     /// After `struct` or `union`: an optional tag and an optional body of member declarations.
+    /// The attributes inside a `struct`, `union` or `enum` specifier are not those of what the declaration declares.
     fn agg_spec(&mut self, is_union: bool, span: Span) -> R<AggSpec> {
+        let saved = std::mem::take(&mut self.pending_attrs);
+        let r = self.agg_spec_inner(is_union, span);
+        self.pending_attrs = saved;
+        r
+    }
+
+    fn agg_spec_inner(&mut self, is_union: bool, span: Span) -> R<AggSpec> {
         let id = self.next_tag;
         self.next_tag += 1;
         self.attributes()?;
@@ -511,6 +522,13 @@ impl Parser<'_> {
 
     /// After `enum`: an optional tag and an optional `{ name [= value], ... }`.
     fn enum_spec(&mut self, span: Span) -> R<EnumSpec> {
+        let saved = std::mem::take(&mut self.pending_attrs);
+        let r = self.enum_spec_inner(span);
+        self.pending_attrs = saved;
+        r
+    }
+
+    fn enum_spec_inner(&mut self, span: Span) -> R<EnumSpec> {
         let id = self.next_tag;
         self.next_tag += 1;
         self.attributes()?;
@@ -865,6 +883,7 @@ impl Parser<'_> {
             storage = Storage::None;
         }
         Ok(DeclSpec {
+            attrs: std::mem::take(&mut self.pending_attrs),
             constexpr,
             storage,
             base,
@@ -1109,7 +1128,9 @@ impl Parser<'_> {
         } else if t.k == Tk::Ident && !is_keyword(&t.text) {
             self.next();
             d.name = Some((t.text, t.span));
+            let before = std::mem::take(&mut self.pending_attrs);
             self.attributes()?;
+            d.attrs = std::mem::replace(&mut self.pending_attrs, before);
         } else if !abstract_ok {
             return self.err(t.span, format!("expected a name but found '{}'", t.text));
         }
@@ -1251,6 +1272,25 @@ impl Parser<'_> {
                     }
                     prefixed = true;
                 }
+                let bare = name.text.strip_prefix("__").and_then(|x| x.strip_suffix("__")).unwrap_or(&name.text).to_string();
+                if !prefixed && (bare == "deprecated" || bare == "nodiscard") {
+                    // an optional message: one string, which a warning repeats
+                    let mut msg = String::new();
+                    if self.is("(") && self.peek_at(1).k == Tk::Str {
+                        self.next();
+                        msg = String::from_utf8_lossy(&self.string_literal()?).into_owned();
+                        if !self.is(")") {
+                            let t = self.peek().clone();
+                            return self.err(t.span, format!("expected ')' after the message but found '{}'", t.text));
+                        }
+                        self.next();
+                    }
+                    if bare == "deprecated" {
+                        self.pending_attrs.deprecated = Some(msg);
+                    } else {
+                        self.pending_attrs.nodiscard = Some(msg);
+                    }
+                }
                 if self.is("(") {
                     // balanced tokens: any, so long as the brackets pair up
                     let open = self.next().span;
@@ -1265,7 +1305,6 @@ impl Parser<'_> {
                         }
                     }
                 }
-                let bare = name.text.strip_prefix("__").and_then(|x| x.strip_suffix("__")).unwrap_or(&name.text);
                 if !prefixed && bare == "noreturn" {
                     self.pending_noreturn = true;
                 }
@@ -1341,6 +1380,7 @@ impl Parser<'_> {
     }
 
     fn function_body(&mut self, decl: &Declarator) -> R<Vec<BlockItem>> {
+        self.pending_attrs = Attrs::default();
         self.scopes.push(HashMap::new());
         if let Some(Derive::Func { params, .. }) = decl.derive.first() {
             for p in params {

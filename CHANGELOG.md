@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: `[[deprecated]]` and `[[nodiscard]]`, with or without a message. A use of a deprecated function or object gives
+  `W-DEPRECATED`; a call of a `nodiscard` function whose result is dropped gives `W-NODISCARD` (`(void)f();` is not warned about).
+  `__has_c_attribute` says 201904L and 202003L. On types, `typedef`s, members and enumerators they are still ignored.
 * `-std=c23`: bit-precise integers, `_BitInt(N)` and `unsigned _BitInt(N)` for N up to 32 (`BITINT_MAXWIDTH` is 32, below the 64
   C23 asks), and the constants `5wb` and `5uwb`. They are not promoted, wrap at N bits, are types of their own for `_Generic`, and take
   1 to 4 bytes. ADR 0013. A wider one is `E-UNSUPPORTED`.

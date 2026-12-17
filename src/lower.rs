@@ -179,6 +179,11 @@ pub struct Lower<'a> {
     pub(crate) opaque_enums: std::collections::HashSet<String>,
     /// The `constexpr` objects (C23), by where they are declared: the type and the value, which for a floating type is
     /// its bits. A use of one is that constant.
+    /// A call is the operand of a cast to `void`, which discards its result on purpose.
+    pub(crate) deliberate: bool,
+    pub(crate) attr_funcs: std::collections::HashMap<FuncId, Attrs>,
+    /// The same for objects, by where they are declared.
+    pub(crate) attr_objs: std::collections::HashMap<Span, Attrs>,
     pub(crate) constexprs: std::collections::HashMap<Span, (CTy, i128)>,
     /// The type each `struct` or `union` occurrence in the source defined or named (by `AggSpec::id`).
     pub(crate) agg_types: std::collections::HashMap<usize, CTy>,
@@ -354,6 +359,9 @@ impl<'a> Lower<'a> {
             enum_types: std::collections::HashMap::new(),
             opaque_enums: std::collections::HashSet::new(),
             constexprs: std::collections::HashMap::new(),
+            attr_funcs: std::collections::HashMap::new(),
+            deliberate: false,
+            attr_objs: std::collections::HashMap::new(),
             agg_types: std::collections::HashMap::new(),
             isrs: Vec::new(),
             vectors: Default::default(),
@@ -1796,6 +1804,7 @@ impl<'a> Lower<'a> {
             self.refuse(&name);
             return;
         };
+        self.keep_attrs(id, &f.spec.attrs.or(&f.decl.attrs));
         // a declaration without `inline`, or with `extern`, makes the file's definition an external one (C99 6.7.4p6)
         let inline = inline.map(|text| (text, self.not_inline.contains(&id)));
         if self.fsyms[id].defined {
@@ -3795,6 +3804,7 @@ impl<'a> Lower<'a> {
                 let pn = Self::param_names(&it.decl);
                 let link = self.function_linkage(d.spec.storage, nspan);
                 if let Some(id) = self.declare_func(&name, fty, nspan, &pn, link) {
+                    self.keep_attrs(id, &d.spec.attrs.or(&it.decl.attrs));
                     if !d.spec.inline || d.spec.storage == Storage::Extern {
                         self.not_inline.insert(id);
                     }
@@ -3868,6 +3878,14 @@ impl<'a> Lower<'a> {
                 }
             }
             self.declare_object(&name, nspan, ty, q, storage, init);
+            let attrs = d.spec.attrs.or(&it.decl.attrs);
+            if !attrs.is_empty()
+                && let Some(Sym::Obj(o)) = self.lookup(&name)
+            {
+                let span = o.span;
+                let kept = self.attr_objs.entry(span).or_default();
+                *kept = kept.or(&attrs);
+            }
             if let Some(c) = cexpr
                 && let Some(Sym::Obj(o)) = self.lookup(&name)
             {
@@ -3878,6 +3896,15 @@ impl<'a> Lower<'a> {
         }
         if let Some((name, sym)) = hidden {
             self.scopes[0].insert(name, sym);
+        }
+    }
+
+    /// What the attributes of a declaration of function `id` say, with what an earlier declaration said: once `deprecated`
+    /// or `nodiscard`, always (C23 6.7.13.3, 6.7.13.4).
+    fn keep_attrs(&mut self, id: FuncId, a: &Attrs) {
+        if !a.is_empty() {
+            let kept = self.attr_funcs.entry(id).or_default();
+            *kept = kept.or(a);
         }
     }
 

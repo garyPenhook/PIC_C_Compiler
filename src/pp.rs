@@ -1434,6 +1434,8 @@ impl Pp {
                                 "noreturn" if self.c23 => "202202",
                                 "maybe_unused" if self.c23 => "201904",
                                 "fallthrough" if self.c23 => "201910",
+                                "deprecated" if self.c23 => "201904",
+                                "nodiscard" if self.c23 => "202003",
                                 _ => "0",
                             }
                         }
@@ -2138,7 +2140,7 @@ mod tests {
             "t.c",
             "#if __has_include(<stdint.h>) && !__has_include(\"nope.h\") && __has_include(<stdio.h>)\nA\n#endif\n\
              #ifdef __has_include\nB\n#endif\n\
-             #if defined(__has_c_attribute) && !__has_c_attribute(nodiscard) && !__has_c_attribute(gnu::used)\nC\n#endif\n\
+             #if defined(__has_c_attribute) && !__has_c_attribute(unsequenced) && !__has_c_attribute(gnu::used)\nC\n#endif\n\
              #define H <stdint.h>\n#if __has_include(H)\nD\n#endif\n\
              #if 0 && __has_include(\"x\")\n#elif __has_include(\"nope.h\")\n#else\nE\n#endif",
             PathBuf::new(),

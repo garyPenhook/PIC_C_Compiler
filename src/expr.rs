@@ -1808,7 +1808,9 @@ impl Lower<'_> {
                 self.rom_ptrs.insert(t);
                 Some(LVal { loc: Loc::DerefGen(t), off: 0, idx: None, ty, q, name: name.to_string(), bits: None })
             }
-            Some(Sym::Obj(o)) => Some(LVal {
+            Some(Sym::Obj(o)) => {
+                self.use_of_obj(&o, name, span);
+                Some(LVal {
                 loc: o.loc,
                 off: 0,
                 idx: None,
@@ -1816,7 +1818,8 @@ impl Lower<'_> {
                 q: o.q,
                 name: name.to_string(),
                 bits: o.bits,
-            }),
+                })
+            }
             Some(Sym::Func(_)) => {
                 self.unsupported(
                     span,
@@ -2345,6 +2348,7 @@ impl Lower<'_> {
                     unreachable!()
                 };
                 let id = *id;
+                self.use_of_func(id, n, e.span, false);
                 Some(self.fn_value(id))
             }
             // a `const` array placed with `__at` in program memory, used as a value: the constant address of its first element,
@@ -2741,6 +2745,24 @@ impl Lower<'_> {
 
     /// The value of a function's name: the pointer to it. Taking the address numbers the function (C99 6.3.2.1p4); the
     /// number is what the pointer holds, 0 being null.
+    /// `[[deprecated]]` and `[[nodiscard]]` (C23 6.7.13.3, 6.7.13.4): a use of a deprecated function, and a call of a
+    /// `nodiscard` one whose result is not used, are warned about.
+    fn use_of_func(&mut self, id: FuncId, name: &str, span: Span, discarded: bool) {
+        let Some(a) = self.attr_funcs.get(&id).cloned() else { return };
+        if let Some(m) = &a.deprecated {
+            self.diags.warn("W-DEPRECATED", span, deprecated_text(name, m));
+        }
+        if discarded && let Some(m) = &a.nodiscard {
+            self.diags.warn("W-NODISCARD", span, nodiscard_text(name, m));
+        }
+    }
+
+    fn use_of_obj(&mut self, o: &Obj, name: &str, span: Span) {
+        if let Some(m) = self.attr_objs.get(&o.span).and_then(|a| a.deprecated.clone()) {
+            self.diags.warn("W-DEPRECATED", span, deprecated_text(name, &m));
+        }
+    }
+
     pub(crate) fn fn_value(&mut self, id: FuncId) -> Val {
         let k = match self.fn_ids.iter().position(|&f| f == id) {
             Some(k) => k,
@@ -4064,6 +4086,8 @@ impl Lower<'_> {
             }
         };
         self.fsyms[id].called = true;
+        let deliberate = std::mem::take(&mut self.deliberate);
+        self.use_of_func(id, name, f.span, !value && !deliberate);
         let (fty, params) = (self.fsyms[id].ty.clone(), self.fsyms[id].params.clone());
         if fty.unspecified && !args.is_empty() {
             let d = self.diags.error_with(
@@ -5391,7 +5415,10 @@ impl Lower<'_> {
             ExprK::Cast(t, x)
                 if matches!(t.spec.base, BaseTy::Void) && t.decl.derive.is_empty() =>
             {
-                self.effect_of(x, false)
+                // `(void)f();` says the result is thrown away on purpose, which `nodiscard` allows (6.7.13.4)
+                self.deliberate = matches!(x.k, ExprK::Call(..));
+                self.effect_of(x, false);
+                self.deliberate = false;
             }
             ExprK::Cond(c, a, b) => {
                 let Some(cv) = self.rv(c) else { return };
@@ -5470,4 +5497,13 @@ pub(crate) fn edit_distance(a: &str, b: &str) -> usize {
         prev = cur;
     }
     prev[b.len()]
+}
+
+fn deprecated_text(name: &str, msg: &str) -> String {
+    if msg.is_empty() { format!("'{name}' is deprecated") } else { format!("'{name}' is deprecated: {msg}") }
+}
+
+fn nodiscard_text(name: &str, msg: &str) -> String {
+    let base = format!("the result of '{name}' is not used, but it is declared 'nodiscard'");
+    if msg.is_empty() { base } else { format!("{base}: {msg}") }
 }

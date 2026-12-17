@@ -47,7 +47,7 @@ These are reported by the driver after the front end has accepted the program, o
 
 **Errors:** [`E-SYNTAX`](#e-syntax), [`E-LEX`](#e-lex), [`E-PP`](#e-pp), [`E-PP-INCLUDE`](#e-pp-include), [`E-PP-ERROR`](#e-pp-error), [`E-DECL`](#e-decl), [`E-REDECL`](#e-redecl), [`E-UNDEF`](#e-undef), [`E-TYPE`](#e-type), [`E-LVALUE`](#e-lvalue), [`E-CONST`](#e-const), [`E-STATIC-ASSERT`](#e-static-assert), [`E-INIT`](#e-init), [`E-ARGS`](#e-args), [`E-INDEX`](#e-index), [`E-CASE`](#e-case), [`E-LABEL`](#e-label), [`E-STMT`](#e-stmt), [`E-MAIN`](#e-main), [`E-ISR`](#e-isr), [`E-CONFIG`](#e-config), [`E-DELAY`](#e-delay), [`E-PRINTF`](#e-printf), [`E-DEPTH`](#e-depth), [`E-GENERIC`](#e-generic), [`E-ALIGN`](#e-align), [`E-VLA`](#e-vla), [`E-VA`](#e-va), [`E-UNSUPPORTED`](#e-unsupported)
 
-**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PERSISTENT`](#w-persistent), [`W-SECTION`](#w-section), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va)
+**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PERSISTENT`](#w-persistent), [`W-SECTION`](#w-section), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va), [`W-DEPRECATED`](#w-deprecated), [`W-NODISCARD`](#w-nodiscard)
 
 
 ## 10.4 Errors
@@ -1410,3 +1410,58 @@ example.c:5:5: warning[W-VA]: the second argument of va_start is not the last na
 ```
 
 **What to do.** Name the last parameter: `va_start(ap, m)`.
+
+### W-DEPRECATED
+
+**Use of something marked `[[deprecated]]`.** A function or object declared with the C23 attribute `[[deprecated]]` or `[[deprecated("message")]]` is named. The warning repeats the message. The program works as written; the attribute asks you to stop using the name. Needs `-std=c23`; under C11 the attribute is a syntax error. Only functions and objects are checked: the attribute on a type, a `typedef`, a member or an enumerator is read and ignored.
+
+Example:
+
+<!-- check: args -std=c23; warn W-DEPRECATED -->
+```c
+[[deprecated("use new_api")]] int old_api(void) { return 1; }
+
+int main(void)
+{
+    return old_api() - 1;
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:5:12: warning[W-DEPRECATED]: 'old_api' is deprecated: use new_api
+        return old_api() - 1;
+               ^^^^^^^
+```
+
+**What to do.** Use what the message names; or remove the attribute once nothing uses the old name.
+
+### W-NODISCARD
+
+**The result of a `[[nodiscard]]` function is thrown away.** A function declared with `[[nodiscard]]` or `[[nodiscard("message")]]` is called as a statement, so that its result is not used. A cast to `void`, `(void)f();`, says that this is meant and is not warned about. Needs `-std=c23`. Only functions are checked: the attribute on a type is read and ignored.
+
+Example:
+
+<!-- check: args -std=c23; warn W-NODISCARD -->
+```c
+[[nodiscard("a failure would go unseen")]] int send(int byte) { return byte < 0; }
+
+int main(void)
+{
+    send(5);
+    return 0;
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:5:5: warning[W-NODISCARD]: the result of 'send' is not used, but it is declared 'nodiscard': a failure would go unseen
+        send(5);
+        ^^^^
+```
+
+**What to do.** Use the result, or write `(void)send(5);` if ignoring it is right.

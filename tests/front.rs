@@ -2052,6 +2052,23 @@ fn c23_small_changes() {
         assert!(o.program.is_some(), "{src}\n{}", o.report);
     };
     let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // deprecated and nodiscard
+    let w = |src: &str, code: &str, n: usize| {
+        let o = c23(src);
+        assert!(o.program.is_some(), "{src}\n{}", o.report);
+        assert_eq!(o.codes.iter().filter(|c| **c == code).count(), n, "{src}\n{}", o.report);
+    };
+    w("[[deprecated]] int f(void); int f(void) { return 0; } int main(void) { return f(); }", "W-DEPRECATED", 1);
+    w("[[deprecated(\"use g\")]] int v; int main(void) { return v + v; }", "W-DEPRECATED", 2);
+    w("int v [[deprecated]]; int main(void) { return v; }", "W-DEPRECATED", 1);
+    w("[[deprecated]] int f(void); int f(void) { return 0; } int main(void) { return f(); }", "W-DEPRECATED", 1);
+    w("[[deprecated]] int f(void) { return 0; } int main(void) { return 0; }", "W-DEPRECATED", 0);
+    w("[[nodiscard]] int f(void) { return 1; } int main(void) { f(); return 0; }", "W-NODISCARD", 1);
+    w("[[nodiscard(\"why\")]] int f(void) { return 1; } int main(void) { (void)f(); int x = f(); return x + f(); }", "W-NODISCARD", 0);
+    w("int f [[nodiscard]] (void) { return 1; } int main(void) { f(); f(); return 0; }", "W-NODISCARD", 2);
+    w("[[deprecated]] int a; int b; int main(void) { return b; }", "W-DEPRECATED", 0);
+    w("enum [[deprecated]] E { A }; enum E x; int main(void) { return x; }", "W-DEPRECATED", 0);
+    w("[[maybe_unused]] int f(void) { return 0; } [[fallthrough]] int g; int main(void) { return f(); }", "W-NODISCARD", 0);
     // _BitInt
     ok("_BitInt(7) a; unsigned _BitInt(1) b; signed _BitInt(2) c; _BitInt(32) d; static_assert(sizeof(a) == 1 && sizeof(_BitInt(12)) == 2 && sizeof(_BitInt(20)) == 3 && sizeof(d) == 4); int main(void) { return 0; }");
     ok("typedef unsigned _BitInt(3) u3; static_assert(sizeof(u3) == 1); int main(void) { u3 x = 7; x++; return x; }");
@@ -2237,7 +2254,7 @@ fn c23_small_changes() {
     no("[[a(]] int x; int main(void) { return 0; }");
     no("[[1]] int x; int main(void) { return 0; }");
     // and __has_c_attribute says which are applied
-    ok("#if __has_c_attribute(noreturn) != 202202L || __has_c_attribute(__noreturn__) != 202202L || __has_c_attribute(maybe_unused) != 201904L || __has_c_attribute(fallthrough) != 201910L || __has_c_attribute(gnu::used) || __has_c_attribute(nosuch)\n#error\n#endif\nint main(void) { return 0; }");
+    ok("#if __has_c_attribute(noreturn) != 202202L || __has_c_attribute(__noreturn__) != 202202L || __has_c_attribute(maybe_unused) != 201904L || __has_c_attribute(fallthrough) != 201910L || __has_c_attribute(deprecated) != 201904L || __has_c_attribute(nodiscard) != 202003L || __has_c_attribute(gnu::used) || __has_c_attribute(nosuch)\n#error\n#endif\nint main(void) { return 0; }");
     // C11 does not read them
     rejects("[[maybe_unused]] int x; int main(void) { return 0; }", "E-SYNTAX");
 }

@@ -135,6 +135,8 @@ pub struct Enumerator {
 
 #[derive(Clone, Debug)]
 pub struct DeclSpec {
+    /// `[[deprecated]]` and `[[nodiscard]]` written before the declaration or among its specifiers (C23).
+    pub attrs: Attrs,
     /// C23 `constexpr`: the object is `const` and its value is a constant expression.
     pub constexpr: bool,
     pub storage: Storage,
@@ -214,10 +216,32 @@ pub struct Param {
 /// A declarator: the name (absent in an abstract declarator) and the type derivations, ordered from the name outwards to the base type.
 #[derive(Clone, Debug, Default)]
 pub struct Declarator {
+    /// `[[deprecated]]` and `[[nodiscard]]` written after the name (C23).
+    pub attrs: Attrs,
     pub name: Option<(String, Span)>,
     pub derive: Vec<Derive>,
     /// XC8 `__at(address)` after the declarator: the object lives at that fixed address (bit address for `__bit`).
     pub at: Option<Box<Expr>>,
+}
+
+/// The attributes that have an effect (C23 6.7.13): each with its message, empty if it has none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Attrs {
+    pub deprecated: Option<String>,
+    pub nodiscard: Option<String>,
+}
+
+impl Attrs {
+    pub fn is_empty(&self) -> bool {
+        self.deprecated.is_none() && self.nodiscard.is_none()
+    }
+    /// These and `o`, where one that is set here wins.
+    pub fn or(&self, o: &Attrs) -> Attrs {
+        Attrs {
+            deprecated: self.deprecated.clone().or_else(|| o.deprecated.clone()),
+            nodiscard: self.nodiscard.clone().or_else(|| o.nodiscard.clone()),
+        }
+    }
 }
 
 /// The operand of `typeof`: a type name or an expression.

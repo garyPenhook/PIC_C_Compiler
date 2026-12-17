@@ -151,7 +151,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 `[[...]]` is read everywhere C23 allows it: before a declaration, a statement or a label; after a type specifier, after a
 `*`, after the name in a declarator, after array brackets and after a parameter list; after `struct`, `union` or `enum` and
 after its tag; after an enumeration constant; and in a parameter. An attribute is `name`, `__name__`, `prefix::name` or
-any of these with arguments in brackets that pair up, and `[[ ]]` may be empty. Only `noreturn` does anything; every other
+any of these with arguments in brackets that pair up, and `[[ ]]` may be empty. Only `noreturn`, `deprecated` and `nodiscard` do anything; every other
 attribute is read and ignored, as 6.7.13.1 allows.
 
 | Attribute | `__has_c_attribute` | What `cpic` does |
@@ -159,8 +159,8 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `noreturn` | `202202L` | applied, as `_Noreturn` is |
 | `maybe_unused` | `201904L` | nothing: no unused-name warning exists to silence |
 | `fallthrough` | `201910L` | nothing: no fall-through warning exists to silence |
-| `deprecated` | 0 | read; no warning at a use |
-| `nodiscard` | 0 | read; no warning at a discarded result |
+| `deprecated` | `201904L` | a use of a function or object warns, `W-DEPRECATED`, with the message if there is one; on a type, `typedef`, member or enumerator it is read and ignored |
+| `nodiscard` | `202003L` | a call of a function as a statement warns, `W-NODISCARD`; `(void)f();` does not. On a type it is read and ignored |
 | `unsequenced`, `reproducible` | 0 | read and ignored |
 | any `prefix::name` (`gnu::unused`, ...) | 0 | read and ignored |
 
