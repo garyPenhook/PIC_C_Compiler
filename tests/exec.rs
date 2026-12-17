@@ -119,6 +119,7 @@ exec_tests!(
     conf23_memalign,
     conf23_strconst,
     conf23_widths,
+    conf23_ckdint,
     at,
     xchdr,
     isr,

@@ -48,6 +48,7 @@ Two rules of the compiler apply to the library functions as to any function:
 | `<stdbool.h>` | `bool`, `true`, `false` | 9.8.6 |
 | `<iso646.h>` | `and`, `or`, `not` and the other alternative spellings | 9.8.6 |
 | `<stdbit.h>` | C23: counting and testing bits (`stdc_count_ones` and the rest) | 9.8.11 |
+| `<stdckdint.h>` | C23: `ckd_add`, `ckd_sub`, `ckd_mul`, arithmetic that reports overflow | 9.8.13 |
 | `<stdalign.h>`, `<stdnoreturn.h>` | `alignas`, `alignof`, `noreturn` | 9.8.6 |
 | `<uchar.h>` | `char16_t`, `char32_t` | 9.8.6 |
 | `<assert.h>` | `assert`, `static_assert` | 9.8.10 |
@@ -1524,8 +1525,17 @@ program memory.
 
 Under `-std=c23` each of `<assert.h>`, `<fenv.h>`, `<float.h>`, `<inttypes.h>`, `<limits.h>`, `<math.h>`, `<stdarg.h>`,
 `<stdbit.h>`, `<stddef.h>`, `<stdint.h>`, `<stdlib.h>`, `<string.h>`, `<tgmath.h>` and `<time.h>` defines
-`__STDC_VERSION_<NAME>_H__` as `202311L`, for instance `__STDC_VERSION_LIMITS_H__` (C23 7.1.2). `<stdckdint.h>` is not
-provided.
+`__STDC_VERSION_<NAME>_H__` as `202311L`, for instance `__STDC_VERSION_LIMITS_H__` (C23 7.1.2); so does `<stdckdint.h>`
+(section 9.8.13).
+
+### 9.8.13 `<stdckdint.h>`
+
+C23 7.20, under `-std=c23` only (the header is an error under C11, which has no `typeof`). `ckd_add(&r, a, b)`, `ckd_sub` and
+`ckd_mul` store the exact result of the operation in `r`, wrapped to the type of `*r`, and return `true` if the exact result
+did not fit. The operands and the result may be any integer types but `bool`, plain `char` and the bit-precise ones, of
+any mixture of signs and sizes. Each argument is evaluated once. It is written in C: the operands become a sign and a
+magnitude in the narrowest of 16, 32 and 64 bits that holds the three types, so a program using only `int` and `char` has no
+64-bit code in it, and a program that calls none of them pays nothing.
 
 ## 9.9 `<math.h>` and `<errno.h>`
 
@@ -1732,6 +1742,7 @@ int main(void)
 | `abort` | `<stdlib.h>` | 9.5.6 |
 | `abs` | `<stdlib.h>` | 9.5.1 |
 | `assert`, `static_assert` | `<assert.h>` | 9.8.10 |
+| `ckd_add`, `ckd_sub`, `ckd_mul` | `<stdckdint.h>` | 9.8.13 |
 | `atof`, `atoi`, `atol`, `atoll` | `<stdlib.h>` | 9.5.2 |
 | `bsearch` | `<stdlib.h>` | 9.5.5 |
 | `CLRWDT` | `<cpic.h>` | 9.7.1 |

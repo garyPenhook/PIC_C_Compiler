@@ -124,7 +124,7 @@ In this order, since each uses the one before.
 | `memalignment` | yes; done (`tests/c/conf23_memalign.c`) |
 | `<stddef.h>`: `unreachable`, `nullptr_t` | yes; both done |
 | `*_WIDTH` macros, `__STDC_VERSION_*_H__`, the new `<float.h>` macros | yes; done under `-std=c23` (`tests/c/conf23_widths.c`); `FLT_SNAN` is left undefined (no signalling NaN) and `FLT_IS_IEC_60559` is 0 (no subnormal results) |
-| `<stdckdint.h>` (type-generic overflow tests, needs a builtin) | no |
+| `<stdckdint.h>` (type-generic overflow tests) | no; done in C with `typeof` and `_Generic`, no builtin needed (`tests/c/conf23_ckdint.c`) |
 | `strdup`, `strndup`, `printf` `%b` and `%wN`, `%wfN` | no |
 
 ### 6. Close (S)

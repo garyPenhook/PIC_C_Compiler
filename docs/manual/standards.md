@@ -189,7 +189,7 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `<stddef.h>`: `unreachable` (7.21) | Supported | `-std=c23` only; a program that reaches it loops forever; `exec::conf23_memalign` |
 | `<uchar.h>`: `char8_t` (7.30) | Supported | |
 | `<stdbit.h>` (7.18) | Built in, in C: all operations for `unsigned char`, `short`/`int`, `long` and `long long`, and the type-generic macros (not for bit-precise integers) | `exec::conf23_stdbit` |
-| `<stdckdint.h>` (7.20) | Not provided | |
+| `<stdckdint.h>` (7.20) | Supported | `-std=c23` only (the header is an error under C11); `ckd_add`, `ckd_sub`, `ckd_mul` for any integer types but `bool`, plain `char` and bit-precise ones, each argument evaluated once; written in C with `typeof` and `_Generic`, with the arithmetic done in 16, 32 or 64 bits as the operand and result sizes need; `exec::conf23_ckdint` |
 | `<string.h>`: `memchr`, `strchr`, `strpbrk`, `strrchr`, `strstr` keep the `const` of the argument (7.26.5) | Supported | `-std=c23` only, as macros; `exec::conf23_strconst` |
 | `<string.h>`: `memccpy`, `memset_explicit` | Supported, under every `-std` | `exec::conf23_string` |
 | `<string.h>`: `strdup`, `strndup` | Not provided | Need the heap; not asked of a freestanding implementation |
