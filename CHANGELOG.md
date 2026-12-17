@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `-std=c23`: `nullptr`, and `nullptr_t` in `<stddef.h>`. `nullptr` is `((void *)0)`, so its type is `void *`, not a type of its own.
+* `(void *)0`, and so `NULL`, converts to a function pointer; it was refused before, under every `-std`.
 * `-std=c23`: digit separators (`1'000`, which `#` still spells as written), `int f()` meaning `int f(void)`, and a label before a
   declaration. Digit separators under C11 are an error rather than a stray quote.
 * `-std=c23`: the preprocessor has `__has_include` and `__has_c_attribute` (which says 0 for every attribute, as none is

@@ -888,6 +888,10 @@ impl Lower<'_> {
                 })
             }
             (t, CTy::Ptr(..)) if t.is_integer() && v.k == Some(0) => Some(self.cv(to.clone(), 0)),
+            // `(void *)0`, as `NULL` and C23's `nullptr` are, is a null pointer constant too (6.3.2.3p3)
+            (CTy::Ptr(a, _), CTy::Ptr(..)) if matches!(**a, CTy::Void) && !v.ty.is_fnptr() && v.k == Some(0) => {
+                Some(self.cv(to.clone(), 0))
+            }
             (CTy::Ptr(..), CTy::Bool) => Some(Val {
                 ty: CTy::Bool,
                 ex: self.truth(&v),

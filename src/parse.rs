@@ -69,7 +69,7 @@ const C23_SPELLING: &[(&str, &str)] = &[
 ];
 
 /// The C23 keywords for what is not provided: they are no names all the same.
-const C23_NOT_YET: &[&str] = &["constexpr", "nullptr", "typeof", "typeof_unqual", "_BitInt"];
+const C23_NOT_YET: &[&str] = &["constexpr", "typeof", "typeof_unqual", "_BitInt"];
 
 /// Puts the C23 keywords in the terms of the rest of the parser, which reads none of them.
 fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>> {
@@ -85,6 +85,14 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
         }
         if let Some((_, old)) = C23_SPELLING.iter().find(|s| s.0 == t.text) {
             t.text = old.to_string();
+        } else if t.text == "nullptr" {
+            // a null pointer constant: `((void *)0)` (6.4.4.6). Its type is `void *`, not `nullptr_t`
+            for (k, text) in [(Tk::Punct, "("), (Tk::Punct, "("), (Tk::Ident, "void"), (Tk::Punct, "*"), (Tk::Punct, ")"), (Tk::Num, "0"), (Tk::Punct, ")")] {
+                let mut part = t.clone();
+                (part.k, part.text) = (k, text.to_string());
+                out.push(part);
+            }
+            continue;
         } else if t.text == "true" || t.text == "false" {
             // a constant of type `bool` (6.4.4.5)
             let value = if t.text == "true" { "1" } else { "0" };

@@ -408,7 +408,7 @@ fn c23_keywords() {
         // and under C11 it is one
         accepts(&src);
     }
-    for word in ["constexpr", "nullptr", "typeof", "typeof_unqual", "_BitInt"] {
+    for word in ["constexpr", "typeof", "typeof_unqual", "_BitInt"] {
         let o = c23(&format!("int main(void) {{ {word}; return 0; }}"));
         assert!(o.codes.contains(&"E-UNSUPPORTED"), "{word}\n{}", o.report);
     }
@@ -2075,4 +2075,10 @@ fn c23_small_changes() {
     ok("int main(void) { goto l; l: int x = 1; return x - 1; }");
     ok("int main(void) { int i = 0; again: static_assert(1, \"\"); i++; if (i < 2) goto again; return 0; }");
     rejects("int main(void) { l: int x = 1; return x; }", "E-SYNTAX");
+    // nullptr
+    ok("#include <stddef.h>\nint g; int main(void) { int *p = nullptr; void (*f)(void) = nullptr; nullptr_t n = nullptr; bool b = nullptr; static_assert(sizeof nullptr == sizeof(void *)); if (p != nullptr || nullptr != f || n || b) return 1; p = &g; return p == nullptr ? 1 : (p ? 0 : 2); }");
+    ok("int *const q = nullptr; char *r[2] = { nullptr, 0 }; int main(void) { return q != nullptr || r[0] || r[1]; }");
+    no("int main(void) { int x = nullptr * 2; return x; }");
+    // `(void *)0` is a null pointer constant for a function pointer too, in C11 as well
+    accepts("#include <stddef.h>\nvoid (*f)(void) = NULL; int main(void) { f = (void *)0; return f == NULL; }");
 }

@@ -85,7 +85,7 @@ of constants is enough; a large file then wants a direct path to the constant ta
 |---|---|
 | digit separators `1'000` | `lex.rs`; done |
 | `u8'a'` of type `char8_t`; `u8""` of `char8_t` | `char8_t` is `unsigned char` |
-| `nullptr`, `nullptr_t` | 6.3.2.4; converts to any pointer and to `bool` |
+| `nullptr`, `nullptr_t` | 6.3.2.4; converts to any pointer and to `bool`. Done as `((void *)0)`, so its type is `void *` and `nullptr_t` is a `typedef void *` in `<stddef.h>`: `_Generic` cannot tell it from `void *`, and `nullptr_t` takes any pointer. A type of its own would reach every conversion in `cx.rs` and `expr.rs` |
 | `static_assert` with no message; `thread_local` | the message was optional already, done; `thread_local` stays refused (`__STDC_NO_THREADS__`) |
 | a label before a declaration | parser; done |
 | `void f(...)`; `va_start(ap)` | only the first argument of `va_start` is evaluated (7.16.1.4); ADR 0006: the argument area no longer follows a named parameter |
