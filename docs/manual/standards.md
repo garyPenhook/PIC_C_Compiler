@@ -115,8 +115,8 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `constexpr` (6.7.2, 6.7.5) | Refused | `E-UNSUPPORTED` |
 | `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Refused | `E-UNSUPPORTED` and `E-SYNTAX` |
 | `char8_t` (7.30) | Supported | `unsigned char`, in `<uchar.h>`; the type of `u8'a'` and of the elements of `u8""` |
-| An enumeration with a fixed type, `enum E : unsigned char` (6.7.3.3) | Refused | `E-SYNTAX` |
-| Enumeration constants that do not fit `int` (6.7.3.3) | Not claimed | the constant is cut to 16 bits with `W-OVERFLOW` (an `int` is 16 bits here); the size of an enumeration is the smallest of the types of section 5.3.10 |
+| An enumeration with a fixed type, `enum E : unsigned char` (6.7.3.3) | Supported | any integer type except `bool`; also `enum E : T;` followed by the definition, and an anonymous enumeration. The enumeration and its constants have that type, and a value that does not fit it is `E-CONST`. A `: width` after a tag is still a bit-field |
+| Enumeration constants that do not fit `int` (6.7.3.3) | Supported | under C23 a plain enumeration with a value beyond 16 bits is `long` (or `unsigned long`) and so are its constants, up to 4294967295; under C11 the value is cut to 16 bits with `W-OVERFLOW`. Otherwise the size is the smallest of the types of section 5.3.10 |
 | Decimal floating types, `_Decimal32` (6.2.5) | Refused | `E-SYNTAX`; optional, and not planned |
 | Variably modified types, now required (6.7.6.2) | Supported | section 5.3.9 |
 
@@ -385,6 +385,25 @@ int main(void)
     for (auto i = 0; i < 3; i++)
         sum += first[i];
     return x + y + sum - 9 - (int)(big - 70000L);
+}
+```
+
+An enumeration with a type of its own:
+
+<!-- check: args -std=c23 -->
+```c
+enum colour : unsigned char { RED, GREEN, BLUE = 200 };
+enum address : long { LOW = 70000, HIGH = 140000 };
+enum shade : short;                     /* declared first, defined later */
+enum shade : short { DARK = -2, LIGHT = 2 };
+
+_Static_assert(sizeof(enum colour) == 1 && sizeof(BLUE) == 1, "one byte");
+_Static_assert(sizeof(enum address) == 4 && sizeof(HIGH) == 4, "four bytes");
+
+int main(void)
+{
+    enum shade s = DARK;
+    return s + 2 + (int)(HIGH - LOW - 70000L);
 }
 ```
 

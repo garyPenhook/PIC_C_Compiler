@@ -84,6 +84,7 @@ impl Lower<'_> {
         self.not_inline.clear();
         // the parser numbers `struct` and `enum` specifiers from 0 in every file
         self.enum_types.clear();
+        self.opaque_enums.clear();
         self.agg_types.clear();
         self.off_data.clear();
     }

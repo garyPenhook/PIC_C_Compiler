@@ -2056,6 +2056,19 @@ fn c23_small_changes() {
         assert!(o.program.is_some(), "{src}\n{}", o.report);
     };
     let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // enumerations with a type of their own
+    ok("enum e : unsigned char { A, B = 255 }; static_assert(sizeof(enum e) == 1 && sizeof(B) == 1, \"e\"); int main(void) { return 0; }");
+    ok("enum f : long { A = -70000 }; static_assert(sizeof(A) == 4 && sizeof(enum f) == 4, \"f\"); int main(void) { return 0; }");
+    ok("enum g : int; enum g : int { A }; enum g x; int main(void) { return x; }");
+    ok("enum { A = 70000 }; static_assert(sizeof(A) == 4, \"wide\"); int main(void) { return 0; }");
+    ok("struct s { enum e : short { A } m; unsigned b : 3; }; int main(void) { return 0; }");
+    no("enum e : unsigned char { A = 256 }; int main(void) { return 0; }");
+    no("enum e : unsigned char { A = -1 }; int main(void) { return 0; }");
+    no("enum e : float { A }; int main(void) { return 0; }");
+    no("enum e : int; enum e : long { A }; int main(void) { return 0; }");
+    no("enum e : int { A }; enum e : int { B }; int main(void) { return 0; }");
+    no("enum { A = 5000000000 }; int main(void) { return 0; }");
+    rejects("enum e : int { A }; int main(void) { return 0; }", "E-SYNTAX");
     // auto
     ok("int main(void) { auto x = 1; auto y = x + 1L; static auto z = 2; const auto w = 3; return x + y + z + w - 8; }");
     ok("int main(void) { int a[2] = {0}; auto p = a; return *p; }");

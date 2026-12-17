@@ -515,6 +515,13 @@ impl Parser<'_> {
             None
         };
         self.attributes()?;
+        // C23 6.7.3.3: `enum e : unsigned char { ... }`; a width after a colon is a bit-field, which no type name is
+        let mut fixed = None;
+        if self.c23 && self.is(":") && self.is_type_start(1) {
+            self.next();
+            fixed = Some(self.type_name()?);
+            self.attributes()?;
+        }
         let mut body = None;
         if self.eat("{") {
             let mut list = Vec::new();
@@ -548,6 +555,7 @@ impl Parser<'_> {
             id,
             tag,
             body,
+            fixed,
             span,
         })
     }

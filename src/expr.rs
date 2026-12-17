@@ -1069,7 +1069,7 @@ impl Lower<'_> {
         let edges = self.call_edges.len();
         let va_marks = self.va_ptrs.len();
         // an object is looked at as an lvalue (an array stays an array); an enumeration constant is an `int` value
-        let enum_const = matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(_))));
+        let enum_const = matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(..))));
         let t = if !enum_const
             && matches!(
                 e.k,
@@ -1828,7 +1828,7 @@ impl Lower<'_> {
                 );
                 None
             }
-            Some(Sym::EnumConst(_)) => {
+            Some(Sym::EnumConst(..)) => {
                 self.err(
                     "E-LVALUE",
                     span,
@@ -2321,12 +2321,11 @@ impl Lower<'_> {
                 }
                 Some(self.flash_string(data, el))
             }
-            ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(_))) => {
-                let Some(Sym::EnumConst(k)) = self.lookup(n) else {
+            ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(..))) => {
+                let Some(Sym::EnumConst(k, ty)) = self.lookup(n).cloned() else {
                     unreachable!()
                 };
-                let k = *k;
-                Some(self.cv(INT, k))
+                Some(self.cv(ty, k))
             }
             ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_))) => {
                 let Some(Sym::Func(id)) = self.lookup(n) else {

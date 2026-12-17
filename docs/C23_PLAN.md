@@ -106,7 +106,7 @@ In this order, since each uses the one before.
    function types (6.7.13.8), may stay ignored.
 3. **`typeof`, `typeof_unqual`** (S). Done: of a type name or an expression (unevaluated, so no call is counted); `typeof` keeps an object's qualifiers, `typeof_unqual` drops them. A variable length array type is refused.
 4. **`auto`** type inference (S). Done: one plain name and an expression initialiser; the type is the initialiser's after lvalue conversion; it comes with `static`, `register` and `const`. `auto a = 1, b = 2;` (allowed when the types agree) is refused.
-5. **Enumerations**: a fixed type `enum e : uint8_t`, and the types of constants beyond `int` (6.7.3.3) (M). The size of a
+5. **Enumerations**: a fixed type `enum e : uint8_t`, and the types of constants beyond `int` (6.7.3.3) (M). Done: the underlying type (any integer type, also an opaque `enum e : T;`), constants of that type, and a 32-bit type for a plain enumeration with a value beyond 16 bits (up to `UINT_MAX` of 32 bits). The size of a
    plain `enum` stays as DIALECT.md has it, if the clause allows it.
 6. **`constexpr`** objects (M).
 7. **`_BitInt(N)`** (L). `BITINT_MAXWIDTH` is at least the width of `unsigned long long`, 64. It does not take part in the

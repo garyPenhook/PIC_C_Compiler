@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: an enumeration may name its type, `enum e : unsigned char { ... }` (also `enum e : short;` and a later definition,
+  and an anonymous one). The enumeration and its constants have that type; a value that does not fit it is `E-CONST`. A plain
+  enumeration with a value beyond 16 bits now has a 32-bit type, and so do its constants, instead of a truncated one and a warning.
 * `-std=c23`: `auto` with no type takes the type of its initialiser, after lvalue conversion (an array becomes a pointer, the
   top-level qualifiers go): `auto x = 3L;`, `static auto y = 1;`, `for (auto i = 0; ...)`. One plain name per declaration, with a
   single initialiser expression; `auto *p`, `auto a = 1, b = 2;`, `auto x;` and `auto x = {1};` are refused.

@@ -95,8 +95,8 @@ pub(crate) enum Sym {
     Obj(Obj),
     Func(FuncId),
     Typedef(CTy, Quals),
-    /// An enumeration constant: an `int` with this value.
-    EnumConst(i128),
+    /// An enumeration constant: its value and its type, `int` unless C23 gives the enumeration a type of its own.
+    EnumConst(i128, CTy),
     /// A `struct`, `union` or `enum` tag (the name is kept as `tag:<name>`, apart from ordinary names).
     Tag(CTy),
     /// Marks, under a key of its own, that a declaration in this scope was refused (see `refuse`).
@@ -175,6 +175,8 @@ pub struct Lower<'a> {
     pub(crate) lit_temps: HashMap<VarId, std::collections::BTreeSet<usize>>,
     /// The type each `enum` occurrence in the source defined or named (by `EnumSpec::id`).
     pub(crate) enum_types: std::collections::HashMap<usize, CTy>,
+    /// Tags declared as `enum e : type;`, with the depth of the scope, until the enumeration is defined (C23).
+    pub(crate) opaque_enums: std::collections::HashSet<String>,
     /// The type each `struct` or `union` occurrence in the source defined or named (by `AggSpec::id`).
     pub(crate) agg_types: std::collections::HashMap<usize, CTy>,
     /// Interrupt service routines: the function, the priority its `__interrupt` names and where it is defined.
@@ -347,6 +349,7 @@ impl<'a> Lower<'a> {
             lit_ram: HashMap::new(),
             lit_temps: HashMap::new(),
             enum_types: std::collections::HashMap::new(),
+            opaque_enums: std::collections::HashSet::new(),
             agg_types: std::collections::HashMap::new(),
             isrs: Vec::new(),
             vectors: Default::default(),
@@ -546,7 +549,7 @@ impl<'a> Lower<'a> {
     fn declared_unlinked_here(&mut self, name: &str) -> bool {
         let program = self.links.get(Linkage::External, name);
         match self.scopes.last().and_then(|s| s.get(name)) {
-            Some(Sym::Typedef(..) | Sym::EnumConst(_)) => true,
+            Some(Sym::Typedef(..) | Sym::EnumConst(..)) => true,
             Some(Sym::Obj(o)) => {
                 let same = |g: &Obj| g.loc == o.loc && g.bits == o.bits;
                 !matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if same(g))
@@ -1155,9 +1158,39 @@ impl<'a> Lower<'a> {
         if let Some(t) = self.enum_types.get(&e.id) {
             return Some(t.clone());
         }
+        let c23 = self.opts.std == Std::C23;
         let tag_key = e.tag.as_ref().map(|t| format!("tag:{t}"));
+        // C23 6.7.3.3: the underlying type, an integer type that is not an enumeration
+        let fixed = match &e.fixed {
+            Some(t) => {
+                let (ty, _) = self.resolve(&t.spec, &t.decl)?;
+                if !matches!(ty, CTy::Int(..)) {
+                    self.err("E-TYPE", e.span, "the underlying type of an enumeration is an integer type");
+                    return None;
+                }
+                Some(ty)
+            }
+            None => None,
+        };
+        let opaque_key = tag_key.as_ref().map(|k| format!("{}:{k}", self.scopes.len()));
         let Some(body) = &e.body else {
             let key = tag_key?;
+            if let Some(f) = fixed {
+                // `enum e : type;` declares the type, to be defined later
+                match self.scopes.last().and_then(|s| s.get(&key)).cloned() {
+                    Some(Sym::Tag(t)) if t == f => {}
+                    Some(_) => {
+                        self.err("E-TYPE", e.span, format!("'{}' is declared with another type", e.tag.as_deref().unwrap_or("")));
+                        return None;
+                    }
+                    None => {
+                        self.define(&key, Sym::Tag(f.clone()));
+                        self.opaque_enums.extend(opaque_key);
+                    }
+                }
+                self.enum_types.insert(e.id, f.clone());
+                return Some(f);
+            }
             return match self.lookup(&key) {
                 Some(Sym::Tag(t @ CTy::Int(..))) => Some(t.clone()),
                 Some(Sym::Tag(_)) => {
@@ -1184,19 +1217,28 @@ impl<'a> Lower<'a> {
         if let Some(k) = &tag_key
             && self.scopes.last().is_some_and(|s| s.contains_key(k))
         {
-            self.err(
-                "E-DECL",
-                e.span,
-                format!(
-                    "the tag '{}' is already defined in this scope",
-                    e.tag.as_deref().unwrap_or("")
-                ),
-            );
-            return None;
+            // a tag declared with its type may be defined once, with the same type
+            let was_opaque = opaque_key.as_ref().is_some_and(|o| self.opaque_enums.remove(o));
+            let same = was_opaque
+                && matches!((self.scopes.last().and_then(|s| s.get(k)), &fixed), (Some(Sym::Tag(t)), Some(f)) if t == f);
+            if !same {
+                self.err(
+                    "E-DECL",
+                    e.span,
+                    format!(
+                        "the tag '{}' is already defined in this scope",
+                        e.tag.as_deref().unwrap_or("")
+                    ),
+                );
+                return None;
+            }
         }
+        // without a type of its own, an enumeration's constants are `int`, and in C23 a value beyond 16 bits gives them,
+        // and the enumeration, a 32-bit type (6.7.3.3p15)
+        let limit = if c23 { i128::from(u32::MAX) } else { i128::from(i32::MAX) };
         let mut next: i128 = 0;
         let (mut lo, mut hi) = (0i128, 0i128);
-        let mut consts = Vec::new();
+        let mut names: Vec<(String, i128)> = Vec::new();
         for item in body {
             // a refused value or name is an error, but the other enumerators are still declared
             if let Some(v) = &item.value {
@@ -1206,11 +1248,21 @@ impl<'a> Lower<'a> {
                     None => return None,
                 }
             }
-            if next < i128::from(i32::MIN) || next > i128::from(i32::MAX) {
+            let fits = match &fixed {
+                Some(CTy::Int(w, sg)) => {
+                    let (min, max) = if *sg { (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1) } else { (0, (1i128 << w) - 1) };
+                    (min..=max).contains(&next)
+                }
+                _ => next >= i128::from(i32::MIN) && next <= limit,
+            };
+            if !fits {
                 self.err(
                     "E-CONST",
                     item.span,
-                    format!("the value {next} of '{}' does not fit an int", item.name),
+                    match &fixed {
+                        Some(_) => format!("the value {next} of '{}' does not fit the type of the enumeration", item.name),
+                        None => format!("the value {next} of '{}' does not fit an int", item.name),
+                    },
                 );
                 next = 0;
             }
@@ -1227,17 +1279,26 @@ impl<'a> Lower<'a> {
                 continue;
             }
             // later enumerators may use this one
-            self.define(&item.name, Sym::EnumConst(next));
-            consts.push(next);
+            self.define(&item.name, Sym::EnumConst(next, fixed.clone().unwrap_or(INT)));
+            names.push((item.name.clone(), next));
             lo = lo.min(next);
             hi = hi.max(next);
             next += 1;
         }
         let signed = lo < 0;
-        let ty = if signed && lo >= -128 && hi <= 127 || !signed && hi <= 255 {
+        let wide = lo < -0x8000 || hi > 0xFFFF || signed && hi > 0x7FFF;
+        let ty = if let Some(f) = fixed {
+            f
+        } else if signed && lo >= -128 && hi <= 127 || !signed && hi <= 255 {
             CTy::Int(8, signed)
+        } else if wide && c23 {
+            let ty = CTy::Int(32, signed);
+            for (n, k) in &names {
+                self.define(n, Sym::EnumConst(*k, ty.clone()));
+            }
+            ty
         } else {
-            if hi > 0x7FFF && signed || lo < -0x8000 || hi > 0xFFFF {
+            if wide {
                 self.diags.warn(
                     "W-OVERFLOW",
                     e.span,
@@ -2059,7 +2120,7 @@ impl<'a> Lower<'a> {
         } else {
             self.scopes.last().unwrap().get(name)
         };
-        if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = clash {
+        if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(..)) = clash {
             self.err(
                 "E-REDECL",
                 span,
@@ -3699,7 +3760,7 @@ impl<'a> Lower<'a> {
                     self.err("E-REDECL", nspan, format!("redeclaration of '{name}' in the same scope"));
                     continue;
                 }
-                if matches!(self.scopes[0].get(&name), Some(Sym::Typedef(..) | Sym::EnumConst(_))) {
+                if matches!(self.scopes[0].get(&name), Some(Sym::Typedef(..) | Sym::EnumConst(..))) {
                     hidden = self.scopes[0].remove_entry(&name);
                 }
             }
@@ -4147,7 +4208,7 @@ impl<'a> Lower<'a> {
                 return;
             }
             let a = a as u32;
-            if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = self.scopes[0].get(name) {
+            if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(..)) = self.scopes[0].get(name) {
                 self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
                 return;
             }
@@ -4234,7 +4295,7 @@ impl<'a> Lower<'a> {
             }
             return;
         }
-        if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(_)) = self.scopes[0].get(name) {
+        if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(..)) = self.scopes[0].get(name) {
             self.err(
                 "E-REDECL",
                 span,

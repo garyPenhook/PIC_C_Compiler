@@ -861,7 +861,8 @@ int main(void)
 ### 5.3.10 Enumerations
 
 An enumeration has the smallest of `unsigned char`, `signed char`, `unsigned int` and `int` that holds all its constants, as in
-XC8; its constants have type `int`.
+XC8; its constants have type `int`. With `-std=c23` an enumeration may name its type, `enum colour : unsigned char { ... }`,
+and then it and its constants have that type; and one with a value beyond 16 bits is `long` or `unsigned long` (Appendix F).
 
 <!-- check: nomain -->
 ```c

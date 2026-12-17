@@ -113,6 +113,8 @@ pub struct EnumSpec {
     pub tag: Option<String>,
     /// `None` for a reference to a tag defined elsewhere.
     pub body: Option<Vec<Enumerator>>,
+    /// C23 `enum e : type`: the underlying type.
+    pub fixed: Option<TypeName>,
     pub span: Span,
 }
 
