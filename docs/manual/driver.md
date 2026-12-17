@@ -268,7 +268,7 @@ keywords such as `_Static_assert` and `_Generic` are also accepted with `-std=c9
 `-std=c23` selects C23, most of whose language and preprocessor `cpic` has: Appendix F lists, feature by feature, what it
 does and does not support, and what changes from C11. The keywords `bool`, `true`, `false`, `alignas`, `alignof`,
 `static_assert` and `nullptr` need no header, and `<stdbool.h>` and `<stdalign.h>` no longer define the first five as
-macros; `typeof` and `typeof_unqual` give the type of a type name or of an expression; `thread_local`, `constexpr` and `_BitInt` are reserved and refused as not supported. So a
+macros; `typeof` and `typeof_unqual` give the type of a type name or of an expression; `constexpr` objects are constants (Appendix F); `thread_local` and `_BitInt` are reserved and refused as not supported. So a
 program that uses one of these words as a name builds under C11 and not under C23.
 
 Code that must build under both can test

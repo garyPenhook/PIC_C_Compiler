@@ -62,6 +62,7 @@ const STORAGE_KW: &[&str] = &[
     "auto",
     "register",
     "_Thread_local",
+    "__cpic_constexpr",
 ];
 const FN_KW: &[&str] = &["inline", "__inline", "__inline__", "_Noreturn"];
 
@@ -75,7 +76,7 @@ const C23_SPELLING: &[(&str, &str)] = &[
 ];
 
 /// The C23 keywords for what is not provided: they are no names all the same.
-const C23_NOT_YET: &[&str] = &["constexpr", "_BitInt"];
+const C23_NOT_YET: &[&str] = &["_BitInt"];
 
 /// Puts the C23 keywords in the terms of the rest of the parser, which reads none of them.
 fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>> {
@@ -91,7 +92,7 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
         }
         if let Some((_, old)) = C23_SPELLING.iter().find(|s| s.0 == t.text) {
             t.text = old.to_string();
-        } else if t.text == "typeof" || t.text == "typeof_unqual" {
+        } else if t.text == "typeof" || t.text == "typeof_unqual" || t.text == "constexpr" {
             t.text = format!("__cpic_{}", t.text);
         } else if t.text == "nullptr" {
             // a null pointer constant of type `nullptr_t` (6.4.4.6)
@@ -570,6 +571,7 @@ impl Parser<'_> {
         let mut align: Vec<AlignAs> = Vec::new();
         let mut persistent: Option<Span> = None;
         let mut auto_seen = false;
+        let mut constexpr = false;
         let mut eeprom: Option<Span> = None;
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
         let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
@@ -600,6 +602,11 @@ impl Parser<'_> {
             match s {
                 "__persistent" => persistent = Some(t.span),
                 "__eeprom" => eeprom = Some(t.span),
+                "__cpic_constexpr" => {
+                    // C23 6.7.2: a storage-class specifier that makes the object `const` and its value a constant
+                    constexpr = true;
+                    quals.is_const = true;
+                }
                 "typedef" | "extern" | "static" | "auto" | "register" => {
                     // C23 6.7.2: `auto` may come with another storage class, as `static auto x = 1;`
                     let with_auto = self.c23 && (s == "auto" || auto_seen);
@@ -828,7 +835,15 @@ impl Parser<'_> {
                 );
             }
         };
+        if constexpr && matches!(storage, Storage::Typedef | Storage::Extern) {
+            return self.err(span, "'constexpr' cannot be combined with 'typedef' or 'extern'");
+        }
+        // `constexpr auto x = 1;` is an object of its own at file scope, and automatic in a block
+        if constexpr && storage == Storage::Auto && base == BaseTy::Infer {
+            storage = Storage::None;
+        }
         Ok(DeclSpec {
+            constexpr,
             storage,
             base,
             quals,
@@ -1162,6 +1177,9 @@ impl Parser<'_> {
                 break;
             }
             let spec = self.decl_specs()?;
+            if spec.constexpr {
+                return self.err(spec.span, "a parameter cannot be 'constexpr'");
+            }
             let decl = self.declarator(true)?;
             params.push(Param { spec, decl });
             if !self.eat(",") {
@@ -1278,6 +1296,10 @@ impl Parser<'_> {
         if spec.storage != Storage::None && !self.cl_storage {
             let sp = spec.span;
             return self.err(sp, "a storage class is not allowed in a type name");
+        }
+        if spec.constexpr {
+            let sp = spec.span;
+            return self.unsupported(sp, "'constexpr' in a type name or a compound literal");
         }
         if !spec.align.is_empty() {
             let sp = spec.span;

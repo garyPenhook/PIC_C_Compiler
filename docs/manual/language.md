@@ -45,7 +45,7 @@ compiled as something else.
 | `_Atomic`, `_Thread_local`, `<threads.h>` | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__` are 1 |
 | `_Alignas` of more than 1 | data is never aligned |
 | Hexadecimal floating constants, `0x1.8p3` | |
-| `constexpr`, `_BitInt` (C23) | Appendix F |
+| `_BitInt` (C23) | Appendix F |
 | A call through a pointer to a variadic function | |
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
 | A `case` label inside a statement nested in the `switch`'s body (Duff's device) | |

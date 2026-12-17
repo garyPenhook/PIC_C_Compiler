@@ -133,6 +133,8 @@ pub struct Enumerator {
 
 #[derive(Clone, Debug)]
 pub struct DeclSpec {
+    /// C23 `constexpr`: the object is `const` and its value is a constant expression.
+    pub constexpr: bool,
     pub storage: Storage,
     pub base: BaseTy,
     pub quals: Quals,

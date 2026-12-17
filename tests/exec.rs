@@ -111,6 +111,7 @@ exec_tests!(
     conf23_typeof,
     conf23_auto,
     conf23_enum,
+    conf23_constexpr,
     conf23_ident,
     at,
     xchdr,

@@ -408,7 +408,7 @@ fn c23_keywords() {
         // and under C11 it is one
         accepts(&src);
     }
-    for word in ["constexpr", "_BitInt"] {
+    for word in ["_BitInt"] {
         let o = c23(&format!("int main(void) {{ {word}; return 0; }}"));
         assert!(o.codes.contains(&"E-UNSUPPORTED"), "{word}\n{}", o.report);
     }
@@ -2056,6 +2056,26 @@ fn c23_small_changes() {
         assert!(o.program.is_some(), "{src}\n{}", o.report);
     };
     let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // constexpr
+    ok("constexpr int n = 3; int a[n]; enum { E = n }; static_assert(n == 3); int main(void) { switch (3) { case n: return 0; } return 0; }");
+    ok("constexpr double d = 1.5; constexpr float f = 16777216; constexpr unsigned char c = 'a'; constexpr bool b = 1; int main(void) { return 0; }");
+    ok("int main(void) { constexpr int k = 2; static constexpr int s = k + 1; register constexpr int r = 1; const int *p = &k; return k + s + r + *p - 7; }");
+    ok("constexpr auto q = 2L; static_assert(sizeof(q) == 4); int main(void) { return 0; }");
+    no("constexpr unsigned char c = 256; int main(void) { return 0; }");
+    no("constexpr unsigned c = -1; int main(void) { return 0; }");
+    no("constexpr unsigned u = 3.5; int main(void) { return 0; }");
+    no("constexpr float f = 16777217; int main(void) { return 0; }");
+    no("constexpr bool b = 2; int main(void) { return 0; }");
+    no("constexpr int n; int main(void) { return 0; }");
+    no("int g; constexpr int n = g; int main(void) { return 0; }");
+    no("constexpr volatile int n = 1; int main(void) { return 0; }");
+    no("constexpr int n = 1; int main(void) { n = 2; return 0; }");
+    no("constexpr int *p = (int *)4; int main(void) { return 0; }");
+    no("constexpr int a[2] = {1, 2}; int main(void) { return 0; }");
+    no("extern constexpr int n = 1; int main(void) { return 0; }");
+    no("int f(constexpr int x) { return x; } int main(void) { return 0; }");
+    no("int main(void) { int *p = &(constexpr int){1}; return 0; }");
+    // enumerations with a type of their own
     // enumerations with a type of their own
     ok("enum e : unsigned char { A, B = 255 }; static_assert(sizeof(enum e) == 1 && sizeof(B) == 1, \"e\"); int main(void) { return 0; }");
     ok("enum f : long { A = -70000 }; static_assert(sizeof(A) == 4 && sizeof(enum f) == 4, \"f\"); int main(void) { return 0; }");

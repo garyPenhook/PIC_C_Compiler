@@ -2327,6 +2327,14 @@ impl Lower<'_> {
                 };
                 Some(self.cv(ty, k))
             }
+            // a `constexpr` object (C23) read as a value is its constant
+            ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Obj(o)) if self.constexprs.contains_key(&o.span)) => {
+                let Some(Sym::Obj(o)) = self.lookup(n) else {
+                    unreachable!()
+                };
+                let (ty, k) = self.constexprs[&o.span].clone();
+                Some(self.cv(ty, k))
+            }
             ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_))) => {
                 let Some(Sym::Func(id)) = self.lookup(n) else {
                     unreachable!()

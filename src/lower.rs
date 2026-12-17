@@ -177,6 +177,9 @@ pub struct Lower<'a> {
     pub(crate) enum_types: std::collections::HashMap<usize, CTy>,
     /// Tags declared as `enum e : type;`, with the depth of the scope, until the enumeration is defined (C23).
     pub(crate) opaque_enums: std::collections::HashSet<String>,
+    /// The `constexpr` objects (C23), by where they are declared: the type and the value, which for a floating type is
+    /// its bits. A use of one is that constant.
+    pub(crate) constexprs: std::collections::HashMap<Span, (CTy, i128)>,
     /// The type each `struct` or `union` occurrence in the source defined or named (by `AggSpec::id`).
     pub(crate) agg_types: std::collections::HashMap<usize, CTy>,
     /// Interrupt service routines: the function, the priority its `__interrupt` names and where it is defined.
@@ -350,6 +353,7 @@ impl<'a> Lower<'a> {
             lit_temps: HashMap::new(),
             enum_types: std::collections::HashMap::new(),
             opaque_enums: std::collections::HashSet::new(),
+            constexprs: std::collections::HashMap::new(),
             agg_types: std::collections::HashMap::new(),
             isrs: Vec::new(),
             vectors: Default::default(),
@@ -3830,11 +3834,117 @@ impl<'a> Lower<'a> {
                 t => t,
             };
             let init = it.init.as_ref().filter(|_| !broken);
-            self.declare_object(&name, nspan, ty, q, d.spec.storage, init);
+            let mut storage = d.spec.storage;
+            let mut cexpr = None;
+            if d.spec.constexpr {
+                // a `constexpr` object is `static` at file scope, as it has internal linkage (6.2.2)
+                if self.fid.is_none() && storage == Storage::None {
+                    storage = Storage::Static;
+                }
+                match self.constexpr_value(&name, nspan, &ty, q, init) {
+                    Some(v) => cexpr = Some((ty.clone(), v)),
+                    None => {
+                        self.refuse(&name);
+                        continue;
+                    }
+                }
+            }
+            self.declare_object(&name, nspan, ty, q, storage, init);
+            if let Some(c) = cexpr
+                && let Some(Sym::Obj(o)) = self.lookup(&name)
+            {
+                let span = o.span;
+                self.constexprs.insert(span, c);
+            }
             self.note_persistent(&name, nspan, &d.spec, it.init.is_some());
         }
         if let Some((name, sym)) = hidden {
             self.scopes[0].insert(name, sym);
+        }
+    }
+
+    /// The value of the initialiser of a `constexpr` object (C23 6.7.2): a constant expression that the type holds exactly,
+    /// so that a conversion that changes the value is an error. An integer, `bool`, floating or pointer type, the pointer
+    /// null; floating values are their bits.
+    fn constexpr_value(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<i128> {
+        if q.is_volatile {
+            self.err("E-DECL", span, format!("'{name}': a 'constexpr' object cannot be 'volatile'"));
+            return None;
+        }
+        let e = match init {
+            Some(Init::Expr(e)) => e,
+            Some(Init::List(..)) => {
+                self.unsupported(span, &format!("'{name}': a braced initialiser of a 'constexpr' object"));
+                return None;
+            }
+            None => {
+                self.err("E-DECL", span, format!("'{name}': a 'constexpr' object needs an initialiser"));
+                return None;
+            }
+        };
+        let scalar = matches!(ty, CTy::Int(..) | CTy::Bool | CTy::Float | CTy::Ptr(..));
+        if !scalar {
+            self.unsupported(span, &format!("'{name}': 'constexpr' of {} (only a number or a null pointer is)", ty.name()));
+            return None;
+        }
+        if matches!(ty, CTy::Ptr(..)) {
+            let mark = self.cur.len();
+            let v = self.rv(e)?;
+            let evaluated = self.cur.len() != mark;
+            self.cur.truncate(mark);
+            if evaluated || v.k != Some(0) || v.ty.is_float() {
+                self.err("E-CONST", e.span, format!("'{name}': the only constant a 'constexpr' pointer can have is null"));
+                return None;
+            }
+            return Some(0);
+        }
+        let v = self.const_arith(e)?;
+        let k = v.k?;
+        let bad = |s: &mut Self, why: String| {
+            s.err("E-CONST", e.span, format!("'{name}': {why}, so a 'constexpr' {} cannot hold it exactly", ty.name()));
+            None
+        };
+        match ty {
+            CTy::Int(w, sg) => {
+                let k = if v.ty.is_float() {
+                    let f = f32::from_bits(k as u32);
+                    if f.fract() != 0.0 || !f.is_finite() {
+                        return bad(self, format!("the value {f} is not a whole number"));
+                    }
+                    f as i128
+                } else if v.ty.is_integer() {
+                    k
+                } else {
+                    self.err("E-CONST", e.span, format!("'{name}': this is not an arithmetic constant"));
+                    return None;
+                };
+                let (lo, hi) = if *sg { (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1) } else { (0, (1i128 << w) - 1) };
+                if k < lo || k > hi {
+                    return bad(self, format!("the value {k} is outside {lo} to {hi}"));
+                }
+                Some(k)
+            }
+            CTy::Bool => {
+                if v.ty.is_float() || !(0..=1).contains(&k) {
+                    return bad(self, "the value is not 0 or 1".to_string());
+                }
+                Some(k)
+            }
+            CTy::Float => {
+                if v.ty.is_float() {
+                    Some(k)
+                } else if v.ty.is_integer() {
+                    let f = k as f32;
+                    if f as i128 != k {
+                        return bad(self, format!("the value {k} has more significant bits than a float holds"));
+                    }
+                    Some(i128::from(f.to_bits()))
+                } else {
+                    self.err("E-CONST", e.span, format!("'{name}': this is not an arithmetic constant"));
+                    None
+                }
+            }
+            _ => None,
         }
     }
 

@@ -112,7 +112,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `nullptr`, `nullptr_t` (6.4.4.6, 7.21) | Supported | `nullptr_t` is a type of its own, 16 bits wide, in `<stddef.h>`. `nullptr` converts to any pointer type and to `bool`; nothing else converts to `nullptr_t`, and an explicit cast of it to an integer is not accepted. `_Generic` tells it from `void *` |
 | `typeof`, `typeof_unqual` (6.7.3.6) | Partly | of a type name or an expression, which is not evaluated; usable wherever a type is, including casts, `sizeof`, `_Generic` and declarations in macros. `typeof` keeps the qualifiers of an object, `typeof_unqual` drops them; `typeof(f)` is the type of the function. A variable length array type is `E-UNSUPPORTED`. Under C11 both are ordinary names |
 | `auto` as type inference (6.7.10) | Partly | `auto x = e;` takes the type of `e` after lvalue conversion: an array or function becomes a pointer, and top-level qualifiers are dropped. It comes with `static`, `register` and `const`, and works in a `for` and in a macro. One plain name and one expression initialiser: `auto *p`, `auto x;`, `auto x = {1};`, a parameter and `auto a = 1, b = 2;` (which C23 allows when the types agree) are `E-DECL` or `E-SYNTAX`. Under C11 it is `E-SYNTAX`: no implicit `int` |
-| `constexpr` (6.7.2, 6.7.5) | Refused | `E-UNSUPPORTED` |
+| `constexpr` objects (6.7.2) | Partly | an object of an integer, `bool`, floating or pointer type: `const`, internal linkage at file scope, and its value is a constant expression, so it sizes an array, labels a `case`, gives an enumerator its value and stands in `static_assert` (it is not seen by `#if`); its address can be taken. The initialiser must be a constant that the type holds exactly: `constexpr unsigned char c = 256;`, `constexpr unsigned u = 3.5;` and `constexpr float f = 16777217;` are `E-CONST`; a pointer may only be null. Goes with `static`, `register` and `auto` (`constexpr auto x = 1;`). A `constexpr` array, structure or braced initialiser, a `constexpr` compound literal and a `long long` or complex one are `E-UNSUPPORTED`; `volatile`, `extern`, `typedef`, a parameter and no initialiser are errors |
 | `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Refused | `E-UNSUPPORTED` and `E-SYNTAX` |
 | `char8_t` (7.30) | Supported | `unsigned char`, in `<uchar.h>`; the type of `u8'a'` and of the elements of `u8""` |
 | An enumeration with a fixed type, `enum E : unsigned char` (6.7.3.3) | Supported | any integer type except `bool`; also `enum E : T;` followed by the definition, and an anonymous enumeration. The enumeration and its constants have that type, and a value that does not fit it is `E-CONST`. A `: width` after a tag is still a bit-field |
@@ -142,7 +142,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | An unnamed parameter in a function definition (6.9.1) | Supported | in every mode |
 | A label before a declaration, or at the end of a block (6.8.2) | Supported | before a declaration under C23 only; at the end of a block in every mode |
 | `static_assert` and `_Static_assert` with no message (6.7.11) | Supported | in every mode |
-| A storage class in a compound literal, `(static int){0}` (6.5.3.6) | Partly | `static` and `register`; `constexpr` waits for `constexpr`. A `static` literal is one object that keeps its value from visit to visit; the address of a `register` one is refused (`E-LVALUE`). `extern`, `typedef`, `auto` and `thread_local` are `E-SYNTAX`. In a cast or `sizeof` a storage class is refused |
+| A storage class in a compound literal, `(static int){0}` (6.5.3.6) | Partly | `static` and `register`; `constexpr` is `E-UNSUPPORTED` there. A `static` literal is one object that keeps its value from visit to visit; the address of a `register` one is refused (`E-LVALUE`). `extern`, `typedef`, `auto` and `thread_local` are `E-SYNTAX`. In a cast or `sizeof` a storage class is refused |
 | A `struct` or `union` defined again with the same members (6.7.3.4, 6.2.7) | Partly | in the same scope it is the first type. Defined again in an inner scope it is a type of its own, so pointers to the two do not convert |
 | Attributes `[[...]]` (6.7.13) | Partly | see section F.3.4 |
 
@@ -407,11 +407,38 @@ int main(void)
 }
 ```
 
-What is refused is refused with a message. `constexpr`:
+`constexpr`:
+
+<!-- check: args -std=c23 -->
+```c
+constexpr int rows = 3;
+constexpr unsigned char top = 255;
+constexpr float half = 0.5f;
+enum { cells = rows * 4 };
+
+static char grid[rows][4];              /* a constant, so it sizes an array */
+
+int main(void)
+{
+    switch (rows) {
+    case 3: return sizeof grid - cells + (int)(half * 2) - 1 + (top - 255);
+    default: return 1;
+    }
+}
+```
+
+What is refused is refused with a message. `_BitInt`:
 
 <!-- check: args -std=c23; error E-UNSUPPORTED -->
 ```c
-constexpr int limit = 8;
+_BitInt(7) small = 3;
+```
+
+A `constexpr` initialiser that the type cannot hold exactly:
+
+<!-- check: args -std=c23; error E-CONST -->
+```c
+constexpr unsigned char too_big = 256;
 ```
 
 A feature of C23 under C11 is an error:

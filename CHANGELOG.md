@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: `constexpr` objects of an integer, `bool`, floating or pointer type. The object is `const`, its value is a constant
+  (an array size, a `case`, an enumerator), and an initialiser that the type cannot hold exactly is `E-CONST`. A `constexpr`
+  array, structure or compound literal is refused for now.
 * `-std=c23`: an enumeration may name its type, `enum e : unsigned char { ... }` (also `enum e : short;` and a later definition,
   and an anonymous one). The enumeration and its constants have that type; a value that does not fit it is `E-CONST`. A plain
   enumeration with a value beyond 16 bits now has a 32-bit type, and so do its constants, instead of a truncated one and a warning.
