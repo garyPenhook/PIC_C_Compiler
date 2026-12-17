@@ -113,7 +113,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `typeof`, `typeof_unqual` (6.7.3.6) | Partly | of a type name or an expression, which is not evaluated; usable wherever a type is, including casts, `sizeof`, `_Generic` and declarations in macros. `typeof` keeps the qualifiers of an object, `typeof_unqual` drops them; `typeof(f)` is the type of the function. A variable length array type is `E-UNSUPPORTED`. Under C11 both are ordinary names |
 | `auto` as type inference (6.7.10) | Partly | `auto x = e;` takes the type of `e` after lvalue conversion: an array or function becomes a pointer, and top-level qualifiers are dropped. It comes with `static`, `register` and `const`, and works in a `for` and in a macro. One plain name and one expression initialiser: `auto *p`, `auto x;`, `auto x = {1};`, a parameter and `auto a = 1, b = 2;` (which C23 allows when the types agree) are `E-DECL` or `E-SYNTAX`. Under C11 it is `E-SYNTAX`: no implicit `int` |
 | `constexpr` objects (6.7.2) | Partly | an object of an integer, `bool`, floating or pointer type: `const`, internal linkage at file scope, and its value is a constant expression, so it sizes an array, labels a `case`, gives an enumerator its value and stands in `static_assert` (it is not seen by `#if`); its address can be taken. The initialiser must be a constant that the type holds exactly: `constexpr unsigned char c = 256;`, `constexpr unsigned u = 3.5;` and `constexpr float f = 16777217;` are `E-CONST`; a pointer may only be null. Goes with `static`, `register` and `auto` (`constexpr auto x = 1;`). A `constexpr` array, structure or braced initialiser, a `constexpr` compound literal and a `long long` or complex one are `E-UNSUPPORTED`; `volatile`, `extern`, `typedef`, a parameter and no initialiser are errors |
-| `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Refused | `E-UNSUPPORTED` and `E-SYNTAX` |
+| `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Partly | N from 1 (2 if signed) to 32: `BITINT_MAXWIDTH` in `<limits.h>` is 32, where C23 asks at least 64, and `_BitInt(33)` is `E-UNSUPPORTED`. It is held in 1, 2, 3 or 4 bytes, is never promoted, wraps at N bits, and is a type of its own for `_Generic`; of two operands the wider decides the type (a standard type of equal width wins). Works in arithmetic, shifts, comparisons, `++`, compound assignment, conversions, parameters, arrays, members, `switch`, `constexpr`, `auto`, `typeof`. `5wb` is the signed type just wide enough with its sign bit, `5uwb` the unsigned one. A bit-field of the type is `E-TYPE`; there is no `printf` conversion for it (ADR 0013) |
 | `char8_t` (7.30) | Supported | `unsigned char`, in `<uchar.h>`; the type of `u8'a'` and of the elements of `u8""` |
 | An enumeration with a fixed type, `enum E : unsigned char` (6.7.3.3) | Supported | any integer type except `bool`; also `enum E : T;` followed by the definition, and an anonymous enumeration. The enumeration and its constants have that type, and a value that does not fit it is `E-CONST`. A `: width` after a tag is still a bit-field |
 | Enumeration constants that do not fit `int` (6.7.3.3) | Supported | under C23 a plain enumeration with a value beyond 16 bits is `long` (or `unsigned long`) and so are its constants, up to 4294967295; under C11 the value is cut to 16 bits with `W-OVERFLOW`. Otherwise the size is the smallest of the types of section 5.3.10 |
@@ -192,7 +192,8 @@ attribute is read and ignored, as 6.7.13.1 allows.
 | `<stdckdint.h>` (7.20) | Not provided | |
 | `<string.h>`: `memccpy`, `memset_explicit`; `strdup`, `strndup` | Not provided | |
 | `<stdlib.h>`: `memalignment`, `free_sized`, `free_aligned_sized` | Not provided | |
-| The `*_WIDTH` macros, `BITINT_MAXWIDTH` in `<limits.h>` and `<stdint.h>` (5.2.4.2.1) | Not provided | |
+| The `*_WIDTH` macros in `<limits.h>` and `<stdint.h>` (5.2.4.2.1) | Not provided | |
+| `BITINT_MAXWIDTH` in `<limits.h>` (5.2.4.2.1) | Partly | 32, where C23 asks at least 64 |
 | `<float.h>`: `FLT_NORM_MAX`, `FLT_SNAN`, `FLT_IS_IEC_60559` and the other new macros (5.2.4.2.2) | Not provided | |
 | `<math.h>` of C23: `fmaximum`, `exp10`, `sinpi` and the rest | Not provided | |
 | `printf` `%b`, `%B`, `%wN`, `%wfN` | Refused | `E-UNSUPPORTED` |
@@ -427,11 +428,34 @@ int main(void)
 }
 ```
 
-What is refused is refused with a message. `_BitInt`:
+Bit-precise integers:
+
+<!-- check: args -std=c23; results ok:1 done:1; expect ok=1 done=1 -->
+```c
+#include <limits.h>
+
+typedef unsigned _BitInt(3) u3;
+
+volatile unsigned char ok, done;
+
+int main(void)
+{
+    u3 a = 7;
+    a = a + 1;                          /* not promoted: wraps at 3 bits */
+    _BitInt(5) s = 15;
+    s++;                                /* -16 */
+    ok = a == 0 && s == -16 && sizeof(u3) == 1 && sizeof(300uwb) == 2 && BITINT_MAXWIDTH == 32
+        && _Generic(a + a, u3: 1, default: 0);
+    done = 1;
+    return 0;
+}
+```
+
+What is refused is refused with a message. A `_BitInt` wider than 32 bits:
 
 <!-- check: args -std=c23; error E-UNSUPPORTED -->
 ```c
-_BitInt(7) small = 3;
+_BitInt(33) wide = 3;
 ```
 
 A `constexpr` initialiser that the type cannot hold exactly:

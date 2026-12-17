@@ -408,10 +408,6 @@ fn c23_keywords() {
         // and under C11 it is one
         accepts(&src);
     }
-    for word in ["_BitInt"] {
-        let o = c23(&format!("int main(void) {{ {word}; return 0; }}"));
-        assert!(o.codes.contains(&"E-UNSUPPORTED"), "{word}\n{}", o.report);
-    }
 }
 
 #[test]
@@ -2056,6 +2052,23 @@ fn c23_small_changes() {
         assert!(o.program.is_some(), "{src}\n{}", o.report);
     };
     let no = |src: &str| assert!(c23(src).program.is_none(), "{src}");
+    // _BitInt
+    ok("_BitInt(7) a; unsigned _BitInt(1) b; signed _BitInt(2) c; _BitInt(32) d; static_assert(sizeof(a) == 1 && sizeof(_BitInt(12)) == 2 && sizeof(_BitInt(20)) == 3 && sizeof(d) == 4); int main(void) { return 0; }");
+    ok("typedef unsigned _BitInt(3) u3; static_assert(sizeof(u3) == 1); int main(void) { u3 x = 7; x++; return x; }");
+    ok("static_assert(5wb == 5 && sizeof(5wb) == 1 && sizeof(300uwb) == 2 && 0x1FFuwb == 511 && 0b101wb == 5); int main(void) { return 0; }");
+    ok("static_assert(_Generic(1wb + 1wb, _BitInt(2): 1, default: 0) && _Generic((unsigned _BitInt(3))1 + 1, int: 1, default: 0)); int main(void) { return 0; }");
+    ok("constexpr unsigned _BitInt(4) m = 15; int a[m]; int main(void) { return 0; }");
+    ok("int main(void) { unsigned _BitInt(2) i = 1; char s[4] = \"abc\"; switch (i) { case 1: return s[i] - 'b'; } return 0; }");
+    no("_BitInt(1) a; int main(void) { return 0; }");
+    no("unsigned _BitInt(0) a; int main(void) { return 0; }");
+    assert!(c23("_BitInt(33) a; int main(void) { return 0; }").codes.contains(&"E-UNSUPPORTED"));
+    no("short _BitInt(3) a; int main(void) { return 0; }");
+    no("long unsigned _BitInt(3) a; int main(void) { return 0; }");
+    no("struct s { _BitInt(5) f : 3; }; int main(void) { return 0; }");
+    no("constexpr unsigned _BitInt(4) m = 16; int main(void) { return 0; }");
+    no("int n = 3; _BitInt(n) a; int main(void) { return 0; }");
+    no("int main(void) { return 5000000000wb; }");
+    rejects("int main(void) { _BitInt(3) x; return 0; }", "E-SYNTAX");
     // constexpr
     ok("constexpr int n = 3; int a[n]; enum { E = n }; static_assert(n == 3); int main(void) { switch (3) { case n: return 0; } return 0; }");
     ok("constexpr double d = 1.5; constexpr float f = 16777216; constexpr unsigned char c = 'a'; constexpr bool b = 1; int main(void) { return 0; }");

@@ -241,7 +241,7 @@ impl Lower<'_> {
         let k = if ty == CTy::Bool {
             i128::from(k != 0)
         } else {
-            wrap(k, w, s)
+            wrap(k, ty.value_width(), s)
         };
         Val {
             ex: konst(k, w, s),
@@ -328,6 +328,9 @@ impl Lower<'_> {
     pub(crate) fn convert(&mut self, v: Val, to: &CTy, span: Span, warn: bool) -> Option<Val> {
         if *to == CTy::Void {
             return Some(self.void_val());
+        }
+        if v.ty.is_bitint() || to.is_bitint() {
+            return self.bitint_convert(v, to, span, warn);
         }
         if v.ty.is_pointer() || to.is_pointer() {
             return self.convert_ptr(v, to, span, warn);
@@ -958,7 +961,7 @@ impl Lower<'_> {
             );
             return None;
         }
-        if v.k.is_none() || !(v.ty.is_integer() || v.ty.is_ll() || floats && (v.ty.is_float() || v.ty.is_complex())) {
+        if v.k.is_none() || !(v.ty.is_integer() || v.ty.is_bitint() || v.ty.is_ll() || floats && (v.ty.is_float() || v.ty.is_complex())) {
             let d = self
                 .diags
                 .error_with("E-CONST", e.span, "this expression is not a constant");
@@ -986,6 +989,7 @@ impl Lower<'_> {
             | ExprK::WChar(..)
             | ExprK::Char8(_)
             | ExprK::Nullptr
+            | ExprK::BitIntLit(..)
             | ExprK::Str(_)
             | ExprK::Str8(_)
             | ExprK::FuncName(_)
@@ -2282,6 +2286,7 @@ impl Lower<'_> {
     fn rv_inner(&mut self, e: &Expr) -> Option<Val> {
         let span = e.span;
         match &e.k {
+            ExprK::BitIntLit(v, n, s) => Some(self.cv(CTy::BitInt(*n, *s), i128::from(*v))),
             ExprK::Int(v, unsigned, longs, decimal) => {
                 self.int_literal(*v, *unsigned, *longs, *decimal, span)
             }
@@ -2848,6 +2853,9 @@ impl Lower<'_> {
                 if v.ty.is_complex() && op != UnOp::BitNot {
                     return if op == UnOp::Plus { Some(v) } else { self.cx_neg(v, span) };
                 }
+                if v.ty.is_bitint() {
+                    return if op == UnOp::Plus { Some(v) } else { self.bitint_unary(op == UnOp::Neg, v, span) };
+                }
                 if v.ty.is_ll() {
                     if op == UnOp::Plus {
                         return Some(v);
@@ -2887,6 +2895,9 @@ impl Lower<'_> {
 
     /// A 64-bit integer used to count objects (an index, a pointer offset): no object is further than 32 bits can say.
     fn narrow_ll(&mut self, v: Val, span: Span) -> Option<Val> {
+        if v.ty.is_bitint() {
+            return Some(self.demote(v));
+        }
         if v.ty.is_ll() {
             let to = if v.ty.signed() { LONG } else { ULONG };
             self.convert(v, &to, span, false)
@@ -2897,6 +2908,9 @@ impl Lower<'_> {
 
     /// The binary operators other than `&&` and `||`, on two values already computed.
     pub(crate) fn arith(&mut self, op: BinOp, a: Val, b: Val, span: Span) -> Option<Val> {
+        if a.ty.is_bitint() || b.ty.is_bitint() {
+            return self.bitint_arith(op, a, b, span);
+        }
         if a.ty.is_pointer() || b.ty.is_pointer() {
             let a = self.narrow_ll(a, span)?;
             let b = self.narrow_ll(b, span)?;
@@ -3957,7 +3971,7 @@ impl Lower<'_> {
         } else {
             None
         };
-        if lv.ty == CTy::Bool || lv.ty.is_pointer() || lv.ty.is_float() || place.indirect() {
+        if lv.ty == CTy::Bool || lv.ty.is_bitint() || lv.ty.is_pointer() || lv.ty.is_float() || place.indirect() {
             let cur = self.read(&lv, span)?;
             let one = self.cv(INT, i128::from(delta));
             let res = self.arith(BinOp::Add, cur, one, span)?;

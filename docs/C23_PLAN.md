@@ -109,7 +109,7 @@ In this order, since each uses the one before.
 5. **Enumerations**: a fixed type `enum e : uint8_t`, and the types of constants beyond `int` (6.7.3.3) (M). Done: the underlying type (any integer type, also an opaque `enum e : T;`), constants of that type, and a 32-bit type for a plain enumeration with a value beyond 16 bits (up to `UINT_MAX` of 32 bits). The size of a
    plain `enum` stays as DIALECT.md has it, if the clause allows it.
 6. **`constexpr`** objects (M). Done for scalars (integer, `bool`, floating, null pointer): the value is recorded by declaration and a use is that constant; the initialiser must fit exactly. Open: arrays, structures and compound literals (`(constexpr T[]){...}`).
-7. **`_BitInt(N)`** (L). `BITINT_MAXWIDTH` is at least the width of `unsigned long long`, 64. It does not take part in the
+7. **`_BitInt(N)`** (L). Done up to 32 bits, as a front-end tag over an ordinary integer (ADR 0013); open: widths 33 to 64 (`BITINT_MAXWIDTH` is 32, so conformance is not claimed), bit-fields of the type, `printf` `%wN`. Original plan: `BITINT_MAXWIDTH` is at least the width of `unsigned long long`, 64. It does not take part in the
    integer promotions (6.3.1.1), so the lowering needs its own conversion rules; widths that are not 8, 16, 24, 32 or 64
    need masking or sign extension after arithmetic. Check every back end. `wb`/`uwb` constants and bit-fields come with
    it. The largest single item: write an ADR first.

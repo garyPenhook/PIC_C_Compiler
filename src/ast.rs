@@ -63,6 +63,8 @@ pub enum BaseTy {
     /// `auto` with no type (C23): the declaration's initialiser gives the type. The parser replaces it with `Typeof` of
     /// a `TypeofArg::Auto`; one that remains has no initialiser.
     Infer,
+    /// `_BitInt(N)` (C23): the width as an expression (in a `TypeofArg::Expr`), and whether it is signed.
+    BitInt(std::rc::Rc<TypeofArg>, bool),
     /// `typeof(...)` or `typeof_unqual(...)` (C23); true for the second.
     Typeof(std::rc::Rc<TypeofArg>, bool),
     /// A `struct` or `union` specifier.
@@ -335,6 +337,8 @@ pub enum ExprK {
     Char8(i64),
     /// `nullptr` (C23), spelt `__cpic_nullptr` after the keywords are read.
     Nullptr,
+    /// `5wb`, `5uwb` (C23): the value, the width of its `_BitInt` type and whether that is signed.
+    BitIntLit(u64, u8, bool),
     Str(Vec<u8>),
     /// A string with a `u8` prefix under C23: an array of `char8_t`, which is `unsigned char`.
     Str8(Vec<u8>),

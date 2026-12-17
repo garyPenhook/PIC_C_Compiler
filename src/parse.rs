@@ -1,6 +1,7 @@
 //! The parser: tokens to the syntax tree (C99 6.5-6.9). It stops at the first syntax error; the error is in `diags`.
 
 use crate::ast::*;
+use crate::ctype::BITINT_MAX;
 use crate::lex::{
     Number, Tk, Token, body_of, char_value, parse_number, prefix_of, unescape, unescape_wide,
     wide_kind,
@@ -76,7 +77,7 @@ const C23_SPELLING: &[(&str, &str)] = &[
 ];
 
 /// The C23 keywords for what is not provided: they are no names all the same.
-const C23_NOT_YET: &[&str] = &["_BitInt"];
+const C23_NOT_YET: &[&str] = &[];
 
 /// Puts the C23 keywords in the terms of the rest of the parser, which reads none of them.
 fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>> {
@@ -94,6 +95,8 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
             t.text = old.to_string();
         } else if t.text == "typeof" || t.text == "typeof_unqual" || t.text == "constexpr" {
             t.text = format!("__cpic_{}", t.text);
+        } else if t.text == "_BitInt" {
+            t.text = "__cpic_bitint".into();
         } else if t.text == "nullptr" {
             // a null pointer constant of type `nullptr_t` (6.4.4.6)
             t.text = "__cpic_nullptr".into();
@@ -258,6 +261,7 @@ impl Parser<'_> {
             || FN_KW.contains(&s)
             || s == "_Alignas"
             || s == "__cpic_typeof"
+            || s == "__cpic_bitint"
             || s == "__cpic_typeof_unqual"
             || s == "__attribute__"
             || s == "__interrupt"
@@ -572,6 +576,7 @@ impl Parser<'_> {
         let mut persistent: Option<Span> = None;
         let mut auto_seen = false;
         let mut constexpr = false;
+        let mut bitint: Option<std::rc::Rc<TypeofArg>> = None;
         let mut eeprom: Option<Span> = None;
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
         let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
@@ -688,6 +693,15 @@ impl Parser<'_> {
                 "__int24" => kw_24 = Some(true),
                 "__uint24" => kw_24 = Some(false),
                 "_Complex" => kw_complex = true,
+                "__cpic_bitint" if named.is_none() && bitint.is_none() => {
+                    self.next();
+                    self.expect("(")?;
+                    let w = self.assign_expr()?;
+                    self.expect(")")?;
+                    bitint = Some(std::rc::Rc::new(TypeofArg::Expr(w)));
+                    any = true;
+                    continue;
+                }
                 "__cpic_typeof" | "__cpic_typeof_unqual" if named.is_none() => {
                     self.next();
                     self.expect("(")?;
@@ -748,7 +762,15 @@ impl Parser<'_> {
             let t = self.peek().clone();
             return self.err(t.span, format!("expected a type but found '{}'", t.text));
         }
-        let base = if let Some(b) = named {
+        let base = if let Some(w) = bitint {
+            // `unsigned _BitInt(5)`, `signed _BitInt(5)`, `_BitInt(5)`: nothing else names the type
+            if named.is_some() || short || longs > 0 || kw_char || kw_int || kw_float || kw_double || kw_void || kw_bit
+                || kw_24.is_some() || kw_bool || kw_complex || (signed && unsigned)
+            {
+                return self.err(span, "'_BitInt' is combined with no other type specifier but 'signed' or 'unsigned'");
+            }
+            BaseTy::BitInt(w, !unsigned)
+        } else if let Some(b) = named {
             b
         } else if kw_bit || kw_24.is_some() {
             let others = signed
@@ -1950,6 +1972,29 @@ impl Parser<'_> {
         match t.k {
             Tk::Num => {
                 self.next();
+                // `5wb` and `5uwb` (C23 6.4.4.1): a `_BitInt` just wide enough for the value, and its sign bit if signed
+                let low = t.text.to_ascii_lowercase();
+                if low.ends_with("wb") && !low.starts_with("0x") || low.starts_with("0x") && low.ends_with("wb") {
+                    if !self.c23 {
+                        return self.err(span, "the suffix 'wb' is C23 (-std=c23)");
+                    }
+                    let body = &t.text[..t.text.len() - 2];
+                    let (body, unsigned) = match body.strip_suffix(['u', 'U']) {
+                        Some(b) => (b, true),
+                        None => (body, false),
+                    };
+                    return match parse_number(body) {
+                        Ok(Number::Int(i)) if !i.unsigned && i.longs == 0 => {
+                            let bits = (64 - i.value.leading_zeros()) as u8;
+                            let n = if unsigned { bits.max(1) } else { (bits + 1).max(2) };
+                            if n > BITINT_MAX {
+                                return self.err(span, format!("'{}' needs {n} bits, and the widest _BitInt here has {BITINT_MAX}", t.text));
+                            }
+                            Ok(Expr { k: ExprK::BitIntLit(i.value, n, !unsigned), span })
+                        }
+                        _ => self.err(span, format!("invalid bit-precise integer constant '{}'", t.text)),
+                    };
+                }
                 match parse_number(&t.text) {
                     Ok(Number::Int(i)) => Ok(Expr {
                         k: ExprK::Int(i.value, i.unsigned, i.longs, i.decimal),

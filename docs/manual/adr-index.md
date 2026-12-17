@@ -21,6 +21,7 @@ code, the code and the manual are right and the record has a note saying what wa
 | [0010](../adr/0010-variable-length-arrays.md) | Variable length arrays come from a RAM pool used as a stack; the back end is unchanged | accepted, in use | 5.3.9, 5.7.4 |
 | [0011](../adr/0011-linkage-in-the-front-end.md) | Several source files are linked in the front end | accepted, in use | 5.15 |
 | [0012](../adr/0012-wide-and-signed-bit-fields.md) | Bit-fields up to the width of their type, and signed ones | accepted, in use | 5.3.7 |
+| [0013](../adr/0013-bit-precise-integers.md) | `_BitInt(N)` is a front-end tag over an ordinary integer, up to 32 bits | accepted, in use | Appendix F |
 
 ---
 
@@ -175,5 +176,16 @@ of its type, so `signed int x : 4` holds -8 to 7.
 
 **What it means for you.** Source written for XC8 compiles to the same layout. Fields XC8 refuses, wider than 8 bits or
 signed, work as the standard says. See section 5.3.7.
+
+**Status.** In use.
+
+## ADR 0013: bit-precise integers
+
+**Decision.** `_BitInt(N)` (C23) is held in the smallest of 8, 16, 24 and 32 bits that has room, always as its value, and every
+operation is done in that integer and wrapped to N bits. The back ends do not know the type. The widest is 32 bits, not the 64
+C23 asks.
+
+**What it means for you.** `unsigned _BitInt(3)` wraps at 3 bits, is not promoted, and takes one byte. `_BitInt(33)` and wider are
+refused. See Appendix F.
 
 **Status.** In use.

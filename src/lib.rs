@@ -2,6 +2,7 @@
 
 pub mod asmpp;
 pub mod ast;
+mod bitint;
 pub mod config;
 pub mod ctype;
 pub mod devheader;

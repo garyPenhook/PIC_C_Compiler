@@ -674,6 +674,24 @@ impl<'a> Lower<'a> {
                     return None;
                 }
             },
+            BaseTy::BitInt(w, signed) => {
+                let TypeofArg::Expr(e) = &**w else { unreachable!() };
+                let n = self.const_expr(e).and_then(|c| c.k)?;
+                let min = if *signed { 2 } else { 1 };
+                if n < min {
+                    self.err("E-CONST", sp, format!("the width of a '_BitInt' is at least {min} here, not {n}"));
+                    return None;
+                }
+                if n > i128::from(BITINT_MAX) {
+                    self.err(
+                        "E-UNSUPPORTED",
+                        sp,
+                        format!("'_BitInt({n})' is wider than {BITINT_MAX} bits, the most this compiler has (BITINT_MAXWIDTH)"),
+                    );
+                    return None;
+                }
+                CTy::BitInt(n as u8, *signed)
+            }
             BaseTy::Infer => {
                 self.err("E-DECL", sp, "'auto' with no type needs an initialiser to take its type from, in a declaration of one name");
                 return None;
@@ -3882,7 +3900,7 @@ impl<'a> Lower<'a> {
                 return None;
             }
         };
-        let scalar = matches!(ty, CTy::Int(..) | CTy::Bool | CTy::Float | CTy::Ptr(..));
+        let scalar = matches!(ty, CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float | CTy::Ptr(..));
         if !scalar {
             self.unsupported(span, &format!("'{name}': 'constexpr' of {} (only a number or a null pointer is)", ty.name()));
             return None;
@@ -3905,14 +3923,15 @@ impl<'a> Lower<'a> {
             None
         };
         match ty {
-            CTy::Int(w, sg) => {
+            CTy::Int(..) | CTy::BitInt(..) => {
+                let (w, sg) = (&ty.value_width(), &ty.signed());
                 let k = if v.ty.is_float() {
                     let f = f32::from_bits(k as u32);
                     if f.fract() != 0.0 || !f.is_finite() {
                         return bad(self, format!("the value {f} is not a whole number"));
                     }
                     f as i128
-                } else if v.ty.is_integer() {
+                } else if v.ty.is_integer() || v.ty.is_bitint() {
                     k
                 } else {
                     self.err("E-CONST", e.span, format!("'{name}': this is not an arithmetic constant"));
@@ -3933,7 +3952,7 @@ impl<'a> Lower<'a> {
             CTy::Float => {
                 if v.ty.is_float() {
                     Some(k)
-                } else if v.ty.is_integer() {
+                } else if v.ty.is_integer() || v.ty.is_bitint() {
                     let f = k as f32;
                     if f as i128 != k {
                         return bad(self, format!("the value {k} has more significant bits than a float holds"));
@@ -5815,6 +5834,7 @@ impl<'a> Lower<'a> {
     fn switch_stmt(&mut self, e: &Expr, body: &Stmt) {
         let span = e.span;
         let Some(v) = self.rv(e) else { return };
+        let v = self.demote(v);
         let wide = v.ty.is_ll();
         if !v.ty.is_integer() && !wide {
             self.err(

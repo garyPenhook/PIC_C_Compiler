@@ -18,6 +18,10 @@ pub enum CTy {
     Float,
     /// Width in bits (8, 16 or 32) and signedness.
     Int(u8, bool),
+    /// `_BitInt(N)` (C23): exactly N value bits (N up to `BITINT_MAX`) and signedness. It is held in the smallest of 8, 16, 24
+    /// and 32 bits that has room (`bitint_container`), always as the value, sign-extended or zero-extended; arithmetic is
+    /// done in that container and wrapped to N bits (ADR 0013). It is not promoted, and is a type of its own.
+    BitInt(u8, bool),
     /// Element type and length.
     Array(Box<CTy>, Len),
     Func(Rc<FnTy>),
@@ -117,6 +121,7 @@ pub fn debug_type(ty: &CTy, seen: &mut HashMap<usize, Arc<DType>>) -> Option<Arc
         CTy::Bool => DType::base("_Bool", 1, dwarf::ENC_BOOL),
         CTy::Float => DType::base("float", 4, dwarf::ENC_FLOAT),
         CTy::Int(w, signed) => DType::int(u32::from(*w) / 8, *signed),
+        CTy::BitInt(n, signed) => DType::int(u32::from(bitint_container(*n)) / 8, *signed),
         CTy::Array(e, Len::Known(n)) => DType::Array(debug_type(e, seen)?, *n),
         CTy::Array(..) => return None,
         // the value is the address (or a function's number); the name says what it points at
@@ -304,6 +309,14 @@ pub struct FnTy {
     pub unspecified: bool,
 }
 
+/// The widest `_BitInt` (`BITINT_MAXWIDTH`).
+pub const BITINT_MAX: u8 = 32;
+
+/// The width of the container of a `_BitInt(n)`: 8, 16, 24 or 32 bits.
+pub fn bitint_container(n: u8) -> u8 {
+    n.div_ceil(8) * 8
+}
+
 pub const INT: CTy = CTy::Int(16, true);
 pub const UINT: CTy = CTy::Int(16, false);
 pub const LONG: CTy = CTy::Int(32, true);
@@ -380,6 +393,24 @@ impl CTy {
     pub fn is_wide(&self) -> bool {
         self.is_ll() || self.is_complex()
     }
+    /// `_BitInt(N)`.
+    pub fn is_bitint(&self) -> bool {
+        matches!(self, CTy::BitInt(..))
+    }
+    /// A `_BitInt` as the integer type of its container, which holds its value as it is; any other type as it is.
+    pub fn container(&self) -> CTy {
+        match self {
+            CTy::BitInt(n, s) => CTy::Int(bitint_container(*n), *s),
+            t => t.clone(),
+        }
+    }
+    /// The number of value bits: N of a `_BitInt(N)`, else the width.
+    pub fn value_width(&self) -> u8 {
+        match self {
+            CTy::BitInt(n, _) => *n,
+            t => t.width(),
+        }
+    }
     pub fn is_integer(&self) -> bool {
         matches!(self, CTy::Bool | CTy::Int(..))
     }
@@ -425,11 +456,11 @@ impl CTy {
     }
     /// An integer, `_Bool` or pointer: what a condition, `!`, `&&` and `?:` accept.
     pub fn is_scalar(&self) -> bool {
-        self.is_integer() || self.is_pointer() || self.is_float() || self.is_wide()
+        self.is_integer() || self.is_bitint() || self.is_pointer() || self.is_float() || self.is_wide()
     }
     /// An integer, `_Bool`, `long long` or floating type: a number.
     pub fn is_arithmetic(&self) -> bool {
-        self.is_integer() || self.is_float() || self.is_wide()
+        self.is_integer() || self.is_bitint() || self.is_float() || self.is_wide()
     }
     /// Width in bits of an integer, `_Bool` or pointer.
     pub fn width(&self) -> u8 {
@@ -437,6 +468,7 @@ impl CTy {
             CTy::Bool => 8,
             CTy::Float => 32,
             CTy::Int(w, _) => *w,
+            CTy::BitInt(n, _) => bitint_container(*n),
             CTy::Agg(a) if a.ll.is_some() => 64,
             CTy::Ptr(..) if self.is_fnptr() => 8,
             CTy::Ptr(..) => {
@@ -450,7 +482,7 @@ impl CTy {
         }
     }
     pub fn signed(&self) -> bool {
-        matches!(self, CTy::Int(_, true)) || matches!(self, CTy::Agg(a) if a.ll == Some(true))
+        matches!(self, CTy::Int(_, true) | CTy::BitInt(_, true)) || matches!(self, CTy::Agg(a) if a.ll == Some(true))
     }
     /// Bytes the object takes; `None` for an incomplete or function type.
     pub fn size(&self) -> Option<u32> {
@@ -459,6 +491,7 @@ impl CTy {
             CTy::Bool => Some(1),
             CTy::Float => Some(4),
             CTy::Int(w, _) => Some(u32::from(*w) / 8),
+            CTy::BitInt(n, _) => Some(u32::from(bitint_container(*n)) / 8),
             CTy::Array(e, Len::Known(n)) => Some(e.size()? * n),
             CTy::Array(..) => None,
             CTy::Ptr(..) if self.is_fnptr() => Some(1),
@@ -505,6 +538,7 @@ impl CTy {
             CTy::Bool => Ty::Int(8, false),
             CTy::Float => Ty::Int(32, false),
             CTy::Int(w, s) => Ty::Int(*w, *s),
+            CTy::BitInt(n, s) => Ty::Int(bitint_container(*n), *s),
             CTy::Array(e, n) => Ty::Array(Box::new(e.ir()), if let Len::Known(n) = n { *n } else { 0 }),
             CTy::Ptr(..) => Ty::Int(self.width(), false),
             // a structure is bytes; its members are reached by offset
@@ -528,6 +562,7 @@ impl CTy {
             CTy::Int(32, true) => "long".into(),
             CTy::Int(32, false) => "unsigned long".into(),
             CTy::Int(w, s) => format!("{}int{w}", if *s { "" } else { "u" }),
+            CTy::BitInt(n, s) => format!("{}_BitInt({n})", if *s { "" } else { "unsigned " }),
             CTy::Array(e, Len::Known(n)) => format!("{}[{n}]", e.name()),
             CTy::Array(e, Len::Unknown) => format!("{}[]", e.name()),
             CTy::Array(e, Len::Runtime(_)) => format!("{}[*]", e.name()),

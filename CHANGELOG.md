@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* `-std=c23`: bit-precise integers, `_BitInt(N)` and `unsigned _BitInt(N)` for N up to 32 (`BITINT_MAXWIDTH` is 32, below the 64
+  C23 asks), and the constants `5wb` and `5uwb`. They are not promoted, wrap at N bits, are types of their own for `_Generic`, and take
+  1 to 4 bytes. ADR 0013. A wider one is `E-UNSUPPORTED`.
 * `-std=c23`: `constexpr` objects of an integer, `bool`, floating or pointer type. The object is `const`, its value is a constant
   (an array size, a `case`, an enumerator), and an initialiser that the type cannot hold exactly is `E-CONST`. A `constexpr`
   array, structure or compound literal is refused for now.
