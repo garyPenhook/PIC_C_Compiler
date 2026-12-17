@@ -11,6 +11,14 @@ typedef char max_align_t;
 #endif
 #if __STDC_VERSION__ >= 202311L
 typedef __cpic_nullptr_t nullptr_t;
+/* C23 7.21: reaching it is undefined, so what happens is ours to choose; the program stops where it is, as `abort` does
+   (a call only where the program has one: an unused function costs nothing). */
+static _Noreturn void __unreachable(void)
+{
+    for (;;)
+        ;
+}
+#define unreachable() __unreachable()
 #endif
 #define NULL ((void *)0)
 #define offsetof(type, member) ((size_t)&(((type *)0)->member))

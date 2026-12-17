@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* `<stdlib.h>`: `memalignment` (C23), the largest power of two that divides an address (0 for a null pointer, at most 0x8000).
+  `<stddef.h>`: `unreachable()` under `-std=c23`; reaching it stops the program in a loop, as `abort` does.
 * `<string.h>`: `memccpy` and `memset_explicit` (C23), both required of a freestanding implementation. `memset_explicit` stores
   through a volatile pointer, so the stores stay when the buffer is not read again.
 * `<stdbit.h>` (C23 7.18), in C: the fourteen operations (`stdc_leading_zeros` to `stdc_bit_ceil`) for `unsigned char`, `int`,

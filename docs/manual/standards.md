@@ -186,13 +186,14 @@ attribute is read and ignored, as 6.7.13.1 allows.
 |---|---|---|
 | `<stdbool.h>`, `<stdalign.h>` without macros for the keywords (7.18, 7.15) | Supported | `-std=c23` only |
 | `<stddef.h>`: `nullptr_t` | Supported | |
-| `<stddef.h>`: `unreachable` (7.21) | Not provided | |
+| `<stddef.h>`: `unreachable` (7.21) | Supported | `-std=c23` only; a program that reaches it loops forever; `exec::conf23_memalign` |
 | `<uchar.h>`: `char8_t` (7.30) | Supported | |
 | `<stdbit.h>` (7.18) | Built in, in C: all operations for `unsigned char`, `short`/`int`, `long` and `long long`, and the type-generic macros (not for bit-precise integers) | `exec::conf23_stdbit` |
 | `<stdckdint.h>` (7.20) | Not provided | |
 | `<string.h>`: `memccpy`, `memset_explicit` | Supported, under every `-std` | `exec::conf23_string` |
 | `<string.h>`: `strdup`, `strndup` | Not provided | Need the heap; not asked of a freestanding implementation |
-| `<stdlib.h>`: `memalignment`, `free_sized`, `free_aligned_sized` | Not provided | |
+| `<stdlib.h>`: `memalignment` | Supported | `exec::conf23_memalign` |
+| `<stdlib.h>`: `free_sized`, `free_aligned_sized` | Not provided | |
 | The `*_WIDTH` macros in `<limits.h>` and `<stdint.h>` (5.2.4.2.1) | Not provided | |
 | `BITINT_MAXWIDTH` in `<limits.h>` (5.2.4.2.1) | Partly | 32, where C23 asks at least 64 |
 | `<float.h>`: `FLT_NORM_MAX`, `FLT_SNAN`, `FLT_IS_IEC_60559` and the other new macros (5.2.4.2.2) | Not provided | |

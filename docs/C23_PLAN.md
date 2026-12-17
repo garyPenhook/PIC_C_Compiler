@@ -121,8 +121,8 @@ In this order, since each uses the one before.
 | `<stdbit.h>`: in C first, then builtins where the PIC18 does better | yes; done in C (`tests/c/conf23_stdbit.c`); no builtins yet; the generic macros skip `_BitInt` |
 | `memccpy`, `memset_explicit` (which must survive the optimiser) | yes; done (`tests/c/conf23_string.c`) |
 | `memchr`, `strchr`, `strpbrk`, `strrchr`, `strstr` keep the `const` of their argument (macros) | yes |
-| `memalignment` | yes |
-| `<stddef.h>`: `unreachable`, `nullptr_t` | yes |
+| `memalignment` | yes; done (`tests/c/conf23_memalign.c`) |
+| `<stddef.h>`: `unreachable`, `nullptr_t` | yes; both done |
 | `*_WIDTH` macros, `__STDC_VERSION_*_H__`, the new `<float.h>` macros | yes |
 | `<stdckdint.h>` (type-generic overflow tests, needs a builtin) | no |
 | `strdup`, `strndup`, `printf` `%b` and `%wN`, `%wfN` | no |

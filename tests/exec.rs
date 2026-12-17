@@ -116,6 +116,7 @@ exec_tests!(
     conf23_ident,
     conf23_stdbit,
     conf23_string,
+    conf23_memalign,
     at,
     xchdr,
     isr,

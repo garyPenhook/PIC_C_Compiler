@@ -16,6 +16,16 @@ static int __errno_value;
 typedef struct { int quot; int rem; } div_t;
 typedef struct { long quot; long rem; } ldiv_t;
 
+/* C23 7.24.2.1: the alignment of an address, the largest power of two that divides it, or 0 for a null pointer (at most 0x8000, which
+   is as much as a `size_t` holds). Bit 23 of a
+   generic pointer says data or program memory (ADR 0003) and is not part of the address. */
+static size_t memalignment(const void *p)
+{
+    unsigned long a = (unsigned long)p & 0x7FFFFFul;
+    unsigned long low = a & (0ul - a);
+    return (size_t)(low > 0x8000ul ? 0x8000ul : low);
+}
+
 static int abs(int x) { return x < 0 ? -x : x; }
 static long labs(long x) { return x < 0 ? -x : x; }
 
