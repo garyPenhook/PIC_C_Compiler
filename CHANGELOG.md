@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* PIC18 parts of more than 64 KB: the program is also built with two-byte pointers into program memory, and that build is kept
+  when the whole image lies below 64 KB, nothing is placed above 0xFFFF and it is smaller (not when assembly modules are linked).
+  18F27Q10: `textproto.c` -44 bytes, `large.c` -52.
 * PIC16: the outliner (shared `__PLn` blocks) now runs on the enhanced mid-range core, as on the PIC18. A call is priced at one
   and at two words, and a result is kept only when the whole image, with its paging, is smaller. 16F18076: `bench.c` 4082 to
   3703 words, `large.c` 6034 to 5435; on the 16F18345 `thermostat.c` is 61 words smaller, `fixmath.c` 44, `textproto.c` 32.

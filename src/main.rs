@@ -45,6 +45,18 @@ const USAGE: &str = "usage: cpic <file>... --device NAME [-o FILE] [-std=c99|c11
   -h, --help      print this text
   -V, --version   print the version";
 
+/// A number in assembly text: `0x1F00`, `1F00h` or decimal.
+fn parse_addr(t: &str) -> Option<u32> {
+    let t = t.split(';').next()?.trim();
+    if let Some(h) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u32::from_str_radix(h, 16).ok()
+    } else if let Some(h) = t.strip_suffix(['h', 'H']) {
+        u32::from_str_radix(h, 16).ok()
+    } else {
+        t.parse().ok()
+    }
+}
+
 fn fail(msg: impl std::fmt::Display) -> ExitCode {
     eprintln!("cpic: {msg}");
     ExitCode::from(1)
@@ -526,18 +538,23 @@ fn real_main() -> ExitCode {
     program.seek_sum = dev.device.family == "pic16e";
     program.flash_small = pic18 && dev.memory.program.size <= 0x1_0000 || dev.device.family == "pic16e";
     program.speed = speed;
-    if optimise {
-        backend::opt::optimize(&mut program, true);
-        // what the modules name stays, though no C code may read it
-        let named = modules_named.iter().cloned().collect();
-        backend::opt::drop_unused_data(&mut program, &named);
-        if dev.device.family != "dspic33" {
-            backend::opt::split_narrow_shifts(&mut program);
-            backend::opt::narrow_loop_counters(&mut program);
-            backend::opt::narrow_bounded_sums(&mut program);
-            backend::opt::narrow_scaled_indexes(&mut program);
+    // A part of more than 64 KB takes three-byte pointers into program memory; they are tried in two bytes below
+    let unoptimised = (optimise && pic18 && !program.flash_small && modules.files.is_empty()).then(|| program.clone());
+    let prepare = |program: &mut backend::ir::Program| {
+        if optimise {
+            backend::opt::optimize(program, true);
+            // what the modules name stays, though no C code may read it
+            let named = modules_named.iter().cloned().collect();
+            backend::opt::drop_unused_data(program, &named);
+            if dev.device.family != "dspic33" {
+                backend::opt::split_narrow_shifts(program);
+                backend::opt::narrow_loop_counters(program);
+                backend::opt::narrow_bounded_sums(program);
+                backend::opt::narrow_scaled_indexes(program);
+            }
         }
-    }
+    };
+    prepare(&mut program);
     if dump_ir {
         for f in program.funcs.iter().chain(std::iter::once(&program.main)) {
             println!("fn {} params={:?} result={:?}", f.name, f.params, f.result);
@@ -552,6 +569,21 @@ fn real_main() -> ExitCode {
     target.linked_modules = !modules.files.is_empty();
     let main_source = std::path::absolute(&file).unwrap_or_else(|_| file.clone()).display().to_string();
     let mut generated = generate(&program, &target);
+    // Two-byte pointers into program memory, when the whole image lies below 64 KB (no address above 0xFFFF is used: the
+    // optimiser leaves a program that names one alone). Kept when the image is smaller.
+    if let Some(mut alt) = unoptimised
+        && generated.errors.is_empty()
+        && generated.out.words * 2 <= 0x1_0000
+        && !generated.out.text.lines().any(|l| l.trim().to_ascii_uppercase().strip_prefix("ORG ").is_some_and(|a| parse_addr(a).is_none_or(|a| a >= 0x1_0000)))
+    {
+        alt.flash_small = true;
+        prepare(&mut alt);
+        let g = generate(&alt, &target);
+        if g.errors.is_empty() && g.out.words < generated.out.words && g.out.words * 2 <= 0x1_0000 {
+            program = alt;
+            generated = g;
+        }
+    }
     // Pointers of one byte cost the padding that keeps the tables in one page: kept when the image is smaller
     if optimise && pic18 && program.flash_small && generated.errors.is_empty() {
         let mut alt = program.clone();
