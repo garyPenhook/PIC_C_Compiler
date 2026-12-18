@@ -8381,7 +8381,8 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
         let plain = stack_levels + 3 <= tgt.hw_stack;
         let dear = crate::outline::outline_priced(items.clone(), plain, 2);
         let cheap = crate::outline::outline_priced(items, plain, 1);
-        if assemble(&cheap, 0).words < assemble(&dear, 0).words { cheap } else { dear }
+        let best = if assemble(&cheap, 0).words < assemble(&dear, 0).words { cheap } else { dear };
+        crate::outline::place_near_callers(best)
     } else {
         items
     };

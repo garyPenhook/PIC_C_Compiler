@@ -272,6 +272,27 @@ impl Pass<'_> {
         r.1
     }
 
+    /// `byte & wide` where the byte is zero-extended: the result has no bit above the eighth, so `wide` is needed only as
+    /// its low byte (`g8 & (1 << (i8 & 7))` is a byte test, not a 16-bit one).
+    fn and_with_byte(&self, e: &mut Ex) {
+        let ExK::Bin(BinKind::And, a, b) = &e.k else { return };
+        if e.w <= 8 || a.w != e.w || b.w != e.w {
+            return;
+        }
+        fn zext8(x: &Ex) -> bool {
+            match &x.k {
+                ExK::Conv(i) => i.w == 8 && !i.signed || i.w > 8 && i.w <= x.w && !i.signed && zext8(i),
+                _ => false,
+            }
+        }
+        // a constant side is worked by the code generators already
+        if a.as_const().is_some() || b.as_const().is_some() || !(zext8(a) || zext8(b)) || !self.low_byte_suffices(a) || !self.low_byte_suffices(b) {
+            return;
+        }
+        let new = Ex::new(ExK::Bin(BinKind::And, Box::new(low8(a, self.vars)), Box::new(low8(b, self.vars))), 8, false);
+        *e = Ex::new(ExK::Conv(Box::new(new)), e.w, e.signed);
+    }
+
     /// The low byte of a sum, worked in bytes.
     fn low(&self, e: &Ex) -> Option<Ex> {
         let byte = |k| Some(Ex::new(k, 8, false));
@@ -371,6 +392,7 @@ impl Pass<'_> {
             }
         }
         self.reduce_pow2(env, e);
+        self.and_with_byte(e);
         // also the product of a pointer's arithmetic (`&records[i]`), which is no index
         self.scale_in_byte(env, e);
         // A product is one hardware multiply where both factors are bytes.
@@ -436,6 +458,10 @@ impl Pass<'_> {
                     self.ex(&env, e);
                 }
                 St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) => self.place(&env, p),
+                St::Copy { dst, src, .. } => {
+                    self.place(&env, dst);
+                    self.place(&env, src);
+                }
                 St::Call(_, args) => {
                     for (p, a) in args {
                         self.place(&env, p);
@@ -540,7 +566,241 @@ fn jumps_stay(body: &[S]) -> bool {
     walk(body, &mut Vec::new())
 }
 
+/// The byte a term of a joined value stands for: `(uint32_t)b << 16` is byte 2 of the value, `b` alone byte 0.
+fn join_terms(e: &Ex, n: u32, out: &mut Vec<(u32, Ex)>) -> bool {
+    fn byte_of(x: &Ex) -> Option<Ex> {
+        match &x.k {
+            ExK::Conv(i) if i.w == 8 && !i.signed => Some((**i).clone()),
+            ExK::Conv(i) if i.w > 8 && i.w <= x.w && !i.signed => byte_of(i),
+            ExK::Const(c) if *c <= 0xFF => Some(Ex::konst(*c, 8, false)),
+            _ => None,
+        }
+    }
+    match &e.k {
+        ExK::Bin(BinKind::Or, a, b) => join_terms(a, n, out) && join_terms(b, n, out),
+        ExK::Bin(BinKind::Shl, x, k) => match (k.as_const(), byte_of(x)) {
+            (Some(k), Some(b)) if k % 8 == 0 && k / 8 < n && k > 0 => {
+                out.push((k / 8, b));
+                true
+            }
+            _ => false,
+        },
+        ExK::Const(c) => {
+            for k in 0..n {
+                let b = (c >> (8 * k)) & 0xFF;
+                if b != 0 {
+                    out.push((k, Ex::konst(b, 8, false)));
+                }
+            }
+            true
+        }
+        _ => match byte_of(e) {
+            Some(b) => {
+                out.push((0, b));
+                true
+            }
+            None => false,
+        },
+    }
+}
+
+/// `v = a << 24 | b << 16 | c << 8 | d` with byte `a` to `d`: four byte stores, not a 32-bit value built in a scratch
+/// register and copied. Only for a plain variable that is not `volatile`, and terms that neither call nor read it.
+fn split_joins(vars: &[Var], b: &mut Vec<S>) {
+    let mut out: Vec<S> = Vec::with_capacity(b.len());
+    for mut s in std::mem::take(b) {
+        match &mut s.st {
+            St::If(arms, other) => {
+                for (_, body) in arms {
+                    split_joins(vars, body);
+                }
+                split_joins(vars, other);
+            }
+            St::While(_, body) | St::Repeat(body, _) | St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => split_joins(vars, body),
+            _ => {}
+        }
+        if let St::Assign(p, e) = &s.st
+            && let Base::Var(v) = p.base
+            && p.idx.is_none()
+            && p.dbit.is_none()
+            && p.bit.is_none()
+            && !vars[v].volatile
+            && !vars[v].by_ref
+            && e.w >= 24
+            && e.w == p.width()
+            && matches!(e.k, ExK::Bin(BinKind::Or, ..))
+        {
+            let n = (e.w / 8) as u32;
+            let mut terms: Vec<(u32, Ex)> = Vec::new();
+            struct Safe(VarId, bool);
+            impl Visit for Safe {
+                fn ex(&mut self, e: &Ex) {
+                    match &e.k {
+                        ExK::Call(..) => self.1 = false,
+                        ExK::Load(p) | ExK::Addr(p) if !matches!(p.base, Base::Var(x) if x != self.0) => self.1 = false,
+                        _ => {}
+                    }
+                }
+            }
+            let mut safe = Safe(v, true);
+            if join_terms(e, n, &mut terms) {
+                for (_, t) in &terms {
+                    w_ex(&mut safe, t);
+                }
+                // each byte once, except constants that fill a byte nothing else does
+                let mut seen = [false; 4];
+                let mut ok = safe.1;
+                for (k, t) in &terms {
+                    if t.as_const().is_none() {
+                        ok &= !std::mem::replace(&mut seen[*k as usize], true);
+                    }
+                }
+                let mut konst = [0u32; 4];
+                for (k, t) in &terms {
+                    if let Some(c) = t.as_const() {
+                        konst[*k as usize] |= c;
+                    }
+                }
+                if ok {
+                    for (k, t) in terms.iter().filter(|(_, t)| t.as_const().is_none()) {
+                        let mut value = t.clone();
+                        if konst[*k as usize] != 0 {
+                            value = Ex::new(ExK::Bin(BinKind::Or, Box::new(value), Box::new(Ex::konst(konst[*k as usize], 8, false))), 8, false);
+                            konst[*k as usize] = 0;
+                        }
+                        out.push(S { st: St::Assign(Place { off: p.off + k, ty: Ty::Int(8, false), ..p.clone() }, value), span: s.span });
+                    }
+                    for k in 0..n {
+                        if !seen[k as usize] {
+                            out.push(S { st: St::Assign(Place { off: p.off + k, ty: Ty::Int(8, false), ..p.clone() }, Ex::konst(konst[k as usize], 8, false)), span: s.span });
+                        }
+                    }
+                    continue;
+                }
+            }
+        }
+        out.push(s);
+    }
+    *b = out;
+}
+
+/// A compiler temporary of two or more bytes that is only ever read as its low byte (the value of `c ? x | 16 : x & ~16`
+/// that is then stored in a byte): a one-byte temporary, written with the low byte of what was assigned.
+fn narrow_temps(p: &mut Program) {
+    #[derive(Default, Clone)]
+    struct U {
+        writes: usize,
+        whole: usize,
+        bad: bool,
+    }
+    struct F<'a> {
+        vars: &'a [Var],
+        u: Vec<U>,
+    }
+    impl Visit for F<'_> {
+        fn ex(&mut self, e: &Ex) {
+            match &e.k {
+                ExK::Load(p) => {
+                    if let Base::Ptr(v) = p.base {
+                        self.u[v].bad = true;
+                    }
+                    if let Base::Var(v) = p.base
+                        && (p.off != 0 || p.bytes() != 1 || p.bit.is_some() || p.idx.is_some() || p.dbit.is_some())
+                    {
+                        self.u[v].bad = true;
+                    }
+                }
+                ExK::Addr(p) => {
+                    if let Base::Var(v) | Base::Ptr(v) = p.base {
+                        self.u[v].bad = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        fn place(&mut self, p: &Place, a: Acc) {
+            if let Base::Ptr(v) = p.base {
+                self.u[v].bad = true;
+            }
+            if let Base::Var(v) = p.base {
+                if a != Acc::Read {
+                    self.u[v].writes += 1;
+                } else if p.off != 0 || p.bytes() != 1 || p.bit.is_some() || p.idx.is_some() || p.dbit.is_some() {
+                    self.u[v].bad = true;
+                }
+                if a == Acc::Both {
+                    self.u[v].bad = true;
+                }
+            }
+        }
+        fn stmt(&mut self, s: &S) {
+            if let St::Assign(p, _) = &s.st
+                && let Base::Var(v) = p.base
+                && p.off == 0
+                && p.bit.is_none()
+                && p.idx.is_none()
+                && p.dbit.is_none()
+                && p.bytes() == self.vars[v].bytes
+            {
+                self.u[v].whole += 1;
+            }
+        }
+    }
+    let mut f = F { vars: &p.vars, u: vec![U::default(); p.vars.len()] };
+    for fun in &p.funcs {
+        w_block(&mut f, &fun.body);
+    }
+    w_block(&mut f, &p.main.body);
+    let narrow: Vec<bool> = p
+        .vars
+        .iter()
+        .enumerate()
+        .map(|(v, var)| {
+            let u = &f.u[v];
+            var.kind == VarKind::Hidden && var.bytes > 1 && matches!(var.ty, Ty::Int(..)) && !var.volatile && !var.by_ref && !var.persistent && var.init.is_none() && !u.bad && u.writes > 0 && u.writes == u.whole
+        })
+        .collect();
+    if !narrow.contains(&true) {
+        return;
+    }
+    fn go(narrow: &[bool], vars: &[Var], b: &mut [S]) {
+        for s in b {
+            match &mut s.st {
+                St::Assign(p, e) if matches!(p.base, Base::Var(v) if narrow[v]) => {
+                    *e = low8(e, vars);
+                    p.ty = Ty::Int(8, false);
+                }
+                St::If(arms, other) => {
+                    for (_, body) in arms {
+                        go(narrow, vars, body);
+                    }
+                    go(narrow, vars, other);
+                }
+                St::While(_, body) | St::Repeat(body, _) | St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => go(narrow, vars, body),
+                _ => {}
+            }
+        }
+    }
+    let vars = p.vars.clone();
+    for (_, body) in all_bodies(p) {
+        go(&narrow, &vars, body);
+    }
+    for (v, n) in narrow.iter().enumerate() {
+        if *n {
+            p.vars[v].bytes = 1;
+            p.vars[v].ty = Ty::Int(8, false);
+        }
+    }
+}
+
 pub fn narrow_bounded_sums(p: &mut Program) {
+    narrow_temps(p);
+    {
+        let vars = p.vars.clone();
+        for (_, body) in all_bodies(p) {
+            split_joins(&vars, body);
+        }
+    }
     let mut taken: HashSet<VarId> = HashSet::new();
     let mut asm: Vec<&String> = Vec::new();
     let mut bodies: Vec<&[S]> = p.funcs.iter().map(|f| &f.body[..]).collect();

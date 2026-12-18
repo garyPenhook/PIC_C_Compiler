@@ -24,6 +24,7 @@ exec_tests!(
     branch_temp,
     skip_branch,
     scaled_idx,
+    byte_work,
     ptr_copy,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md

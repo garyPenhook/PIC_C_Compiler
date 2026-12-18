@@ -66,6 +66,10 @@ pub(crate) fn low8(e: &Ex, vars: &[crate::ir::Var]) -> Ex {
         ExK::Bin(BinKind::Shl, a, k) if k.as_const().is_some_and(|k| k < 8) => {
             bin(BinKind::Shl, low8(a, vars), Ex::konst(k.as_const().expect("checked"), 8, false))
         }
+        // A shift by a byte that is a masked value below 8 (`1 << (i & 7)`): the low byte shifts in a byte.
+        ExK::Bin(BinKind::Shl, a, k) if k.w == 8 && matches!(&k.k, ExK::Bin(BinKind::And, _, m) if m.as_const().is_some_and(|m| m < 8)) => {
+            bin(BinKind::Shl, low8(a, vars), (**k).clone())
+        }
         ExK::Neg(x) => Ex::new(ExK::Neg(Box::new(low8(x, vars))), 8, false),
         ExK::Com(x) => Ex::new(ExK::Com(Box::new(low8(x, vars))), 8, false),
         // The low byte of a plain variable is read alone (not a volatile one: all of it is read, as written).
@@ -1899,6 +1903,16 @@ impl<'p> G<'p> {
             }
             return;
         };
+        // A wide value against zero: the bytes are ORed in W and one branch decides (one word a byte after the first, not
+        // `movf` and a branch for each). It leaves W changed, as the other tests here do.
+        if n > 1 && matches!(bo, Opd::K(k) if k & mask(a.w) == 0) {
+            self.fop("movf", &am.at(0), "w");
+            for i in 1..n {
+                self.fop("iorwf", &am.at(i), "w");
+            }
+            self.br(if eq { Cc::Z } else { Cc::Nz }, target);
+            return;
+        }
         let ne = self.fresh();
         for i in 0..n {
             let s = self.opd_byte(&bo, i);

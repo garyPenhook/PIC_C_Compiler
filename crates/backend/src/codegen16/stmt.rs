@@ -1698,8 +1698,10 @@ impl<'p> G<'p> {
             }
             spans = join_clear_spans(spans, &keep);
         }
+        // FSR0 is left where the last loop stopped; a run that starts there needs no new address.
+        let mut fsr0: Option<u32> = None;
         for (a, len) in spans {
-            self.zero_range(a, len);
+            self.zero_range(a, len, &mut fsr0);
         }
         for (i, v) in inits {
             let n = self.p.vars[i].bytes;
@@ -1717,7 +1719,7 @@ impl<'p> G<'p> {
     }
 
     /// Clears `len` bytes at FSR address `addr`.
-    fn zero_range(&mut self, addr: u32, len: u32) {
+    fn zero_range(&mut self, addr: u32, len: u32, fsr0: &mut Option<u32>) {
         if len <= 4 {
             for i in 0..len {
                 let a = addr + i;
@@ -1733,10 +1735,12 @@ impl<'p> G<'p> {
         let d0 = self.d(0);
         while left > 0 {
             let chunk = left.min(255);
-            self.ins(format!("movlw 0x{:02X}", a & 0xFF));
-            self.ins("movwf FSR0L");
-            self.ins(format!("movlw 0x{:02X}", (a >> 8) & 0xFF));
-            self.ins("movwf FSR0H");
+            if *fsr0 != Some(a) {
+                self.ins(format!("movlw 0x{:02X}", a & 0xFF));
+                self.ins("movwf FSR0L");
+                self.ins(format!("movlw 0x{:02X}", (a >> 8) & 0xFF));
+                self.ins("movwf FSR0H");
+            }
             self.ins(format!("movlw {chunk}"));
             self.fo("movwf", &d0);
             self.ins("clrw");
@@ -1746,6 +1750,7 @@ impl<'p> G<'p> {
             self.items.push(Item::SkipBr(format!("decfsz {}, f", d0.text()), l));
             a += chunk;
             left -= chunk;
+            *fsr0 = Some(a);
         }
     }
 

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+* Smaller code (items 5, 9, 10 and 11 of `docs/FLASH_OPPORTUNITIES.md`): the PIC16 start-up does not reload FSR0 for a clear
+  run that starts where the last stopped; a 16- or 32-bit value tested against zero on the PIC16 is ORed in W with one branch;
+  the PIC18 moves routines and shared blocks next to their callers when the image gets smaller (`outline::place_near_callers`);
+  a byte masked with a wide value (`g & (1 << (i & 7))`) is worked in a byte; a 32-bit value joined from bytes
+  (`a << 24 | b << 16 | c << 8 | d`) is stored a byte at a time; a temporary only read as a byte is one byte;
+  `Copy` statements get their indexes narrowed. 18F27Q10: `large.c` 8992 to 8698 bytes, `bench.c` 5352 to 5288;
+  16F18076: `bench.c` 3703 to 3647 words, `large.c` 5435 to 5382.
 * PIC18 parts of more than 64 KB: the program is also built with two-byte pointers into program memory, and that build is kept
   when the whole image lies below 64 KB, nothing is placed above 0xFFFF and it is smaller (not when assembly modules are linked).
   18F27Q10: `textproto.c` -44 bytes, `large.c` -52.
