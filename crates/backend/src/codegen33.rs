@@ -1838,6 +1838,53 @@ impl<'p> G<'p> {
 }
 
 /// Whether the value of `e` is even whatever it loads.
+/// `bra cc,L` / `bra M` / `L:` is `bra !cc,M` / `L:`, from `from` on (the branch to the label after it is one word less).
+fn tidy(out: &mut Vec<String>, from: usize) {
+    let invert = |cc: &str| -> Option<&'static str> {
+        Some(match cc {
+            "z" => "nz",
+            "nz" => "z",
+            "c" => "nc",
+            "nc" => "c",
+            "n" => "nn",
+            "nn" => "n",
+            "ov" => "nov",
+            "nov" => "ov",
+            "ge" => "lt",
+            "lt" => "ge",
+            "gt" => "le",
+            "le" => "gt",
+            "geu" => "ltu",
+            "ltu" => "geu",
+            "gtu" => "leu",
+            "leu" => "gtu",
+            _ => return None,
+        })
+    };
+    let mut i = from;
+    while i + 2 < out.len() {
+        let cond = out[i].trim().strip_prefix("bra ").and_then(|r| r.split_once(','));
+        let jump = out[i + 1].trim().strip_prefix("bra ").filter(|t| !t.contains(','));
+        if let (Some((cc, over)), Some(to)) = (cond, jump)
+            && let Some(inv) = invert(cc)
+        {
+            // the conditional branch goes to a label that follows the unconditional one directly
+            let mut k = i + 2;
+            let mut hit = false;
+            while k < out.len() && out[k].ends_with(':') && !out[k].starts_with(' ') {
+                hit |= out[k].trim_end_matches(':') == over;
+                k += 1;
+            }
+            if hit {
+                out[i] = format!("        bra {inv},{to}");
+                out.remove(i + 1);
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
 fn is_even(e: &Ex) -> bool {
     match &e.k {
         ExK::Const(c) => c % 2 == 0,
@@ -2121,8 +2168,13 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         g.span = f.span;
         g.out.push(format!("{}:", f.asm));
         g.line(f.span);
+        let start = g.out.len() - 2;
         g.block(&f.body);
-        g.i("return");
+        // a body that ends in `return` needs no second one
+        if g.out.last().map(String::as_str) != Some("        return") {
+            g.i("return");
+        }
+        tidy(&mut g.out, start);
         let now = count(&g.out);
         func_words.push((f.asm.clone(), now - before));
         before = now;

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* dsPIC33: no second `return` after a body that ends in one, and a conditional `bra` over a `bra` is one inverted branch. `thermostat.c` 624 to 608 words.
 * Smaller code (items 5, 9, 10 and 11 of `docs/FLASH_OPPORTUNITIES.md`): the PIC16 start-up does not reload FSR0 for a clear
   run that starts where the last stopped; a 16- or 32-bit value tested against zero on the PIC16 is ORed in W with one branch;
   the PIC18 moves routines and shared blocks next to their callers when the image gets smaller (`outline::place_near_callers`);

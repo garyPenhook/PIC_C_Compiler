@@ -1,7 +1,7 @@
 # Flash: where the generated code can still get smaller
 
 Review of the code generators, the optimiser and their output, 2026-12-18, cpic 0.21.0 (commit 587a090). Items 1, 3, 4, 5, 6, 7, 8, 9, 10 and 11 were built on
-2026-12-18 (see the changelog); item 2 is not built yet. Item 11 is done for joined bytes, masks shifted in a byte, masked indexes and temporaries read as a byte. `benchmarks/size/GAPS.md` holds the gaps found and fixed before this; none of them is repeated here.
+2026-12-18 (see the changelog); item 2 is built in part (the double `return` and the branch over a branch; the reload after a store is left, as the flags `mov` sets could not be checked against a dsPIC document here, and the W-register locals are the large job). Item 11 is done for joined bytes, masks shifted in a byte, masked indexes and temporaries read as a byte. `benchmarks/size/GAPS.md` holds the gaps found and fixed before this; none of them is repeated here.
 
 Units: **bytes** on the PIC18, **words** on the PIC16 and the dsPIC33. All builds use the default options (optimise for
 size).
