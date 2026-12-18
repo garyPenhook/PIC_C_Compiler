@@ -107,6 +107,8 @@ struct G<'p> {
     saves: Vec<(usize, Vec<String>)>,
     /// The locals of the routine being generated that live in registers.
     regvar: HashMap<VarId, u8>,
+    /// The registers of every routine's locals, to find a callee's parameters.
+    alloc: Vec<Vec<(VarId, u8)>>,
 }
 
 impl<'p> G<'p> {
@@ -1177,6 +1179,16 @@ impl<'p> G<'p> {
             self.i(format!("rcall {name}"));
             return Vec::new();
         }
+        // the callee's parameters that live in registers are stored there by this call
+        let outer = self.regvar.clone();
+        let params: Vec<(VarId, u8)> = self.alloc[f].iter().copied().filter(|&(v, _)| self.p.vars[v].kind == VarKind::Param).collect();
+        self.regvar.extend(params);
+        let restore = self.call_with(f, args);
+        self.regvar = outer;
+        restore
+    }
+
+    fn call_with(&mut self, f: FuncId, args: &[(Place, Ex)]) -> Vec<String> {
         let recursive = self.cur < self.p.funcs.len() && self.isr_end.is_none() && self.reach[f].contains(&self.cur);
         let mut restore = Vec::new();
         if recursive {
@@ -1977,6 +1989,19 @@ fn allocate_regs(p: &Program, reach: &[BTreeSet<FuncId>], main_calls: &BTreeSet<
             main_reach.extend(reach[c].iter().copied());
         }
     }
+    // a routine something other than a plain call reaches (its address, an `Asm` block) is given its arguments in memory
+    let other = crate::opt::reachable_otherwise(p);
+    let mut cand = cand;
+    // a routine's result is read by its caller from memory, whatever kind of variable it is
+    let results: BTreeSet<VarId> = p.funcs.iter().filter_map(|f| f.result).collect();
+    for c in cand.iter_mut() {
+        c.retain(|v| !results.contains(v));
+    }
+    for (f, c) in cand.iter_mut().enumerate() {
+        if other.contains(&f) {
+            c.retain(|&v| p.vars[v].kind != VarKind::Param);
+        }
+    }
     let mut used: Vec<BTreeSet<u8>> = vec![BTreeSet::new(); nf + 1];
     let mut out: Vec<Vec<(VarId, u8)>> = vec![Vec::new(); nf + 1];
     let mut order: Vec<usize> = (0..nf).collect();
@@ -2245,6 +2270,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         uses_w8: false,
         saves: Vec::new(),
         regvar: HashMap::default(),
+        alloc: regvars.clone(),
     };
     let mut func_words: Vec<(String, u32)> = Vec::new();
     let count = |lines: &[String]| lines.iter().filter(|l| l.starts_with("        ") && !l.trim_start().starts_with('.') && !l.trim().is_empty()).count() as u32;

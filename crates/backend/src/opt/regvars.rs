@@ -1,6 +1,6 @@
 //! Locals that can live in working registers (dsPIC33): which variables of each routine, by use.
 //!
-//! A variable qualifies when it is an automatic or hidden byte or word of one routine, is not `volatile`, never has its
+//! A variable qualifies when it is an automatic, hidden or parameter byte or word of one routine, is not `volatile`, never has its
 //! address taken, and is only ever read or written whole, through plain loads, stores, `+=`-style adds and loop counters.
 //! The routine's own code then reaches it as a register, so every instruction that named its memory names the register.
 
@@ -74,8 +74,11 @@ impl Visit for F<'_> {
         self.touch(p, false);
     }
     fn call(&mut self, _: FuncId, args: &[(Place, Ex)]) {
+        // an argument's place is the callee's parameter: its home is set up by the caller, in memory or in a register
         for (p, _) in args {
-            self.touch(p, true);
+            if !matches!(p.base, Base::Var(v) if self.vars[v].kind == VarKind::Param) {
+                self.touch(p, true);
+            }
         }
     }
 }
@@ -127,7 +130,7 @@ pub fn register_vars(p: &Program, max: usize, min_weight: u32) -> Vec<Vec<VarId>
     let mut out = vec![Vec::new(); n];
     for (v, u) in f.u.iter().enumerate() {
         let var = &p.vars[v];
-        if u.bad || u.bodies.len() != 1 || !matches!(var.kind, VarKind::Local | VarKind::Hidden) || var.volatile || var.by_ref || var.persistent || !matches!(var.ty, Ty::Int(8 | 16, _)) || !(1..=2).contains(&var.bytes) || u.weight < min_weight {
+        if u.bad || u.bodies.len() != 1 || !matches!(var.kind, VarKind::Local | VarKind::Hidden | VarKind::Param) || var.volatile || var.by_ref || var.persistent || !matches!(var.ty, Ty::Int(8 | 16, _)) || !(1..=2).contains(&var.bytes) || u.weight < min_weight {
             continue;
         }
         let b = *u.bodies.iter().next().expect("one body");

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* dsPIC33: parameters of a routine take part in the register allocation too: the caller stores an argument straight into the callee's register. Not for a routine whose address is taken or that an `Asm` block names, and not for a variable that carries a result. `thermostat.c` 589 to 587 words, `large.c` 3517 to 3502.
+
 ## 0.22.0
 
 * dsPIC33: up to four byte or word locals of a routine (not parameters) live in `W10..W13`, the most used first. A routine takes the
