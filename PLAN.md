@@ -71,7 +71,8 @@ Measure a change with `tools/float-bench/float_bench.py`, which prints these tab
      restarted by the watchdog, which the tests leave on; `reentrant` (long long) needs more RAM than the part has;
      `122_vla_reuse` never ends with a 16-bit `int` (`n < 100000`; with a
      `long` counter its `goto` loop over an array runs as it should, on the PIC18F27Q10). `bug-2732` was the `%s` hang, fixed.
-10. Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
+10. Flash: `docs/FLASH_OPPORTUNITIES.md` lists what can still get smaller, with the saving and the order to do it in.
+   Size: `tools/size-bench/size_bench.py --compare benchmarks/size/baseline.tsv` before and after code-generation
    changes. Against XC8 -Os (measured 2026-12-15, 0.19.1): kernels 0.84x (PIC18) and 0.81x (PIC16), fixmath 0.78x and
    0.81x, textproto 0.89x and 0.91x, thermostat 1.00x and 1.11x. Power-of-two `/` and `%` and pointers to array elements and most
    copies are fixed since (2026-12-16): thermostat is 0.93x on both parts. To fix, in this order; `benchmarks/size/GAPS.md`
