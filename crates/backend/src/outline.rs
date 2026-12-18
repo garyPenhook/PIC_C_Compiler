@@ -19,7 +19,7 @@
 //! jump-ending run's last item. A run may not start straight after a skip instruction, which would now skip the
 //! whole call instead of one instruction.
 
-use crate::asm::{assemble, words_of, Cc, Item};
+use crate::asm::{assemble, assemble16, words_of, words_of16, Cc, Item};
 use crate::fxhash::HashMap;
 
 /// Longest run, in instructions, that is looked for.
@@ -28,12 +28,20 @@ const MAX_LEN: usize = 48;
 const SKIPS: [&str; 10] = ["btfsc", "btfss", "cpfseq", "cpfsgt", "cpfslt", "tstfsz", "decfsz", "dcfsnz", "incfsz", "infsnz"];
 
 /// Instructions that change the flow of control or the stack.
-const FLOW: [&str; 21] = [
-    "return", "retfie", "retlw", "reset", "sleep", "push", "pop", "call", "rcall", "callw", "goto", "bra", "bz", "bnz", "bc", "bnc", "bn", "bnn", "bov", "bnov", "clrwdt",
+const FLOW: [&str; 25] = [
+    "brw", "fcall", "ljmp", "movlp", "return", "retfie", "retlw", "reset", "sleep", "push", "pop", "call", "rcall", "callw", "goto", "bra", "bz", "bnz", "bc", "bnc", "bn", "bnn", "bov", "bnov", "clrwdt",
 ];
 
 /// Registers whose use makes an instruction depend on where it runs or on the stack.
 const SPECIAL: [&str; 9] = ["pcl", "pclath", "pclatu", "tosl", "tosh", "tosu", "stkptr", "$", ":"];
+
+/// The instruction set the items are written for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Core {
+    Pic18,
+    /// The enhanced mid-range core: a call is one word, and `movlp`, `brw`, `fcall` and `ljmp` cannot be in a block.
+    Pic16,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -91,12 +99,14 @@ fn classify(it: &Item) -> Option<(Kind, String)> {
 /// an item that may be part of a run.
 type Class = Option<(Kind, u32, u32)>;
 
-fn class_of(it: &Item, ids: &mut HashMap<String, u32>) -> Class {
+fn class_of(it: &Item, ids: &mut HashMap<String, u32>, core: Core) -> Class {
     let (kind, text) = classify(it)?;
     let next = ids.len() as u32;
     let id = *ids.entry(text).or_insert(next);
     let words = match it {
+        Item::Ins(t) if core == Core::Pic16 => words_of16(t),
         Item::Ins(t) => words_of(t),
+        _ if core == Core::Pic16 => 1,
         _ => 2,
     };
     Some((kind, id, words))
@@ -193,11 +203,23 @@ pub fn outline(items: Vec<Item>, allow_plain: bool) -> Vec<Item> {
 
 /// `outline` with a call counted as `call_words` words (1 when every call will be an `rcall`, 2 for a `call`).
 pub fn outline_priced(items: Vec<Item>, allow_plain: bool, call_words: i64) -> Vec<Item> {
-    let before = assemble(&items, 0).words;
+    outline_core(items, allow_plain, call_words, Core::Pic18)
+}
+
+fn size_of(items: &[Item], core: Core) -> u32 {
+    match core {
+        Core::Pic18 => assemble(items, 0).words,
+        Core::Pic16 => assemble16(items, 0, false).words,
+    }
+}
+
+/// [`outline_priced`] for either core.
+pub fn outline_core(items: Vec<Item>, allow_plain: bool, call_words: i64, core: Core) -> Vec<Item> {
+    let before = size_of(&items, core);
     let mut cur = items.clone();
     let mut ids: HashMap<String, u32> = HashMap::default();
     let mut bodies: Vec<(String, Vec<Item>)> = Vec::new();
-    let mut cls: Vec<Class> = cur.iter().map(|it| class_of(it, &mut ids)).collect();
+    let mut cls: Vec<Class> = cur.iter().map(|it| class_of(it, &mut ids, core)).collect();
     loop {
         let toks = tokenise(&cur, &cls);
         let cands = repeated_runs(&toks, allow_plain);
@@ -245,7 +267,7 @@ pub fn outline_priced(items: Vec<Item>, allow_plain: bool, call_words: i64) -> V
         let mut out: Vec<Item> = Vec::with_capacity(cur.len());
         let mut out_cls: Vec<Class> = Vec::with_capacity(cur.len());
         let call = Item::Call(name.clone());
-        let call_cls = class_of(&call, &mut ids);
+        let call_cls = class_of(&call, &mut ids, core);
         let mut next_occ = occ.iter().peekable();
         // The last item of the occurrence being replaced.
         let mut inside: Option<usize> = None;
@@ -286,7 +308,7 @@ pub fn outline_priced(items: Vec<Item>, allow_plain: bool, call_words: i64) -> V
         cur.push(Item::Label(name));
         cur.extend(body);
     }
-    if assemble(&cur, 0).words < before { cur } else { items }
+    if size_of(&cur, core) < before { cur } else { items }
 }
 
 #[cfg(test)]

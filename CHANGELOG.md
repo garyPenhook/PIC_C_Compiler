@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* PIC16: the outliner (shared `__PLn` blocks) now runs on the enhanced mid-range core, as on the PIC18. A call is priced at one
+  and at two words, and a result is kept only when the whole image, with its paging, is smaller. 16F18076: `bench.c` 4082 to
+  3703 words, `large.c` 6034 to 5435; on the 16F18345 `thermostat.c` is 61 words smaller, `fixmath.c` 44, `textproto.c` 32.
 * Smaller code (see `docs/FLASH_OPPORTUNITIES.md`, items 3, 6, 7 and 8): a `switch` on a byte that is not a plain variable
   (a `volatile`, a register, `*p`) is compared and, when dense, jumped through as a byte; case labels no longer split the
   routine for the peephole passes; the PIC18 outliner is run with a call priced at one and at two words and the smaller image is

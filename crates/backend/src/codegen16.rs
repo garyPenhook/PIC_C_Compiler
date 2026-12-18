@@ -687,6 +687,22 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         }
         asmd
     };
+    // Repeated instruction runs into shared blocks, kept only when the whole image (with its paging) is smaller. A run
+    // that does not end in a call costs a hardware-stack level while it runs, so those need three levels to spare.
+    let items = if tgt.opt && !p.speed {
+        let plain = stack_levels + 3 <= tgt.hw_stack;
+        let mut best = (build(&items).words, None);
+        for price in [1, 2] {
+            let out = crate::outline::outline_core(items.clone(), plain, price, crate::outline::Core::Pic16);
+            let w = build(&out).words;
+            if w < best.0 {
+                best = (w, Some(out));
+            }
+        }
+        best.1.unwrap_or(items)
+    } else {
+        items
+    };
     let mut asmd = build(&items);
     // Tables that hold addresses of other tables (`FlashObj::relocs`): a word of the table holds one byte of the address
     // as the FSR reads it (the word address, with bit 15 set). The sizes are fixed, so the layout is the same again.
