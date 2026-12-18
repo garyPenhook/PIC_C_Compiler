@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Smaller code (see `docs/FLASH_OPPORTUNITIES.md`, items 3, 6, 7 and 8): a `switch` on a byte that is not a plain variable
+  (a `volatile`, a register, `*p`) is compared and, when dense, jumped through as a byte; case labels no longer split the
+  routine for the peephole passes; the PIC18 outliner is run with a call priced at one and at two words and the smaller image is
+  kept; a PIC18 multiply of a zero-extended 16-bit value by a constant skips the bytes known to be zero; the PIC16 drops a
+  `movlb` that is followed only by accesses to common RAM and core registers before the next `movlb`.
+  `bench.c` is 77 words smaller on the 16F18076, `thermostat.c` 36 bytes on the 18F45K22.
+
 ## 0.21.0
 
 * `<stdckdint.h>` (C23 7.20): `ckd_add`, `ckd_sub` and `ckd_mul` for any integer types, with each argument evaluated once. In C over

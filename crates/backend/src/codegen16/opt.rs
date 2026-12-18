@@ -145,3 +145,87 @@ pub fn drop_redundant_movlb(items: Vec<Item>) -> Vec<Item> {
     }
     out
 }
+
+/// The first operand names a register every bank can reach: the core registers and the scratch bytes `__A0` to `__D3`
+/// (the 16 bytes of common RAM).
+fn bank_free(op: &str) -> bool {
+    let sym = op.split(['+', '-']).next().unwrap_or("").trim();
+    if matches!(sym, "STATUS" | "WREG" | "INDF0" | "INDF1" | "FSR0L" | "FSR0H" | "FSR1L" | "FSR1H" | "PCL" | "PCLATH" | "INTCON") {
+        return true;
+    }
+    let b = sym.as_bytes();
+    b.len() == 4 && b[0] == b'_' && b[1] == b'_' && (b'A'..=b'D').contains(&b[2]) && (b'0'..=b'3').contains(&b[3])
+}
+
+fn is_skip(m: &str) -> bool {
+    matches!(m, "btfsc" | "btfss" | "decfsz" | "incfsz")
+}
+
+/// Removes a `movlb` when what follows it, up to the next `movlb`, reaches no banked register: it selects a bank
+/// nothing uses (the scratch bytes and the core registers are the same in every bank). Straight-line code only, so no
+/// label, branch or call lies between the two. A `movlb` right after a skip stays, and so does one that ends a run
+/// right after a skip: removing either would change what the skip jumps over or leave the bank unset on one path.
+pub fn drop_idle_movlb(items: Vec<Item>) -> Vec<Item> {
+    let n = items.len();
+    let mut gone = vec![false; n];
+    let mnem = |it: &Item| -> Option<(String, String)> {
+        let Item::Ins(t) = it else { return None };
+        let t = t.trim();
+        let (m, rest) = t.split_once(char::is_whitespace).unwrap_or((t, ""));
+        Some((m.to_ascii_lowercase(), rest.trim().to_string()))
+    };
+    for i in 0..n {
+        if !matches!(mnem(&items[i]), Some((m, _)) if m == "movlb") {
+            continue;
+        }
+        // the instruction before it must not be a skip
+        let mut k = i;
+        let mut after_skip = false;
+        while k > 0 {
+            k -= 1;
+            match &items[k] {
+                Item::Comment(_) => continue,
+                it => {
+                    after_skip = matches!(it, Item::SkipBr(..)) || matches!(mnem(it), Some((m, _)) if is_skip(&m));
+                    break;
+                }
+            }
+        }
+        if after_skip {
+            continue;
+        }
+        let mut prev_skip = false;
+        let mut ok = false;
+        for it in &items[i + 1..] {
+            if matches!(it, Item::Comment(_)) {
+                continue;
+            }
+            let Some((m, rest)) = mnem(it) else { break };
+            if m == "movlb" {
+                ok = !prev_skip;
+                break;
+            }
+            let first = rest.split(',').next().unwrap_or("");
+            let safe = match m.as_str() {
+                "addwf" | "addwfc" | "andwf" | "asrf" | "clrf" | "comf" | "decf" | "decfsz" | "incf" | "incfsz" | "iorwf" | "lslf" | "lsrf" | "movf"
+                | "movwf" | "rlf" | "rrf" | "subwf" | "subwfb" | "swapf" | "xorwf" | "btfsc" | "btfss" | "bcf" | "bsf" => bank_free(first),
+                "movlw" | "addlw" | "andlw" | "iorlw" | "xorlw" | "sublw" | "nop" => true,
+                _ => false,
+            };
+            if !safe {
+                break;
+            }
+            prev_skip = is_skip(&m);
+        }
+        gone[i] = ok;
+    }
+    let mut i = 0;
+    items
+        .into_iter()
+        .filter(|_| {
+            let keep = !gone[i];
+            i += 1;
+            keep
+        })
+        .collect()
+}

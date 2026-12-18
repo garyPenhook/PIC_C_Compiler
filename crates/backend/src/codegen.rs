@@ -3183,15 +3183,28 @@ impl<'p> Gen<'p> {
                 self.gen_to_acc(var);
             }
         } else {
-            let nx = narrow(var);
-            let op = nx.as_ref().unwrap_or(var);
+            // an unsigned value widened from fewer bytes has zero bytes above them: no product is made from those
+            let zext = |x: &Ex| -> Option<(Ex, u32)> {
+                let mut x = x;
+                while let ExK::Conv(i) = &x.k
+                    && i.w == x.w
+                {
+                    x = i;
+                }
+                match &x.k {
+                    ExK::Conv(i) if !i.signed && i.w < x.w && i.w % 8 == 0 => Some(((**i).clone(), u32::from(i.w / 8))),
+                    _ => None,
+                }
+            };
+            let nx = narrow(var).map(|b| (b, 1)).or_else(|| zext(var));
+            let op = nx.as_ref().map_or(var, |x| &x.0);
             // A plain variable is read where it is: each byte may be read once per factor byte, so not a register,
             // a `Volatile` one or one an interrupt handler uses (it could change between the reads).
             let from = match (self.tgt.opt, self.simple(op), plain_var(op)) {
                 (true, Some(Src::Mem(mm, real)), Some(v)) if !mm.reg && self.var_private(v) => Some((mm, real)),
                 _ => None,
             };
-            let mut m = if nx.is_some() { 1 } else { n };
+            let mut m = nx.as_ref().map_or(n, |x| x.1);
             if from.is_none() {
                 self.gen_to_acc(op);
             }
@@ -8363,7 +8376,12 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     // Repeated instruction runs into shared blocks (not when speed is asked for). A run that does not end in a call costs one stack level while it runs, in the main chain
     // and in each interrupt priority, so those are used only when the device has three levels to spare.
     let items = if tgt.opt && !p.speed {
-        crate::outline::outline(items, stack_levels + 3 <= tgt.hw_stack)
+        // A call costs one word when it can be an `rcall` (a small image) and two when it cannot, so both prices are
+        // tried and the smaller image kept.
+        let plain = stack_levels + 3 <= tgt.hw_stack;
+        let dear = crate::outline::outline_priced(items.clone(), plain, 2);
+        let cheap = crate::outline::outline_priced(items, plain, 1);
+        if assemble(&cheap, 0).words < assemble(&dear, 0).words { cheap } else { dear }
     } else {
         items
     };

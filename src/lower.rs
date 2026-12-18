@@ -5872,6 +5872,9 @@ impl<'a> Lower<'a> {
             return;
         }
         let pt = if wide { v.ty.clone() } else { promote(&v.ty) };
+        // a byte subject that is not a plain variable is copied as a byte: a case value outside its range cannot match
+        let byte_ty = if let CTy::Int(8, sg) = v.ty { Some(sg) } else { None };
+        let byte_v = byte_ty.as_ref().map(|_| v.clone());
         let Some(v) = self.convert(v, &pt, span, false) else {
             return;
         };
@@ -5894,8 +5897,23 @@ impl<'a> Lower<'a> {
         }
         let simple = matches!(&core.k, ExK::Load(p) if matches!(p.base, Base::Var(i) if !self.vars[i].volatile) && p.idx.is_none())
             || core.as_const().is_some();
+        let mut byte_range = None;
         let subject = if simple || wide {
             subject
+        } else if let (Some(sg), Some(bv)) = (byte_ty, byte_v) {
+            let full = self.full(&bv);
+            let t = self.temp(8, sg);
+            let place = Place {
+                base: Base::Var(t),
+                off: 0,
+                bit: None,
+                idx: None,
+                dbit: None,
+                ty: Ty::Int(8, sg),
+            };
+            self.emit(St::Assign(place.clone(), full));
+            byte_range = Some(if sg { (-128i128, 127i128) } else { (0, 255) });
+            Ex::new(ExK::Load(place), 8, sg)
         } else {
             let t = self.temp(subject.w, subject.signed);
             let place = Place {
@@ -5937,6 +5955,11 @@ impl<'a> Lower<'a> {
             .iter()
             .filter_map(|(v, l, _)| {
                 let Case::Value(k) = *v else { return None };
+                if let Some((lo, hi)) = byte_range {
+                    if k < lo || k > hi {
+                        return None;
+                    }
+                }
                 Some({
                     let low = if wide { i128::from(k as u32) } else { k };
                     let test = compare(

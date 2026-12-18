@@ -669,7 +669,9 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             None => plain.keys().cloned().collect(),
         };
         let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: vec![], shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default() });
-        opt::drop_redundant_movlb(items)
+        let items = opt::drop_idle_movlb(items);
+        let items = opt::drop_redundant_movlb(items);
+        opt::drop_redundant_movlb(opt::drop_idle_movlb(items))
     } else {
         items
     };

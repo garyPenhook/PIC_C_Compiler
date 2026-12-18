@@ -4443,7 +4443,7 @@ fn user_label(l: &str) -> bool {
 
 /// A label the code generator made for the inside of one routine (loops, `If`, the shared return).
 fn local_label(l: &str) -> bool {
-    l.starts_with("_L")
+    l.starts_with("_L") || l.starts_with("__CL")
 }
 
 /// `movlb k` when BSR is already `k` on every path that reaches it.

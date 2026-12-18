@@ -188,6 +188,11 @@ fn repeated_runs(toks: &[Tok], allow_plain: bool) -> Vec<(usize, Vec<usize>)> {
 /// Replaces repeated runs by calls to shared blocks. `allow_plain` lets runs that do not end in a call cost a
 /// hardware-stack level. Never returns a larger program than it was given.
 pub fn outline(items: Vec<Item>, allow_plain: bool) -> Vec<Item> {
+    outline_priced(items, allow_plain, 2)
+}
+
+/// `outline` with a call counted as `call_words` words (1 when every call will be an `rcall`, 2 for a `call`).
+pub fn outline_priced(items: Vec<Item>, allow_plain: bool, call_words: i64) -> Vec<Item> {
     let before = assemble(&items, 0).words;
     let mut cur = items.clone();
     let mut ids: HashMap<String, u32> = HashMap::default();
@@ -211,7 +216,7 @@ pub fn outline(items: Vec<Item>, allow_plain: bool) -> Vec<Item> {
                 }
             }
             let n = picked.len() as i64;
-            let gain = n * (w - 2) - (w + if tail { 0 } else { 1 });
+            let gain = n * (w - call_words) - (w + if tail { 0 } else { 1 });
             // Ties go to the longer run, then to the one that starts first, so the output does not depend on the
             // order the map is walked in.
             if gain > 0 && best.as_ref().is_none_or(|b| (gain, len, std::cmp::Reverse(picked[0])) > (b.0, b.1, std::cmp::Reverse(b.2[0]))) {
