@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.22.0
 
 * dsPIC33: up to four byte or word locals of a routine (not parameters) live in `W10..W13`, the most used first. A routine takes the
   registers that no routine it can reach uses, so nothing is saved and a call leaves them as they were; a routine a handler can
