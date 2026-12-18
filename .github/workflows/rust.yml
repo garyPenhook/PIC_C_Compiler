@@ -20,3 +20,6 @@ jobs:
       run: cargo build --verbose
     - name: Run tests
       run: cargo test --verbose
+      env:
+        # The Microchip device packs are not installed on the runner.
+        CPIC_ALLOW_NO_PACKS: 1
