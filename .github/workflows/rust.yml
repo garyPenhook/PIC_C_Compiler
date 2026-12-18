@@ -23,3 +23,5 @@ jobs:
       env:
         # The Microchip device packs are not installed on the runner.
         CPIC_ALLOW_NO_PACKS: 1
+        # Neither is the simulator or the XC-DSC toolchain.
+        CPIC_ALLOW_NO_SIM: 1

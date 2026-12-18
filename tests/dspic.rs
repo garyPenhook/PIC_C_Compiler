@@ -117,6 +117,9 @@ fn every_part_of_the_family_runs_the_core_programs() {
 /// program's objects.
 #[test]
 fn a_module_with_too_much_data_does_not_link() {
+    if !common::require_sim("the dsPIC33 link test") {
+        return;
+    }
     let dir = common::scratch("dspic-bigmod");
     let c = dir.join("m.c");
     let s = dir.join("big_mod.S");
