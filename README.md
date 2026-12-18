@@ -1,5 +1,7 @@
 # cpic: a C compiler for PIC microcontrollers
 
+[![Rust](https://github.com/garyPenhook/PIC_C_Compiler/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/garyPenhook/PIC_C_Compiler/actions/workflows/rust.yml)
+
 Version 0.21.0 (`cpic --version`). Adds `-std=c23`: most of C23's language and preprocessor, and its freestanding library (`<stdbit.h>`, `<stdckdint.h>`, the `_WIDTH` macros and more). C11 stays the default.
 
 `cpic` is an optimising C99 and C11 compiler (with most of C23 under `-std=c23`) for PIC18, enhanced mid-range PIC16 (PIC16F/LF) and dsPIC33CK
