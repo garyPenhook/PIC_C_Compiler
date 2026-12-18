@@ -4178,6 +4178,7 @@ mod array_init;
 pub(crate) mod byte_range;
 pub use byte_range::narrow_bounded_sums;
 mod duplicate;
+pub(crate) mod regvars;
 mod unused_data;
 pub use unused_data::drop_unused_data;
 pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};

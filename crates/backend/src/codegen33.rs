@@ -68,6 +68,8 @@ fn reg(n: u8) -> String {
 #[derive(Clone, Copy, Debug)]
 enum Acc {
     Direct(u32),
+    /// A local kept in a working register (`W10..W13`).
+    W(u8),
     /// `W3` points at the first byte; `even` when that address is known to be even.
     Reg { even: bool },
     /// `W3` points at the first byte in program memory (read with `tblrdl`); `even` as above.
@@ -103,6 +105,8 @@ struct G<'p> {
     uses_w8: bool,
     /// `Save` blocks being generated: the loop depth they opened at and the code that restores them.
     saves: Vec<(usize, Vec<String>)>,
+    /// The locals of the routine being generated that live in registers.
+    regvar: HashMap<VarId, u8>,
 }
 
 impl<'p> G<'p> {
@@ -197,16 +201,31 @@ impl<'p> G<'p> {
             return None;
         }
         match &pl.base {
+            Base::Var(v) if self.regvar.contains_key(v) => None,
             Base::Var(v) => Some(self.addr[*v] + pl.off),
             Base::Abs { addr, name } => Some(self.abs_addr(*addr, name, write) + pl.off),
             _ => None,
         }
     }
 
+    /// The access of a place that needs no code to reach: a fixed address or a register.
+    fn racc(&self, pl: &Place) -> Option<Acc> {
+        if let Base::Var(v) = &pl.base
+            && pl.idx.is_none()
+            && let Some(&r) = self.regvar.get(v)
+        {
+            return Some(Acc::W(r));
+        }
+        self.direct(pl, false).map(Acc::Direct)
+    }
+
     /// Leaves the place's address in `W3` unless it is fixed. May clobber `W0..W7`.
     fn prep(&mut self, pl: &Place, write: bool) -> Acc {
         if pl.dbit.is_some() {
             self.err("a bit chosen at run time is not supported on the dsPIC33 yet");
+        }
+        if let Some(Acc::W(r)) = self.racc(pl) {
+            return Acc::W(r);
         }
         match &pl.base {
             Base::Flash(t) => {
@@ -276,6 +295,11 @@ impl<'p> G<'p> {
     /// Loads one byte at `acc + k` into `r` (the high byte of `r` is left undefined).
     fn ld_byte(&mut self, acc: Acc, k: u32, r: u8) {
         match acc {
+            Acc::W(a) => {
+                if a != r {
+                    self.i(format!("mov.b {},{}", reg(a), reg(r)));
+                }
+            }
             Acc::Direct(a) if r == 0 && a + k < NEAR => self.i(format!("mov.b 0x{:X},WREG", a + k)),
             Acc::Direct(a) => {
                 self.i(format!("mov #0x{:X},W4", a + k));
@@ -290,6 +314,11 @@ impl<'p> G<'p> {
     }
     fn st_byte(&mut self, acc: Acc, k: u32, r: u8) {
         match acc {
+            Acc::W(a) => {
+                if a != r {
+                    self.i(format!("mov.b {},{}", reg(r), reg(a)));
+                }
+            }
             Acc::Direct(a) if r == 0 && a + k < NEAR => self.i(format!("mov.b WREG,0x{:X}", a + k)),
             Acc::Direct(a) => {
                 self.i(format!("mov #0x{:X},W4", a + k));
@@ -303,12 +332,18 @@ impl<'p> G<'p> {
     fn even(acc: Acc, k: u32) -> bool {
         match acc {
             Acc::Direct(a) => (a + k).is_multiple_of(2),
+            Acc::W(_) => k == 0,
             Acc::Reg { even } | Acc::Prog { even } => even && k.is_multiple_of(2),
         }
     }
     fn ld_word(&mut self, acc: Acc, k: u32, r: u8) {
         if Self::even(acc, k) {
             match acc {
+                Acc::W(a) => {
+                    if a != r {
+                        self.i(format!("mov {},{}", reg(a), reg(r)));
+                    }
+                }
                 Acc::Direct(a) => self.i(format!("mov 0x{:X},{}", a + k, reg(r))),
                 Acc::Reg { .. } => self.i(format!("mov {},{}", Self::ind(k), reg(r))),
                 Acc::Prog { .. } => self.i(format!("tblrdl [W3{}],{}", if k == 0 { "" } else { "++" }, reg(r))),
@@ -325,6 +360,11 @@ impl<'p> G<'p> {
     fn st_word(&mut self, acc: Acc, k: u32, r: u8) {
         if Self::even(acc, k) {
             match acc {
+                Acc::W(a) => {
+                    if a != r {
+                        self.i(format!("mov {},{}", reg(r), reg(a)));
+                    }
+                }
                 Acc::Direct(a) => self.i(format!("mov {},0x{:X}", reg(r), a + k)),
                 Acc::Reg { .. } => self.i(format!("mov {},{}", reg(r), Self::ind(k))),
                 Acc::Prog { .. } => self.err("program memory cannot be written"),
@@ -402,6 +442,7 @@ impl<'p> G<'p> {
     /// Sets, clears or toggles bit `b` of the byte at `acc`.
     fn bit_op(&mut self, op: &str, acc: Acc, b: u8) {
         match acc {
+            Acc::W(_) => self.err("internal: a bit of a local kept in a register"),
             Acc::Direct(a) if a < NEAR => self.i(format!("{op}.b 0x{a:X},#{b}")),
             Acc::Direct(a) => {
                 self.i(format!("mov #0x{a:X},W4"));
@@ -431,7 +472,7 @@ impl<'p> G<'p> {
     fn simple(&self, e: &Ex) -> bool {
         match &e.k {
             ExK::Const(_) => true,
-            ExK::Load(pl) => pl.bit.is_none() && self.direct(pl, false).is_some(),
+            ExK::Load(pl) => pl.bit.is_none() && self.racc(pl).is_some(),
             _ => false,
         }
     }
@@ -447,8 +488,8 @@ impl<'p> G<'p> {
                 self.mov_const(r, v, s)
             }
             ExK::Load(pl) => {
-                let a = self.direct(pl, false).unwrap();
-                self.rd(Acc::Direct(a), pl.bytes(), r);
+                let a = self.racc(pl).expect("a simple load");
+                self.rd(a, pl.bytes(), r);
                 self.norm_reg(e, r);
             }
             _ => unreachable!(),
@@ -480,6 +521,44 @@ impl<'p> G<'p> {
             self.to_second(s);
             self.pop(0, s);
         }
+    }
+
+    /// `operands` for a byte or word: the register that holds `b`, which is the local's own register when `b` is a local kept
+    /// in one (no copy to `W2`), else `W2`.
+    fn operands_r(&mut self, a: &Ex, b: &Ex, s: u8) -> String {
+        self.operands_c(a, b, s, false)
+    }
+
+    /// The register of `e` when it is a plain read of a local kept in one, of the size `s` (1 or 2).
+    fn reg_of(&self, e: &Ex, s: u8) -> Option<u8> {
+        if s <= 2
+            && sz(e.w) == s
+            && let ExK::Load(pl) = &e.k
+            && pl.bit.is_none()
+            && let Some(Acc::W(r)) = self.racc(pl)
+        {
+            return Some(r);
+        }
+        None
+    }
+
+    /// As `operands_r`; `commutes` lets a register local on the left be the register operand and the other side go to `W0`.
+    fn operands_c(&mut self, a: &Ex, b: &Ex, s: u8, commutes: bool) -> String {
+        if commutes && self.reg_of(a, s).is_some() && self.reg_of(b, s).is_none() && sz(b.w) == s {
+            return self.operands_c(b, a, s, false);
+        }
+        if s <= 2
+            && sz(b.w) == s
+            && sz(a.w) == s
+            && let ExK::Load(pl) = &b.k
+            && pl.bit.is_none()
+            && let Some(Acc::W(r)) = self.racc(pl)
+        {
+            self.ev(a);
+            return reg(r);
+        }
+        self.operands(a, b);
+        "W2".to_string()
     }
 
     /// Evaluates `e` into `W0` (`W1:W0` for 24 and 32 bits).
@@ -670,9 +749,13 @@ impl<'p> G<'p> {
                         return self.norm(e);
                     }
                 }
-                self.operands(a, b);
                 let op = if k == BinKind::Add { ("add", "addc") } else { ("sub", "subb") };
-                self.i(format!("{}{bw} W0,W2,W0", op.0));
+                if let (Some(x), Some(y)) = (self.reg_of(a, s), self.reg_of(b, s)) {
+                    self.i(format!("{}{bw} {},{},W0", op.0, reg(x), reg(y)));
+                    return self.norm(e);
+                }
+                let r2 = self.operands_c(a, b, s, k == BinKind::Add);
+                self.i(format!("{}{bw} W0,{r2},W0", op.0));
                 if s == 4 {
                     self.i(format!("{} W1,W3,W1", op.1));
                 }
@@ -700,16 +783,20 @@ impl<'p> G<'p> {
                         return self.norm(e);
                     }
                 }
-                self.operands(a, b);
-                self.i(format!("{op}{bw} W0,W2,W0"));
+                if let (Some(x), Some(y)) = (self.reg_of(a, s), self.reg_of(b, s)) {
+                    self.i(format!("{op}{bw} {},{},W0", reg(x), reg(y)));
+                    return self.norm(e);
+                }
+                let r2 = self.operands_c(a, b, s, true);
+                self.i(format!("{op}{bw} W0,{r2},W0"));
                 if s == 4 {
                     self.i(format!("{op} W1,W3,W1"));
                 }
             }
             BinKind::Mul => {
-                self.operands(a, b);
+                let r2 = if s < 4 { self.operands_r(a, b, s) } else { self.operands(a, b); "W2".to_string() };
                 if s < 4 {
-                    self.i("mul.uu W0,W2,W0");
+                    self.i(format!("mul.uu W0,{r2},W0"));
                 } else {
                     // Low 32 bits of the product: alo*blo + ((ahi*blo + alo*bhi) << 16).
                     self.i("mul.uu W0,W2,W4");
@@ -934,18 +1021,34 @@ impl<'p> G<'p> {
                 let s = sz(a.w).max(sz(b.w));
                 let signed = a.signed || b.signed;
                 let kind = if when { *k } else { k.negate() };
+                let bw = if s == 1 { ".b" } else { "" };
                 match b.as_const() {
+                    Some(v) if v < 32 && s < 4 && self.reg_of(a, s).is_some() => {
+                        let r = self.reg_of(a, s).expect("checked");
+                        self.i(format!("cp{bw} {},#{v}", reg(r)));
+                    }
                     Some(v) if v < 32 && s < 4 => {
                         self.ev(a);
-                        self.i(format!("cp{} W0,#{v}", if s == 1 { ".b" } else { "" }));
+                        self.i(format!("cp{bw} W0,#{v}"));
+                    }
+                    _ if s < 4 && self.reg_of(a, s).is_some() && sz(b.w) == s && (self.reg_of(b, s).is_some() || self.simple(b)) => {
+                        let x = self.reg_of(a, s).expect("checked");
+                        let y = match self.reg_of(b, s) {
+                            Some(y) => y,
+                            None => {
+                                self.ld_simple(b, 2);
+                                2
+                            }
+                        };
+                        self.i(format!("cp{bw} {},{}", reg(x), reg(y)));
                     }
                     _ => {
-                        self.operands(a, b);
+                        let r2 = if s < 4 { self.operands_r(a, b, s) } else { self.operands(a, b); "W2".to_string() };
                         if s == 4 {
                             self.i("cp W0,W2");
                             self.i("cpb W1,W3");
                         } else {
-                            self.i(format!("cp{} W0,W2", if s == 1 { ".b" } else { "" }));
+                            self.i(format!("cp{} W0,{r2}", if s == 1 { ".b" } else { "" }));
                         }
                     }
                 }
@@ -1029,6 +1132,19 @@ impl<'p> G<'p> {
             rd.base = Base::Abs { addr: a, name: name.clone() };
         }
         let signed = pl.signed();
+        if let Some(Acc::W(r)) = self.racc(pl)
+            && n <= 2
+            && pl.bit.is_none()
+        {
+            let bw = if n == 1 { ".b" } else { "" };
+            let neg = (mask(w) + 1 - d) & mask(w);
+            if d != 0 && d < 1024 {
+                return self.i(format!("add{bw} #{d},{}", reg(r)));
+            }
+            if neg != 0 && neg < 1024 {
+                return self.i(format!("sub{bw} #{neg},{}", reg(r)));
+            }
+        }
         if let Some(a) = self.direct(pl, true) {
             if n <= 2 && a < NEAR && (n == 1 || a % 2 == 0) {
                 let bw = if n == 1 { ".b" } else { "" };
@@ -1136,6 +1252,7 @@ impl<'p> G<'p> {
     fn zero_bytes(&mut self, pl: &Place, n: u32) {
         let acc = self.prep(pl, true);
         match acc {
+            Acc::W(_) => self.err("internal: a block of bytes in a register"),
             Acc::Direct(a) => self.i(format!("mov #0x{a:X},W3")),
             Acc::Reg { .. } => {}
             Acc::Prog { .. } => self.err("program memory cannot be written"),
@@ -1838,6 +1955,48 @@ impl<'p> G<'p> {
 }
 
 /// Whether the value of `e` is even whatever it loads.
+/// A local must be used this much (a use in a loop counts nine) to take a register.
+const REG_MIN_WEIGHT: u32 = 2;
+
+/// Which locals live in `W10..W13`, for every routine and, last, the program body. A routine takes the registers that no
+/// routine it can reach uses, so nothing is saved: a call leaves them as they were. A routine that can run in a handler or
+/// call itself takes none.
+fn allocate_regs(p: &Program, reach: &[BTreeSet<FuncId>], main_calls: &BTreeSet<FuncId>) -> Vec<Vec<(VarId, u8)>> {
+    let nf = p.funcs.len();
+    let cand = crate::opt::regvars::register_vars(p, 4, REG_MIN_WEIGHT);
+    let mut in_isr: BTreeSet<FuncId> = BTreeSet::new();
+    for &(h, _) in &p.isrs {
+        in_isr.insert(h);
+        if h < nf {
+            in_isr.extend(reach[h].iter().copied());
+        }
+    }
+    let mut main_reach = main_calls.clone();
+    for &c in main_calls {
+        if c < nf {
+            main_reach.extend(reach[c].iter().copied());
+        }
+    }
+    let mut used: Vec<BTreeSet<u8>> = vec![BTreeSet::new(); nf + 1];
+    let mut out: Vec<Vec<(VarId, u8)>> = vec![Vec::new(); nf + 1];
+    let mut order: Vec<usize> = (0..nf).collect();
+    order.sort_by_key(|&f| reach[f].len());
+    order.push(nf);
+    for f in order {
+        let below: &BTreeSet<FuncId> = if f == nf { &main_reach } else { &reach[f] };
+        if f < nf && (in_isr.contains(&f) || reach[f].contains(&f)) {
+            continue;
+        }
+        let taken: BTreeSet<u8> = below.iter().filter(|c| **c < nf).flat_map(|c| used[*c].iter().copied()).collect();
+        let free: Vec<u8> = (10..14).filter(|r| !taken.contains(r)).collect();
+        for (&v, &r) in cand[f].iter().zip(free.iter()) {
+            out[f].push((v, r));
+            used[f].insert(r);
+        }
+    }
+    out
+}
+
 /// `bra cc,L` / `bra M` / `L:` is `bra !cc,M` / `L:`, from `from` on (the branch to the label after it is one word less).
 fn tidy(out: &mut Vec<String>, from: usize) {
     let invert = |cc: &str| -> Option<&'static str> {
@@ -2056,6 +2215,13 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
             seen
         })
         .collect();
+    let regvars = if tgt.opt {
+        let mut m = BTreeSet::new();
+        crate::codegen::stmt_calls(&p.main.body, &mut m);
+        allocate_regs(p, &reach, &m)
+    } else {
+        vec![Vec::new(); nf + 1]
+    };
     let mut g = G {
         p,
         tgt,
@@ -2078,6 +2244,7 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         lits: Vec::new(),
         uses_w8: false,
         saves: Vec::new(),
+        regvar: HashMap::default(),
     };
     let mut func_words: Vec<(String, u32)> = Vec::new();
     let count = |lines: &[String]| lines.iter().filter(|l| l.starts_with("        ") && !l.trim_start().starts_with('.') && !l.trim().is_empty()).count() as u32;
@@ -2152,7 +2319,9 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     }
     g.span = p.main.span;
     g.cur = nf;
+    g.regvar = regvars[nf].iter().copied().collect();
     g.block(&p.main.body);
+    g.regvar.clear();
     g.out.push("        .global __halt".into());
     g.out.push("__halt:".into());
     g.bra("", "__halt");
@@ -2169,11 +2338,13 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         g.out.push(format!("{}:", f.asm));
         g.line(f.span);
         let start = g.out.len() - 2;
+        g.regvar = regvars[fi].iter().copied().collect();
         g.block(&f.body);
         // a body that ends in `return` needs no second one
         if g.out.last().map(String::as_str) != Some("        return") {
             g.i("return");
         }
+        g.regvar.clear();
         tidy(&mut g.out, start);
         let now = count(&g.out);
         func_words.push((f.asm.clone(), now - before));

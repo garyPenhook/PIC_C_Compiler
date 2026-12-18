@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* dsPIC33: up to four byte or word locals of a routine (not parameters) live in `W10..W13`, the most used first. A routine takes the
+  registers that no routine it can reach uses, so nothing is saved and a call leaves them as they were; a routine a handler can
+  reach, a recursive one, and a program with `Save` or `setjmp` take none. Compares, sums and logic of such locals use the register
+  as an operand. `thermostat.c` 608 to 589 words, `large.c` 3616 to 3517, `kernels.c` 143 to 137.
 * dsPIC33: no second `return` after a body that ends in one, and a conditional `bra` over a `bra` is one inverted branch. `thermostat.c` 624 to 608 words.
 * Smaller code (items 5, 9, 10 and 11 of `docs/FLASH_OPPORTUNITIES.md`): the PIC16 start-up does not reload FSR0 for a clear
   run that starts where the last stopped; a 16- or 32-bit value tested against zero on the PIC16 is ORed in W with one branch;
