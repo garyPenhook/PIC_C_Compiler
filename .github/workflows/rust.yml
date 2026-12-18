@@ -11,11 +11,10 @@ env:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
     steps:
     - uses: actions/checkout@v4
+    - uses: Swatinem/rust-cache@v2
     - name: Build
       run: cargo build --verbose
     - name: Run tests
@@ -25,3 +24,15 @@ jobs:
         CPIC_ALLOW_NO_PACKS: 1
         # Neither is the simulator or the XC-DSC toolchain.
         CPIC_ALLOW_NO_SIM: 1
+
+  lint:
+    # Reported, not enforced: the code base predates both checks.
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+    - uses: actions/checkout@v4
+    - uses: Swatinem/rust-cache@v2
+    - name: Clippy
+      run: cargo clippy --workspace --all-targets -- -D warnings
+    - name: Format
+      run: cargo fmt --all --check
