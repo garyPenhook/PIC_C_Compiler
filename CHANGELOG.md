@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.24.0
 
 * Floating constants are rounded once: a decimal one went through binary64 first and could be an ulp off near a midpoint (`16777217.0000000000000001`). Hexadecimal floating constants (`0x1.8p3`) are accepted.
 
