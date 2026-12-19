@@ -143,7 +143,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | A label before a declaration, or at the end of a block (6.8.2) | Supported | before a declaration under C23 only; at the end of a block in every mode |
 | `static_assert` and `_Static_assert` with no message (6.7.11) | Supported | in every mode |
 | A storage class in a compound literal, `(static int){0}` (6.5.3.6) | Partly | `static`, `register` and `constexpr` (see the `constexpr` row), alone or together. A `static` literal is one object that keeps its value from visit to visit; the address of a `register` one is refused (`E-LVALUE`). `extern`, `typedef`, `auto` and `thread_local` are `E-SYNTAX`. In a cast or `sizeof` a storage class is refused |
-| A `struct` or `union` defined again with the same members (6.7.3.4, 6.2.7) | Partly | in the same scope it is the first type. Defined again in an inner scope it is a type of its own, so pointers to the two do not convert |
+| A `struct` or `union` defined again with the same members (6.7.3.4, 6.2.7) | Partly | in the same scope it is the first type. Defined again in an inner scope it is a type of its own, but pointers to the two convert when the members are the same (`_Generic` still tells them apart) |
 | Attributes `[[...]]` (6.7.13) | Partly | see section F.3.4 |
 
 ### F.3.4 Attributes
