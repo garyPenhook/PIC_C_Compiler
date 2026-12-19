@@ -1,0 +1,16 @@
+name: Feature request
+description: A language feature, part, library function or tool you need
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you need, and why?
+      description: The program you are trying to write, and what stops you.
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Part, if it is about one
+      placeholder: PIC18F46K22

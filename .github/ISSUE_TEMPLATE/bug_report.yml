@@ -1,0 +1,41 @@
+name: Bug report
+description: The compiler rejects valid code, crashes, or generates wrong code
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `cpic --version`, or the commit
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command line
+      description: With `--device` and every option
+      placeholder: cpic main.c --device 18F27Q10 -O2
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options: [Linux, macOS, Windows]
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: Smallest program that shows it
+      description: Every source file and header needed. Paste it here.
+      render: c
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened, and what you expected
+      description: For a failed build, the messages word for word. For wrong code, say whether `-O0` changes it.
+    validations:
+      required: true

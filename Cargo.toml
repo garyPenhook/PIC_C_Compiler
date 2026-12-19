@@ -5,7 +5,12 @@ members = [".", "crates/devdesc", "crates/backend", "tools/devgen"]
 name = "cpic"
 version = "0.24.0"
 edition = "2024"
-description = "C compiler for PIC microcontrollers"
+description = "Optimising C compiler for PIC18, PIC16 and dsPIC33 microcontrollers"
+license = "GPL-3.0-only"
+repository = "https://github.com/garyPenhook/PIC_C_Compiler"
+readme = "README.md"
+keywords = ["pic", "microchip", "compiler", "c", "embedded"]
+categories = ["development-tools", "embedded"]
 
 [lib]
 name = "cpic"
