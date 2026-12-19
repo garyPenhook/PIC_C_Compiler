@@ -2343,6 +2343,11 @@ impl Lower<'_> {
                 let (ty, k) = self.constexprs[&o.span].clone();
                 Some(self.cv(ty, k))
             }
+            // `s.m` of a `constexpr` structure (C23 6.6) is the constant it holds
+            ExprK::Member(_, _, false) if self.constexpr_member(e).is_some() => {
+                let (ty, k) = self.constexpr_member(e)?;
+                Some(self.cv(ty, k))
+            }
             ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_))) => {
                 let Some(Sym::Func(id)) = self.lookup(n) else {
                     unreachable!()

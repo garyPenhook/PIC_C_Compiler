@@ -113,6 +113,7 @@ exec_tests!(
     conf23_auto,
     conf23_enum,
     conf23_constexpr,
+    conf23_constexpr_agg,
     conf23_bitint,
     conf23_ident,
     conf23_stdbit,

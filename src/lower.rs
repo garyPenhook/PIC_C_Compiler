@@ -185,6 +185,10 @@ pub struct Lower<'a> {
     /// The same for objects, by where they are declared.
     pub(crate) attr_objs: std::collections::HashMap<Span, Attrs>,
     pub(crate) constexprs: std::collections::HashMap<Span, (CTy, i128)>,
+    /// The scalar members of each `constexpr` structure or array (C23), by where it is declared: byte offset, type, value.
+    /// A member of a structure that is not listed is zero. `s.m` of such a structure is a constant (6.6); an element of an
+    /// array is not.
+    pub(crate) constexpr_aggs: std::collections::HashMap<Span, Vec<(u32, CTy, i128)>>,
     /// The type each `struct` or `union` occurrence in the source defined or named (by `AggSpec::id`).
     pub(crate) agg_types: std::collections::HashMap<usize, CTy>,
     /// Interrupt service routines: the function, the priority its `__interrupt` names and where it is defined.
@@ -359,6 +363,7 @@ impl<'a> Lower<'a> {
             enum_types: std::collections::HashMap::new(),
             opaque_enums: std::collections::HashSet::new(),
             constexprs: std::collections::HashMap::new(),
+            constexpr_aggs: std::collections::HashMap::new(),
             attr_funcs: std::collections::HashMap::new(),
             deliberate: false,
             attr_objs: std::collections::HashMap::new(),
@@ -3864,16 +3869,27 @@ impl<'a> Lower<'a> {
             let init = it.init.as_ref().filter(|_| !broken);
             let mut storage = d.spec.storage;
             let mut cexpr = None;
+            let mut cagg = None;
             if d.spec.constexpr {
                 // a `constexpr` object is `static` at file scope, as it has internal linkage (6.2.2)
                 if self.fid.is_none() && storage == Storage::None {
                     storage = Storage::Static;
                 }
-                match self.constexpr_value(&name, nspan, &ty, q, init) {
-                    Some(v) => cexpr = Some((ty.clone(), v)),
-                    None => {
-                        self.refuse(&name);
-                        continue;
+                if matches!(ty, CTy::Array(..) | CTy::Agg(_)) {
+                    match self.constexpr_aggregate(&name, nspan, &ty, q, init) {
+                        Some(leaves) => cagg = Some(leaves),
+                        None => {
+                            self.refuse(&name);
+                            continue;
+                        }
+                    }
+                } else {
+                    match self.constexpr_value(&name, nspan, &ty, q, init) {
+                        Some(v) => cexpr = Some((ty.clone(), v)),
+                        None => {
+                            self.refuse(&name);
+                            continue;
+                        }
                     }
                 }
             }
@@ -3891,6 +3907,12 @@ impl<'a> Lower<'a> {
             {
                 let span = o.span;
                 self.constexprs.insert(span, c);
+            }
+            if let Some(c) = cagg
+                && let Some(Sym::Obj(o)) = self.lookup(&name)
+            {
+                let span = o.span;
+                self.constexpr_aggs.insert(span, c);
             }
             self.note_persistent(&name, nspan, &d.spec, it.init.is_some());
         }
@@ -3943,6 +3965,11 @@ impl<'a> Lower<'a> {
             }
             return Some(0);
         }
+        self.constexpr_leaf(name, ty, e)
+    }
+
+    /// A scalar of a `constexpr` object: a constant expression the type `ty` holds exactly.
+    fn constexpr_leaf(&mut self, name: &str, ty: &CTy, e: &Expr) -> Option<i128> {
         let v = self.const_arith(e)?;
         let k = v.k?;
         let bad = |s: &mut Self, why: String| {
@@ -3992,6 +4019,249 @@ impl<'a> Lower<'a> {
             }
             _ => None,
         }
+    }
+
+    /// `s.m`, `s.in.m` with `s` a `constexpr` structure (C23 6.6): the type and value of the scalar member, or `None`.
+    pub(crate) fn constexpr_member(&mut self, e: &Expr) -> Option<(CTy, i128)> {
+        fn walk(this: &Lower, e: &Expr) -> Option<(Span, CTy, u32)> {
+            match &e.k {
+                ExprK::Ident(n) => match this.lookup(n) {
+                    Some(Sym::Obj(o)) if this.constexpr_aggs.contains_key(&o.span) => Some((o.span, o.ty.clone(), 0)),
+                    _ => None,
+                },
+                ExprK::Member(b, f, false) => {
+                    let (sp, ty, off) = walk(this, b)?;
+                    let CTy::Agg(a) = &ty else { return None };
+                    if a.is_union || a.def.borrow().as_ref()?.has_union {
+                        return None;
+                    }
+                    let (o, mty, _, bits) = a.find(f)?;
+                    if bits.is_some() {
+                        return None;
+                    }
+                    Some((sp, mty, off + o))
+                }
+                _ => None,
+            }
+        }
+        let (sp, ty, off) = walk(self, e)?;
+        if !matches!(ty, CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float) {
+            return None;
+        }
+        let k = self.constexpr_aggs[&sp].iter().find(|l| l.0 == off).map_or(0, |l| l.2);
+        Some((ty, k))
+    }
+
+    /// The initialiser of a `constexpr` structure or array (C23 6.7.2, *Modern C* 5.6.5): every scalar in it is a constant
+    /// that its type holds exactly, as for a scalar object. Gives the scalar members that are not zero, with their byte
+    /// offsets, so that `s.m` can be a constant.
+    fn constexpr_aggregate(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<Vec<(u32, CTy, i128)>> {
+        if q.is_volatile {
+            self.err("E-DECL", span, format!("'{name}': a 'constexpr' object cannot be 'volatile'"));
+            return None;
+        }
+        let Some(init) = init else {
+            self.err("E-DECL", span, format!("'{name}': a 'constexpr' object needs an initialiser"));
+            return None;
+        };
+        let mut out = Vec::new();
+        let ok = match init {
+            Init::List(items, sp) => {
+                let mut pos = 0;
+                let r = self.cx_fill(name, ty, items, &mut pos, true, 0, &mut out);
+                if r.is_some() && pos < items.len() {
+                    self.err("E-INIT", *sp, format!("'{name}': too many initialisers"));
+                    None
+                } else {
+                    r
+                }
+            }
+            Init::Expr(e) => self.cx_scalar_or_string(name, ty, e, 0, &mut out),
+        };
+        ok.map(|()| out)
+    }
+
+    /// One initialiser expression for `ty`: a string for a character array, or a constant for a scalar.
+    fn cx_scalar_or_string(&mut self, name: &str, ty: &CTy, e: &Expr, off: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
+        match (ty, &e.k) {
+            (CTy::Array(el, _), ExprK::Str(s) | ExprK::Str8(s)) if matches!(**el, CTy::Int(8, _)) => {
+                let n = ty.size().unwrap_or(0) as usize;
+                if s.len() > n {
+                    self.err("E-INIT", e.span, format!("'{name}': a string of {} characters does not fit an array of {n}", s.len()));
+                    return None;
+                }
+                for (i, b) in s.iter().enumerate() {
+                    if *b != 0 {
+                        out.push((off + i as u32, (**el).clone(), i128::from(*b)));
+                    }
+                }
+                Some(())
+            }
+            (CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float, _) => {
+                let v = self.constexpr_leaf(name, ty, e)?;
+                if v != 0 {
+                    out.push((off, ty.clone(), v));
+                }
+                Some(())
+            }
+            (CTy::Ptr(..), _) => {
+                let mark = self.cur.len();
+                let v = self.rv(e)?;
+                let evaluated = self.cur.len() != mark;
+                self.cur.truncate(mark);
+                if evaluated || v.k != Some(0) || v.ty.is_float() {
+                    self.err("E-CONST", e.span, format!("'{name}': the only constant a 'constexpr' pointer can have is null"));
+                    return None;
+                }
+                Some(())
+            }
+            _ => {
+                self.unsupported(e.span, &format!("'{name}': 'constexpr' initialiser of {}", ty.name()));
+                None
+            }
+        }
+    }
+
+    /// The items of a (braced, or with brace elision not) list for the structure, union or array `ty`, from `*pos` on.
+    #[allow(clippy::too_many_arguments)]
+    fn cx_fill(&mut self, name: &str, ty: &CTy, items: &[InitItem], pos: &mut usize, braced: bool, base: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
+        // the members: byte offset, type, bit-field width
+        let slots: Vec<(Option<String>, u32, CTy, Option<u8>)> = match ty {
+            CTy::Array(el, len) => {
+                let esz = el.size()?;
+                let n = match len {
+                    Len::Known(n) => *n,
+                    // `int a[] = {...}`: the length is the initialiser's
+                    _ => {
+                        let sp = items.first().map_or_else(Span::default, |i| span_of(&i.init));
+                        self.infer_len(el, &Init::List(items.to_vec(), sp))?
+                    }
+                };
+                (0..n).map(|i| (None, i * esz, (**el).clone(), None)).collect()
+            }
+            CTy::Agg(a) => {
+                let def = a.def.borrow();
+                let def = def.as_ref()?;
+                if def.flexible {
+                    let sp = items.get(*pos).map_or_else(Span::default, |i| span_of(&i.init));
+                    self.unsupported(sp, &format!("'{name}': 'constexpr' of a structure with a flexible array member"));
+                    return None;
+                }
+                let n = if a.is_union { 1 } else { def.members.len() };
+                def.members.iter().take(n).map(|m| (m.name.clone(), m.off, m.ty.clone(), m.bits.map(|b| b.1))).collect()
+            }
+            _ => return None,
+        };
+        let is_union = matches!(ty, CTy::Agg(a) if a.is_union);
+        let mut idx = 0usize;
+        while *pos < items.len() {
+            let it = &items[*pos];
+            if !it.desig.is_empty() {
+                if !braced {
+                    break;
+                }
+                if it.desig.len() > 1 {
+                    self.unsupported(span_of(&it.init), &format!("'{name}': a nested designator in a 'constexpr' initialiser"));
+                    return None;
+                }
+                idx = match &it.desig[0] {
+                    Designator::Index(e) => {
+                        let k = self.const_expr(e)?.k?;
+                        if !matches!(ty, CTy::Array(..)) || k < 0 || k as usize >= slots.len() {
+                            self.err("E-INIT", e.span, format!("'{name}': the index {k} is outside the array"));
+                            return None;
+                        }
+                        k as usize
+                    }
+                    Designator::Field(f) => match slots.iter().position(|s| s.0.as_deref() == Some(f.as_str())) {
+                        Some(i) if matches!(ty, CTy::Agg(a) if !a.is_union) => i,
+                        _ if is_union => {
+                            // a union takes the member it names: look it up in the whole definition
+                            let CTy::Agg(a) = ty else { return None };
+                            let Some((off, mty, _, bits)) = a.find(f) else {
+                                self.err("E-INIT", span_of(&it.init), format!("'{name}': no member '{f}'"));
+                                return None;
+                            };
+                            return self.cx_member(name, &mty, bits.map(|b| b.1), &it.init, items, pos, base + off, out);
+                        }
+                        _ => {
+                            self.err("E-INIT", span_of(&it.init), format!("'{name}': no member '{f}'"));
+                            return None;
+                        }
+                    },
+                };
+            }
+            if idx >= slots.len() {
+                if braced {
+                    self.err("E-INIT", span_of(&it.init), format!("'{name}': too many initialisers"));
+                    return None;
+                }
+                break;
+            }
+            let (_, off, mty, bw) = slots[idx].clone();
+            self.cx_member(name, &mty, bw, &it.init, items, pos, base + off, out)?;
+            idx += 1;
+            if is_union && !braced && idx >= 1 {
+                break;
+            }
+        }
+        Some(())
+    }
+
+    /// One member's initialiser, at `items[*pos]`: braced, a single expression, or the start of an elided list.
+    #[allow(clippy::too_many_arguments)]
+    fn cx_member(&mut self, name: &str, mty: &CTy, bw: Option<u8>, init: &Init, items: &[InitItem], pos: &mut usize, off: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
+        match init {
+            Init::List(sub, _) => {
+                *pos += 1;
+                if matches!(mty, CTy::Array(..) | CTy::Agg(_)) {
+                    let mut p = 0;
+                    self.cx_fill(name, mty, sub, &mut p, true, off, out)?;
+                    if p < sub.len() {
+                        self.err("E-INIT", span_of(&sub[p].init), format!("'{name}': too many initialisers"));
+                        return None;
+                    }
+                    Some(())
+                } else {
+                    // `int x = {1}` inside a list
+                    if sub.len() != 1 {
+                        self.err("E-INIT", span_of(init), format!("'{name}': a scalar takes one initialiser"));
+                        return None;
+                    }
+                    let Init::Expr(e) = &sub[0].init else { return None };
+                    self.cx_leaf_bits(name, mty, bw, e, off, out)
+                }
+            }
+            Init::Expr(e) => {
+                let whole = match mty {
+                    CTy::Array(el, _) => matches!(e.k, ExprK::Str(_) | ExprK::Str8(_)) && matches!(**el, CTy::Int(8, _)),
+                    _ => !matches!(mty, CTy::Agg(_)),
+                };
+                if whole {
+                    *pos += 1;
+                    self.cx_leaf_bits(name, mty, bw, e, off, out)
+                } else if matches!(mty, CTy::Agg(_)) && self.is_object_of(e, mty) {
+                    self.err("E-CONST", e.span, format!("'{name}': an object is not a constant in a 'constexpr' initialiser"));
+                    None
+                } else {
+                    // brace elision: the nested aggregate takes as many items as it has members
+                    self.cx_fill(name, mty, items, pos, false, off, out)
+                }
+            }
+        }
+    }
+
+    fn cx_leaf_bits(&mut self, name: &str, mty: &CTy, bw: Option<u8>, e: &Expr, off: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
+        if let Some(w) = bw {
+            let v = self.constexpr_leaf(name, mty, e)?;
+            if v < 0 || v >= (1i128 << w) {
+                self.err("E-CONST", e.span, format!("'{name}': the value {v} does not fit a bit-field of {w} bits, so a 'constexpr' object cannot hold it exactly"));
+                return None;
+            }
+            // bit-fields are not folded: `s.m` of one is read from the object
+            return Some(());
+        }
+        self.cx_scalar_or_string(name, mty, e, off, out)
     }
 
     /// `__eeprom T name;` (XC8 DS-50002737L 5.4.5.1): an object in data EEPROM, one after another from byte 0 in the order
@@ -6365,4 +6635,11 @@ fn module_code(text: &str) -> String {
         out.push('\n');
     }
     out
+}
+
+fn span_of(i: &Init) -> Span {
+    match i {
+        Init::Expr(e) => e.span,
+        Init::List(_, sp) => *sp,
+    }
 }

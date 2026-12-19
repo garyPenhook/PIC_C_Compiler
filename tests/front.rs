@@ -2101,7 +2101,17 @@ fn c23_small_changes() {
     no("constexpr volatile int n = 1; int main(void) { return 0; }");
     no("constexpr int n = 1; int main(void) { n = 2; return 0; }");
     no("constexpr int *p = (int *)4; int main(void) { return 0; }");
-    no("constexpr int a[2] = {1, 2}; int main(void) { return 0; }");
+    ok("constexpr int a[2] = {1, 2}; constexpr char s[4] = \"abc\"; struct p { int x, y; }; constexpr struct p q = {.y = 2}; int z[q.y]; int main(void) { return a[1] + s[0] + q.x; }");
+    ok("struct p { int x; unsigned b : 3; }; constexpr struct p q = {1, 7}; int main(void) { return q.x; }");
+    no("constexpr int a[2] = {1, 2, 3}; int main(void) { return 0; }");
+    no("constexpr unsigned char a[2] = {1, 256}; int main(void) { return 0; }");
+    no("int g; constexpr int a[2] = {1, g}; int main(void) { return 0; }");
+    no("struct p { int x; }; constexpr struct p q = {1.5}; int main(void) { return 0; }");
+    no("struct p { unsigned b : 3; }; constexpr struct p q = {8}; int main(void) { return 0; }");
+    no("constexpr int a[2]; int main(void) { return 0; }");
+    no("constexpr int a[2] = {1, 2}; int main(void) { a[0] = 3; return 0; }");
+    no("constexpr int a[2] = {1, 2}; int z[a[1]]; int main(void) { return 0; }");
+    no("struct p { int x; }; constexpr struct p q = {1}; int main(void) { q.x = 2; return 0; }");
     no("extern constexpr int n = 1; int main(void) { return 0; }");
     no("int f(constexpr int x) { return x; } int main(void) { return 0; }");
     no("int main(void) { int *p = &(constexpr int){1}; return 0; }");
