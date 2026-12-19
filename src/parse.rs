@@ -371,6 +371,8 @@ impl Parser<'_> {
                     (Some(Init::Expr(e)), true, true) => {
                         spec.base = BaseTy::Typeof(std::rc::Rc::new(TypeofArg::Auto(e.clone())), false);
                     }
+                    // the next name: the lowering checks that its initialiser has the same type
+                    (Some(Init::Expr(_)), true, false) => {}
                     (Some(Init::List(..)), ..) => {
                         return self.err(at, "an 'auto' declaration cannot take a braced initialiser");
                     }
@@ -378,7 +380,6 @@ impl Parser<'_> {
                     (_, false, _) => {
                         return self.err(at, "'auto' is for a plain name: no '*', '[]' or '()' in the declarator");
                     }
-                    _ => return self.err(at, "'auto' declares one name at a time"),
                 }
             }
             items.push(InitDecl { decl, init });

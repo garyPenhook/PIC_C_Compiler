@@ -726,7 +726,9 @@ impl Lower<'_> {
         }
         match (&v.ty, to) {
             (CTy::Ptr(a, aq), CTy::Ptr(b, bq)) => {
-                if a != b && **a != CTy::Void && **b != CTy::Void && implicit {
+                // C23 6.2.7: the same tag defined again with the same members, in another scope, is the same type
+                let same_tag = self.opts.std == crate::pp::Std::C23 && matches!((&**a, &**b), (CTy::Agg(_), CTy::Agg(_))) && crate::ctype::compatible(a, b);
+                if a != b && !same_tag && **a != CTy::Void && **b != CTy::Void && implicit {
                     let same_size_ints =
                         matches!((&**a, &**b), (CTy::Int(x, _), CTy::Int(y, _)) if x == y);
                     if same_size_ints {

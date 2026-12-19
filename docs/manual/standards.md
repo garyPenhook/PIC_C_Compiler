@@ -48,7 +48,7 @@ A program that builds under C11 builds the same under C23, except for these diff
 | `int f();` | a function whose parameters are not given: `f(1)` is an error only because no prototype is in scope (`E-ARGS`) | a function with no parameters, as `int f(void);`; `f(1)` is an error |
 | `<stdbool.h>`, `<stdalign.h>` | define `bool`, `true`, `false`, `alignas`, `alignof` as macros | define only `__bool_true_false_are_defined` and `__alignas_is_defined` and the like: the words are keywords |
 | `true` in an `#if` | an identifier, so 0 | 1 |
-| A second definition of a `struct` or `union` with the same tag in a scope | `E-DECL` | the same type, if its members are the same |
+| A second definition of a `struct` or `union` with the same tag in a scope | `E-DECL` | the same type, if its members are the same; the same holds in an inner scope: pointers to the two convert, and with other members it is an error |
 | `va_start(ap, last)` | two arguments | `va_start(ap)` too; a second argument is not used |
 | `1'000`, `u8'a'`, `[[attribute]]`, `#embed`, `__has_include`, `__VA_OPT__`, `(static int){0}`, `int a[n] = {}` | refused | accepted (sections F.3 to F.4) |
 | `u8"..."` | `char[]` | `char8_t[]`, which is `unsigned char[]` |
@@ -111,9 +111,9 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `thread_local` (6.7.1) | Refused | `E-UNSUPPORTED`; threads are not provided |
 | `nullptr`, `nullptr_t` (6.4.4.6, 7.21) | Supported | `nullptr_t` is a type of its own, 16 bits wide, in `<stddef.h>`. `nullptr` converts to any pointer type and to `bool`; nothing else converts to `nullptr_t`, and an explicit cast of it to an integer is not accepted. `_Generic` tells it from `void *` |
 | `typeof`, `typeof_unqual` (6.7.3.6) | Partly | of a type name or an expression, which is not evaluated; usable wherever a type is, including casts, `sizeof`, `_Generic` and declarations in macros. `typeof` keeps the qualifiers of an object, `typeof_unqual` drops them; `typeof(f)` is the type of the function. A variable length array type is `E-UNSUPPORTED`. Under C11 both are ordinary names |
-| `auto` as type inference (6.7.10) | Partly | `auto x = e;` takes the type of `e` after lvalue conversion: an array or function becomes a pointer, and top-level qualifiers are dropped. It comes with `static`, `register` and `const`, and works in a `for` and in a macro. One plain name and one expression initialiser: `auto *p`, `auto x;`, `auto x = {1};`, a parameter and `auto a = 1, b = 2;` (which C23 allows when the types agree) are `E-DECL` or `E-SYNTAX`. Under C11 it is `E-SYNTAX`: no implicit `int` |
-| `constexpr` objects (6.7.2) | Partly | an object of an integer, `bool`, floating or pointer type: `const`, internal linkage at file scope, and its value is a constant expression, so it sizes an array, labels a `case`, gives an enumerator its value and stands in `static_assert` (it is not seen by `#if`); its address can be taken. The initialiser must be a constant that the type holds exactly: `constexpr unsigned char c = 256;`, `constexpr unsigned u = 3.5;` and `constexpr float f = 16777217;` are `E-CONST`; a pointer may only be null. Goes with `static`, `register` and `auto` (`constexpr auto x = 1;`). A `constexpr` array, structure or braced initialiser, a `constexpr` compound literal and a `long long` or complex one are `E-UNSUPPORTED`; `volatile`, `extern`, `typedef`, a parameter and no initialiser are errors |
-| `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Partly | N from 1 (2 if signed) to 32: `BITINT_MAXWIDTH` in `<limits.h>` is 32, where C23 asks at least 64, and `_BitInt(33)` is `E-UNSUPPORTED`. It is held in 1, 2, 3 or 4 bytes, is never promoted, wraps at N bits, and is a type of its own for `_Generic`; of two operands the wider decides the type (a standard type of equal width wins). Works in arithmetic, shifts, comparisons, `++`, compound assignment, conversions, parameters, arrays, members, `switch`, `constexpr`, `auto`, `typeof`. `5wb` is the signed type just wide enough with its sign bit, `5uwb` the unsigned one. A bit-field of the type is `E-TYPE`; there is no `printf` conversion for it (ADR 0013) |
+| `auto` as type inference (6.7.10) | Partly | `auto x = e;` takes the type of `e` after lvalue conversion: an array or function becomes a pointer, and top-level qualifiers are dropped. It comes with `static`, `register` and `const`, and works in a `for` and in a macro. Each name has a plain declarator and one expression initialiser, and one declaration may name several (`auto a = 1, b = 2;`) when their types agree: `auto a = 1, b = 2.0f;` is `E-DECL`. `auto *p`, `auto x;`, `auto x = {1};` and a parameter are `E-DECL` or `E-SYNTAX`. Under C11 it is `E-SYNTAX`: no implicit `int` |
+| `constexpr` objects (6.7.2) | Partly | an object of an integer, `bool`, floating or pointer type, or an array or structure of them: `const`, internal linkage at file scope, and its value is a constant expression, so it sizes an array, labels a `case`, gives an enumerator its value and stands in `static_assert` (it is not seen by `#if`); its address can be taken. The initialiser must be a constant that the type holds exactly: `constexpr unsigned char c = 256;`, `constexpr unsigned u = 3.5;` and `constexpr float f = 16777217;` are `E-CONST`; a pointer may only be null. Goes with `static`, `register` and `auto` (`constexpr auto x = 1;`). An array or structure takes a braced initialiser (designators, brace elision, `{}` and a string for a `char` array as usual; a nested designator such as `.a.b =` is `E-UNSUPPORTED`) in which every scalar is such a constant, a bit-field member too: `constexpr unsigned char t[2] = {1, 256};` is `E-CONST`. `s.m` of a `constexpr` structure is a constant, so `int a[s.n];` and `case s.n:` work; an element of an array is not one, as in C23. `(constexpr T){...}` is a `const` compound literal with the same checks, static at file scope or with `static`, so `&(constexpr struct S){...}` is an address constant; `constexpr` in a cast or `sizeof` is `E-SYNTAX`. A `long long` or complex object is `E-UNSUPPORTED`; `volatile`, `extern`, `typedef`, a parameter and no initialiser are errors |
+| `_BitInt(N)`, the `wb` and `uwb` suffixes (6.2.5.2, 6.4.4.1) | Partly | N from 1 (2 if signed) to 32: `BITINT_MAXWIDTH` in `<limits.h>` is 32, where C23 asks at least 64, and `_BitInt(33)` is `E-UNSUPPORTED`. It is held in 1, 2, 3 or 4 bytes, is never promoted, wraps at N bits, and is a type of its own for `_Generic`; of two operands the wider decides the type (a standard type of equal width wins). Works in arithmetic, shifts, comparisons, `++`, compound assignment, conversions, parameters, arrays, members, `switch`, `constexpr`, `auto`, `typeof`. `5wb` is the signed type just wide enough with its sign bit, `5uwb` the unsigned one. A bit-field of the type is at most N bits wide (`unsigned _BitInt(3) a : 3;`), and a read of it is a `_BitInt` of its own width; wider than N is `E-TYPE`. There is no `printf` conversion for it (ADR 0013) |
 | `char8_t` (7.30) | Supported | `unsigned char`, in `<uchar.h>`; the type of `u8'a'` and of the elements of `u8""` |
 | An enumeration with a fixed type, `enum E : unsigned char` (6.7.3.3) | Supported | any integer type except `bool`; also `enum E : T;` followed by the definition, and an anonymous enumeration. The enumeration and its constants have that type, and a value that does not fit it is `E-CONST`. A `: width` after a tag is still a bit-field |
 | Enumeration constants that do not fit `int` (6.7.3.3) | Supported | under C23 a plain enumeration with a value beyond 16 bits is `long` (or `unsigned long`) and so are its constants, up to 4294967295; under C11 the value is cut to 16 bits with `W-OVERFLOW`. Otherwise the size is the smallest of the types of section 5.3.10 |
@@ -142,7 +142,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | An unnamed parameter in a function definition (6.9.1) | Supported | in every mode |
 | A label before a declaration, or at the end of a block (6.8.2) | Supported | before a declaration under C23 only; at the end of a block in every mode |
 | `static_assert` and `_Static_assert` with no message (6.7.11) | Supported | in every mode |
-| A storage class in a compound literal, `(static int){0}` (6.5.3.6) | Partly | `static` and `register`; `constexpr` is `E-UNSUPPORTED` there. A `static` literal is one object that keeps its value from visit to visit; the address of a `register` one is refused (`E-LVALUE`). `extern`, `typedef`, `auto` and `thread_local` are `E-SYNTAX`. In a cast or `sizeof` a storage class is refused |
+| A storage class in a compound literal, `(static int){0}` (6.5.3.6) | Partly | `static`, `register` and `constexpr` (see the `constexpr` row), alone or together. A `static` literal is one object that keeps its value from visit to visit; the address of a `register` one is refused (`E-LVALUE`). `extern`, `typedef`, `auto` and `thread_local` are `E-SYNTAX`. In a cast or `sizeof` a storage class is refused |
 | A `struct` or `union` defined again with the same members (6.7.3.4, 6.2.7) | Partly | in the same scope it is the first type. Defined again in an inner scope it is a type of its own, so pointers to the two do not convert |
 | Attributes `[[...]]` (6.7.13) | Partly | see section F.3.4 |
 
@@ -172,9 +172,9 @@ attribute is read and ignored, as 6.7.13.1 allows.
 |---|---|---|
 | `#elifdef`, `#elifndef` (6.10.2) | Supported | in every mode |
 | `#warning` (6.10.7) | Supported | `W-PP-WARNING`, in every mode |
-| `__has_include("x")`, `__has_include(<x>)` (6.10.2) | Supported | also from a macro; found by `#ifdef` and `defined`; not recognised in a macro that `#if` expands |
+| `__has_include("x")`, `__has_include(<x>)` (6.10.2) | Supported | also from a macro, and a macro that `#if` expands may produce it; found by `#ifdef` and `defined` |
 | `__has_c_attribute` (6.10.2) | Supported | the values of section F.3.4 |
-| `#embed` with `limit`, `prefix`, `suffix` and `if_empty` (6.10.3) | Supported | also as `__limit__` and so on. The file becomes a list of integer constants, one token per byte and per comma, so a file of many kilobytes is slow to preprocess. A parameter with a prefix, `vendor::name`, is refused |
+| `#embed` with `limit`, `prefix`, `suffix` and `if_empty` (6.10.3) | Supported | also as `__limit__` and so on. The file becomes a list of integer constants, one token per byte and per comma; a file of 64 KB takes about 0.7 s to compile. A parameter with a prefix, `vendor::name`, is refused |
 | `__has_embed` and `__STDC_EMBED_NOT_FOUND__`, `_FOUND__`, `_EMPTY__` (6.10.3) | Supported | 0 for a missing file or a parameter not known, 2 for an empty resource, 1 otherwise |
 | `__VA_OPT__` (6.10.5.4) | Supported | with `#__VA_OPT__(...)` and `##` next to it; only in a variadic macro |
 | `true` and `false` in `#if` (6.10.2) | Supported | `true` is 1 |
@@ -459,6 +459,23 @@ What is refused is refused with a message. A `_BitInt` wider than 32 bits:
 <!-- check: args -std=c23; error E-UNSUPPORTED -->
 ```c
 _BitInt(33) wide = 3;
+```
+
+Arrays, structures and compound literals:
+
+<!-- check: args -std=c23 -->
+```c
+struct point { int x, y; };
+constexpr struct point origin = { .y = 7 };
+constexpr unsigned char ramp[4] = { 1, 2, 4, 8 };
+
+static int cells[origin.y];             /* s.m of a constexpr structure is a constant */
+static const struct point *const home = &(constexpr struct point){ 3, 4 };
+
+int main(void)
+{
+    return sizeof cells / sizeof cells[0] - 7 + ramp[3] - 8 + home->x - 3;
+}
 ```
 
 A `constexpr` initialiser that the type cannot hold exactly:

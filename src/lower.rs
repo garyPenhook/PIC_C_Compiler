@@ -1031,7 +1031,9 @@ impl<'a> Lower<'a> {
         bits: &Expr,
     ) -> Option<()> {
         let (mty, mq) = self.resolve(&md.spec, &item.decl)?;
-        if !mty.is_integer() {
+        // a `_BitInt(N)` field (C23 6.7.3.2) is at most N bits wide, and a read of it is a `_BitInt` of its own width
+        let bit_int = matches!(mty, CTy::BitInt(..));
+        if !mty.is_integer() && !bit_int {
             self.err(
                 "E-TYPE",
                 md.span,
@@ -1041,7 +1043,7 @@ impl<'a> Lower<'a> {
         }
         let k = self.const_expr(bits)?.k?;
         let name = item.decl.name.clone();
-        let most = mty.width();
+        let most = mty.value_width();
         if k < 0 || k > i128::from(most) {
             self.err(
                 "E-TYPE",
@@ -1099,7 +1101,9 @@ impl<'a> Lower<'a> {
                 self.err("E-DECL", nspan, format!("duplicate member '{n}'"));
                 return None;
             }
-            let ty = if mty == CTy::Bool {
+            let ty = if bit_int {
+                CTy::BitInt(w, mty.signed())
+            } else if mty == CTy::Bool {
                 CTy::Bool
             } else if w <= 8 {
                 CTy::Int(8, signed)
@@ -3697,6 +3701,7 @@ impl<'a> Lower<'a> {
         }
         // the file scope's typedef or enumeration constant, while a block's declaration of its name with linkage is made
         let mut hidden: Option<(String, Sym)> = None;
+        let mut auto_first: Option<(CTy, Quals)> = None;
         for it in &d.items {
             if let Some((name, sym)) = hidden.take() {
                 self.scopes[0].insert(name, sym);
@@ -3716,7 +3721,29 @@ impl<'a> Lower<'a> {
                 && static_duration
                 && !it.decl.derive.iter().any(|x| !matches!(x, Derive::Array(..)));
             let errors = self.diags.error_count();
-            let resolved = self.resolve(&d.spec, &it.decl);
+            // `auto a = 1, b = 2;` (C23 6.7.10): each name takes its own initialiser's type, and they must agree
+            let later_auto = match (&d.spec.base, &it.init) {
+                (BaseTy::Typeof(arg, _), Some(Init::Expr(e))) if matches!(**arg, TypeofArg::Auto(_)) && auto_first.is_some() => Some(e),
+                _ => None,
+            };
+            let mut resolved = match later_auto {
+                Some(e) => {
+                    let mut spec = d.spec.clone();
+                    spec.base = BaseTy::Typeof(std::rc::Rc::new(TypeofArg::Auto(e.clone())), false);
+                    self.resolve(&spec, &it.decl)
+                }
+                None => self.resolve(&d.spec, &it.decl),
+            };
+            if matches!(&d.spec.base, BaseTy::Typeof(arg, _) if matches!(**arg, TypeofArg::Auto(_))) {
+                match (&auto_first, &resolved) {
+                    (None, Some(r)) => auto_first = Some(r.clone()),
+                    (Some(f), Some(r)) if f.0 != r.0 || !same_quals(f.1, r.1) => {
+                        self.err("E-DECL", nspan, format!("'{name}': an 'auto' declaration gives all its names one type, but this is '{}' and the first is '{}'", r.0.name(), f.0.name()));
+                        resolved = None;
+                    }
+                    _ => {}
+                }
+            }
             self.ee_allowed = false;
             self.bit_allowed = false;
             let align_refused = self.diags.error_count() > errors;

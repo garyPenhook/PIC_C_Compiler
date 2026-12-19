@@ -2081,7 +2081,8 @@ fn c23_small_changes() {
     assert!(c23("_BitInt(33) a; int main(void) { return 0; }").codes.contains(&"E-UNSUPPORTED"));
     no("short _BitInt(3) a; int main(void) { return 0; }");
     no("long unsigned _BitInt(3) a; int main(void) { return 0; }");
-    no("struct s { _BitInt(5) f : 3; }; int main(void) { return 0; }");
+    ok("struct s { _BitInt(5) f : 3; }; int main(void) { return 0; }");
+    no("struct s { _BitInt(5) f : 6; }; int main(void) { return 0; }");
     no("constexpr unsigned _BitInt(4) m = 16; int main(void) { return 0; }");
     no("int n = 3; _BitInt(n) a; int main(void) { return 0; }");
     no("int main(void) { return 5000000000wb; }");
@@ -2148,9 +2149,21 @@ fn c23_small_changes() {
     no("int main(void) { auto x; return 0; }");
     no("int main(void) { auto x = {1}; return 0; }");
     no("int main(void) { auto *p = 0; return 0; }");
-    no("int main(void) { auto a = 1, b = 2; return 0; }");
+    ok("int main(void) { auto a = 1, b = 2, c = a + b; static_assert(sizeof(c) == 2); return c - 3; }");
+    no("int main(void) { auto a = 1, b = 2.0f; return 0; }");
+    no("int main(void) { auto a = 1, b = 2L; return 0; }");
+    no("int main(void) { auto a = 1, b; return 0; }");
+    no("int main(void) { auto a = 1, *b = 0; return 0; }");
     no("int f(auto x) { return 0; } int main(void) { return 0; }");
     no("int main(void) { const int c = 1; auto x = c; x = 1; c = 2; return 0; }");
+    // the same tag defined again in an inner scope with the same members is the same type (6.2.7)
+    ok("struct S { int a; char b; }; struct S g; struct S *o = &g; int main(void) { struct S { int a; char b; }; struct S l = {1, 2}; struct S *p = o; o = &l; return p->a + l.b; }");
+    no("struct S { int a; char b; }; struct S *o; int main(void) { struct S { int a; int b; }; struct S l = {1, 2}; o = &l; return 0; }");
+    no("struct S { int a; char b; }; struct S *o; int main(void) { struct S { int b; char a; }; struct S l = {1, 2}; o = &l; return 0; }");
+    // `_BitInt` bit-fields
+    ok("struct F { unsigned _BitInt(3) a : 3; _BitInt(12) b : 10; }; static_assert(sizeof(struct F) == 3); int main(void) { struct F f = {1, -2}; return f.a + f.b + 1; }");
+    no("struct F { unsigned _BitInt(3) a : 4; }; int main(void) { return 0; }");
+    no("struct F { _BitInt(3) a : -1; }; int main(void) { return 0; }");
     // auto is C23 only: C11 has no implicit int
     rejects("int main(void) { auto x = 1; return x; }", "E-SYNTAX");
     // typeof and typeof_unqual

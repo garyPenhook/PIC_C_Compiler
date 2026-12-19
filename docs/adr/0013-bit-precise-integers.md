@@ -26,7 +26,7 @@ each of them an N-bit integer, with masking and sign extension after every opera
   Floating, `long long`, complex and pointer operands take the `_BitInt` as the integer of its container.
 * `5wb` has the signed type just wide enough for the value and its sign bit, `5uwb` the unsigned one just wide enough for the value.
 * **`BITINT_MAXWIDTH` is 32, not 64.** `_BitInt(33)` and wider are `E-UNSUPPORTED`, naming the limit.
-* A bit-field of a `_BitInt` type is refused (`E-TYPE`); `printf` has no `%wN` conversion.
+* A bit-field of a `_BitInt` type is allowed, at most N bits wide: the member is a `_BitInt` of the field's width. `printf` has no `%wN` conversion.
 
 ## Why not
 * A `_BitInt` as the standard type that holds it, with a mask after each store, gives wrong types to `_Generic` and `sizeof`, and

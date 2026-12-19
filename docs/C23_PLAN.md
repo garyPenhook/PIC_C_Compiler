@@ -62,11 +62,9 @@ longer do. Left for step 3: the type of `true` is `bool` already, but `static_as
 ### 2. Preprocessor (M): done, bar one gap
 
 Done under `-std=c23` only, so C11 is unchanged: `__has_include` (also found by `#ifdef` and `defined`), `__has_c_attribute`
-(0 for every attribute until step 4.2), and `__VA_OPT__` with `#__VA_OPT__` and `##` next to it. Not yet: either operator
-inside a macro that `#if` expands (they are read before expansion).
+(0 for every attribute until step 4.2), and `__VA_OPT__` with `#__VA_OPT__` and `##` next to it. Either operator may also come out of a macro that `#if` expands.
 `#embed` and `__has_embed` take the four parameters (also as `__limit__` and so on; a vendor-prefixed one is refused, and
-`__has_embed` says 0 for it). The file is searched for as `#include` does. It becomes one token per byte and per comma, so
-a resource of many kilobytes is slow to preprocess; a direct path to the constant table is still to do.
+`__has_embed` says 0 for it). The file is searched for as `#include` does. It becomes one token per byte and per comma: a resource of 64 KB takes about 0.7 s to compile, so no direct path to the constant table is planned.
 
 All of it is in `pp.rs` (6.10).
 
@@ -85,14 +83,14 @@ of constants is enough; a large file then wants a direct path to the constant ta
 |---|---|
 | digit separators `1'000` | `lex.rs`; done |
 | `u8'a'` of type `char8_t`; `u8""` of `char8_t` | `char8_t` is `unsigned char`. Done: `u8'a'`, and a string with a `u8` prefix (also one joined to a plain one) is an array of `unsigned char` under C23, whatever plain `char` is; `char8_t` is in `<uchar.h>`. An array of either kind of character takes it as an initialiser |
-| `nullptr`, `nullptr_t` | 6.3.2.4; done. `nullptr_t` is a type of its own (`CTy::nullptr_t`: a 16-bit pointer to a marker no program can name), so `_Generic` tells it from every pointer type (*Modern C* 18.3). It converts to any pointer type and to `bool`; nothing else converts to it; `?:` of it and a pointer gives the pointer. It takes no integer cast yet |
+| `nullptr`, `nullptr_t` | 6.3.2.4; done. `nullptr_t` is a type of its own (`CTy::nullptr_t`: a 16-bit pointer to a marker no program can name), so `_Generic` tells it from every pointer type (*Modern C* 18.3). It converts to any pointer type and to `bool`; nothing else converts to it; `?:` of it and a pointer gives the pointer. It takes no integer cast: 6.5.5 allows `nullptr_t` to be cast to `void`, `bool` and pointers only |
 | `static_assert` with no message; `thread_local` | the message was optional already, done; `thread_local` stays refused (`__STDC_NO_THREADS__`) |
 | a label before a declaration | parser; done |
 | `void f(...)`; `va_start(ap)` | only the first argument of `va_start` is evaluated (7.16.1.4); ADR 0006: the argument area no longer follows a named parameter. Done, with `tests/c/conf23_varargs.c` run in the simulator (a `// std: c23` line in a test's header selects the standard) |
 | `int f()` means `int f(void)` | a call with arguments is an error under C23; done |
 | a storage class in a compound literal | `static`, `register`, `constexpr`. All done (*Modern C* 13.2, `tests/c/conf23_literals.c`); `constexpr` under step 4.6 |
 | `int a[n] = {}` | the one initialiser a variable length array may have (6.7.11). Done: a loop that zeroes the bytes once their number is known (`tests/c/conf23_vla.c`) |
-| the same tag declared again with the same members | 6.7.3.4, 6.2.7. Done in one scope: a second definition with the same members is the first type (a header read twice, a copied definition). Not done across scopes: `struct S` defined again inside a function is a type of its own, so a pointer to it and one to the outer `struct S` do not convert. Equality of `CTy::Agg` is by definition, and 6.2.7 would make it by members |
+| the same tag declared again with the same members | 6.7.3.4, 6.2.7. Done in one scope: a second definition with the same members is the first type (a header read twice, a copied definition). Across scopes too: `struct S` defined again inside a function is a type of its own, but a pointer to it converts to and from a pointer to the outer one when the members are the same (6.2.7); with other members it is an error. `CTy::Agg` equality stays by definition, so `_Generic` still tells the two apart |
 | identifiers with `XID_Start`/`XID_Continue` characters, as UTF-8 or `\u` | 6.4.3, UAX #31 (*Modern C* 9). Done in every `-std` (an implementation-defined extension before C23), with the `unicode-ident` crate for the two classes. `\u00e9` and `é` are one name. The compiler names things in ASCII, so the lexer writes such a character as `__u00E9_` (`__U0001D7D8_` above U+FFFF); diagnostics turn it back, but `__func__`, `#x` and the map file show the mangled form. Normalisation form C is not checked |
 
 ### 4. Types (L)
@@ -105,11 +103,11 @@ In this order, since each uses the one before.
    `noreturn`, `nodiscard`, `deprecated`, `maybe_unused`, `fallthrough`; `reproducible` and `unsequenced`, which are of
    function types (6.7.13.8), may stay ignored.
 3. **`typeof`, `typeof_unqual`** (S). Done: of a type name or an expression (unevaluated, so no call is counted); `typeof` keeps an object's qualifiers, `typeof_unqual` drops them. A variable length array type is refused.
-4. **`auto`** type inference (S). Done: one plain name and an expression initialiser; the type is the initialiser's after lvalue conversion; it comes with `static`, `register` and `const`. `auto a = 1, b = 2;` (allowed when the types agree) is refused.
+4. **`auto`** type inference (S). Done: one plain name and an expression initialiser; the type is the initialiser's after lvalue conversion; it comes with `static`, `register` and `const`. `auto a = 1, b = 2;` is accepted when the types agree and an error when they differ.
 5. **Enumerations**: a fixed type `enum e : uint8_t`, and the types of constants beyond `int` (6.7.3.3) (M). Done: the underlying type (any integer type, also an opaque `enum e : T;`), constants of that type, and a 32-bit type for a plain enumeration with a value beyond 16 bits (up to `UINT_MAX` of 32 bits). The size of a
    plain `enum` stays as DIALECT.md has it, if the clause allows it.
 6. **`constexpr`** objects (M). Done for scalars (integer, `bool`, floating, null pointer): the value is recorded by declaration and a use is that constant; the initialiser must fit exactly. Arrays and structures too: every scalar in the initialiser must be a constant the type holds exactly (a bit-field too), brace elision and designators as usual (not a nested one such as `.a.b =`), and `s.m` of a structure is a constant (6.6) where an array element is not (`tests/c/conf23_constexpr_agg.c`). Compound literals too: `(constexpr T[]){...}` is a `const` object with the same checks, static at file scope or with `static`, so `&(constexpr struct S){...}` is an address constant (`tests/c/conf23_constexpr_lit.c`); its members are not folded to constants, only a named structure's are. `constexpr` anywhere else in a type name is an error.
-7. **`_BitInt(N)`** (L). Done up to 32 bits, as a front-end tag over an ordinary integer (ADR 0013); open: bit-fields of the type and `printf` `%wN`. Widths 33 to 64 are not planned: the targets are 8-bit (`BITINT_MAXWIDTH` is 32). Original plan: `BITINT_MAXWIDTH` is at least the width of `unsigned long long`, 64. It does not take part in the
+7. **`_BitInt(N)`** (L). Done up to 32 bits, as a front-end tag over an ordinary integer (ADR 0013); bit-fields of the type too (at most N bits wide; a read of one is a `_BitInt` of its width, `tests/c/conf23_bitint_field.c`); open: `printf` `%wN`. Widths 33 to 64 are not planned: the targets are 8-bit (`BITINT_MAXWIDTH` is 32). Original plan: `BITINT_MAXWIDTH` is at least the width of `unsigned long long`, 64. It does not take part in the
    integer promotions (6.3.1.1), so the lowering needs its own conversion rules; widths that are not 8, 16, 24, 32 or 64
    need masking or sign extension after arithmetic. Check every back end. `wb`/`uwb` constants and bit-fields come with
    it. The largest single item: write an ADR first.

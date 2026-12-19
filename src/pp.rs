@@ -1362,11 +1362,8 @@ impl Pp {
 
     // ---- #if --------------------------------------------------------------------------------
 
-    fn eval_if(&mut self, line: &[Token], span: Span) -> bool {
-        if line.is_empty() {
-            self.diags.error("E-PP", span, "#if with no expression");
-            return false;
-        }
+    /// Replaces `defined`, and under C23 `__has_include`, `__has_c_attribute` and `__has_embed`, with their values.
+    fn resolve_ops(&mut self, line: &[Token], span: Span) -> Option<Vec<Token>> {
         // `defined X` and `defined(X)` before expansion
         let mut toks: Vec<Token> = Vec::new();
         let mut i = 0;
@@ -1391,7 +1388,7 @@ impl Pp {
                 }
                 let Some(end) = end else {
                     self.diags.error("E-PP", t.span, format!("'{}' needs an operand in parentheses", t.text));
-                    return false;
+                    return None;
                 };
                 let operand = &line[i + 2..end];
                 let v = if t.text == "__has_embed" {
@@ -1412,7 +1409,7 @@ impl Pp {
                         Ok((name, angle)) => self.find_include(&name, angle).is_some(),
                         Err(m) => {
                             self.diags.error("E-PP", t.span, format!("__has_include: {m}"));
-                            return false;
+                            return None;
                         }
                     }
                 } else {
@@ -1425,7 +1422,7 @@ impl Pp {
                     };
                     if !ok {
                         self.diags.error("E-PP", t.span, "__has_c_attribute needs an attribute name");
-                        return false;
+                        return None;
                     }
                     let n = match operand {
                         [a] => {
@@ -1460,7 +1457,7 @@ impl Pp {
                 let Some(n) = name else {
                     self.diags
                         .error("E-PP", t.span, "'defined' needs a macro name");
-                    return false;
+                    return None;
                 };
                 let v = self.is_defined(&n.text);
                 toks.push(Token::new(Tk::Num, if v { "1" } else { "0" }, t.span));
@@ -1470,7 +1467,26 @@ impl Pp {
                 i += 1;
             }
         }
+        Some(toks)
+    }
+
+    fn eval_if(&mut self, line: &[Token], span: Span) -> bool {
+        if line.is_empty() {
+            self.diags.error("E-PP", span, "#if with no expression");
+            return false;
+        }
+        let toks = match self.resolve_ops(line, span) {
+            Some(t) => t,
+            None => return false,
+        };
         let mut toks = self.expand_tokens(toks);
+        if self.c23 && toks.iter().any(|t| t.is_ident("__has_include") || t.is_ident("__has_c_attribute") || t.is_ident("__has_embed")) {
+            // an operator that a macro expanded to (6.10.1): its operand has been expanded already
+            toks = match self.resolve_ops(&toks, span) {
+                Some(t) => t,
+                None => return false,
+            };
+        }
         if self.c23 {
             // (`false` is 0 as any name left here is)
             for t in toks.iter_mut().filter(|t| t.is_ident("true")) {
@@ -2144,12 +2160,14 @@ mod tests {
              #ifdef __has_include\nB\n#endif\n\
              #if defined(__has_c_attribute) && !__has_c_attribute(unsequenced) && !__has_c_attribute(gnu::used)\nC\n#endif\n\
              #define H <stdint.h>\n#if __has_include(H)\nD\n#endif\n\
-             #if 0 && __has_include(\"x\")\n#elif __has_include(\"nope.h\")\n#else\nE\n#endif",
+             #if 0 && __has_include(\"x\")\n#elif __has_include(\"nope.h\")\n#else\nE\n#endif\n\
+             #define HAS(x) __has_include(x)\n#define ATTR(a) __has_c_attribute(a)\n\
+             #if HAS(<stdint.h>) && !HAS(\"nope.h\") && ATTR(nodiscard) == 202003L && !ATTR(unsequenced)\nF\n#endif",
             PathBuf::new(),
         );
         assert!(!pp.diags.has_errors(), "{:?}", pp.diags.items.iter().map(|d| d.msg.clone()).collect::<Vec<_>>());
         let s: Vec<_> = toks.iter().filter(|t| t.k != Tk::Eof).map(|t| t.text.as_str()).collect();
-        assert_eq!(s, ["A", "B", "C", "D", "E"]);
+        assert_eq!(s, ["A", "B", "C", "D", "E", "F"]);
         // C11: not there
         assert_eq!(ok("#ifdef __has_include\nyes\n#else\nno\n#endif"), "no");
         assert!(run23("#if __has_include\n#endif").1);

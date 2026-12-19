@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+* `-std=c23`: `auto a = 1, b = 2;` (the types must agree); bit-fields of `_BitInt` type; a structure defined again in an inner scope with the same members is the same type for pointer conversions (6.2.7); `__has_include`, `__has_c_attribute` and `__has_embed` may come out of a macro that `#if` expands.
 * `-std=c23`: `constexpr` compound literals, `(constexpr T[]){...}` and `&(constexpr struct S){...}`. The literal is `const`, each scalar in it must be a constant that its type holds exactly, and it is static at file scope or with `static`. `constexpr` in a cast or `sizeof` is an error.
 
 ## 0.25.0
