@@ -173,6 +173,7 @@ exec_tests!(
     for_loops,
     narrow_opts,
     float_chain,
+    float_ident,
     float_alias,
     printf_float,
     printf_ll,
