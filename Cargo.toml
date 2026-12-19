@@ -3,7 +3,7 @@ members = [".", "crates/devdesc", "crates/backend", "tools/devgen"]
 
 [package]
 name = "cpic"
-version = "0.25.0"
+version = "0.26.0"
 edition = "2024"
 description = "Optimising C compiler for PIC18, PIC16 and dsPIC33 microcontrollers"
 license = "GPL-3.0-only"
