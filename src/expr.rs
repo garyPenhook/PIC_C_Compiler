@@ -2620,9 +2620,35 @@ impl Lower<'_> {
             Storage::Register => Storage::Register,
             _ => Storage::None,
         };
+        // `(constexpr T){...}` (C23 6.5.3.6): `const`, and every scalar in it a constant that its type holds exactly
+        let mut constant = None;
+        if t.spec.constexpr {
+            if matches!(ty, CTy::Array(..) | CTy::Agg(_)) {
+                constant = Some((None, self.constexpr_aggregate("a compound literal", span, &ty, q, Some(init))?));
+            } else {
+                let v = self.constexpr_value("a compound literal", span, &ty, q, Some(match init {
+                    Init::List(items, _) if items.len() == 1 => &items[0].init,
+                    i => i,
+                }))?;
+                constant = Some((Some((ty.clone(), v)), Vec::new()));
+            }
+        }
         self.declare_object(&name, span, ty, q, storage, Some(init));
         if self.diags.error_count() > errors {
             return None;
+        }
+        if let Some((scalar, leaves)) = constant
+            && let Some(Sym::Obj(o)) = self.lookup(&name)
+        {
+            let at = o.span;
+            match scalar {
+                Some(c) => {
+                    self.constexprs.insert(at, c);
+                }
+                None => {
+                    self.constexpr_aggs.insert(at, leaves);
+                }
+            }
         }
         let mut lv = self.ident_lval(&name, span)?;
         lv.name = "a compound literal".to_string();

@@ -2114,7 +2114,18 @@ fn c23_small_changes() {
     no("struct p { int x; }; constexpr struct p q = {1}; int main(void) { q.x = 2; return 0; }");
     no("extern constexpr int n = 1; int main(void) { return 0; }");
     no("int f(constexpr int x) { return x; } int main(void) { return 0; }");
-    no("int main(void) { int *p = &(constexpr int){1}; return 0; }");
+    ok("int main(void) { const int *p = &(constexpr int){1}; return *p; }");
+    ok("struct s { int a, b; }; const struct s *const p = &(constexpr struct s){ .b = 2 }; int main(void) { return p->b; }");
+    ok("int main(void) { const char (*n)[4] = (constexpr char[2][4]){ \"ab\", \"cd\" }; return n[1][0]; }");
+    ok("int main(void) { const int *a = (constexpr static int[]){1, 2}; return a[1] + sizeof((constexpr int){1}); }");
+    no("int main(void) { const int *p = &(constexpr unsigned char){300}; return *p; }");
+    no("int main(void) { const unsigned char *p = (constexpr unsigned char[]){1, 256}; return *p; }");
+    no("int g; int main(void) { const int *p = (constexpr int[]){1, g}; return *p; }");
+    no("struct s { int a; }; int main(void) { const struct s *p = &(constexpr struct s){ 1.5 }; return p->a; }");
+    no("int main(void) { ((constexpr int[]){1, 2})[0] = 3; return 0; }");
+    no("int main(void) { return (constexpr int)3; }");
+    no("int main(void) { return sizeof(constexpr int); }");
+    no("constexpr int a = (constexpr int)1; int main(void) { return 0; }");
     // enumerations with a type of their own
     // enumerations with a type of their own
     ok("enum e : unsigned char { A, B = 255 }; static_assert(sizeof(enum e) == 1 && sizeof(B) == 1, \"e\"); int main(void) { return 0; }");

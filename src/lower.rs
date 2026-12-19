@@ -3933,7 +3933,7 @@ impl<'a> Lower<'a> {
     /// The value of the initialiser of a `constexpr` object (C23 6.7.2): a constant expression that the type holds exactly,
     /// so that a conversion that changes the value is an error. An integer, `bool`, floating or pointer type, the pointer
     /// null; floating values are their bits.
-    fn constexpr_value(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<i128> {
+    pub(crate) fn constexpr_value(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<i128> {
         if q.is_volatile {
             self.err("E-DECL", span, format!("'{name}': a 'constexpr' object cannot be 'volatile'"));
             return None;
@@ -4055,7 +4055,7 @@ impl<'a> Lower<'a> {
     /// The initialiser of a `constexpr` structure or array (C23 6.7.2, *Modern C* 5.6.5): every scalar in it is a constant
     /// that its type holds exactly, as for a scalar object. Gives the scalar members that are not zero, with their byte
     /// offsets, so that `s.m` can be a constant.
-    fn constexpr_aggregate(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<Vec<(u32, CTy, i128)>> {
+    pub(crate) fn constexpr_aggregate(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<Vec<(u32, CTy, i128)>> {
         if q.is_volatile {
             self.err("E-DECL", span, format!("'{name}': a 'constexpr' object cannot be 'volatile'"));
             return None;

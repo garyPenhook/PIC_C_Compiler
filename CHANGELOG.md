@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* `-std=c23`: `constexpr` compound literals, `(constexpr T[]){...}` and `&(constexpr struct S){...}`. The literal is `const`, each scalar in it must be a constant that its type holds exactly, and it is static at file scope or with `static`. `constexpr` in a cast or `sizeof` is an error.
+
 ## 0.25.0
 
 * `-std=c23`: `constexpr` arrays and structures. Each scalar in the initialiser must be a constant that its type holds exactly (`E-CONST` otherwise, also for a bit-field), and `s.m` of a `constexpr` structure is a constant: an array size, a `case`, a `static_assert`. An array element is not, as in C23. `constexpr` compound literals are still refused.

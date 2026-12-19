@@ -114,6 +114,7 @@ exec_tests!(
     conf23_enum,
     conf23_constexpr,
     conf23_constexpr_agg,
+    conf23_constexpr_lit,
     conf23_bitint,
     conf23_ident,
     conf23_stdbit,

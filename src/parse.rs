@@ -1324,7 +1324,7 @@ impl Parser<'_> {
 
     /// After `(`: `static` or `register` that begins the type of a compound literal (C23 6.5.3.6).
     fn cl_storage_ahead(&self) -> bool {
-        self.c23 && (self.peek_at(1).is_ident("static") || self.peek_at(1).is_ident("register"))
+        self.c23 && (self.peek_at(1).is_ident("static") || self.peek_at(1).is_ident("register") || self.peek_at(1).is_ident("__cpic_constexpr"))
     }
 
     /// A type name that may begin with the storage class of a compound literal, which `)` and a `{` show it is.
@@ -1349,6 +1349,10 @@ impl Parser<'_> {
             let sp = ty.spec.span;
             return self.err(sp, "a storage class is allowed in a compound literal only");
         }
+        if ty.spec.constexpr {
+            let sp = ty.spec.span;
+            return self.err(sp, "'constexpr' is allowed in a compound literal only");
+        }
         Ok(())
     }
 
@@ -1358,9 +1362,9 @@ impl Parser<'_> {
             let sp = spec.span;
             return self.err(sp, "a storage class is not allowed in a type name");
         }
-        if spec.constexpr {
+        if spec.constexpr && !self.cl_storage {
             let sp = spec.span;
-            return self.unsupported(sp, "'constexpr' in a type name or a compound literal");
+            return self.err(sp, "'constexpr' is allowed in a compound literal only");
         }
         if !spec.align.is_empty() {
             let sp = spec.span;
