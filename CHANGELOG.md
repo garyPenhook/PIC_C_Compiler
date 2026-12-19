@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Floating constants are rounded once: a decimal one went through binary64 first and could be an ulp off near a midpoint (`16777217.0000000000000001`). Hexadecimal floating constants (`0x1.8p3`) are accepted.
+
 ## 0.23.0
 
 * dsPIC33: parameters of a routine take part in the register allocation too: the caller stores an argument straight into the callee's register. Not for a routine whose address is taken or that an `Asm` block names, and not for a variable that carries a result. `thermostat.c` 589 to 587 words, `large.c` 3517 to 3502.

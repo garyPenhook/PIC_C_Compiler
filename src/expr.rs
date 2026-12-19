@@ -2293,7 +2293,7 @@ impl Lower<'_> {
             ExprK::Int(v, unsigned, longs, decimal) => {
                 self.int_literal(*v, *unsigned, *longs, *decimal, span)
             }
-            ExprK::Float(v, _) => Some(self.cv(CTy::Float, i128::from(flush(*v as f32).to_bits()))),
+            ExprK::Float(v, _) => Some(self.cv(CTy::Float, i128::from(flush(*v).to_bits()))),
             ExprK::Char(v) => {
                 // a one-character constant has the value of that character as a `char`, which then has type int (C99 6.4.4.4p10)
                 let k = if (0..=255).contains(v) && *v < 256 {

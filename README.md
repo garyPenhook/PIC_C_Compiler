@@ -36,7 +36,7 @@ To install it for your user: `cargo install --path . --locked` (into `~/.cargo/b
 * The whole preprocessor, with `#pragma once`, `push_macro`, `pop_macro`, `#warning`, and C23's `#elifdef` and `#elifndef`.
 * `const` tables, structures and `float`s are kept in program memory and take no RAM.
 * Several source files in one command: `cpic main.c uart.c --device 18F27Q10`.
-* Not supported, and refused with a message: `_Imaginary`, `_Atomic`, `_Thread_local`, hexadecimal floating constants,
+* Not supported, and refused with a message: `_Imaginary`, `_Atomic`, `_Thread_local`,
   K&R parameter lists, `case` labels inside nested statements.
 
 ## Using the hardware

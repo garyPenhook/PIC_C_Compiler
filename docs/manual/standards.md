@@ -94,7 +94,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `<complex.h>`, `<tgmath.h>`, `<fenv.h>`, `<inttypes.h>`, `<wchar.h>`, `<wctype.h>` | Supported | section 9.10 |
 | `<setjmp.h>`, `<signal.h>`, `<time.h>`, `<locale.h>` | Supported | the "C" locale only |
 | `printf` with `%lld`, `%a` | Partly | `%lld` yes; `%a` is `E-UNSUPPORTED` |
-| Hexadecimal floating constants, `0x1.8p3` | Refused | `E-SYNTAX` |
+| Hexadecimal floating constants, `0x1.8p3` | Supported | rounded once to binary32; a constant without the `p` exponent is `E-SYNTAX` |
 | Function pointers to a variadic function, called through the pointer | Refused | `E-UNSUPPORTED` |
 | A `case` label inside a statement nested in the `switch` (Duff's device) | Refused | `E-UNSUPPORTED` |
 | K&R function definitions `int f(a) int a; {...}` | Refused | `E-SYNTAX`; obsolescent since C89 and removed by C23 |
@@ -128,7 +128,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | Digit separators `1'000'000`, `0x1'F` (6.4.4.1) | Supported | the separator is between two digits and is not part of the value; `#` stringifies a constant as written. Under C11 a separator is `E-LEX` |
 | `u8'a'` (6.4.4.4) | Supported | type `char8_t`; a character that needs several UTF-8 units is `E-LEX` |
 | `u8"..."` of type `char8_t[]` (6.4.5) | Supported | an array of `unsigned char`, as is a `u8` string joined to a plain one; with `-fsigned-char` it is not an array of `char` |
-| Hexadecimal floating constants | Refused | `E-SYNTAX` |
+| Hexadecimal floating constants | Supported | as in C99 |
 | Letters beyond ASCII in identifiers, as UTF-8 or `\u00e9` (6.4.3, UAX #31) | Supported | in every mode. The letters are those of `XID_Start` and `XID_Continue`, and a name has one meaning however it is spelt. The compiler names things in ASCII, so such a letter is `__u00E9_` in `__func__`, in `#x` and in the map file; diagnostics show it as written. Normalization Form C is not checked |
 
 ### F.3.3 Declarations

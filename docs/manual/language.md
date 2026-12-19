@@ -44,7 +44,7 @@ compiled as something else.
 | `_Imaginary` | optional in C99 and C11; `_Complex` is provided (section 9.10.6) |
 | `_Atomic`, `_Thread_local`, `<threads.h>` | `__STDC_NO_ATOMICS__`, `__STDC_NO_THREADS__` are 1 |
 | `_Alignas` of more than 1 | data is never aligned |
-| Hexadecimal floating constants, `0x1.8p3` | |
+| Hexadecimal floating constants, `0x1.8p3` | Supported |
 | `_BitInt(N)` of more than 32 bits (C23) | Appendix F |
 | A call through a pointer to a variadic function | |
 | K&R parameter lists, `int f(a, b) int a, b; {...}` | a `()` declaration means "parameters not given", as in C99 |
@@ -364,7 +364,7 @@ exponent and 23 of fraction, as in XC8. `<float.h>` describes it (`FLT_DIG` 6, `
 | Infinities and NaNs | as IEEE 754; a NaN is unequal to everything, itself too |
 | Subnormal numbers | read as zero; a result too small to be normal becomes a zero of the same sign |
 | Conversion to an integer | towards zero; a NaN gives 0, a value out of range the nearest limit of the type (C leaves both undefined) |
-| Constants | decimal (`1.5`, `2e3`, `0.5f`), folded at compile time; hexadecimal floating constants are refused |
+| Constants | decimal (`1.5`, `2e3`, `0.5f`) and hexadecimal (`0x1.8p3`), folded at compile time and rounded once, to nearest even |
 | Functions | `<math.h>` (section 9.9) |
 | Not provided | floating-point exceptions and rounding modes (`<fenv.h>`, section 9.10.3), and `printf`'s `%a` |
 

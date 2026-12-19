@@ -353,7 +353,7 @@ pub struct Expr {
 pub enum ExprK {
     /// An integer constant: value, written with a `u` suffix, number of `l`s, and whether it was decimal.
     Int(u64, bool, u8, bool),
-    Float(f64, bool),
+    Float(f32, bool),
     Char(i64),
     /// `L'x'`, `u'x'` or `U'x'`: the code, and which of the three.
     WChar(i64, WKind),

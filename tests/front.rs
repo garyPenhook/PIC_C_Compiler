@@ -1571,9 +1571,9 @@ fn what_the_conformance_table_refuses_is_refused() {
         errors(&format!("{q}\nint main(void) {{ return 0; }}"), &["E-UNSUPPORTED"]);
     }
     rejects(&main_of("int i = 0; switch (i) { case 0: if (i) { case 1: i++; } }"), "E-UNSUPPORTED");
-    // K&R parameter lists, hexadecimal floating constants
+    // K&R parameter lists
     rejects("int f(a) int a; { return a; } int main(void) { return 0; }", "E-SYNTAX");
-    rejects("float x = 0x1.8p1f; int main(void) { return 0; }", "E-SYNTAX");
+    rejects("float x = 0x1.8; int main(void) { return 0; }", "E-SYNTAX");
     // `_Complex`: a type of `float` or `double`, with no order, remainder or bits
     accepts("#include <complex.h>\nstatic const double complex z = 2 + 3 * I;\nint main(void) { return creal(z * conj(z)) != 13; }");
     accepts("float _Complex z; int main(void) { return z == 0; }");

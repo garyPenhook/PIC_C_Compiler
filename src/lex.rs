@@ -626,7 +626,71 @@ pub struct IntLit {
 
 pub enum Number {
     Int(IntLit),
-    Float(f64, bool),
+    Float(f32, bool),
+}
+
+/// A hexadecimal floating constant (`0x1.8p3`, C99 6.4.4.2) rounded once, to nearest even, to binary32. A result too small
+/// for a normal number is zero, as everywhere in this library.
+fn hex_float(body: &str) -> Option<f32> {
+    let (mant, exp) = body.strip_prefix("0x")?.split_once('p')?;
+    let (int, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    if int.is_empty() && frac.is_empty() {
+        return None;
+    }
+    let mut m: u64 = 0;
+    let mut e2: i64 = 0;
+    let mut sticky = false;
+    for (i, c) in int.chars().chain(frac.chars()).enumerate() {
+        let d = u64::from(c.to_digit(16)?);
+        let fractional = i >= int.len();
+        if m < 1 << 56 {
+            m = m * 16 + d;
+            if fractional {
+                e2 -= 4;
+            }
+        } else {
+            sticky |= d != 0;
+            if !fractional {
+                e2 += 4;
+            }
+        }
+    }
+    let (neg, digits) = match exp.as_bytes().first()? {
+        b'-' => (true, &exp[1..]),
+        b'+' => (false, &exp[1..]),
+        _ => (false, exp),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let mut x: i64 = 0;
+    for b in digits.bytes() {
+        x = (x * 10 + i64::from(b - b'0')).min(100_000);
+    }
+    e2 += if neg { -x } else { x };
+    if m == 0 {
+        return Some(0.0);
+    }
+    let lz = i64::from(m.leading_zeros());
+    let m = m << lz;
+    let mut e = e2 - lz + 63; // value = m * 2^(e-63), m in [2^63, 2^64)
+    let mut q = m >> 40;
+    let rem = m & ((1 << 40) - 1);
+    let half = 1 << 39;
+    if rem > half || (rem == half && (sticky || q & 1 == 1)) {
+        q += 1;
+        if q == 1 << 24 {
+            q >>= 1;
+            e += 1;
+        }
+    }
+    if e > 127 {
+        return Some(f32::INFINITY);
+    }
+    if e < -126 {
+        return Some(0.0);
+    }
+    Some((q as f64 * 2f64.powi((e - 23) as i32)) as f32)
 }
 
 /// Interprets a preprocessing number as an integer or floating constant; `Err` carries the message.
@@ -641,15 +705,19 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
         lower.contains('.') || lower.contains('e')
     };
     if is_float {
+        // for a hexadecimal constant the `f` after the binary exponent is the suffix, not a digit
         let (body, single) = match lower.strip_suffix('f') {
-            Some(b) if !is_hex => (b, true),
-            _ => (lower.strip_suffix('l').unwrap_or(&lower), false),
+            Some(b) => (b, true),
+            None => (lower.strip_suffix('l').unwrap_or(&lower), false),
         };
         if is_hex {
-            return Err("hexadecimal floating constants are not supported".into());
+            return hex_float(body)
+                .map(|v| Number::Float(v, single))
+                .ok_or_else(|| format!("invalid floating constant '{t}'"));
         }
+        // straight to binary32: going through binary64 first rounds twice and can be an ulp off near a midpoint
         return body
-            .parse::<f64>()
+            .parse::<f32>()
             .map(|v| Number::Float(v, single))
             .map_err(|_| format!("invalid floating constant '{t}'"));
     }
@@ -775,6 +843,19 @@ mod tests {
         assert!(parse_number("12abc").is_err());
         assert!(parse_number("99999999999999999999").is_err());
         assert!(matches!(parse_number("1.5f").unwrap(), Number::Float(v, true) if v == 1.5));
+        let hf = |t: &str| match parse_number(t).unwrap() {
+            Number::Float(v, _) => v,
+            _ => panic!(),
+        };
+        assert_eq!(hf("0x1.8p3"), 12.0);
+        assert_eq!(hf("0x.8p1"), 1.0);
+        assert_eq!(hf("0xAp-2f"), 2.5);
+        assert_eq!(hf("0x1.000001p0"), 1.0); // a tie rounds to even
+        assert_eq!(hf("0x1.0000010000000000001p0"), 1.0 + f32::EPSILON);
+        assert_eq!(hf("0x1p200"), f32::INFINITY);
+        assert_eq!(hf("0x1p-130"), 0.0);
+        assert!(parse_number("0x1.8").is_err());
+        assert_eq!(hf("16777217.0000000000000001"), 16777218.0);
         assert!(matches!(parse_number("1e3").unwrap(), Number::Float(v, false) if v == 1000.0));
     }
 

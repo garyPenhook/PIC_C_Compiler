@@ -39,6 +39,12 @@ int main(void)
 #else
     { const char (*whole)[4] = &"abc"; CHECK((*whole)[2] == 'c' && sizeof *whole == 4); }
 #endif
+#ifdef __XC8
+    CHECK(1); CHECK(1);             /* XC8 v4.00 takes no hexadecimal floating constants and rounds a decimal one twice */
+#else
+    CHECK(0x1.8p3f == 12.0f && 0x.8p1 == 1.0f && 0xAp-2 == 2.5f && 0x1p-1 == 0.5f);
+    CHECK(16777217.0000000000000001f == 16777218.0f && 0x1.0000010000000000001p0f == 1.0000001f);
+#endif
     done = 1;
     return 0;
 }
