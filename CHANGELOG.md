@@ -13,6 +13,8 @@
   where they took 80.
 * Smaller PIC18 programs with initialised single variables: their values are copied from the same table as those of arrays,
   where that is shorter. Twelve 16-bit variables take 44 bytes less, and the table pointer is loaded once for all of it.
+* Smaller code for a byte stored through a pointer, `*p++ = v + 1`: the value no longer goes through a temporary in RAM. 4
+  bytes a store on the PIC18, also for `*d++ = *s++`, and 2 or 3 words on the PIC16.
 
 ## 0.26.0
 

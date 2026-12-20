@@ -936,6 +936,17 @@ pub struct FirstPass {
     pub objs: Vec<Obj>,
 }
 
+/// An expression of variables and constants with plain operators: working it out leaves FSR0 and FSR1 alone.
+pub(crate) fn byte_math(e: &Ex) -> bool {
+    match &e.k {
+        ExK::Const(_) => true,
+        ExK::Load(p) => !p.indirect() && p.bit.is_none() && !matches!(&p.base, Base::Abs { name, .. } if crate::ir::indirect_sfr(name)),
+        ExK::Conv(x) | ExK::Neg(x) | ExK::Com(x) => byte_math(x),
+        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor | BinKind::Shl | BinKind::Shr, a, b) => byte_math(a) && byte_math(b),
+        _ => false,
+    }
+}
+
 struct Gen<'p> {
     p: &'p Program,
     tgt: &'p Target,
@@ -1900,15 +1911,9 @@ impl<'p> Gen<'p> {
         Mem { sym: name.to_string(), addr: self.tgt.sfr.get(name).copied(), obj: None, reg: false }
     }
 
-    /// An expression of variables and constants with plain operators: working it out leaves FSR0 and FSR1 alone.
-    fn byte_math(e: &Ex) -> bool {
-        match &e.k {
-            ExK::Const(_) => true,
-            ExK::Load(p) => !p.indirect() && p.bit.is_none() && !matches!(&p.base, Base::Abs { name, .. } if crate::ir::indirect_sfr(name)),
-            ExK::Conv(x) | ExK::Neg(x) | ExK::Com(x) => Self::byte_math(x),
-            ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor | BinKind::Shl | BinKind::Shr, a, b) => Self::byte_math(a) && Self::byte_math(b),
-            _ => false,
-        }
+    /// What a pointer variable points at, with no offset: `point_fsr` loads FSRn with two `movff` and nothing else.
+    fn plain_pointer(&self, p: &Place) -> bool {
+        matches!(p.base, Base::Ptr(_)) && p.off == 0 && p.idx.is_none() && p.bit.is_none() && p.dbit.is_none()
     }
 
     /// The Byte index expression and the doublings of it that `plusw_point` would use for `p`, if it applies.
@@ -4557,7 +4562,7 @@ impl<'p> Gen<'p> {
             && !self.walk_hit(q)
             && !q.sel().any(|x| x.has_call())
             && let Some((x, shift)) = self.plusw_shape(p)
-            && Self::byte_math(&x)
+            && byte_math(&x)
             && let Base::Var(v) = &p.base
             && self.tgt.sfr.contains_key("PLUSW1")
         {
@@ -4612,6 +4617,18 @@ impl<'p> Gen<'p> {
                 for i in 0..n {
                     self.put_byte(if i + 1 < n { &post } else { &ind }, &s.byte(i));
                 }
+            } else if n == 1 && e.w == 8 && self.tgt.opt && self.plain_pointer(p) {
+                // `*p = value`: the two `movff` that load FSR0 leave W alone, so the value waits there.
+                self.gen_val(e);
+                self.point_fsr0(p);
+                let ind = self.sfr_mem("INDF0");
+                self.fo("movwf", &ind);
+            } else if n == 1 && e.w == 8 && self.tgt.opt && byte_math(e) && self.simple(e).is_none() && self.plusw_shape(p).is_none() && !p.sel().any(|x| x.has_call()) {
+                // A value that leaves FSR0 alone is worked out once the pointer is set, as a simple one is.
+                self.point_fsr0(p);
+                self.gen_val(e);
+                let ind = self.sfr_mem("INDF0");
+                self.fo("movwf", &ind);
             } else {
                 // A constant (or a mix of constants and variables) is written into the temporary directly, not
                 // built in `__A` and copied.

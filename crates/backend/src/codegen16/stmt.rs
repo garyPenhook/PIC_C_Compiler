@@ -525,6 +525,13 @@ impl<'p> G<'p> {
             }
             return;
         }
+        // One byte worked out without FSR0: after the pointer is set too, so that it goes from WREG to its place.
+        if n == 1 && self.tgt.opt && crate::codegen::byte_math(&e) && !p.sel().any(|x| x.has_call()) {
+            self.set_fsr(0, p);
+            self.ev(&e);
+            self.ins("movwi 0[FSR0]");
+            return;
+        }
         let o = self.operand(&e);
         self.set_fsr(0, p);
         for k in 0..n {

@@ -28,6 +28,7 @@ exec_tests!(
     byte_work,
     mask_index,
     ptr_copy,
+    ptr_store,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
@@ -346,6 +347,13 @@ fn init_vars_k22() {
     let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
     assert_eq!(text.matches("movlw low(__IVALS)").count(), 1);
     assert!(!text.contains("movwf C_c,") && !text.contains("movwf C_j,"), "a variable is stored by itself");
+}
+
+#[test]
+fn ptr_store_others() {
+    for device in ["18F46K22", "18F16Q41", "16F18345"] {
+        common::check_on("ptr_store", device);
+    }
 }
 
 #[test]
