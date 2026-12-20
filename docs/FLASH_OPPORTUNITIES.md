@@ -246,20 +246,22 @@ C promotes to `int`, and some shapes are not narrowed back.
 
 ## Second review, 2026-12-20 (cpic 0.26.0)
 
-Items 12, 13 and 14 were built on 2026-12-20. The others are open.
+Items 12 to 15 were built on 2026-12-20. The others are open.
 
 | # | Opportunity | Parts | Saving | How sure |
 |---|---|---|---|---|
 | 12 | Page selections in programs with pointers, `brw` or a signed 32-bit division (built) | PIC16 over 2K words | 278 words (`bench.c`), 402 (`large.c`) | measured |
 | 13 | An index masked to a byte worked in a byte (built) | PIC18 | 18 to 28 bytes a statement, 30 in `bench.c` | measured |
 | 14 | Initial values of arrays copied from a table, as the PIC18 does (`data_images`) (built) | PIC16 | 357 of 1288 words (`tests/c/init_image.c`), 3 (`large.c`), none in the other benchmarks | measured |
-| 15 | Initialised single variables in the same table | PIC18 | 44 bytes for twelve 16-bit variables | rewritten source |
+| 15 | Initialised single variables in the same table (built) | PIC18 | 44 bytes for twelve 16-bit variables; none in the benchmarks | measured |
 | 16 | `*p++ = x` without a copy of the old pointer in a temporary | PIC18, PIC16 | 0 to 8 bytes; from 5 words saved to 1 lost | rewritten source |
 | 17 | dsPIC33: `[Wn+Wb]` and `[Wn+lit]` addressing, zero-extending moves, pointers not loaded again | dsPIC33 | at most about 164 of 3507 words (`large.c`), 74 of 2349 (`bench.c`) | counted |
 
 * Item 14 is for the larger tables: the loop costs 14 words for the first run and at most 10 for each further one, as all
   the runs share one table. Of 400 random programs with initialised data, 153 got smaller, 2 one word larger (two clear
   loops that were alike, and so shared, no longer are), and the total went from 52424 to 49537 words.
+* Item 15: of 200 random programs with initialised data, 155 got smaller and none larger (247010 to 236564 bytes in all). Of
+  the 198 programs in `tests/c` and `tests/c16` that build for the 18F27Q10, 16 got smaller and `bitfields2.c` 2 bytes larger.
 * Item 17: the two addressing modes are in DS70005399D, Table 4-15 (pp. 55-56). 71 `push`/`pop` pairs in `large.c` could
   go as well where a register is free.
 

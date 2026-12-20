@@ -969,6 +969,8 @@ struct Gen<'p> {
     tbl_last: Option<(usize, u32, Option<Box<Ex>>, u32, usize)>,
     /// String literals held in program memory, in first-use order (label `__STR<n>`).
     lits: Vec<Vec<u8>>,
+    /// Initial values the start-up code copies to RAM (label `__IVALS`).
+    init_table: Vec<u8>,
     errors: Vec<(Span, String)>,
     span: Span,
     nvars: usize,
@@ -1306,6 +1308,7 @@ impl<'p> Gen<'p> {
             walk: None,
             stream: Vec::new(),
             lits: Vec::new(),
+            init_table: Vec::new(),
             errors: Vec::new(),
             span: Span::default(),
             nvars,
@@ -2260,8 +2263,13 @@ impl<'p> Gen<'p> {
                 self.lits.len() - 1
             }
         };
+        self.point_table(&format!("__STR{n}"));
+    }
+
+    /// Points TBLPTR at a label in program memory.
+    fn point_table(&mut self, label: &str) {
         for (reg, op) in [("TBLPTRL", "low"), ("TBLPTRH", "high"), ("TBLPTRU", "highword")] {
-            self.ins(format!("movlw {op}(__STR{n})"));
+            self.ins(format!("movlw {op}({label})"));
             let m = self.sfr_mem(reg);
             self.fo("movwf", &m);
         }
@@ -7613,6 +7621,15 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
         g.items.push(Item::Label(format!("__STR{n}")));
         g.items.push(Item::Data(bytes));
     }
+    // The initial values the start-up code copies, padded the same way.
+    if !g.init_table.is_empty() {
+        let mut bytes = std::mem::take(&mut g.init_table);
+        if bytes.len() % 2 == 1 {
+            bytes.push(0);
+        }
+        g.items.push(Item::Label(INIT_TABLE.into()));
+        g.items.push(Item::Data(bytes));
+    }
     // Constant tables, padded to a whole word (a view of a merged table is in that table).
     // a table without bytes is a declaration nothing defines and nothing reads
     for f in p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()) {
@@ -7625,6 +7642,21 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
     }
     let items = std::mem::take(&mut g.items);
     (g, items)
+}
+
+/// The label of the table of initial values.
+const INIT_TABLE: &str = "__IVALS";
+
+/// What the start-up code copies from program memory (`Gen::data_images`).
+#[derive(Default)]
+struct Images {
+    /// Address and bytes of each run.
+    runs: Vec<(u32, Vec<u8>)>,
+    /// The variables whose initial value is in one.
+    vars: BTreeSet<VarId>,
+    /// Statements of the program body the start-up code replaces, and the ones among them that stay.
+    skip: usize,
+    keep: Vec<S>,
 }
 
 impl<'p> Gen<'p> {
@@ -7682,30 +7714,11 @@ impl<'p> Gen<'p> {
         }
         // Variables that are about to be given a value need no clearing.
         let inits: Vec<(usize, u32)> = self.p.vars.iter().enumerate().filter(|(i, v)| v.init.is_some() && layout.addr[*i].is_some() && v.kind == VarKind::Global).map(|(i, v)| (i, v.init.unwrap())).collect();
-        let (skip, keep, images) = self.data_images(layout);
         let mut covered: BTreeSet<u32> = BTreeSet::new();
-        for (lo, bytes) in &images {
-            covered.extend(*lo..*lo + bytes.len() as u32);
-        }
         for (i, _) in &inits {
             let a = layout.addr[*i].unwrap();
             for b in 0..self.p.vars[*i].bytes {
                 covered.insert(a + b);
-            }
-        }
-        let mut all: Vec<(u32, u32)> = Vec::new();
-        for (s, e) in merged {
-            let mut run: Option<u32> = None;
-            for a in s..=e {
-                let need = a < e && !covered.contains(&a);
-                match (need, run) {
-                    (true, None) => run = Some(a),
-                    (false, Some(r)) => {
-                        all.push((r, a));
-                        run = None;
-                    }
-                    _ => {}
-                }
             }
         }
         // Two spans with only this program's own storage between them (overlaid locals, scratch,
@@ -7741,6 +7754,25 @@ impl<'p> Gen<'p> {
         // or bytes nobody owns (this program is the whole image) and the span stays inside one
         // block of data RAM: they hold nothing, so they may be zeroed as well.
         let joinable = |lo: u32, hi: u32| own.iter().any(|&(s, e)| s <= lo && hi <= e) || blocks.iter().any(|&(s, e)| s <= lo && hi <= e);
+        let images = self.data_images(layout, &inits, &joinable);
+        for (lo, bytes) in &images.runs {
+            covered.extend(*lo..*lo + bytes.len() as u32);
+        }
+        let mut all: Vec<(u32, u32)> = Vec::new();
+        for (s, e) in merged {
+            let mut run: Option<u32> = None;
+            for a in s..=e {
+                let need = a < e && !covered.contains(&a);
+                match (need, run) {
+                    (true, None) => run = Some(a),
+                    (false, Some(r)) => {
+                        all.push((r, a));
+                        run = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
         // The cheapest split into spans (a few `clrf` before a loop are often cheaper folded into it, which a
         // left-to-right merge of neighbours does not see): best[j] is the cost of clearing the first j runs.
         let n = all.len();
@@ -7769,28 +7801,38 @@ impl<'p> Gen<'p> {
             self.zero_range(a, b - a);
         }
         for (i, v) in inits {
-            let ty = &self.p.vars[i].ty;
-            let _ = ty;
+            if images.vars.contains(&i) {
+                continue;
+            }
             let m = self.mem_obj(i, self.p.vars[i].asm.clone());
             let n = self.p.vars[i].bytes;
             self.store_src(&m, n, &Src::Imm(v));
         }
-        for (lo, bytes) in images {
-            self.copy_image(lo, &bytes);
+        // The images follow each other in one table, so TBLPTR is loaded once and runs on from each to the next.
+        if !images.runs.is_empty() {
+            self.point_table(INIT_TABLE);
         }
-        if skip == 0 { None } else { Some((skip, keep)) }
+        for (lo, bytes) in images.runs {
+            self.copy_image(lo, bytes.len());
+            self.init_table.extend(bytes);
+        }
+        if images.skip == 0 { None } else { Some((images.skip, images.keep)) }
     }
 
-    /// The initial values of arrays and structures are stores of constants that open the program body, one for each
-    /// non-zero byte (2 words each). Where a run of them is long enough, the bytes are kept in program memory and copied
-    /// at start-up: about a byte of flash for each byte of RAM and a loop of 14 words. Returns the number of statements
-    /// of the body the images replace, the ones among them that stay, and the images (address, bytes). The bytes between
-    /// the first and the last stored one of an object are in its image, as zeros where nothing is stored: start-up
-    /// does not clear what an image covers.
-    fn data_images(&self, layout: &Layout) -> (usize, Vec<S>, Vec<(u32, Vec<u8>)>) {
+    /// The initial values of single variables (`inits`), and those of arrays and structures, which are stores of constants
+    /// that open the program body, one for each non-zero byte: two words a byte, or one where W already holds the value or
+    /// for 0 and 0xFF. Where it is shorter they are copied from a table in program memory instead, half a word a byte. The
+    /// bytes from the first to the last stored one of an object are in its image, as zeros where nothing is stored, and
+    /// objects that lie near each other share one, with zeros in the gap where `joinable` allows it.
+    fn data_images(&self, layout: &Layout, inits: &[(usize, u32)], joinable: &dyn Fn(u32, u32) -> bool) -> Images {
         let body = &self.p.main.body;
-        // the leading stores: statement index, object, address, bytes
-        let mut stores: Vec<(usize, VarId, u32, Vec<u8>)> = Vec::new();
+        // per object: its bytes by address (a later store wins) and the statements that wrote them
+        let mut objs: BTreeMap<VarId, (BTreeMap<u32, u8>, Vec<usize>)> = BTreeMap::new();
+        for &(i, v) in inits {
+            let a = layout.addr[i].unwrap();
+            objs.entry(i).or_default().0.extend((0..self.p.vars[i].bytes).map(|k| (a + k, (v >> (8 * k)) as u8)));
+        }
+        let mut leading = 0;
         for (n, st) in body.iter().enumerate() {
             let St::Assign(pl, ex) = &st.st else { break };
             let (Base::Var(v), None, None, None, Ty::Int(w, _), ExK::Const(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, &ex.k) else { break };
@@ -7799,66 +7841,95 @@ impl<'p> Gen<'p> {
             if var.kind != VarKind::Global || var.owner.is_some() || var.persistent || !matches!(*w, 8 | 16 | 24 | 32) || pl.off + u32::from(*w) / 8 > var.bytes {
                 break;
             }
-            stores.push((n, *v, a + pl.off, (0..*w / 8).map(|i| (*c >> (8 * i)) as u8).collect()));
-        }
-        // per object: the bytes of its stores (a later store wins) and the statements that wrote them
-        let mut objs: BTreeMap<VarId, (BTreeMap<u32, u8>, Vec<usize>)> = BTreeMap::new();
-        for (n, v, a, bytes) in &stores {
             let e = objs.entry(*v).or_default();
-            for (k, b) in bytes.iter().enumerate() {
-                e.0.insert(a + k as u32, *b);
-            }
-            e.1.push(*n);
+            e.0.extend((0..u32::from(*w) / 8).map(|k| (a + pl.off + k, (*c >> (8 * k)) as u8)));
+            e.1.push(n);
+            leading = n + 1;
         }
-        // images of whole objects, those that touch joined
-        let mut cand: Vec<(u32, Vec<u8>, Vec<usize>)> = Vec::new();
-        let mut order: Vec<_> = objs.into_values().collect();
-        order.sort_by_key(|(m, _)| *m.keys().next().unwrap());
-        for (m, stmts) in order {
-            let (lo, hi) = (*m.keys().next().unwrap(), *m.keys().last().unwrap() + 1);
-            let mut bytes = vec![0u8; (hi - lo) as usize];
-            for (a, b) in &m {
-                bytes[(a - lo) as usize] = *b;
-            }
-            match cand.last_mut() {
-                Some(l) if l.0 + l.1.len() as u32 == lo => {
-                    l.1.extend(bytes);
-                    l.2.extend(stmts);
+        // Each object as (address, bytes, variable), in address order, and the bytes of code its stores take.
+        let mut runs: Vec<(u32, Vec<u8>, VarId)> = Vec::new();
+        let mut stmts: HashMap<VarId, Vec<usize>> = HashMap::default();
+        for (v, (m, st)) in objs {
+            let (Some((&lo, _)), Some((&hi, _))) = (m.first_key_value(), m.last_key_value()) else { continue };
+            runs.push((lo, (lo..=hi).map(|a| m.get(&a).copied().unwrap_or(0)).collect(), v));
+            stmts.insert(v, st);
+        }
+        runs.sort();
+        let mut last = None;
+        let direct: Vec<u32> = runs
+            .iter()
+            .map(|(_, bytes, v)| {
+                let mut words = 0;
+                for &b in bytes {
+                    match b {
+                        // a single variable is stored whole; the zeros of an array are left to the clearing
+                        0 => words += u32::from(stmts[v].is_empty()),
+                        0xFF => words += 1,
+                        _ => {
+                            words += 1 + u32::from(last != Some(b));
+                            last = Some(b);
+                        }
+                    }
                 }
-                _ => cand.push((lo, bytes, stmts)),
+                2 * words
+            })
+            .collect();
+        // Bytes of code and table to copy a run of `len` bytes: `lfsr`, then the count and the loop for each 255.
+        let far = ["TABLAT", "POSTINC0"].iter().any(|r| self.tgt.sfr.get(*r).is_some_and(|&a| a >= MOVFF_REACH));
+        let image = |len: u32| 4 + (12 + 2 * u32::from(far)) * len.div_ceil(255) + len;
+        // The cheapest split into images and stores: best[j] is the cost of the first j objects, and the first object of
+        // the image that ends with object j - 1 (None: that object is stored).
+        let end = |k: usize| runs[k].0 + runs[k].1.len() as u32;
+        let mut best: Vec<(u32, Option<usize>)> = vec![(0, None)];
+        for j in 1..=runs.len() {
+            let mut b = (best[j - 1].0 + direct[j - 1], None);
+            for i in (0..j).rev() {
+                let len = end(j - 1) - runs[i].0;
+                // Objects that overlap are not joined, nor any with something to keep between them.
+                if i + 1 < j && (end(i) > runs[i + 1].0 || !joinable(runs[i].0, end(j - 1))) {
+                    break;
+                }
+                let c = best[i].0 + image(len);
+                if c < b.0 {
+                    b = (c, Some(i));
+                }
             }
+            best.push(b);
         }
-        // kept as an image where the copy takes fewer words than the stores: `movlw` and `movwf` for each non-zero byte
-        // (the `movlw` is left out after a byte of the same value, and `setf` is one word), against the loop, 6 words of setup and one of
-        // loop a 255 bytes, and the bytes
-        let mut images = Vec::new();
+        // TBLPTR is loaded once, for all the images, and the table may need a byte to fill its last word.
+        if best[runs.len()].0 + 12 + 1 >= direct.iter().sum() {
+            return Images::default();
+        }
+        let mut out = Images::default();
         let mut gone: BTreeSet<usize> = BTreeSet::new();
-        for (lo, bytes, stmts) in cand {
-            let mut direct = 0u32;
-            let mut last = None;
-            for &b in bytes.iter().filter(|&&b| b != 0) {
-                // `setf` for 0xFF, else `movwf` after a `movlw` that the byte before may have made
-                direct += if b == 0xFF { 1 } else { 1 + u32::from(last != Some(b)) };
-                if b != 0xFF {
-                    last = Some(b);
-                }
+        let mut j = runs.len();
+        while j > 0 {
+            let Some(i) = best[j].1 else {
+                j -= 1;
+                continue;
+            };
+            let lo = runs[i].0;
+            let mut bytes = vec![0u8; (end(j - 1) - lo) as usize];
+            for (a, b, v) in &runs[i..j] {
+                bytes[(a - lo) as usize..][..b.len()].copy_from_slice(b);
+                out.vars.insert(*v);
+                gone.extend(&stmts[v]);
             }
-            let len = bytes.len() as u32;
-            if 8 + len.div_ceil(255) * 6 + len.div_ceil(2) + 1 < direct {
-                gone.extend(stmts);
-                images.push((lo, bytes));
-            }
+            out.runs.push((lo, bytes));
+            j = i;
         }
-        let skip = if gone.is_empty() { 0 } else { stores.len() };
-        let keep = (0..skip).filter(|n| !gone.contains(n)).map(|n| body[n].clone()).collect();
-        (skip, keep, images)
+        out.runs.reverse();
+        if !gone.is_empty() {
+            out.skip = leading;
+            out.keep = (0..leading).filter(|n| !gone.contains(n)).map(|n| body[n].clone()).collect();
+        }
+        out
     }
 
-    /// Copies `bytes` from program memory to data memory at `addr`: FSR0 is the destination, TBLPTR the source.
-    fn copy_image(&mut self, addr: u32, bytes: &[u8]) {
+    /// Copies `len` bytes from program memory, where TBLPTR points, to data memory at `addr`.
+    fn copy_image(&mut self, addr: u32, len: usize) {
         self.ins(format!("lfsr 0, 0x{addr:03X}"));
-        self.point_flash(bytes);
-        let mut left = bytes.len();
+        let mut left = len;
         while left > 0 {
             let chunk = left.min(255);
             self.ins(format!("movlw {chunk}"));
@@ -8511,7 +8582,7 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     }
     // String literals and constant tables (fonts, `Const` arrays, the string-literal image) follow the code:
     // one entry, so their bytes are not counted in the routine placed just before them.
-    let data_at = std::iter::once("__STR0".to_string()).chain(p.flash.iter().map(|f| f.asm.clone())).filter_map(|l| asmd.labels.get(&l).copied()).min();
+    let data_at = ["__STR0", INIT_TABLE].map(String::from).into_iter().chain(p.flash.iter().map(|f| f.asm.clone())).filter_map(|l| asmd.labels.get(&l).copied()).min();
     if let Some(a) = data_at {
         starts.push(("(string literals and constant tables)".into(), a));
     }

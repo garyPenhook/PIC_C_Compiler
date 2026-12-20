@@ -17,6 +17,7 @@ exec_tests!(
     table_negate,
     ring_cmd,
     init_image,
+    init_vars,
     div_byte,
     loop_narrow,
     mem_fns,
@@ -334,6 +335,17 @@ fn init_image_k22() {
 #[test]
 fn init_image_q41() {
     common::check_on("init_image", "18F16Q41");
+}
+
+/// Single variables are copied from the same table as arrays: TBLPTR is loaded once, and none is stored by itself.
+#[test]
+fn init_vars_k22() {
+    common::check_on("init_vars", "18F46K22");
+    let dir = common::scratch("init-vars-table");
+    let hex = common::cpic_build_for("18F46K22", &common::root().join("tests/c/init_vars.c"), &dir, &[]).unwrap();
+    let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+    assert_eq!(text.matches("movlw low(__IVALS)").count(), 1);
+    assert!(!text.contains("movwf C_c,") && !text.contains("movwf C_j,"), "a variable is stored by itself");
 }
 
 #[test]

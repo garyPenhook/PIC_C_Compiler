@@ -11,6 +11,8 @@
 * Smaller PIC16 programs with initialised arrays and structures: where it is shorter, the initial values are copied from one
   table in program memory at start-up, as on the PIC18, instead of stored one by one. 40 different bytes take about 54 words
   where they took 80.
+* Smaller PIC18 programs with initialised single variables: their values are copied from the same table as those of arrays,
+  where that is shorter. Twelve 16-bit variables take 44 bytes less, and the table pointer is loaded once for all of it.
 
 ## 0.26.0
 
