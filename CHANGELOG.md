@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.27.0
 
 * Smaller PIC16 programs of more than one 2K-word page: the page bits are now followed through programs that use pointers, a
   `switch` with a jump table or a 32-bit signed division, where every `call` used to select its page. A program with a
