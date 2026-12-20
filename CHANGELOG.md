@@ -8,6 +8,9 @@
   16F18076: `bench.c` 3599 to 3319 words, `large.c` 5382 to 4980.
 * Smaller code for an index masked to a byte, `buf[head & 15]`: the index is worked in a byte. On the PIC18 18 to 28 bytes
   a statement, and `bench.c` 5288 to 5258 bytes.
+* Smaller PIC16 programs with initialised arrays and structures: where it is shorter, the initial values are copied from one
+  table in program memory at start-up, as on the PIC18, instead of stored one by one. 40 different bytes take about 54 words
+  where they took 80.
 
 ## 0.26.0
 

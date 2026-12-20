@@ -121,6 +121,19 @@ fn float_routines_keep_page_tracking() {
     assert!(count(&["goto"]) + count(&["call"]) > 0 && selects * 2 < transfers, "{selects} movlp for {transfers} call and goto");
 }
 
+/// Initial values of arrays are copied from one table, its pointer loaded once, and every byte arrives.
+#[test]
+fn initial_values_are_copied_from_one_table() {
+    run(["16F18076", "16F18345"].map(|d| ("init_table".to_string(), d.to_string())).to_vec(), false);
+    let dir = common::scratch("pic16-init-table");
+    let hex = common::cpic_build_for("16F18076", &program("init_table"), &dir, &[]).unwrap();
+    let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+    assert_eq!(text.matches("movlw low __IVALS").count(), 1);
+    // the arrays without the zeros at their ends are 288 + 256 + 42 + 40 + 40 bytes; a few single variables may join them
+    let words = text.lines().skip_while(|l| !l.starts_with("__IVALS:")).skip(1).take_while(|l| l.trim().starts_with("retlw")).count();
+    assert!((666..690).contains(&words), "{words} words in the table");
+}
+
 /// A program of several pages that goes through pointers, a jump table, a 32-bit signed division and an interrupt routine
 /// has its pages followed. One with a pointer that may
 /// reach `PCLATH` selects the page at every call.

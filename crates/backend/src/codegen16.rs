@@ -147,6 +147,8 @@ pub(crate) struct G<'p> {
     pub swret_used: bool,
     /// String literals held in program memory, in first-use order (label `__STR<n>`).
     pub lits: Vec<Vec<u8>>,
+    /// Initial values the start-up code copies to RAM (label `__IVALS`).
+    pub init_table: Vec<u8>,
 }
 
 fn reachability(calls: &[BTreeSet<FuncId>]) -> Vec<BTreeSet<FuncId>> {
@@ -215,6 +217,7 @@ impl<'p> G<'p> {
             swret_end: None,
             swret_used: false,
             lits: Vec::new(),
+            init_table: Vec::new(),
         }
     }
 
@@ -272,8 +275,14 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
     }
     g.label("__reset");
     g.runtime_marker();
-    g.startup();
-    g.block(&p.main.body);
+    match g.startup() {
+        // the stores the start-up code has made as a copy from program memory are left out of the body
+        Some((skip, keep)) => {
+            g.block(&keep);
+            g.block(&p.main.body[skip..]);
+        }
+        None => g.block(&p.main.body),
+    }
     g.label("__halt");
     g.br(Cc::Always, "__halt");
     let mut done: BTreeSet<FuncId> = BTreeSet::new();
@@ -329,6 +338,12 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr
         bytes.push(0);
         g.items.push(Item::Label(format!("__STR{n}")));
         g.items.push(Item::Data(bytes));
+    }
+    // The initial values the start-up code copies, one `retlw` per byte as well.
+    if !g.init_table.is_empty() {
+        g.items.push(Item::Label(stmt::INIT_TABLE.into()));
+        let table = std::mem::take(&mut g.init_table);
+        g.items.push(Item::Data(table));
     }
     // Constant tables: one `retlw` per byte, so FSR reads see the byte in the low 8 bits of the word.
     for f in p.flash.iter().filter(|f| f.alias.is_none()) {
@@ -779,7 +794,7 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         }
     }
     // String literals and constant tables follow the code: one entry, not part of the routine before them.
-    let data_at = std::iter::once("__STR0".to_string()).chain(p.flash.iter().map(|f| f.asm.clone())).filter_map(|l| asmd.labels.get(&l).copied()).min();
+    let data_at = ["__STR0", stmt::INIT_TABLE].map(String::from).into_iter().chain(p.flash.iter().map(|f| f.asm.clone())).filter_map(|l| asmd.labels.get(&l).copied()).min();
     if let Some(a) = data_at {
         starts.push(("(string literals and constant tables)".into(), a));
     }

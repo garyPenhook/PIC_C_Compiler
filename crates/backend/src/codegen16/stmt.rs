@@ -3,6 +3,8 @@
 use super::expr::{fit, fsr_addr};
 use super::*;
 use crate::asm::{Cc, Ins};
+use crate::types::Ty;
+use std::collections::BTreeMap;
 
 impl<'p> G<'p> {
     pub fn block(&mut self, b: &[S]) {
@@ -1625,8 +1627,11 @@ impl<'p> G<'p> {
 
     // ---- start-up and interrupt entry -------------------------------------------------------------
 
-    pub fn startup(&mut self) {
-        let Some(layout) = self.layout else { return };
+    /// The software stack pointer, zeroing of variables and initial values. Returns, when the start-up code has taken over
+    /// the first statements of the program body (see `data_images`), how many statements to skip and the ones among them
+    /// still to be generated.
+    pub fn startup(&mut self) -> Option<(usize, Vec<S>)> {
+        let layout = self.layout?;
         // The software stack pointer of recursive calls.
         let sw = self.nvars + 4 + self.p.funcs.len() + 1 + self.p.n_saves + self.p.isrs.len();
         if layout.size[sw] > 0 {
@@ -1665,21 +1670,26 @@ impl<'p> G<'p> {
                 covered.insert(a + b);
             }
         }
-        let mut spans: Vec<(u32, u32)> = Vec::new();
-        for (s, n) in merged {
-            let mut run: Option<u32> = None;
-            for a in s..=s + n {
-                let need = a < s + n && !covered.contains(&a);
-                match (need, run) {
-                    (true, None) => run = Some(a),
-                    (false, Some(r)) => {
-                        spans.push((r, a - r));
-                        run = None;
+        let spans_without = |covered: &BTreeSet<u32>| {
+            let mut spans: Vec<(u32, u32)> = Vec::new();
+            for &(s, n) in &merged {
+                let mut run: Option<u32> = None;
+                for a in s..=s + n {
+                    let need = a < s + n && !covered.contains(&a);
+                    match (need, run) {
+                        (true, None) => run = Some(a),
+                        (false, Some(r)) => {
+                            spans.push((r, a - r));
+                            run = None;
+                        }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
-        }
+            spans
+        };
+        let mut spans = spans_without(&covered);
+        let mut images = Images::default();
         // Two runs of linear data memory a few bytes apart are cleared as one, the bytes between included: one loop
         // instead of two (or of a loop and `clrf`s). Clearing those bytes at reset changes nothing a program can see
         // (a routine's own variables and the compiler's temporaries are not yet written, a global given a value is
@@ -1697,6 +1707,13 @@ impl<'p> G<'p> {
                 keep.extend((s..e).filter_map(super::layout::lin).map(|l| 0x2000 + l));
             }
             spans = join_clear_spans(spans, &keep);
+            images = self.data_images(layout, &inits, &keep);
+            // What an image covers needs no clearing, but leaving it out can cut one clear loop in two: the shorter way.
+            covered.extend(images.runs.iter().flat_map(|(a, bytes)| *a..*a + bytes.len() as u32));
+            let apart = join_clear_spans(spans_without(&covered), &keep);
+            if clear_words(&apart) <= clear_words(&spans) {
+                spans = apart;
+            }
         }
         // FSR0 is left where the last loop stopped; a run that starts there needs no new address.
         let mut fsr0: Option<u32> = None;
@@ -1704,6 +1721,9 @@ impl<'p> G<'p> {
             self.zero_range(a, len, &mut fsr0);
         }
         for (i, v) in inits {
+            if images.vars.contains(&i) {
+                continue;
+            }
             let n = self.p.vars[i].bytes;
             let m = self.var_mem(i, 0);
             for k in 0..n {
@@ -1716,6 +1736,129 @@ impl<'p> G<'p> {
                 }
             }
         }
+        // The images follow each other in one table, so FSR1 is loaded once and runs on from each to the next.
+        if !images.runs.is_empty() {
+            self.ins(format!("movlw low {INIT_TABLE}"));
+            self.ins("movwf FSR1L");
+            self.ins(format!("movlw (high {INIT_TABLE}) | 0x80"));
+            self.ins("movwf FSR1H");
+        }
+        for (a, bytes) in images.runs {
+            let n = bytes.len() as u32;
+            self.point_fsr0(a, &mut fsr0);
+            self.counted_loop(n, false, &["moviw FSR1++", "movwi FSR0++"]);
+            fsr0 = Some(a + n);
+            self.init_table.extend(bytes);
+        }
+        if images.skip == 0 { None } else { Some((images.skip, images.keep)) }
+    }
+
+    /// The initial values of arrays and structures are stores of constants that open the program body, one for each
+    /// non-zero byte (two words each, or one where W already holds the value). Where it is shorter, they are copied from a
+    /// table in program memory instead, one word a byte, with the initialised variables that lie between or beside them.
+    /// The bytes from the first to the last stored one of an object are in its image, as zeros where nothing is stored.
+    fn data_images(&self, layout: &Layout, inits: &[(usize, u32)], keep: &BTreeSet<u32>) -> Images {
+        let body = &self.p.main.body;
+        // per object: its bytes by FSR address (a later store wins) and the statements that wrote them
+        let mut objs: BTreeMap<VarId, (BTreeMap<u32, u8>, Vec<usize>)> = BTreeMap::new();
+        for &(i, v) in inits {
+            let a = fsr_addr(layout.addr[i].unwrap());
+            objs.entry(i).or_default().0.extend((0..self.p.vars[i].bytes).map(|k| (a + k, (v >> (8 * k)) as u8)));
+        }
+        let mut leading = 0;
+        for (n, st) in body.iter().enumerate() {
+            let St::Assign(pl, ex) = &st.st else { break };
+            let (Base::Var(v), None, None, None, Ty::Int(w, _), ExK::Const(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, &ex.k) else { break };
+            let var = &self.p.vars[*v];
+            let Some(a) = layout.addr[*v] else { break };
+            if var.kind != VarKind::Global || var.owner.is_some() || var.persistent || !matches!(*w, 8 | 16 | 24 | 32) || pl.off + u32::from(*w) / 8 > var.bytes {
+                break;
+            }
+            let e = objs.entry(*v).or_default();
+            let a = fsr_addr(a) + pl.off;
+            e.0.extend((0..u32::from(*w) / 8).map(|k| (a + k, (*c >> (8 * k)) as u8)));
+            e.1.push(n);
+            leading = n + 1;
+        }
+        // Each object as (address, bytes, variable), in address order, and the words its stores take.
+        let mut runs: Vec<(u32, Vec<u8>, VarId)> = Vec::new();
+        let mut stmts: HashMap<VarId, Vec<usize>> = HashMap::default();
+        for (v, (m, st)) in objs {
+            let (Some((&lo, _)), Some((&hi, _))) = (m.first_key_value(), m.last_key_value()) else { continue };
+            runs.push((lo, (lo..=hi).map(|a| m.get(&a).copied().unwrap_or(0)).collect(), v));
+            stmts.insert(v, st);
+        }
+        runs.sort();
+        let mut last = None;
+        let direct: Vec<u32> = runs
+            .iter()
+            .map(|(_, bytes, _)| {
+                let mut words = 0;
+                for &b in bytes.iter().filter(|&&b| b != 0) {
+                    words += 1 + u32::from(last != Some(b));
+                    last = Some(b);
+                }
+                words
+            })
+            .collect();
+        // The cheapest split into images and stores: best[j] is the cost of the first j objects, and the first object of
+        // the image that ends with object j - 1 (None: that object is stored).
+        let end = |k: usize| runs[k].0 + runs[k].1.len() as u32;
+        let mut best: Vec<(u32, Option<usize>)> = vec![(0, None)];
+        for j in 1..=runs.len() {
+            let mut b = (best[j - 1].0 + direct[j - 1], None);
+            for i in (0..j).rev() {
+                // Objects join over a small gap, as the runs to clear do (`join_clear_spans`): the bytes in it are zeros.
+                if i + 1 < j && !joins(end(i), runs[i + 1].0, runs[i].0, keep) {
+                    break;
+                }
+                let c = best[i].0 + image_words(end(j - 1) - runs[i].0);
+                if c < b.0 {
+                    b = (c, Some(i));
+                }
+            }
+            best.push(b);
+        }
+        // FSR1 is loaded once, for all the images
+        if best[runs.len()].0 + 4 >= direct.iter().sum() {
+            return Images::default();
+        }
+        let mut out = Images::default();
+        let mut gone: BTreeSet<usize> = BTreeSet::new();
+        let mut j = runs.len();
+        while j > 0 {
+            let Some(i) = best[j].1 else {
+                j -= 1;
+                continue;
+            };
+            let lo = runs[i].0;
+            let mut bytes = vec![0u8; (end(j - 1) - lo) as usize];
+            for (a, b, v) in &runs[i..j] {
+                bytes[(a - lo) as usize..][..b.len()].copy_from_slice(b);
+                out.vars.insert(*v);
+                gone.extend(&stmts[v]);
+            }
+            out.runs.push((lo, bytes));
+            j = i;
+        }
+        out.runs.reverse();
+        if !gone.is_empty() {
+            out.skip = leading;
+            out.keep = (0..leading).filter(|n| !gone.contains(n)).map(|n| body[n].clone()).collect();
+        }
+        out
+    }
+
+    /// FSR0 to data address `a`, where `fsr0` is what it is known to hold.
+    fn point_fsr0(&mut self, a: u32, fsr0: &mut Option<u32>) {
+        for (reg, shift) in [("FSR0L", 0), ("FSR0H", 8)] {
+            let b = (a >> shift) & 0xFF;
+            if fsr0.is_none_or(|f| (f >> shift) & 0xFF != b) {
+                self.ins(format!("movlw 0x{b:02X}"));
+                self.ins(format!("movwf {reg}"));
+            }
+        }
+        *fsr0 = Some(a);
     }
 
     /// Clears `len` bytes at FSR address `addr`.
@@ -1735,12 +1878,7 @@ impl<'p> G<'p> {
         let d0 = self.d(0);
         while left > 0 {
             let chunk = left.min(255);
-            if *fsr0 != Some(a) {
-                self.ins(format!("movlw 0x{:02X}", a & 0xFF));
-                self.ins("movwf FSR0L");
-                self.ins(format!("movlw 0x{:02X}", (a >> 8) & 0xFF));
-                self.ins("movwf FSR0H");
-            }
+            self.point_fsr0(a, fsr0);
             self.ins(format!("movlw {chunk}"));
             self.fo("movwf", &d0);
             self.ins("clrw");
@@ -1890,13 +2028,53 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
 }
 
 
+/// The label of the table of initial values.
+pub(crate) const INIT_TABLE: &str = "__IVALS";
+
+/// What the start-up code copies from program memory (`G::data_images`).
+#[derive(Default)]
+struct Images {
+    /// FSR address and bytes of each run.
+    runs: Vec<(u32, Vec<u8>)>,
+    /// The variables whose initial value is in one.
+    vars: BTreeSet<VarId>,
+    /// Statements of the program body the start-up code replaces, and the ones among them that stay.
+    skip: usize,
+    keep: Vec<S>,
+}
+
+/// Words to copy a run of `len` bytes: its table, FSR0, the count and the loop (a second counter above 255 bytes).
+fn image_words(len: u32) -> u32 {
+    len + if len <= 255 { 10 } else { 14 }
+}
+
+/// Words of the code that clears `spans` (`G::zero_range`).
+fn clear_words(spans: &[(u32, u32)]) -> u32 {
+    let mut fsr0 = None;
+    let mut words = 0;
+    for &(a, n) in spans {
+        if n <= 4 {
+            words += n;
+            continue;
+        }
+        words += 6 * n.div_ceil(255) + [0, 8].iter().filter(|&&s| fsr0.is_none_or(|f: u32| (f >> s) & 0xFF != (a >> s) & 0xFF)).count() as u32 * 2;
+        fsr0 = Some(a + n);
+    }
+    words
+}
+
+/// Whether a run that starts at `start` and ends before `end` may go on to `next`, the bytes between written as zeros.
+fn joins(end: u32, next: u32, start: u32, keep: &BTreeSet<u32>) -> bool {
+    start >= 0x2000 && next >= end && next - end <= 16 && !(end..next).any(|b| keep.contains(&b))
+}
+
 /// Start-up clearing: runs `(FSR address, length)` in increasing order, each joined to the one before when both are in
 /// linear data memory (2000h up), at most 16 bytes lie between, and none of those is in `keep`.
 pub(crate) fn join_clear_spans(spans: Vec<(u32, u32)>, keep: &BTreeSet<u32>) -> Vec<(u32, u32)> {
     let mut joined: Vec<(u32, u32)> = Vec::new();
     for (a, n) in spans {
         match joined.last_mut() {
-            Some(l) if l.0 >= 0x2000 && a >= l.0 + l.1 && a - (l.0 + l.1) <= 16 && !(l.0 + l.1..a).any(|b| keep.contains(&b)) => {
+            Some(l) if joins(l.0 + l.1, a, l.0, keep) => {
                 l.1 = a + n - l.0;
             }
             _ => joined.push((a, n)),
