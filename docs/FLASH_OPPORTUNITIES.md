@@ -263,8 +263,10 @@ Items 12 to 17 were built on 2026-12-20.
 * Item 15: of 200 random programs with initialised data, 155 got smaller and none larger (247010 to 236564 bytes in all). Of
   the 198 programs in `tests/c` and `tests/c16` that build for the 18F27Q10, 16 got smaller and `bitfields2.c` 2 bytes larger.
 * Item 16: the copy of the old pointer was gone already (`sink_steps`); what was left was the value, kept in RAM while FSR0
-  was loaded. Still open: `while ((*d++ = *s++))`, whose test reads the stored byte again, is 4 bytes and 5 words longer
-  than the same loop with the byte in a variable.
+  was loaded. `while ((*d++ = *s++))` read the stored byte again for its test, which also kept the copy of the old pointer.
+  Now the value of an assignment through a stepped pointer comes from where it was made, and the loop is as long as with
+  the byte in a variable: 8 bytes shorter on the PIC18, 5 words on the PIC16 and 4 on the dsPIC33; of 16-bit values 24
+  bytes, 8 and 4 words. A chain `*d++ = *e++ = x` got 4 bytes larger on the PIC18 and 1 word on the dsPIC33.
 * Item 17: the two addressing modes are in DS70005399D, Table 4-15 (pp. 55-56). Most
   of the gain came from the `push`/`pop` pairs around code that left the saved register alone. Still open: a pointer is
   loaded again for each access through it (about 28 places in `large.c`).

@@ -3823,7 +3823,15 @@ impl Lower<'_> {
             return Some(self.cv(lv.ty.clone(), k));
         }
         let ex = self.full(&new);
-        if want && (lv.idx.is_some() || lv.q.is_volatile) {
+        // The value is in a temporary already (`*d++ = *s++`): the value of the expression is read from there.
+        if want && (ex.w, ex.signed) == (w, s) && matches!(&ex.k, ExK::Load(p) if self.is_temporary(p)) {
+            self.emit(St::Assign(place, ex.clone()));
+            return Some(Val { ty: lv.ty.clone(), ex, k: None, boolean: false });
+        }
+        // `*p++ = x`: reading the object back would keep the copy of the pointer from before its step. Not `*p++ += x`,
+        // which is worked out in its place.
+        let stepped = op.is_none() && matches!(place.base, Base::Ptr(v) if self.vars[v].kind == VarKind::Hidden);
+        if want && (lv.idx.is_some() || lv.q.is_volatile || stepped) {
             // the value of the expression is what was stored, so keep it in a temporary
             let t = self.temp(w, s);
             let tp = Place {

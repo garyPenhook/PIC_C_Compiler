@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+* Smaller code where the value of an assignment through a stepped pointer is used, `while ((*d++ = *s++))`: the value is not
+  read back through the pointer. The loop is 8 bytes shorter on the PIC18 (24 for 16-bit values), 5 words on the PIC16 (8)
+  and 4 on the dsPIC33; `strcpy` and `strcat` gain from it.
+
 ## 0.27.0
 
 * Smaller PIC16 programs of more than one 2K-word page: the page bits are now followed through programs that use pointers, a

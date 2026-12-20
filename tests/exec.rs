@@ -29,6 +29,7 @@ exec_tests!(
     mask_index,
     ptr_copy,
     ptr_store,
+    store_value,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
@@ -354,6 +355,14 @@ fn ptr_store_others() {
     for device in ["18F46K22", "18F16Q41", "16F18345"] {
         common::check_on("ptr_store", device);
     }
+}
+
+#[test]
+fn store_value_others() {
+    for device in ["18F46K22", "18F16Q41", "16F18345", "DSPIC33CK64MC105"] {
+        common::check_on("store_value", device);
+    }
+    common::check_on_unoptimised("store_value", "18F27Q10");
 }
 
 #[test]
