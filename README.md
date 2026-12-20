@@ -203,6 +203,7 @@ always needs XC-DSC.
 | [Dialect](docs/DIALECT.md) | every implementation-defined choice |
 | [Conformance](docs/CONFORMANCE.md) | the standard, clause by clause: supported, refused, tested by |
 | [C23 plan](docs/C23_PLAN.md) | what of C23 is done and what is open |
+| [C++ study](docs/CPP_PLAN.md) | what C++ support would take (not started) |
 | [Size benchmark](benchmarks/size/README.md) | flash and RAM next to XC8 and SDCC 4.6.5 |
 | [Changelog](CHANGELOG.md) and [plan](PLAN.md) | what changed, and what is next |
 | [Design decisions](docs/manual/adr-index.md) | the architecture decision records |
