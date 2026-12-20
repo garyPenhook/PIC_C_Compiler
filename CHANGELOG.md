@@ -15,6 +15,11 @@
   where that is shorter. Twelve 16-bit variables take 44 bytes less, and the table pointer is loaded once for all of it.
 * Smaller code for a byte stored through a pointer, `*p++ = v + 1`: the value no longer goes through a temporary in RAM. 4
   bytes a store on the PIC18, also for `*d++ = *s++`, and 2 or 3 words on the PIC16.
+* Smaller code on the dsPIC33, about 10%: offsets and indexes are added by the instruction that reads or writes, second
+  operands are worked out in their own register, and a store no longer saves its value on the stack. `large.c` 3502 to
+  3152 words, `bench.c` 2347 to 2093.
+* Fixed on the dsPIC33: a variable with an initial value lost it when the program's data reached past address 0x2000 (about
+  4 Kbytes of data) and the variable lay there; the value was written to a wrong address.
 
 ## 0.26.0
 

@@ -246,7 +246,7 @@ C promotes to `int`, and some shapes are not narrowed back.
 
 ## Second review, 2026-12-20 (cpic 0.26.0)
 
-Items 12 to 16 were built on 2026-12-20. Item 17 is open.
+Items 12 to 17 were built on 2026-12-20.
 
 | # | Opportunity | Parts | Saving | How sure |
 |---|---|---|---|---|
@@ -255,7 +255,7 @@ Items 12 to 16 were built on 2026-12-20. Item 17 is open.
 | 14 | Initial values of arrays copied from a table, as the PIC18 does (`data_images`) (built) | PIC16 | 357 of 1288 words (`tests/c/init_image.c`), 3 (`large.c`), none in the other benchmarks | measured |
 | 15 | Initialised single variables in the same table (built) | PIC18 | 44 bytes for twelve 16-bit variables; none in the benchmarks | measured |
 | 16 | `*p++ = x` of a byte without a temporary (built) | PIC18, PIC16 | 4 bytes a store, 2 to 3 words; 6 bytes and 2 words in all the benchmarks | measured |
-| 17 | dsPIC33: `[Wn+Wb]` and `[Wn+lit]` addressing, zero-extending moves, pointers not loaded again | dsPIC33 | at most about 164 of 3507 words (`large.c`), 74 of 2349 (`bench.c`) | counted |
+| 17 | dsPIC33: `[Wn+Wb]` and `[Wn+lit]` addressing, zero-extending moves, second operands in their own register (built) | dsPIC33 | 350 of 3502 words (`large.c`), 254 of 2347 (`bench.c`), 6 to 42 on the four smaller programs | measured |
 
 * Item 14 is for the larger tables: the loop costs 14 words for the first run and at most 10 for each further one, as all
   the runs share one table. Of 400 random programs with initialised data, 153 got smaller, 2 one word larger (two clear
@@ -265,8 +265,9 @@ Items 12 to 16 were built on 2026-12-20. Item 17 is open.
 * Item 16: the copy of the old pointer was gone already (`sink_steps`); what was left was the value, kept in RAM while FSR0
   was loaded. Still open: `while ((*d++ = *s++))`, whose test reads the stored byte again, is 4 bytes and 5 words longer
   than the same loop with the byte in a variable.
-* Item 17: the two addressing modes are in DS70005399D, Table 4-15 (pp. 55-56). 71 `push`/`pop` pairs in `large.c` could
-  go as well where a register is free.
+* Item 17: the two addressing modes are in DS70005399D, Table 4-15 (pp. 55-56). Most
+  of the gain came from the `push`/`pop` pairs around code that left the saved register alone. Still open: a pointer is
+  loaded again for each access through it (about 28 places in `large.c`).
 
 ## Looked at and not recommended
 

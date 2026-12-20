@@ -113,6 +113,25 @@ fn every_part_of_the_family_runs_the_core_programs() {
     }
 }
 
+/// `*l ^ *r * k` through pointers to volatile data reads `*l` first (DIALECT.md, evaluation order): either may be a
+/// register whose read has an effect.
+#[test]
+fn operands_through_pointers_are_read_left_first() {
+    if !common::require_sim("the dsPIC33 read order test") {
+        return;
+    }
+    let dir = common::scratch("dspic-read-order");
+    let hex = common::cpic_build_for(DEVICE, &program("read_order"), &dir, &[]).unwrap();
+    let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+    let address = |name: &str| {
+        let line = text.lines().find_map(|l| l.trim().strip_prefix(&format!(".equ C_mixed__{name}, "))).unwrap();
+        line.split_whitespace().next().unwrap().to_string()
+    };
+    let code: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("C_mixed:")).take_while(|l| l.trim() != "return").collect();
+    let load = |name: &str| code.iter().position(|l| l.trim() == format!("mov {},W3", address(name))).unwrap_or_else(|| panic!("no load of {name}: {code:?}"));
+    assert!(load("l") < load("r"), "{code:?}");
+}
+
 /// A module that keeps more data than the linker has left is refused with the linker's own message, not linked over the
 /// program's objects.
 #[test]

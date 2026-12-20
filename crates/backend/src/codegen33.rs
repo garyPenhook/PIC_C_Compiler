@@ -6,8 +6,8 @@
 //!
 //! Value model. An expression of 8 or 16 bits is evaluated into `W0` (a byte in the low byte, the high byte undefined),
 //! one of 24 or 32 bits into `W1:W0` (24-bit values are kept sign- or zero-extended to 32). `W2:W3` is the second
-//! operand, `W3` also the effective address of an indirect access, `W4..W7` are scratch for multiply, divide and the
-//! helpers. A partial result that must survive another operand is pushed on the stack.
+//! operand, `W3` also the effective address of an indirect access and `W5` an index beside it, `W4..W7` are scratch for
+//! multiply, divide and the helpers. A partial result that must survive another operand is pushed on the stack.
 //!
 //! Memory. The generator places every variable itself (data addresses from the start of RAM, words and larger
 //! objects on even addresses); symbols are `.equ` constants, so the assembler checks every operand. The stack
@@ -70,8 +70,10 @@ enum Acc {
     Direct(u32),
     /// A local kept in a working register (`W10..W13`).
     W(u8),
-    /// `W3` points at the first byte; `even` when that address is known to be even.
-    Reg { even: bool },
+    /// The first byte is `off` past `W3`; `even` when that address is known to be even.
+    Reg { even: bool, off: u32 },
+    /// The only byte or word of the place is at `W3` plus `W{wb}` (see `reach`); `even` as above.
+    Idx { even: bool, wb: u8 },
     /// `W3` points at the first byte in program memory (read with `tblrdl`); `even` as above.
     Prog { even: bool },
 }
@@ -265,7 +267,7 @@ impl<'p> G<'p> {
                         if pl.idx.is_some() {
                             self.i("add W0,W3,W3");
                         }
-                        Acc::Reg { even: (a + off).is_multiple_of(2) && self.index_keeps_even(pl) }
+                        Acc::Reg { even: (a + off).is_multiple_of(2) && self.index_keeps_even(pl), off: 0 }
                     }
                     (Base::Ptr(v), None) => {
                         let a = self.addr[*v];
@@ -275,12 +277,70 @@ impl<'p> G<'p> {
                         }
                         self.add_imm(3, off);
                         // A pointer may hold the address of an odd element.
-                        Acc::Reg { even: off.is_multiple_of(2) && !self.p.odd_elems }
+                        Acc::Reg { even: off.is_multiple_of(2) && !self.p.odd_elems, off: 0 }
                     }
                     _ => Acc::Direct(0),
                 }
             }
         }
+    }
+
+    /// `prep` for one load or store of `n` bytes: the instruction adds what it can itself. A small offset from a pointer is
+    /// left to `[W3+k]`, and the index of a byte, or of a word on an even address, to `[W3+Wb]` (DS70005399D, 4.5.2.3). An
+    /// index that needs no other register (`light`) goes to `W5` or stays in its own, so that `W0` to `W2` keep what they
+    /// hold; any other is worked out in `W0`.
+    fn reach(&mut self, pl: &Place, write: bool, n: u32) -> Acc {
+        let off = match &pl.base {
+            _ if pl.dbit.is_some() || self.racc(pl).is_some() => return self.prep(pl, write),
+            Base::Flash(_) | Base::FlashNext(_) => return self.prep(pl, write),
+            Base::Ptr(_) => pl.off,
+            Base::Var(_) | Base::Abs { .. } => 0,
+        };
+        let wb = match &pl.idx {
+            None => None,
+            Some(ix) => Some(match self.reg_of(ix, 2) {
+                Some(r) => r,
+                None if self.light(ix) => {
+                    self.ld_light(ix, 5);
+                    5
+                }
+                None => {
+                    self.ev(ix);
+                    0
+                }
+            }),
+        };
+        let even = match &pl.base {
+            Base::Var(_) | Base::Abs { .. } => {
+                let a = match &pl.base {
+                    Base::Var(v) => self.addr[*v],
+                    Base::Abs { addr, name } => self.abs_addr(*addr, name, write),
+                    _ => unreachable!(),
+                } + pl.off;
+                self.i(format!("mov #0x{a:X},W3"));
+                a.is_multiple_of(2) && self.index_keeps_even(pl)
+            }
+            Base::Ptr(v) => {
+                let a = self.addr[*v];
+                self.i(format!("mov 0x{a:X},W3"));
+                // A pointer may hold the address of an odd element.
+                off.is_multiple_of(2) && !self.p.odd_elems
+            }
+            _ => unreachable!(),
+        };
+        if let Some(wb) = wb {
+            if n == 1 || n == 2 && even {
+                self.add_imm(3, off);
+                return Acc::Idx { even, wb };
+            }
+            self.i(format!("add {},W3,W3", reg(wb)));
+        }
+        // a byte is reached up to 511 past the register, a word further
+        if off + n <= 512 {
+            return Acc::Reg { even, off };
+        }
+        self.add_imm(3, off);
+        Acc::Reg { even, off: 0 }
     }
 
     /// Whether adding the place's index to an even address leaves it even. Without `Program::odd_elems` a word is only
@@ -307,7 +367,8 @@ impl<'p> G<'p> {
                 self.i(format!("mov #0x{:X},W4", a + k));
                 self.i(format!("mov.b [W4],{}", reg(r)));
             }
-            Acc::Reg { .. } => self.i(format!("mov.b {},{}", Self::ind(k), reg(r))),
+            Acc::Reg { off, .. } => self.i(format!("mov.b {},{}", Self::ind(off + k), reg(r))),
+            Acc::Idx { wb, .. } => self.i(format!("mov.b [W3+{}],{}", reg(wb), reg(r))),
             Acc::Prog { .. } => {
                 // Bytes of a table are read in order through the pointer.
                 self.i(format!("tblrdl.b [W3{}],{}", if k == 0 { "" } else { "++" }, reg(r)));
@@ -326,7 +387,8 @@ impl<'p> G<'p> {
                 self.i(format!("mov #0x{:X},W4", a + k));
                 self.i(format!("mov.b {},[W4]", reg(r)));
             }
-            Acc::Reg { .. } => self.i(format!("mov.b {},{}", reg(r), Self::ind(k))),
+            Acc::Reg { off, .. } => self.i(format!("mov.b {},{}", reg(r), Self::ind(off + k))),
+            Acc::Idx { wb, .. } => self.i(format!("mov.b {},[W3+{}]", reg(r), reg(wb))),
             Acc::Prog { .. } => self.err("program memory cannot be written"),
         }
     }
@@ -335,7 +397,7 @@ impl<'p> G<'p> {
         match acc {
             Acc::Direct(a) => (a + k).is_multiple_of(2),
             Acc::W(_) => k == 0,
-            Acc::Reg { even } | Acc::Prog { even } => even && k.is_multiple_of(2),
+            Acc::Reg { even, .. } | Acc::Idx { even, .. } | Acc::Prog { even } => even && k.is_multiple_of(2),
         }
     }
     fn ld_word(&mut self, acc: Acc, k: u32, r: u8) {
@@ -347,7 +409,8 @@ impl<'p> G<'p> {
                     }
                 }
                 Acc::Direct(a) => self.i(format!("mov 0x{:X},{}", a + k, reg(r))),
-                Acc::Reg { .. } => self.i(format!("mov {},{}", Self::ind(k), reg(r))),
+                Acc::Reg { off, .. } => self.i(format!("mov {},{}", Self::ind(off + k), reg(r))),
+                Acc::Idx { wb, .. } => self.i(format!("mov [W3+{}],{}", reg(wb), reg(r))),
                 Acc::Prog { .. } => self.i(format!("tblrdl [W3{}],{}", if k == 0 { "" } else { "++" }, reg(r))),
             }
         } else {
@@ -368,7 +431,8 @@ impl<'p> G<'p> {
                     }
                 }
                 Acc::Direct(a) => self.i(format!("mov {},0x{:X}", reg(r), a + k)),
-                Acc::Reg { .. } => self.i(format!("mov {},{}", reg(r), Self::ind(k))),
+                Acc::Reg { off, .. } => self.i(format!("mov {},{}", reg(r), Self::ind(off + k))),
+                Acc::Idx { wb, .. } => self.i(format!("mov {},[W3+{}]", reg(r), reg(wb))),
                 Acc::Prog { .. } => self.err("program memory cannot be written"),
             }
         } else {
@@ -450,7 +514,8 @@ impl<'p> G<'p> {
                 self.i(format!("mov #0x{a:X},W4"));
                 self.i(format!("{op}.b [W4],#{b}"));
             }
-            Acc::Reg { .. } => self.i(format!("{op}.b [W3],#{b}")),
+            // `prep` leaves the whole address in W3
+            Acc::Reg { .. } | Acc::Idx { .. } => self.i(format!("{op}.b [W3],#{b}")),
             Acc::Prog { .. } => self.err("program memory cannot be written"),
         }
     }
@@ -498,6 +563,123 @@ impl<'p> G<'p> {
         }
     }
 
+    /// A byte or word that `ld_light` works out in one register: it is `simple`, or a few instructions on something that is.
+    fn light(&self, e: &Ex) -> bool {
+        let s = sz(e.w);
+        if s > 2 {
+            return false;
+        }
+        match &e.k {
+            ExK::Conv(x) => self.light(x),
+            ExK::Bin(BinKind::Shl | BinKind::Shr, x, n) => self.light(x) && n.as_const().is_some_and(|n| n > 0 && n < 8 * u32::from(s)),
+            ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor, x, c) => {
+                self.light(x) && c.as_const().is_some_and(|c| c & crate::ir::mask(e.w) < if s == 1 { 256 } else { 1024 })
+            }
+            ExK::Load(pl) if pl.bit.is_none() && pl.dbit.is_none() && self.racc(pl).is_none() => {
+                let (n, odd) = (pl.bytes(), self.p.odd_elems);
+                let word = match &pl.base {
+                    Base::Var(v) => (self.addr[*v] + pl.off).is_multiple_of(2) && !odd,
+                    Base::Ptr(_) => pl.idx.is_none() || pl.off.is_multiple_of(2) && !odd,
+                    _ => return false,
+                };
+                (n == 1 || n == 2 && word) && pl.idx.as_ref().is_none_or(|ix| sz(ix.w) == 2 && self.light(ix))
+            }
+            _ => self.simple(e),
+        }
+    }
+
+    /// Evaluates what is `light` into `W{r}` (2 or 5, or 0 when nothing is kept there), using `W3`, `W4` and `W6` beside it.
+    fn ld_light(&mut self, e: &Ex, r: u8) {
+        let s = sz(e.w);
+        let (bw, d) = (if s == 1 { ".b" } else { "" }, reg(r));
+        match &e.k {
+            ExK::Conv(x) => {
+                if s == 2 && sz(x.w) == 1 {
+                    self.widen(x, r);
+                } else {
+                    self.ld_light(x, r);
+                }
+            }
+            ExK::Bin(k @ (BinKind::Shl | BinKind::Shr), x, n) => {
+                let n = n.as_const().expect("a light shift");
+                let op = match (k, x.signed) {
+                    (BinKind::Shl, _) => "sl",
+                    (_, true) => "asr",
+                    (_, false) => "lsr",
+                };
+                if s == 1 && *k == BinKind::Shr {
+                    self.widen(x, r);
+                } else {
+                    self.ld_light(x, r);
+                }
+                self.i(format!("{op} {d},#{n},{d}"));
+            }
+            ExK::Bin(k, x, c) => {
+                let c = c.as_const().expect("a light constant") & crate::ir::mask(e.w);
+                let op = match k {
+                    BinKind::Add => "add",
+                    BinKind::Sub => "sub",
+                    BinKind::And => "and",
+                    BinKind::Or => "ior",
+                    _ => "xor",
+                };
+                self.ld_light(x, r);
+                self.i(format!("{op}{bw} #{c},{d}"));
+            }
+            ExK::Load(pl) if self.racc(pl).is_none() => {
+                let acc = match &pl.idx {
+                    // the index in the register the value goes to
+                    Some(ix) if self.reg_of(ix, 2).is_none() => {
+                        self.ld_light(ix, r);
+                        let even = match &pl.base {
+                            Base::Var(v) => {
+                                self.i(format!("mov #0x{:X},W3", self.addr[*v] + pl.off));
+                                (self.addr[*v] + pl.off).is_multiple_of(2)
+                            }
+                            Base::Ptr(v) => {
+                                self.i(format!("mov 0x{:X},W3", self.addr[*v]));
+                                self.add_imm(3, pl.off);
+                                pl.off.is_multiple_of(2)
+                            }
+                            _ => unreachable!(),
+                        };
+                        Acc::Idx { even: even && !self.p.odd_elems, wb: r }
+                    }
+                    _ => self.reach(pl, false, pl.bytes()),
+                };
+                self.rd(acc, pl.bytes(), r);
+            }
+            _ => self.ld_simple(e, r),
+        }
+    }
+
+    /// The byte `x` (`light`) in `W{r}`, sign- or zero-extended to a word: from its own register or through a pointer in one
+    /// instruction.
+    fn widen(&mut self, x: &Ex, r: u8) {
+        let (op, d) = (if x.signed { "se" } else { "ze" }, reg(r));
+        if let Some(a) = self.reg_of(x, 1) {
+            return self.i(format!("{op} {},{d}", reg(a)));
+        }
+        if let ExK::Load(pl) = &x.k
+            && pl.bit.is_none()
+            && pl.dbit.is_none()
+        {
+            match self.racc(pl) {
+                Some(Acc::Direct(a)) if r != 0 || a >= NEAR => {
+                    self.i(format!("mov #0x{a:X},W4"));
+                    return self.i(format!("{op} [W4],{d}"));
+                }
+                None if matches!(pl.base, Base::Ptr(_)) && pl.idx.is_none() && pl.off == 0 => {
+                    self.reach(pl, false, 1);
+                    return self.i(format!("{op} [W3],{d}"));
+                }
+                _ => {}
+            }
+        }
+        self.ld_light(x, r);
+        self.i(format!("{op} {d},{d}"));
+    }
+
     /// Keeps a 24-bit value sign- or zero-extended in its top word.
     fn norm_reg(&mut self, e: &Ex, r: u8) {
         if e.w == 24 {
@@ -510,12 +692,53 @@ impl<'p> G<'p> {
         }
     }
 
+    /// Whether it makes no difference when `e` is read: no volatile object, no device register and nothing through a pointer,
+    /// which may lead to either (the operands of an operator are read from left to right, `docs/DIALECT.md`).
+    fn order_free(&self, e: &Ex) -> bool {
+        fn through_pointer(e: &Ex) -> bool {
+            match &e.k {
+                ExK::Load(p) => matches!(p.base, Base::Ptr(_)) || p.sel().any(through_pointer),
+                ExK::Addr(p) => p.sel().any(through_pointer),
+                ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => through_pointer(x),
+                ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => through_pointer(a) || through_pointer(b),
+                ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => false,
+                ExK::Call(..) | ExK::StrEq(..) => true,
+            }
+        }
+        crate::ir::reread_safe(&self.p.vars, e) && !through_pointer(e)
+    }
+
     /// Evaluates `a` into `W0` and `b` into `W2` (with the high words in `W1` and `W3`).
     fn operands(&mut self, a: &Ex, b: &Ex) {
         let s = sz(a.w).max(sz(b.w));
         if self.simple(b) {
             self.ev(a);
             self.ld_simple(b, 2);
+        } else if self.light(b) {
+            self.ev(a);
+            self.ld_light(b, 2);
+        } else if let ExK::Conv(x) = &b.k
+            && b.w == 32
+            && self.light(x)
+        {
+            // a byte or word widened to 32 bits
+            self.ev(a);
+            if sz(x.w) == 1 {
+                self.widen(x, 2);
+            } else {
+                self.ld_light(x, 2);
+            }
+            self.i(if x.signed { "asr W2,#15,W3" } else { "clr W3" });
+        } else if !b.has_call() && (self.order_free(a) || self.order_free(b)) && (self.simple(a) || s <= 2 && self.light(a)) {
+            // `a` needs neither `W2` nor, for a 32-bit `b`, `W3`, and which is read first makes no difference: `b` first,
+            // and nothing to keep on the stack.
+            self.ev(b);
+            self.to_second(s);
+            if self.simple(a) {
+                self.ld_simple(a, 0);
+            } else {
+                self.ld_light(a, 0);
+            }
         } else {
             self.ev(a);
             self.push(s);
@@ -623,12 +846,16 @@ impl<'p> G<'p> {
             }
             ExK::Bin(k, a, b) => self.bin(*k, a, b, e),
             ExK::Conv(x) => {
-                self.ev(x);
                 let (ss, ds) = (sz(x.w), s);
-                if ds > ss {
-                    if ss == 1 {
+                if ds > ss && ss == 1 && self.light(x) {
+                    self.widen(x, 0);
+                } else {
+                    self.ev(x);
+                    if ds > ss && ss == 1 {
                         self.i(if x.signed { "se W0,W0" } else { "ze W0,W0" });
                     }
+                }
+                if ds > ss {
                     if ds == 4 {
                         if x.signed {
                             self.i("asr W0,#15,W1");
@@ -699,8 +926,8 @@ impl<'p> G<'p> {
             match self.tblp {
                 Some(t) => {
                     self.i(format!("mov 0x{t:X},W3"));
-                    self.i("tblrdl.b [W3],W0");
-                    self.i(format!("inc 0x{t:X}"));
+                    self.i("tblrdl.b [W3++],W0");
+                    self.i(format!("mov W3,0x{t:X}"));
                 }
                 None => self.need_tblp = true,
             }
@@ -724,7 +951,7 @@ impl<'p> G<'p> {
             self.i("rlc.b W0,W0");
             return;
         }
-        let acc = self.prep(pl, false);
+        let acc = self.reach(pl, false, pl.bytes());
         self.rd(acc, pl.bytes(), 0);
         self.norm(e);
     }
@@ -1104,17 +1331,25 @@ impl<'p> G<'p> {
             let acc = self.prep(pl, true);
             self.wr(acc, n, 0);
         } else if self.simple(e) {
-            // The address first (it uses W0), then the value.
-            let acc = self.prep(pl, true);
-            self.ld_simple(e, 0);
+            // The address first (it uses W0), then the value, in W2 when W0 still holds the index. (A 32-bit value takes
+            // W3 as well there: its place is never left as two registers.)
+            let acc = self.reach(pl, true, n.max(u32::from(sz(e.w))));
+            let r = if matches!(acc, Acc::Idx { wb: 0, .. }) { 2 } else { 0 };
+            self.ld_simple(e, r);
+            self.wr(acc, n, r);
+        } else if pl.idx.as_ref().is_none_or(|ix| self.light(ix)) && matches!(pl.base, Base::Ptr(_) | Base::Var(_) | Base::Abs { .. }) {
+            // Reaching the place leaves W0 and W1 alone.
+            self.ev(e);
+            let acc = self.reach(pl, true, n);
             self.wr(acc, n, 0);
         } else {
             let s = sz(e.w);
             self.ev(e);
             self.push(s);
-            let acc = self.prep(pl, true);
-            self.pop(0, s);
-            self.wr(acc, n, 0);
+            let acc = self.reach(pl, true, n.max(u32::from(s)));
+            let r = if matches!(acc, Acc::Idx { wb: 0, .. }) { 2 } else { 0 };
+            self.pop(r, s);
+            self.wr(acc, n, r);
         }
     }
 
@@ -1266,7 +1501,7 @@ impl<'p> G<'p> {
         match acc {
             Acc::W(_) => self.err("internal: a block of bytes in a register"),
             Acc::Direct(a) => self.i(format!("mov #0x{a:X},W3")),
-            Acc::Reg { .. } => {}
+            Acc::Reg { .. } | Acc::Idx { .. } => {}
             Acc::Prog { .. } => self.err("program memory cannot be written"),
         }
         if n > 1 {
@@ -2324,12 +2559,17 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     }
     for (i, v) in p.vars.iter().enumerate() {
         if let (Some(init), VarKind::Global) = (v.init, v.kind) {
-            for k in 0..v.bytes.min(4) {
-                let b = (init >> (8 * k)) & 0xFF;
-                if b != 0 {
-                    g.i(format!("mov #0x{b:X},W0"));
-                    g.i(format!("mov.b WREG,0x{:X}", addr[i] + k));
+            // A word at a time where the address is even. The stores reach all of RAM: `st_byte` goes through W4 past the
+            // 8 Kbytes a byte instruction names directly.
+            let (mut k, n) = (0, v.bytes.min(4));
+            while k < n {
+                let len = if n - k >= 2 && (addr[i] + k).is_multiple_of(2) { 2 } else { 1 };
+                let value = (init >> (8 * k)) & mask(8 * len as u8);
+                if value != 0 {
+                    g.i(format!("mov #0x{value:X},W0"));
+                    g.wr(Acc::Direct(addr[i] + k), len, 0);
                 }
+                k += len;
             }
         }
     }
