@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+* Smaller PIC16 programs of more than one 2K-word page: the page bits are now followed through programs that use pointers, a
+  `switch` with a jump table or a 32-bit signed division, where every `call` used to select its page. A program with a
+  pointer that may reach `PCLATH` (its own address, or one made from a number, not from a name) still does so.
+  16F18076: `bench.c` 3599 to 3319 words, `large.c` 5382 to 4980.
+* Smaller code for an index masked to a byte, `buf[head & 15]`: the index is worked in a byte. On the PIC18 18 to 28 bytes
+  a statement, and `bench.c` 5288 to 5258 bytes.
+
 ## 0.26.0
 
 * `-std=c23`: `auto a = 1, b = 2;` (the types must agree); bit-fields of `_BitInt` type; a structure defined again in an inner scope with the same members is the same type for pointer conversions (6.2.7); `__has_include`, `__has_c_attribute` and `__has_embed` may come out of a macro that `#if` expands.

@@ -834,6 +834,7 @@ impl Lower<'_> {
                 }
                 // an integer made into a pointer is a data address, whatever the pointer's kind (as before generic pointers existed)
                 let ex = conv(self.full(&v), 16, false);
+                self.core_pointers |= const_value(&ex).is_none_or(|a| a & 0xFFFF < 0x2000);
                 let ex = if to.is_generic() {
                     generic_of_data(ex)
                 } else {
@@ -1676,7 +1677,10 @@ impl Lower<'_> {
             }
             // a register or an object placed with `__at`: its address is a constant of data memory
             Loc::Rom(_) => unreachable!("a use of an object in program memory is a place through a generic pointer"),
-            Loc::Abs(a, _) => konst(i128::from(*a + lv.off), 16, false),
+            Loc::Abs(a, _) => {
+                self.core_pointers |= backend::ir::core_register(*a + lv.off, lv.ty.size().unwrap_or(1));
+                konst(i128::from(*a + lv.off), 16, false)
+            }
             Loc::Flash(f) => {
                 // a constant table: its address in program memory has bit 23 clear
                 let p = conv(Ex::new(ExK::FlashAddr(*f, lv.off), 32, false), 24, false);
@@ -1741,6 +1745,7 @@ impl Lower<'_> {
         if let Some(k) = v.k {
             self.check_constant_target(k, &pointee, q, span);
         }
+        self.note_number_address(&v);
         let direct = match &v.ex.k {
             ExK::Load(p)
                 if p.off == 0 && p.idx.is_none() && p.bit.is_none() && p.dbit.is_none() =>
@@ -1791,6 +1796,14 @@ impl Lower<'_> {
             name: "*".into(),
             bits: None,
         })
+    }
+
+    /// A pointer that is moved, indexed or read through while its value is a number, `((volatile uint8_t *)0)[x]`: it names no
+    /// object, so it may reach any register of the banked memory (`core_pointers`).
+    fn note_number_address(&mut self, p: &Val) {
+        if p.ty.is_pointer() && p.k.or_else(|| const_value(&p.ex)).is_some_and(|a| a & 0xFFFF < 0x2000) {
+            self.core_pointers = true;
+        }
     }
 
     /// The generic pointer value of program memory address `a`. The PIC16 reads program memory through its FSRs at the
@@ -3107,6 +3120,9 @@ impl Lower<'_> {
             let nw = conv(l.full(n), pw, false);
             crate::vla::scaled(nw, size, pw)
         };
+        for p in [&a, &b] {
+            self.note_number_address(p);
+        }
         match op {
             BinOp::Add | BinOp::Sub => {
                 if a.ty.is_pointer() && b.ty.is_integer() {

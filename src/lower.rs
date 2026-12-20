@@ -282,6 +282,8 @@ pub struct Lower<'a> {
     pub(crate) literals: HashSet<usize>,
     /// An array of elements of an odd size that hold a word was declared (`ir::Program::odd_elems`).
     odd_elems: bool,
+    /// A pointer may hold the address of a core register (`ir::Program::core_pointers`).
+    pub(crate) core_pointers: bool,
     /// Depth of the expression being lowered.
     pub(crate) rdepth: u32,
     pub(crate) failed: bool,
@@ -418,6 +420,7 @@ impl<'a> Lower<'a> {
             has_int24: false,
             literals: Default::default(),
             odd_elems: false,
+            core_pointers: false,
             rdepth: 0,
             failed: false,
             vla_save: Vec::new(),
@@ -957,6 +960,8 @@ impl<'a> Lower<'a> {
         }
         let flexible = members.iter().any(|m| matches!(m.ty, CTy::Array(_, Len::Unknown)))
             || a.is_union && members.iter().any(|m| m.ty.has_flexible());
+        // the bytes of a pointer in a union may be written as a number
+        self.core_pointers |= a.is_union && members.len() > 1 && members.iter().any(|m| m.ty.holds_pointer());
         // the dsPIC33 aligns a member of two bytes or more to an even address, and a structure's size is a multiple of its
         // alignment, as XC-DSC lays it out
         let word = self.dev.device.family == "dspic33";
@@ -5702,6 +5707,7 @@ impl<'a> Lower<'a> {
             reserved: self.at_ranges,
             has_int24: self.has_int24,
             odd_elems: self.odd_elems,
+            core_pointers: self.core_pointers,
             flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false,
             exported: self.links.external_vars(),
             structs: Default::default(),

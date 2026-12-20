@@ -518,6 +518,11 @@ pub struct Program {
     /// one starts at an odd address, as does what a pointer to it reaches. The dsPIC33, which reads a word only at an
     /// even address, then moves words byte by byte wherever it cannot tell that the address is even.
     pub odd_elems: bool,
+    /// Some pointer may reach a core register (`core_register`): one was made from its address, or from a number (a cast, an
+    /// access based on a null pointer, a union with a pointer in it). Without it every pointer was made from the
+    /// name of an object or of another register, inside which C keeps it, and the page bits of the enhanced mid-range core are
+    /// the compiler's own.
+    pub core_pointers: bool,
     /// Every program-memory address fits 16 bits (a PIC18 with at most 64 KB of program memory, or an enhanced mid-range
     /// part, whose FSR value for a program word is its address with bit 15 set), so a pointer that only ever holds such
     /// addresses is kept in two bytes (`opt::pointer_spaces`).
@@ -530,6 +535,25 @@ pub struct Program {
     /// Some pointers are one byte (`opt::narrow_bytes`): the low byte of an address, with the high byte of every constant table
     /// the same. The tables (`flash`) are laid out together and must not cross a 256-byte page.
     pub flash_pool: bool,
+}
+
+/// Whether any of the `bytes` bytes at data address `addr` of the enhanced mid-range core is `INDF0`, `INDF1`, `PCL` or
+/// `PCLATH` (offsets 0, 1, 2 and 10 of every bank) or in the last bank, which has the shadow registers and the stack: bank 31
+/// of the parts with 32 banks (`PCLATH_SHAD` at 0xFE7 on the PIC16F183xx), bank 63 of the others. Above the banks there are only the linear view of the general-purpose RAM and program memory.
+pub fn core_register(addr: u32, bytes: u32) -> bool {
+    (addr..addr.saturating_add(bytes.max(1))).take(0x2000).any(|a| a < 0x2000 && (matches!(a & 0x7F, 0 | 1 | 2 | 10) || matches!(a >> 7, 31 | 63)))
+}
+
+#[cfg(test)]
+#[test]
+fn core_registers_are_found_in_every_bank_and_not_above_them() {
+    for a in [0, 1, 2, 10, 0x8A, 0xFE7, 0x1FE7, 0x1FEF] {
+        assert!(core_register(a, 1), "{a:#x}");
+    }
+    for a in [3, 9, 11, 12, 0x70, 0x20, 0x2000, 0x200A, 0x8000, 0xFFFF] {
+        assert!(!core_register(a, 1), "{a:#x}");
+    }
+    assert!(core_register(9, 2) && core_register(0x7F, 2) && !core_register(11, 4) && !core_register(0x1F70, 16));
 }
 
 impl Place {

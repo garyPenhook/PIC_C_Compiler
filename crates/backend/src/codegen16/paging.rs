@@ -16,8 +16,9 @@ pub(super) fn trackable(items: &[Item], p: &Program, tgt: &Target, objs: &[Obj],
                 let op = t.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
                 let skip_safe = !matches!(op.as_str(), "btfsc" | "btfss" | "decfsz" | "incfsz")
                     || next_is_single_instruction(&items[i + 1..]);
-                skip_safe && !matches!(op.as_str(), "brw" | "callw" | "movlp" | "goto" | "call" | "fcall" | "ljmp")
-                    && (!matches!(it, Item::Raw(_)) || !matches!(op.as_str(), "bra" | "reset"))
+                // a generated `brw` enters the run of `bra` after it, which the flow follows
+                skip_safe && !matches!(op.as_str(), "callw" | "movlp" | "goto" | "call" | "fcall" | "ljmp")
+                    && (!matches!(it, Item::Raw(_)) || !matches!(op.as_str(), "bra" | "brw" | "reset"))
             }
             _ => true,
         })
@@ -32,6 +33,8 @@ fn next_is_single_instruction(items: &[Item]) -> bool {
                 1 => return true,
                 _ => return false,
             },
+            // one word as long as it is near; `assemble16_tracked` gives up when it is not
+            Item::Br(Cc::Always, _) => return true,
             _ => return false,
         }
     }

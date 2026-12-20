@@ -491,7 +491,7 @@ fn assemble16_inner(items: &[Item], start: u32, multipage: bool, tracking: bool)
     let mut labels: HashMap<String, u32> = HashMap::default();
     loop {
         rounds += 1;
-        if tracking && rounds > 64 { return assemble16_inner(items, start, multipage, false); }
+        if tracking && rounds > 256 { return assemble16_inner(items, start, multipage, false); }
         labels.clear();
         let mut pc = start;
         let mut at = vec![0u32; items.len()];
@@ -532,7 +532,17 @@ fn assemble16_inner(items: &[Item], start: u32, multipage: bool, tracking: bool)
             continue;
         }
         if tracking {
-            let next = page16::selections(items, &long, &labels);
+            // a far branch after a skip would be two words, of which the skip passes over one
+            if (0..items.len()).any(|i| long[i] && matches!(&items[i], Item::Br(Cc::Always, _)) && page16::after_skip(items, i)) {
+                return assemble16_inner(items, start, multipage, false);
+            }
+            let mut next = page16::selections(items, &long, &labels);
+            // Leaving out a selection moves the code, which can put a routine on another page and make the selection needed
+            // again, for ever. After some rounds one that is made is kept (it selects the page the call needs, so it is
+            // never wrong): the layout then only grows, and settles.
+            if rounds > 16 {
+                next.iter_mut().zip(&pages).for_each(|(n, p)| *n |= *p);
+            }
             if next != pages { pages = next; continue; }
         }
         let words = pc - start;

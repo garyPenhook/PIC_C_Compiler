@@ -32,7 +32,6 @@ const unsigned long quotients[18] = {
 volatile unsigned int bad, sum;
 volatile unsigned char done;
 
-/* a union, not a pointer: a program that goes through pointers has its pages selected at every call anyway */
 typedef union { float f; unsigned long u; } word;
 
 /* bulk, to make the program longer than the first page */

@@ -244,7 +244,29 @@ C promotes to `int`, and some shapes are not narrowed back.
   `low_byte_suffices` in `opt/byte_range.rs` is the place to look.
 * **Indexes**: `x & 15` fits a byte whatever `x` is, so the multiply by the element size can too.
 
+## Second review, 2026-12-20 (cpic 0.26.0)
+
+Items 12 and 13 were built on 2026-12-20. The others are open.
+
+| # | Opportunity | Parts | Saving | How sure |
+|---|---|---|---|---|
+| 12 | Page selections in programs with pointers, `brw` or a signed 32-bit division (built) | PIC16 over 2K words | 278 words (`bench.c`), 402 (`large.c`) | measured |
+| 13 | An index masked to a byte worked in a byte (built) | PIC18 | 18 to 28 bytes a statement, 30 in `bench.c` | measured |
+| 14 | Initial values of arrays copied from a table, as the PIC18 does (`data_images`) | PIC16 | 24 words for 48 bytes of values, none for 24 bytes | rewritten source |
+| 15 | Initialised single variables in the same table | PIC18 | 44 bytes for twelve 16-bit variables | rewritten source |
+| 16 | `*p++ = x` without a copy of the old pointer in a temporary | PIC18, PIC16 | 0 to 8 bytes; from 5 words saved to 1 lost | rewritten source |
+| 17 | dsPIC33: `[Wn+Wb]` and `[Wn+lit]` addressing, zero-extending moves, pointers not loaded again | dsPIC33 | at most about 164 of 3507 words (`large.c`), 74 of 2349 (`bench.c`) | counted |
+
+* Item 14 is for the larger tables: the loop costs about as much as 24 bytes of stores.
+* Item 17: the two addressing modes are in DS70005399D, Table 4-15 (pp. 55-56). 71 `push`/`pop` pairs in `large.c` could
+  go as well where a register is free.
+
 ## Looked at and not recommended
+
+* **PIC16 constant tables after all the code**, to leave the lower pages to the code: `large.c` got about 175 words larger,
+  because the shared blocks then straddle two pages.
+* **Signed compares by the N and OV flags** on the PIC18: the MDB simulator gives OV = 0 for `SUBWFB` of 0x80 - 0x7F with
+  borrow (see `codegen.rs`).
 
 * **Sharing the ends of string literals** (`"error"` inside `"io error"`): the tested pair was 4 bytes larger on the PIC18
   and 1 word smaller on the PIC16.

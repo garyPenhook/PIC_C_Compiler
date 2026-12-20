@@ -4138,11 +4138,11 @@ pub fn without_write_only(p: &Program, names: &HashSet<String>) -> Option<Progra
 /// its interrupt shadow, indirect registers, pointer parameters and register aliases. The
 /// emitted raw assembly must be checked separately by the code generator.
 pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> bool {
-    struct Uses { bad: bool, special: Vec<u32> }
+    struct Uses { bad: bool, pointers: bool, special: Vec<u32> }
     impl Uses {
         fn access(&mut self, pl: &Place, bytes: u32) {
             match &pl.base {
-                Base::Ptr(_) => self.bad = true,
+                Base::Ptr(_) => self.bad |= self.pointers,
                 Base::Abs { addr, name } => {
                     self.bad |= pl.idx.is_some() || crate::ir::indirect_sfr(name)
                         || (0..bytes).any(|off| {
@@ -4168,7 +4168,7 @@ pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> 
             }
         }
     }
-    let mut uses = Uses { bad: false, special: tgt.sfr.iter().filter(|(n, _)| n.to_ascii_uppercase().starts_with("PCL")).map(|(_, &a)| a).collect() };
+    let mut uses = Uses { bad: false, pointers: p.core_pointers, special: tgt.sfr.iter().filter(|(n, _)| n.to_ascii_uppercase().starts_with("PCL")).map(|(_, &a)| a).collect() };
     w_block(&mut uses, &p.main.body);
     for f in &p.funcs { w_block(&mut uses, &f.body); }
     !uses.bad
@@ -6878,7 +6878,7 @@ mod local_storage_tests {
             body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
                 assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
             span: Default::default(), reg: false, no_inline: true };
-        Program { exported: Default::default(), reserved: Vec::new(), has_int24: false, odd_elems: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
+        Program { exported: Default::default(), reserved: Vec::new(), has_int24: false, odd_elems: false, core_pointers: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
             vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
                 kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
                 by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None }).collect(),
@@ -6954,7 +6954,9 @@ mod local_storage_tests {
         let mut p = fixture();
         let mut ptr = place(0); ptr.base = Base::Ptr(0);
         p.main.body.push(assign(2, Ex::new(ExK::Load(ptr), 16, false)));
-        assert!(!preserves_page_zero(&p, &tgt));
+        assert!(preserves_page_zero(&p, &tgt), "a pointer to an object");
+        p.core_pointers = true;
+        assert!(!preserves_page_zero(&p, &tgt), "a pointer that may hold any address");
         let mut p = fixture();
         let mut port = place(0); port.ty = crate::types::BYTE; port.base = Base::Abs { addr: 12, name: "PORTA".into() };
         p.main.body.push(assign(2, Ex::new(ExK::Load(port), 8, false)));

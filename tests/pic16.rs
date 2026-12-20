@@ -97,7 +97,7 @@ const LARGE: &[&str] = &[
     "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "critical", "snprintf", "vsnprintf_int", "own_vprintf", "regptr", "xchdr", "blink",
     "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "narrow_opts", "float_alias", "float_chain", "ll", "ll2", "ll_const",
     "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "float_recursion", "review_misc", "stdlib", "stdlib_end", "string",
-    "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp", "byte_range", "vm_types", "ptr_elem",
+    "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp", "byte_range", "mask_index", "vm_types", "ptr_elem",
 ];
 
 #[test]
@@ -119,6 +119,31 @@ fn float_routines_keep_page_tracking() {
     let count = |ops: &[&str]| text.lines().filter(|l| l.split_whitespace().next().is_some_and(|w| ops.contains(&w))).count();
     let (selects, transfers) = (count(&["movlp"]), count(&["call", "goto"]));
     assert!(count(&["goto"]) + count(&["call"]) > 0 && selects * 2 < transfers, "{selects} movlp for {transfers} call and goto");
+}
+
+/// A program of several pages that goes through pointers, a jump table, a 32-bit signed division and an interrupt routine
+/// has its pages followed. One with a pointer that may
+/// reach `PCLATH` selects the page at every call.
+#[test]
+fn pointers_keep_page_tracking_unless_one_may_reach_pclath() {
+    let path = program("paged_ptr");
+    run(vec![("paged_ptr".into(), "16F18076".into())], false);
+    let dir = common::scratch("pic16-paged-ptr");
+    let built = |extra: &[&str]| {
+        let hex = common::cpic_build_for("16F18076", &path, &dir, extra).unwrap();
+        let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+        let count = |ops: &[&str]| text.lines().filter(|l| l.split_whitespace().next().is_some_and(|w| ops.contains(&w))).count();
+        assert_eq!(count(&["brw"]), 1, "{extra:?}: the jump table");
+        (count(&["movlp"]), count(&["call", "goto"]))
+    };
+    for extra in [&[][..], &["-DNAMED"]] {
+        let (selects, transfers) = built(extra);
+        assert!(selects > 0 && selects * 4 < transfers, "{extra:?}: {selects} movlp for {transfers} call and goto");
+    }
+    for extra in ["-DCORE", "-DSHADOW", "-DNUMBER", "-DCAST", "-DPEEK", "-DSUM", "-DFIXED", "-DOVERLAY", "-DPUN"] {
+        let (selects, transfers) = built(&[extra]);
+        assert_eq!(selects, transfers, "{extra}: a pointer that may reach PCLATH");
+    }
 }
 
 /// `#pragma config` writes the configuration words, from 8007h on (a word is two bytes of the hex file at twice its

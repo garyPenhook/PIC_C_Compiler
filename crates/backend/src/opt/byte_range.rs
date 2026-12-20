@@ -306,7 +306,8 @@ impl Pass<'_> {
         }
     }
 
-    /// A sum wider than a byte that stays in one, as the byte sum widened.
+    /// A sum wider than a byte that stays in one, as the byte sum widened; or a value masked to a byte (`i & 15`), which needs
+    /// only the low byte of `i` whatever `i` is.
     fn narrowed(&self, env: &Env, e: &Ex) -> Option<Ex> {
         // Widening on the way to `e` leaves a value of 0 to 255 as it is.
         let mut x = e;
@@ -315,6 +316,15 @@ impl Pass<'_> {
             && i.w > 8
         {
             x = i;
+        }
+        if x.w > 8
+            && let ExK::Bin(BinKind::And, a, b) = &x.k
+            && let Some((v, m)) = b.as_const().map(|m| (a, m)).or_else(|| a.as_const().map(|m| (b, m)))
+            && m <= 0xFF
+            && self.low_byte_suffices(v)
+        {
+            let byte = Ex::new(ExK::Bin(BinKind::And, Box::new(low8(v, self.vars)), Box::new(Ex::konst(m, 8, false))), 8, false);
+            return Some(Ex::new(ExK::Conv(Box::new(byte)), e.w, e.signed));
         }
         if x.w <= 8 || !matches!(x.k, ExK::Bin(BinKind::Add | BinKind::Sub, ..)) {
             return None;

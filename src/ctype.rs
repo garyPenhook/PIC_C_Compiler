@@ -451,6 +451,13 @@ impl CTy {
     }
     /// A pointer to a function. It holds a small number that names the function (0 is null), not an address: a call
     /// through it is a call of the dispatcher of its signature, which calls the function that has that number.
+    /// Whether it is, or has an element or a member that is, a pointer to an object.
+    pub fn holds_pointer(&self) -> bool {
+        match self.base_elem() {
+            CTy::Agg(t) => t.def.borrow().as_ref().is_some_and(|d| d.members.iter().any(|m| m.ty.holds_pointer())),
+            t => t.is_pointer() && !t.is_fnptr(),
+        }
+    }
     pub fn is_fnptr(&self) -> bool {
         matches!(self, CTy::Ptr(p, _) if matches!(**p, CTy::Func(_)))
     }

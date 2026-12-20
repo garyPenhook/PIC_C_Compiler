@@ -206,8 +206,10 @@ What differs from the PIC18 file:
   bit 15 set reads program memory, so `(high (C_tab)) | 0x80` puts the table's address into `FSR0H` with that bit set
   (DS40001795K 4.1.1.2). The same tables serve generic pointers (section 5.3.8.2).
 * **Banks.** A direct access to banked RAM or an SFR is preceded, where the bank changes, by `movlb`; the operand carries the
-  low seven bits of the address only. Calls in a program of more than one 2K-word page are preceded by `movlp`, which sets
-  `PCLATH`.
+  low seven bits of the address only. A call in a program of more than one 2K-word page is preceded by `movlp`, which sets
+  `PCLATH`, where the page is not selected already. A program with a pointer that may reach `PCLATH` (made
+  from its address, from a number such as `(volatile uint8_t *)0x0C`, or in a union) selects the page at every call; one made from the name of
+  an object or of another register, `&LATA`, does not count.
 
 ## 6.8 The dsPIC33 file
 

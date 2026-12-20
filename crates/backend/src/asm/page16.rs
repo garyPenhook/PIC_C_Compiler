@@ -28,6 +28,11 @@ fn selected(it: &Item, long: bool) -> bool {
     matches!(it, Item::Call(_)) || (long && matches!(it, Item::Br(..) | Item::SkipBr(..)))
 }
 
+/// Whether the instruction before `items[i]` can skip it: a skip passes over one word.
+pub(super) fn after_skip(items: &[Item], i: usize) -> bool {
+    items[..i].iter().rev().find(|it| super::size16(it, false, false) > 0).is_some_and(skipped)
+}
+
 pub(super) fn selections(items: &[Item], long: &[bool], labels: &HashMap<String, u32>) -> Vec<bool> {
     let n = items.len();
     let mut index = HashMap::default();
@@ -58,6 +63,17 @@ pub(super) fn selections(items: &[Item], long: &[bool], labels: &HashMap<String,
                     out.push(j);
                 }
             }
+        }
+        if matches!(&items[i], Item::Ins(t) if mnemonic(t) == "brw") {
+            // any entry of the jump table that follows, a run of `bra`
+            for j in i + 1..n {
+                if relative(&items[j]).is_some() {
+                    out.push(j);
+                } else if super::size16(&items[j], long[j], true) > 0 {
+                    break;
+                }
+            }
+            return out;
         }
         if !terminal(&items[i]) && !matches!(&items[i], Item::Br(Cc::Always, _)) && relative(&items[i]).is_none() {
             if i + 1 < n {
@@ -207,6 +223,27 @@ mod tests {
             ins("return"),
         ];
         assert!(selections(&items, &vec![false; items.len()], &labs())[6]);
+    }
+    #[test]
+    fn a_jump_table_reaches_every_entry_and_nothing_after_it() {
+        // the entry through `bra TWO` comes from page 1, the other from page 0: the call at JOIN has to select
+        let table = |two: &str| {
+            let items = vec![
+                ins("brw"), ins("bra ONE"), ins("bra TWO"),
+                label("ONE"), ins("bra JOIN"),
+                label("TWO"), call(two), ins("bra JOIN"),
+                label("JOIN"), call("A"), ins("return"),
+                label("A"), ins("return"), label("B"), ins("return"),
+            ];
+            selections(&items, &vec![false; items.len()], &labs())
+        };
+        assert!(table("B")[6] && table("B")[9]);
+        assert!(!table("A")[6] && !table("A")[9]);
+    }
+    #[test]
+    fn a_skip_is_found_across_labels_but_not_across_words() {
+        let items = vec![ins("btfss __D1, 0"), Item::Fence, Item::Br(Cc::Always, "A".into()), Item::Br(Cc::Always, "A".into()), label("A")];
+        assert!(after_skip(&items, 2) && !after_skip(&items, 3) && !after_skip(&items, 0));
     }
     #[test]
     fn assembler_recomputes_layout_after_removing_page_selections() {
