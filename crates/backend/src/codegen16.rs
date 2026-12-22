@@ -683,7 +683,7 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             Some(vs) => objs.iter().enumerate().filter(|(i, _)| *i < nvars && vs.contains(i)).map(|(_, o)| o.name.clone()).collect(),
             None => plain.keys().cloned().collect(),
         };
-        let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: vec![], shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default() });
+        let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default() });
         let items = opt::drop_idle_movlb(items);
         let items = opt::drop_redundant_movlb(items);
         opt::drop_redundant_movlb(opt::drop_idle_movlb(items))
@@ -704,19 +704,30 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     };
     // Repeated instruction runs into shared blocks, kept only when the whole image (with its paging) is smaller. A run
     // that does not end in a call costs a hardware-stack level while it runs, so those need three levels to spare.
-    let items = if tgt.opt && !p.speed {
-        let plain = stack_levels + 3 <= tgt.hw_stack;
-        let mut best = (build(&items).words, None);
-        for price in [1, 2] {
-            let out = crate::outline::outline_core(items.clone(), plain, price, crate::outline::Core::Pic16);
-            let w = build(&out).words;
-            if w < best.0 {
-                best = (w, Some(out));
+    let share = |items: &[Item]| -> (u32, Vec<Item>) {
+        let mut best = (build(items).words, items.to_vec());
+        if tgt.opt && !p.speed {
+            let plain = stack_levels + 3 <= tgt.hw_stack;
+            for price in [1, 2] {
+                let out = crate::outline::outline_core(items.to_vec(), plain, price, crate::outline::Core::Pic16);
+                let w = build(&out).words;
+                if w < best.0 {
+                    best = (w, out);
+                }
             }
         }
-        best.1.unwrap_or(items)
-    } else {
-        items
+        best
+    };
+    // An index into a table that lies in one page needs no carry; the smaller image is kept, as on the PIC18.
+    let items = match if tgt.opt && !tgt.linked_modules { crate::tables::drop_index_carry16(&items) } else { None } {
+        Some((alt, need)) => {
+            let ((_, alt), (words, plain)) = crate::opt::both(|| share(&alt), || share(&items));
+            match crate::tables::in_page16(alt, &need, &|v| build(v).labels) {
+                Some(alt) if build(&alt).words < words => alt,
+                _ => plain,
+            }
+        }
+        None => share(&items).1,
     };
     let mut asmd = build(&items);
     // Tables that hold addresses of other tables (`FlashObj::relocs`): a word of the table holds one byte of the address

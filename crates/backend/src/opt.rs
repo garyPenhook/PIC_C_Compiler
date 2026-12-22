@@ -649,7 +649,7 @@ fn w_block<V: Visit>(v: &mut V, b: &[S]) {
             }
             St::Save { body, .. } => w_block(v, body),
             St::DelayUs(e) | St::DelayMs(e) => w_ex(v, e),
-            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Inert(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
             St::FlashSeek(_, _, e) => {
                 if let Some(e) = e {
                     w_ex(v, e);
@@ -762,7 +762,7 @@ fn m_stmt(s: &mut S, f: &mut dyn FnMut(&mut Ex)) {
         }
         St::Save { body, .. } => m_block(body, f),
         St::DelayUs(e) | St::DelayMs(e) => m_ex(e, f),
-        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Inert(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
         St::FlashSeek(_, _, e) => {
             if let Some(e) = e {
                 m_ex(e, f);
@@ -822,6 +822,8 @@ fn fold(e: &mut Ex) {
             *e = Ex::new(ExK::Cmp(*k, Box::new(narrow(a)), Box::new(narrow(b))), w, signed);
             return;
         }
+        // The address of an object is not null, wherever it lies.
+        ExK::Cmp(k @ (CmpKind::Eq | CmpKind::Ne), a, b) if a.w == 16 && b.as_const() == Some(0) && known_ptr::address_of(a).is_some() => Some(u32::from(*k == CmpKind::Ne)),
         ExK::Cmp(k, a, b) if a.w == b.w => match (a.as_const(), b.as_const()) {
             (Some(x), Some(y)) => {
                 let s = a.signed || b.signed;
@@ -3396,6 +3398,7 @@ fn value_writes(b: &[S], vars: &[Var], vals: &mut HashMap<VarId, HashSet<u32>>) 
             | St::DelayUs(_)
             | St::DelayMs(_)
             | St::DelayCycles(_)
+            | St::Inert(_)
             | St::Halt
             | St::Int { .. } => {}
         }
@@ -4037,6 +4040,26 @@ fn flash_walk(p: &mut Program) -> bool {
     changed
 }
 
+/// `asm("clrwdt")` and the like as [`St::Inert`]: one such line would otherwise keep whole passes off the program.
+fn plain_asm(p: &mut Program) {
+    fn block(b: &mut Vec<S>) {
+        for mut s in std::mem::take(b) {
+            for sub in blocks_mut(&mut s.st) {
+                block(sub);
+            }
+            match s.st {
+                St::Asm(ref lines) if !lines.is_empty() && lines.iter().all(|l| ["nop", "clrwdt", "sleep"].iter().any(|k| l.trim().eq_ignore_ascii_case(k))) => {
+                    b.extend(lines.iter().map(|l| S { st: St::Inert(l.trim().to_ascii_lowercase()), span: s.span }));
+                }
+                _ => b.push(s),
+            }
+        }
+    }
+    for (_, body) in all_bodies(p) {
+        block(body);
+    }
+}
+
 /// The variables an interrupt handler, a routine C calls, or anything they call reads or writes: another flow of control
 /// can see these between two instructions of the main program, so a pass must not park a half-computed value in one.
 /// `None` when that is unknown for any of them (raw assembly, access through a pointer or `ByRef`, C or register-call
@@ -4182,6 +4205,7 @@ pub(crate) mod byte_range;
 pub use byte_range::narrow_bounded_sums;
 mod duplicate;
 pub(crate) mod regvars;
+mod known_ptr;
 mod one_space;
 mod unused_data;
 pub use unused_data::drop_unused_data;
@@ -6214,6 +6238,7 @@ fn specialize_best<B: Send>(p: &mut Program, size: &Size<B>) -> Option<(Program,
 }
 
 pub fn optimize(p: &mut Program, share_results: bool) {
+    plain_asm(p);
     optimize_core(p);
     // (once the pointers that reach one space only are known: those keep the arm made for it)
     if p.seek_sum && one_space::one_space(p) {
@@ -6419,7 +6444,9 @@ fn optimize_core(p: &mut Program) {
         changed |= pointer_spaces(p);
         changed |= specialize_literals(p);
         changed |= specialize_const_arrays(p);
+        changed |= known_ptr::main_locals(p);
         changed |= propagate_ref_params(p);
+        changed |= known_ptr::known_locals(p);
         fold_all(p);
         changed |= const_result_calls(p);
         changed |= eval_pure_calls(p);

@@ -617,8 +617,8 @@ fn an_object_whose_address_is_taken_is_not_at_address_0() {
     let src = dir.join("z.c");
     std::fs::write(
         &src,
-        "volatile unsigned char x;\nvoid f(volatile unsigned char *p) { if (p) *p = 3; }\n\
-         int main(void) { for (;;) { x++; x++; x++; f(&x); } }\n",
+        "volatile unsigned char x, y;\nvoid f(volatile unsigned char *p) { if (p) *p = 3; }\n\
+         int main(void) { for (;;) { x++; x++; x++; f(y ? &x : 0); } }\n",
     )
     .unwrap();
     let out = dir.join("z.hex");

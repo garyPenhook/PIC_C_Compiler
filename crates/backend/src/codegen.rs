@@ -794,7 +794,7 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
             }
             St::DelayUs(e) | St::DelayMs(e) => ex_calls(e, out),
             St::Save { body, .. } => stmt_calls(body, out),
-            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Inert(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
             St::FlashSeek(_, _, e) => {
                 if let Some(e) = e {
                     ex_calls(e, out);
@@ -5885,6 +5885,8 @@ impl<'p> Gen<'p> {
                 }
                 self.bsr = None;
             }
+            // (`nop` as a raw line: it is there for its time, so nothing may be shared or moved around it)
+            St::Inert(l) => self.items.push(if l == "nop" { Item::Raw(Ins::new(l.clone())) } else { Item::Ins(Ins::new(l.clone())) }),
             St::DelayUs(e) => self.delay(e, false),
             St::DelayMs(e) => self.delay(e, true),
             St::DelayCycles(n) => {

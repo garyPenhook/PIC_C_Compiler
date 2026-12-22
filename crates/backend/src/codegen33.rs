@@ -1817,6 +1817,7 @@ impl<'p> G<'p> {
             }
             St::DelayUs(e) => self.delay(e, false),
             St::DelayMs(e) => self.delay(e, true),
+            St::Inert(l) => self.out.push(format!("        {l}")),
             St::DelayCycles(n) => self.spin(*n),
             St::Halt => self.bra("", "__halt"),
         }

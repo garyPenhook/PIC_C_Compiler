@@ -367,6 +367,8 @@ impl<'p> G<'p> {
                 }
                 self.bsr = None;
             }
+            // (`nop` as a raw line: it is there for its time, so nothing may be shared or moved around it)
+            St::Inert(l) => self.items.push(if l == "nop" { Item::Raw(Ins::new(l.clone())) } else { Item::Ins(Ins::new(l.clone())) }),
             St::DelayUs(e) => self.delay(e, false),
             St::DelayMs(e) => self.delay(e, true),
             St::DelayCycles(n) => {

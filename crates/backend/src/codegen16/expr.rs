@@ -1655,6 +1655,15 @@ impl<'p> G<'p> {
                 return;
             }
         }
+        // An unsigned value of more than a byte against a constant, with the constant subtracted from the value where it is: `x > K` as
+        // `x >= K + 1` (and `x <= K` as `x < K + 1`), so that the constant is never built in RAM.
+        let (kind, a, b) = if !signed && w > 8 && self.tgt.opt && a.as_const().is_some() && b.as_const().is_none() { (kind.swap(), b, a) } else { (kind, a, b) };
+        let (kind, b) = match (kind, b.as_const().map(|k| k & mask(w))) {
+            (CmpKind::Gt | CmpKind::Le, Some(k)) if !signed && w > 8 && self.tgt.opt && k != mask(w) => {
+                (if kind == CmpKind::Gt { CmpKind::Ge } else { CmpKind::Lt }, Ex::konst(k + 1, w, false))
+            }
+            _ => (kind, b),
+        };
         match kind {
             CmpKind::Eq | CmpKind::Ne => self.eq_jump(&a, &b, target, kind == CmpKind::Eq),
             _ if w == 8 && !signed => self.cmp8(kind, a, b, target),
@@ -1829,8 +1838,9 @@ impl<'p> G<'p> {
             && let ExK::Load(p) = &x.k
             && self.simple(x)
             && p.width() == x.w
-            && matches!(p.base, Base::Var(v) if !self.p.vars[v].volatile)
+            && matches!(p.base, Base::Var(v) if !signed || !self.p.vars[v].volatile)
         {
+            // (a `volatile` one is read once a byte, low byte first, as a copy of it would be)
             let m = self.place_mem(p).expect("simple place");
             let top = self.a(n - 1);
             if signed {
@@ -1838,7 +1848,13 @@ impl<'p> G<'p> {
                 self.ins("xorlw 0x80");
                 self.fo("movwf", &top);
             }
-            for i in 0..n {
+            // Subtracting the zero bytes at the low end of a constant borrows nothing: the first other byte starts the subtraction.
+            let whole = matches!(p.base, Base::Var(v) if self.p.vars[v].volatile);
+            let first = match y.as_const() {
+                Some(k) if !signed && !whole => (0..n - 1).take_while(|&i| (k >> (8 * i)) & 0xFF == 0).count() as u32,
+                _ => 0,
+            };
+            for i in first..n {
                 let s = self.opd_byte(&yo, i);
                 self.ld_w(&s);
                 let flipped = signed && i == n - 1;
@@ -1846,7 +1862,7 @@ impl<'p> G<'p> {
                     self.ins("xorlw 0x80");
                 }
                 let xm = if flipped { top.clone() } else { m.at(i) };
-                self.fop(if i == 0 { "subwf" } else { "subwfb" }, &xm, "w");
+                self.fop(if i == first { "subwf" } else { "subwfb" }, &xm, "w");
             }
             return;
         }

@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+* Smaller code, measured on five more peripheral programs (`benchmarks/periph`: EEPROM log, power stage, meter, software
+  protocols, front panel). The nine programs together: 18F27Q10 6318 to 6184 bytes, 16F18076 3898 to 3753 words. Most of it
+  is in `nvm_log.c`, 790 to 692 bytes and 495 to 412 words. `large.c` is 18 bytes larger on the PIC18 (8656 to 8674) and 13
+  words smaller on the PIC16. What changed:
+  * A pointer that only ever holds the address of one object, `uint8_t *p = (uint8_t *)&cfg;`, or a parameter that is always
+    given the same local of `main`, is not kept: the object is used by name, and a null test of its address is decided.
+  * `NOP()`, `CLRWDT()` and `SLEEP()` no longer keep other optimisations off the program.
+  * PIC16: a 16 or 32-bit unsigned value is compared with a constant where it is; a byte that a routine returns is taken from
+    `WREG`; an index into a table that lies in one 256-word page needs no carry.
+  * PIC18 and PIC16: shorter instructions for a choice between two constants, a 16-bit step by one, and single-bit masks; on
+    the PIC18 also for `a * k + b` and for a structure member reached through a pointer.
+
 ## 0.28.0
 
 * Smaller code for programs that drive peripherals, measured on four new programs that set up and use the ports, timers,

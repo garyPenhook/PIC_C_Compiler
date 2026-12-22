@@ -354,6 +354,9 @@ pub enum St {
     Label(LabelId),
     /// Raw pic-as lines (`Asm … End Asm`).
     Asm(Vec<String>),
+    /// `nop`, `clrwdt` or `sleep` written as `asm` (`NOP()`, `CLRWDT()`): no variable, no jump, no working register.
+    /// Made from `Asm` by the optimiser (`opt::plain_asm`), so that such a line does not count as code nothing is known about.
+    Inert(String),
     DelayUs(Ex),
     DelayMs(Ex),
     /// XC8's `_delay(n)`: wait exactly `n` instruction cycles.
@@ -615,7 +618,7 @@ pub fn blocks_count_loop(body: &[S], var: VarId, calls: bool, reads: bool) -> bo
         St::Asm(_) => true,
         St::Save { items, body, .. } => items.contains(&SaveIt::Var(var)) || sub(body),
         // A jump out leaves `var` unset when it is only assigned after the loop.
-        St::DelayCycles(_) => false,
+        St::DelayCycles(_) | St::Inert(_) => false,
         St::Break | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Halt => reads,
         St::Continue | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
@@ -651,7 +654,7 @@ pub fn mentions(body: &[S], var: VarId) -> bool {
         St::Asm(_) => true,
         St::Save { items, body, .. } => items.contains(&SaveIt::Var(var)) || mentions(body, var),
         St::DelayUs(e) | St::DelayMs(e) => ex(e),
-        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => false,
+        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Inert(_) | St::Halt | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
         St::FlashSeekAt(e) => ex(e),
     })
@@ -872,7 +875,7 @@ impl Effects {
                     self.block(body)?;
                 }
                 St::DelayUs(e) | St::DelayMs(e) => self.ex(e)?,
-                St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+                St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Inert(_) | St::Halt | St::Int { .. } => {}
             }
         }
         Some(())
@@ -1132,7 +1135,7 @@ fn rbw_block(body: &[S], var: VarId, bytes: u32, after_exit: bool, set: &mut boo
                 }
             }
             St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) => return true,
-            St::Break | St::Continue | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+            St::Break | St::Continue | St::DelayCycles(_) | St::Inert(_) | St::Halt | St::Int { .. } => {}
         }
     }
     false

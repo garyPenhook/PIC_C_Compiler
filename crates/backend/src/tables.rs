@@ -121,6 +121,52 @@ pub fn drop_index_carry(items: &[Item]) -> Option<(Vec<Item>, Vec<String>)> {
     Some((items.iter().zip(&gone).filter(|(_, g)| !**g).map(|(it, _)| it.clone()).collect(), need))
 }
 
+/// [`drop_index_carry`] for the enhanced mid-range core, where an address counts words and a table has a word for each byte:
+/// `movlw H` / `btfsc STATUS, 0` / `movlw H + 1` is `movlw H` when the table lies in one 256-word page.
+pub fn drop_index_carry16(items: &[Item]) -> Option<(Vec<Item>, Vec<String>)> {
+    let mut need: Vec<String> = Vec::new();
+    let mut gone = vec![false; items.len()];
+    for i in 0..items.len() {
+        let bare = |t: &str| t.chars().filter(|c| !matches!(c, '(' | ')' | ' ')).collect::<String>();
+        let Some(low) = text(items.get(i)).map(bare).and_then(|t| t.strip_prefix("addlwlow").map(str::to_string)) else { continue };
+        let is = |k: usize, want: &str| text(items.get(i + k)).is_some_and(|t| bare(t) == want);
+        if !is(1, "movwfFSR0L") || !is(2, &format!("movlwhigh{low}|0x80")) || !is(3, "btfscSTATUS,0") || !is(4, &format!("movlwhigh{low}+1|0x80")) || !is(5, "movwfFSR0H") {
+            continue;
+        }
+        let (label, off) = low.split_once('+').unwrap_or((&low, "0"));
+        let Some(len) = data_len(items, label) else { continue };
+        if len > 256 || off.parse::<usize>().ok().is_none_or(|o| o >= len) {
+            continue;
+        }
+        gone[i + 3] = true;
+        gone[i + 4] = true;
+        if !need.iter().any(|n| n == label) {
+            need.push(label.to_string());
+        }
+    }
+    if need.is_empty() {
+        return None;
+    }
+    Some((items.iter().zip(&gone).filter(|(_, g)| !**g).map(|(it, _)| it.clone()).collect(), need))
+}
+
+/// [`in_page`] for the enhanced mid-range core; `labels` gives the word addresses of an image as it is really built (with its paging).
+pub fn in_page16(mut items: Vec<Item>, need: &[String], labels: &dyn Fn(&[Item]) -> crate::fxhash::HashMap<String, u32>) -> Option<Vec<Item>> {
+    for _ in 0..=need.len() {
+        let at = labels(&items);
+        let mut crossing: Option<(usize, usize)> = None;
+        for l in need {
+            let start = *at.get(l)? as usize;
+            if (start & 0xFF) + data_len(&items, l)? > 256 && crossing.is_none_or(|(s, _)| start < s) {
+                crossing = Some((start, items.iter().position(|it| matches!(it, Item::Label(n) if n == l))?));
+            }
+        }
+        let Some((start, k)) = crossing else { return Some(items) };
+        items.insert(k, Item::Data(vec![0; 256 - (start & 0xFF)]));
+    }
+    None
+}
+
 /// `items` with zeros in front of each table of `need` that would cross a 256-byte page. `None` if that does not settle.
 pub fn in_page(mut items: Vec<Item>, need: &[String]) -> Option<Vec<Item>> {
     // a pad moves only what comes after it, so the lowest table that crosses is put right first

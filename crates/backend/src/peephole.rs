@@ -29,6 +29,7 @@
 //! the pass deletes stores to are saved by every handler that uses them.
 
 mod forms;
+mod runs;
 
 use crate::asm::{Cc, Ins, Item};
 use crate::fxhash::{HashMap, HashSet};
@@ -4665,7 +4666,8 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
                         match mn.as_str() {
                             "movlb" => M::Movlb(ops.first().and_then(|o| parse_lit(o)).filter(|k| *k < 16).map_or(Bank::Unknown, Bank::Is)),
                             "return" | "retlw" => M::Ret,
-                            "retfie" | "reset" | "sleep" => M::Halt,
+                            // (`sleep` passes control on, when the part wakes)
+                            "retfie" | "reset" => M::Halt,
                             "addwf" | "brw" if jump_table(items, i).is_some() => M::Table(jump_table(items, i).unwrap_or_default()),
                             "bra" | "goto" => {
                                 let to = match ops.first().and_then(|o| label_at.get(*o)) {
@@ -7234,6 +7236,7 @@ pub fn optimise(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_incdec_w(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_small(&mut items, env));
         run_pass!(changed, ver, settled, slot, forms::pass_forms(&mut items, env));
+        run_pass!(changed, ver, settled, slot, runs::pass_runs(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_loads(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_branch_to_return(&mut items));
         run_pass!(changed, ver, settled, slot, pass_shared_compare(&mut items, env));
@@ -7263,8 +7266,9 @@ pub fn optimise(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
             prologues = false;
             // Once everything else has settled: one bank selection per routine, and shared tails.
             let a = pass_bank_prologue(&mut items);
+            let c = runs::pass_choice(&mut items) | runs::pass_one_label(&mut items);
             let b = pass_tail_merge(&mut items, env);
-            if !a && !b {
+            if !a && !b && !c {
                 break;
             }
             ver += 1;
@@ -7335,6 +7339,7 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_repeat_test(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_small(&mut items, env));
         run_pass!(changed, ver, settled, slot, forms::pass_forms(&mut items, env));
+        run_pass!(changed, ver, settled, slot, runs::pass_runs(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_loads(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_branch_to_return(&mut items));
         run_pass!(changed, ver, settled, slot, pass_copy_back16(&mut items, env));
@@ -7356,10 +7361,13 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
             break;
         }
     }
-    if pass_tail_merge(&mut items, env) {
+    let chosen = runs::pass_choice(&mut items) | runs::pass_one_label(&mut items);
+    if pass_tail_merge(&mut items, env) || chosen {
         pass_branch_to_next(&mut items);
         pass_unused_labels(&mut items);
     }
+    // Last, as it makes the result in `WREG` something callers depend on.
+    runs::pass_w_return16(&mut items, env);
     items
 }
 

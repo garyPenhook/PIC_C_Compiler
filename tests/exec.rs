@@ -32,6 +32,7 @@ exec_tests!(
     store_value,
     bit_store,
     either_space,
+    lean_runs,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
@@ -526,4 +527,12 @@ fn ptr_field_q41() {
 #[test]
 fn ptr_field_for_speed() {
     common::check_speed("ptr_field", "16F18345");
+}
+
+#[test]
+fn lean_runs_other_builds() {
+    common::check_speed("lean_runs", "16F18076");
+    common::check_on_unoptimised("lean_runs", "18F27Q10");
+    common::check_on_unoptimised("lean_runs", "16F18076");
+    common::check_on("lean_runs", "18F16Q41");
 }
