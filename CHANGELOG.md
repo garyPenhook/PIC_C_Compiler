@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.28.0
 
 * Smaller code for programs that drive peripherals, measured on four new programs that set up and use the ports, timers,
   ADC, comparator, PWM, EUSART, I2C and SPI (`benchmarks/periph`): 18F27Q10 2514 to 2398 bytes, 16F18076 1607 to 1469 words.
