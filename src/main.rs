@@ -550,6 +550,7 @@ fn real_main() -> ExitCode {
                 backend::opt::split_narrow_shifts(program);
                 backend::opt::narrow_loop_counters(program);
                 backend::opt::narrow_bounded_sums(program);
+                backend::opt::index_constants(program);
                 backend::opt::narrow_scaled_indexes(program);
             }
             backend::opt::direct_bits(program);

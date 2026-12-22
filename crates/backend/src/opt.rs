@@ -2891,6 +2891,18 @@ fn forward_temps(p: &mut Program) -> bool {
         m_ex(&mut e.clone(), &mut |x: &mut Ex| c |= matches!(x.k, ExK::Call(..) | ExK::StrEq(..) | ExK::AndAlso(..) | ExK::OrElse(..)) || matches!(&x.k, ExK::Load(pl) if matches!(pl.base, Base::FlashNext(_))));
         c
     }
+    /// An `If` that only assigns to variables other than `inputs`, with no call in it (`x = c ? a : b`).
+    fn quiet_if(st: &St, inputs: &HashSet<VarId>) -> bool {
+        let quiet = |b: &[S]| {
+            b.iter().all(|s| match &s.st {
+                St::Assign(d, r) => matches!(d.base, Base::Var(x) if !inputs.contains(&x)) && !has_call(r) && d.sel().all(|x| !has_call(x)),
+                St::Clear(d) | St::Add(d, _) => matches!(d.base, Base::Var(x) if !inputs.contains(&x)) && d.sel().all(|x| !has_call(x)),
+                st @ St::If(..) => quiet_if(st, inputs),
+                _ => false,
+            })
+        };
+        matches!(st, St::If(arms, other) if arms.iter().all(|(c, b)| !has_call(c) && quiet(b)) && quiet(other))
+    }
     let vars = p.vars.clone();
     let seek_sum = p.seek_sum;
     let mut cnt = Cnt { reads: HashMap::new(), writes: HashMap::new() };
@@ -2949,7 +2961,7 @@ fn forward_temps(p: &mut Program) -> bool {
                 }
             });
             // The reader is the first statement that mentions the temporary; up to two plain assignments may lie between,
-            // none calling a routine, reading the temporary or writing an input of the value.
+            // none calling a routine, reading the temporary or writing an input of the value; an `If` made of such assignments is one.
             let mut at = None;
             for (g, st) in rest.iter().enumerate().take(3) {
                 if mentions(std::slice::from_ref(st), t) {
@@ -2958,7 +2970,7 @@ fn forward_temps(p: &mut Program) -> bool {
                 }
                 let gap_ok = matches!(&st.st, St::Assign(d, r) if matches!(d.base, Base::Var(x) if !inputs.contains(&x)) && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)))
                     || matches!(&st.st, St::Add(d, _) if d.idx.is_none() && matches!(d.base, Base::Var(x) if !inputs.contains(&x)));
-                if !gap_ok {
+                if !(gap_ok || quiet_if(&st.st, &inputs)) {
                     break;
                 }
             }
@@ -4205,6 +4217,8 @@ pub(crate) mod byte_range;
 pub use byte_range::narrow_bounded_sums;
 mod duplicate;
 pub(crate) mod regvars;
+mod address;
+pub use address::index_constants;
 mod known_ptr;
 mod one_space;
 mod unused_data;
@@ -6453,6 +6467,7 @@ fn optimize_core(p: &mut Program) {
         changed |= propagate_locals(p);
         changed |= sink_steps(p);
         changed |= forward_temps(p);
+        changed |= address::narrow_kept_index(p);
         changed |= merge_branch_temps(p);
         changed |= thread_flags(p);
         changed |= flash_rereads(p);

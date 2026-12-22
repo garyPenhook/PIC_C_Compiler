@@ -33,6 +33,7 @@ exec_tests!(
     bit_store,
     either_space,
     lean_runs,
+    elem_addr,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
@@ -535,4 +536,11 @@ fn lean_runs_other_builds() {
     common::check_on_unoptimised("lean_runs", "18F27Q10");
     common::check_on_unoptimised("lean_runs", "16F18076");
     common::check_on("lean_runs", "18F16Q41");
+}
+
+#[test]
+fn elem_addr_other_builds() {
+    common::check_speed("elem_addr", "16F18076");
+    common::check_on_unoptimised("elem_addr", "18F27Q10");
+    common::check_on("elem_addr", "18F16Q41");
 }

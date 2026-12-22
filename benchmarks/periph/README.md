@@ -30,7 +30,7 @@ Flash, cpic 0.27.1 and the version after it (default options); bytes on the PIC1
 | `analog.c` | 714 | 680 | 428 | 407 |
 | `spi_lcd.c` | 814 | 794 | 552 | 471 |
 
-Flash, cpic 0.28.0 and the version after it, and XC8 4.00 with `-Os` for the five newer programs:
+Flash, cpic 0.28.0 and 0.29.0, and XC8 4.00 with `-Os` for the five newer programs:
 
 | Program | 18F27Q10 before | after | XC8 | 16F18076 before | after | XC8 |
 |---|---|---|---|---|---|---|
@@ -43,3 +43,5 @@ Flash, cpic 0.28.0 and the version after it, and XC8 4.00 with `-Os` for the fiv
 | `meter.c` | 778 | 774 | 988 | 518 | 507 | 574 |
 | `bitbang.c` | 880 | 864 | 902 | 458 | 448 | 497 |
 | `panel.c` | 940 | 940 | 1214 | 632 | 617 | 673 |
+
+After 0.29.0 `bitbang.c` takes 808 bytes and 441 words; the others are the same.

@@ -2082,6 +2082,45 @@ impl<'p> Gen<'p> {
             }
             return;
         }
+        // An array indexed by anything else: FSRn takes the array and the index is added there, not in `__A`. The four instructions
+        // that add do not name the array, so arrays can share them.
+        if self.tgt.opt
+            && let Some(ix) = &p.idx
+            && let Some(at) = match &p.base {
+                Base::Var(v) if !self.p.vars[*v].by_ref => {
+                    // counted once, as in `point_fsr_a`
+                    self.uses[*v] += 1;
+                    let sym = &self.p.vars[*v].asm;
+                    Some(if p.off == 0 { sym.clone() } else { format!("{sym}+{}", p.off) })
+                }
+                Base::Abs { addr, .. } => Some(format!("0x{:X}", addr + p.off)),
+                _ => None,
+            }
+        {
+            let from = match self.simple(ix) {
+                Some(Src::Mem(m, 2)) if ix.w == 16 => m,
+                _ => {
+                    self.gen_to_acc(ix);
+                    // a product is added to where it is
+                    let made = self.items.len().checked_sub(2).is_some_and(|k| {
+                        let is = |i: usize, t: &str| matches!(&self.items[i], Item::Ins(x) if x.trim() == t);
+                        is(k, "movff PRODL, __A0") && is(k + 1, "movff PRODH, __A1")
+                    });
+                    if made {
+                        self.items.truncate(self.items.len() - 2);
+                    }
+                    if made { self.sfr_mem("PRODL") } else { self.a(0) }
+                }
+            };
+            let next = if from.sym == "PRODL" { self.sfr_mem("PRODH") } else if from.sym == self.a(0).sym { self.a(1) } else { from.at(1) };
+            let (fl, fh) = (self.sfr_mem(&format!("FSR{n}L")), self.sfr_mem(&format!("FSR{n}H")));
+            self.ins(format!("lfsr {n}, {at}"));
+            self.fop("movf", &from, "w");
+            self.fop("addwf", &fl, "f");
+            self.fop("movf", &next, "w");
+            self.fop("addwfc", &fh, "f");
+            return;
+        }
         self.point_fsr_a(n, p);
     }
 

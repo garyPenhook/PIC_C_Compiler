@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+* Smaller code for array elements on the PIC18. `bitbang.c` goes from 864 to 808 bytes, `bench.c` from 5176 to 5148;
+  `large.c` is 6 bytes larger (8674 to 8680). What changed:
+  * The address of an element is added up in `FSR0`, not in RAM and then copied there: 12 bytes for a 16-bit index, where it
+    took 24.
+  * A constant in an index goes into the address of the array, `s[i + 1]`, where the sum would need 16 bits.
+  * In `a[i].g = c ? x : y` the address is worked out at the store, not kept in RAM while the value is chosen; for a
+    `volatile` index only the index is kept. This also helps the PIC16 (`bitbang.c` 448 to 441 words, `bench.c` 3301 to 3289).
+
 ## 0.29.0
 
 * Smaller code, measured on five more peripheral programs (`benchmarks/periph`: EEPROM log, power stage, meter, software
