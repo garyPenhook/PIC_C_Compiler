@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.29.0
 
 * Smaller code, measured on five more peripheral programs (`benchmarks/periph`: EEPROM log, power stage, meter, software
   protocols, front panel). The nine programs together: 18F27Q10 6318 to 6184 bytes, 16F18076 3898 to 3753 words. Most of it
