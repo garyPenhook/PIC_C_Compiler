@@ -30,6 +30,8 @@ exec_tests!(
     ptr_copy,
     ptr_store,
     store_value,
+    bit_store,
+    either_space,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+* Smaller code for programs that drive peripherals, measured on four new programs that set up and use the ports, timers,
+  ADC, comparator, PWM, EUSART, I2C and SPI (`benchmarks/periph`): 18F27Q10 2514 to 2398 bytes, 16F18076 1607 to 1469 words.
+  `large.c` is 40 bytes and 44 words smaller, `bench.c` 78 bytes and 8 words. What changed:
+  * A value stored in one bit, `LATB0 = RB4`, `EN = x > 5`, `LATB1 ^= 1`, is a test and a set or clear, or a toggle; it is
+    no longer made as 0 or 1 first.
+  * PIC16: a pointer that may point to data or to program memory takes two bytes, and a read through it makes no choice
+    between the two at run time.
+  * PIC18: the upper byte of the table pointer is cleared once at start-up, not at each read of a table, in a program below
+    64 Kbytes that reads named tables only and has no `asm` that could change it, and an index into a table of
+    at most 256 bytes needs no carry. Programs with interrupt handlers now also get the shorter table addresses that
+    others had.
+  * A byte shifted right in a wider expression, `t[v >> 4]`, is shifted as a byte.
+  * PIC18 and PIC16: shorter instructions for `x ^ 0xFF`, for a shift or a swap of a variable, for the next case of a
+    `switch`, and on the PIC16 for two bytes joined in a word.
+* Fixed on the PIC18: a constant wider than a byte worked out in the scratch registers could reserve one byte of them only,
+  and its upper byte was then written over a variable.
+
 ## 0.27.1
 
 * Smaller code where the value of an assignment through a stepped pointer is used, `while ((*d++ = *s++))`: the value is not

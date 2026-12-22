@@ -1502,10 +1502,11 @@ fn pointer_spaces(p: &mut Program) -> bool {
     }
     // A pointer that only ever holds data addresses keeps the two bytes of the address: its third byte, the tag that
     // told the data from the program-memory ones, has gone with the arm that tested it. Only where no use needs the
-    // tag: a comparison, a difference, a store in a wide variable keep the three bytes (`keep_pointers`).
+    // tag: a comparison, a difference, a store in a wide variable keep the three bytes (`keep_pointers`). On the enhanced
+    // mid-range core the two bytes tell the spaces apart (`one_space`), so there it holds for a pointer to either.
     let data: HashSet<VarId> = sp
         .iter()
-        .filter(|&(&v, &s)| s == Space::Data && p.vars[v].bytes == 3 && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden))
+        .filter(|&(&v, &s)| (s == Space::Data || p.seek_sum && s == Space::Either) && p.vars[v].bytes == 3 && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden))
         .map(|(&v, _)| v)
         .collect();
     if !data.is_empty() {
@@ -4175,10 +4176,13 @@ pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> 
 }
 
 mod array_init;
+mod bit_store;
+pub use bit_store::direct_bits;
 pub(crate) mod byte_range;
 pub use byte_range::narrow_bounded_sums;
 mod duplicate;
 pub(crate) mod regvars;
+mod one_space;
 mod unused_data;
 pub use unused_data::drop_unused_data;
 pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};
@@ -5952,7 +5956,7 @@ fn sizes<B: Send>(qs: &[&Program], size: &Size<B>) -> Vec<Option<(u32, B)>> {
             .map(|&q| {
                 // Code generation recurses on the expression trees: a stack as roomy as the main thread's, not the
                 // small default of a spawned thread.
-                std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(sc, move || size(q))
+                std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(sc, move || alone(|| size(q)))
             })
             .collect();
         handles
@@ -5964,6 +5968,36 @@ fn sizes<B: Send>(qs: &[&Program], size: &Size<B>) -> Vec<Option<(u32, B)>> {
                 Err(_) => size(q),
             })
             .collect()
+    })
+}
+
+thread_local! {
+    /// Set on a thread that is one of several at work: it starts no more of its own (`both`).
+    static ONE_OF_SEVERAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` as one of several jobs at once.
+fn alone<T>(f: impl FnOnce() -> T) -> T {
+    let was = ONE_OF_SEVERAL.with(|c| c.replace(true));
+    let r = f();
+    ONE_OF_SEVERAL.with(|c| c.set(was));
+    r
+}
+
+/// The results of two jobs that do not depend on each other, done at the same time unless this thread is itself one of
+/// several (no more than `trial_jobs` run at once) or only one job at a time is wanted.
+pub(crate) fn both<A: Send, B: Send>(a: impl Fn() -> A + Sync, b: impl Fn() -> B + Sync) -> (A, B) {
+    if trial_jobs() == 1 || ONE_OF_SEVERAL.with(|c| c.get()) {
+        return (a(), b());
+    }
+    std::thread::scope(|sc| {
+        let h = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(sc, || alone(&b));
+        let ra = alone(&a);
+        match h {
+            Ok(h) => (ra, h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))),
+            // No thread to be had: done here.
+            Err(_) => (ra, b()),
+        }
     })
 }
 
@@ -6181,6 +6215,10 @@ fn specialize_best<B: Send>(p: &mut Program, size: &Size<B>) -> Option<(Program,
 
 pub fn optimize(p: &mut Program, share_results: bool) {
     optimize_core(p);
+    // (once the pointers that reach one space only are known: those keep the arm made for it)
+    if p.seek_sum && one_space::one_space(p) {
+        optimize_core(p);
+    }
     optimize_post(p, share_results);
 }
 
@@ -6679,9 +6717,33 @@ pub fn narrow_scaled_indexes(p: &mut Program) {
     fold_all(p);
 }
 
+/// Also a widened byte shifted right (`v >> 4`, `t[v >> 4]`): the shift is a byte's, and what it gives is widened.
 pub fn split_narrow_shifts(p: &mut Program) {
     let vars = p.vars.clone();
     let mut rewrite = |e: &mut Ex| {
+        if let ExK::Bin(BinKind::Shr, a, k) = &e.k
+            && k.as_const().is_some_and(|k| k < 8)
+            && let ExK::Conv(x) = &a.k
+            && a.w > 8
+            && x.w == 8
+            && !x.signed
+        {
+            let byte = Ex::new(ExK::Bin(BinKind::Shr, x.clone(), k.clone()), 8, false);
+            *e = Ex::new(ExK::Conv(Box::new(byte)), e.w, e.signed);
+            return;
+        }
+        // (the byte of such a value, one step up)
+        if e.w == 8
+            && !e.signed
+            && let ExK::Conv(x) = &e.k
+            && let ExK::Conv(y) = &x.k
+            && y.w == 8
+            && !y.signed
+            && matches!(y.k, ExK::Bin(BinKind::Shr, ..))
+        {
+            *e = (**y).clone();
+            return;
+        }
         let ExK::Conv(x) = &e.k else { return };
         let ExK::Bin(BinKind::Shr, a, k) = &x.k else { return };
         let ExK::Load(pl) = &a.k else { return };

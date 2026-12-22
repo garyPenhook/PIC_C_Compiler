@@ -28,6 +28,8 @@
 //! loop that polls such a variable starts with a label, which ends the run. The scratch registers
 //! the pass deletes stores to are saved by every handler that uses them.
 
+mod forms;
+
 use crate::asm::{Cc, Ins, Item};
 use crate::fxhash::{HashMap, HashSet};
 
@@ -7158,7 +7160,7 @@ pub fn narrow_highword(items: Vec<Item>) -> Vec<Item> {
 
 /// Whether the straight run `items` writes W before reading it, or ends the program. A statement end does not count:
 /// `pass_wreg` carries what W holds across it. Nor can a label, branch or call be followed.
-fn w_overwritten(items: &[Item]) -> bool {
+pub(crate) fn w_overwritten(items: &[Item]) -> bool {
     for it in items {
         match it {
             Item::Comment(_) | Item::Fence => {}
@@ -7231,6 +7233,7 @@ pub fn optimise(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_incdec_test(&mut items));
         run_pass!(changed, ver, settled, slot, pass_incdec_w(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_small(&mut items, env));
+        run_pass!(changed, ver, settled, slot, forms::pass_forms(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_loads(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_branch_to_return(&mut items));
         run_pass!(changed, ver, settled, slot, pass_shared_compare(&mut items, env));
@@ -7331,6 +7334,7 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_movwf_retest16(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_repeat_test(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_small(&mut items, env));
+        run_pass!(changed, ver, settled, slot, forms::pass_forms(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_loads(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_branch_to_return(&mut items));
         run_pass!(changed, ver, settled, slot, pass_copy_back16(&mut items, env));

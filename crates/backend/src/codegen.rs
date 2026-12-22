@@ -1515,6 +1515,11 @@ impl<'p> Gen<'p> {
     fn a(&mut self, i: u32) -> Mem {
         self.scr(0, i)
     }
+    /// The first byte of `__A`, for code that uses `n` bytes of it by their offset: all of them must have room.
+    fn a_wide(&mut self, n: u32) -> Mem {
+        self.a(n.max(1) - 1);
+        self.a(0)
+    }
     fn b(&mut self, i: u32) -> Mem {
         self.scr(1, i)
     }
@@ -1689,7 +1694,7 @@ impl<'p> Gen<'p> {
                 if n == 1 {
                     self.ins(format!("movlw 0x{:02X}", *v & 0xFF));
                 } else {
-                    let a = self.a(0);
+                    let a = self.a_wide(n);
                     self.store_src(&a, n, &Src::Imm(*v));
                 }
             }
@@ -2586,7 +2591,7 @@ impl<'p> Gen<'p> {
 
     /// Loads a simple operand into `__A`.
     fn src_to_acc(&mut self, s: &Src, n: u32) {
-        let a = self.a(0);
+        let a = self.a_wide(n);
         self.store_src(&a, n, s);
     }
 
@@ -3034,7 +3039,7 @@ impl<'p> Gen<'p> {
             let t = self.spill(l);
             self.gen_to_acc(r);
             self.a_to_b(n);
-            let a = self.a(0);
+            let a = self.a_wide(n);
             self.store_src(&a, n, &Src::Mem(t, n));
             self.free(n);
         }
@@ -3662,7 +3667,7 @@ impl<'p> Gen<'p> {
             self.gen_val(r);
             let d = self.d(1);
             self.fo("movwf", &d);
-            let a = self.a(0);
+            let a = self.a_wide(n);
             self.store_src(&a, n, &Src::Mem(t, n));
             self.free(n);
         }
@@ -5110,7 +5115,7 @@ impl<'p> Gen<'p> {
                 _ => {}
             }
         } else {
-            let a = self.a(0);
+            let a = self.a_wide(m);
             self.chain(op, &move |_g: &mut Self, i| d2.at(i), &Src::Mem(a, m), n);
         }
     }
@@ -8455,24 +8460,41 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     } else {
         items
     };
-    // An image that ends below 64 KB needs no upper table-pointer byte arithmetic (absolute code only).
-    let items = if tgt.opt && assemble(&items, 0).words * 2 <= 0x10000 && !items.iter().any(|it| matches!(it, Item::Org(_))) {
-        crate::peephole::narrow_highword(items)
+    // An image that ends below 64 KB needs no upper table-pointer byte arithmetic (absolute code only: a module linked to it may
+    // hold a table anywhere). The size counts from address 0, so it covers the code after an interrupt vector.
+    let below_64k = tgt.opt && assemble(&items, 0).words * 2 <= 0x10000;
+    let items = if below_64k && !(tgt.linked_modules && items.iter().any(|it| matches!(it, Item::Org(_)))) {
+        let items = crate::peephole::narrow_highword(items);
+        // (a table that ends at 0xFFFF would step the pointer to 0x10000)
+        if !tgt.linked_modules && !p.powerup && assemble(&items, 0).words * 2 < 0x10000 { crate::tables::clear_upper_once(items) } else { items }
     } else {
         items
     };
     // Repeated instruction runs into shared blocks (not when speed is asked for). A run that does not end in a call costs one stack level while it runs, in the main chain
     // and in each interrupt priority, so those are used only when the device has three levels to spare.
-    let items = if tgt.opt && !p.speed {
+    let share = |items: &[Item]| {
+        if !tgt.opt || p.speed {
+            return items.to_vec();
+        }
+        let plain = stack_levels + 3 <= tgt.hw_stack;
         // A call costs one word when it can be an `rcall` (a small image) and two when it cannot, so both prices are
         // tried and the smaller image kept.
-        let plain = stack_levels + 3 <= tgt.hw_stack;
-        let dear = crate::outline::outline_priced(items.clone(), plain, 2);
-        let cheap = crate::outline::outline_priced(items, plain, 1);
+        let (dear, cheap) = crate::opt::both(|| crate::outline::outline_priced(items.to_vec(), plain, 2), || crate::outline::outline_priced(items.to_vec(), plain, 1));
         let best = if assemble(&cheap, 0).words < assemble(&dear, 0).words { cheap } else { dear };
         crate::outline::place_near_callers(best)
-    } else {
-        items
+    };
+    // An index into a table that lies in one page needs no carry; keeping the tables in a page may take padding, so the
+    // smaller image is kept. (With pointers of one byte the tables share a page as it is.) The search for shared blocks is
+    // most of the time a large program takes, so the two images are made at the same time.
+    let items = match if tgt.opt && !tgt.linked_modules { crate::tables::drop_index_carry(&items) } else { None } {
+        Some((alt, need)) => {
+            let (alt, plain) = crate::opt::both(|| share(&alt), || share(&items));
+            match if p.flash_pool { Some(alt) } else { crate::tables::in_page(alt, &need) } {
+                Some(alt) if assemble(&alt, 0).words < assemble(&plain, 0).words => alt,
+                _ => plain,
+            }
+        }
+        None => share(&items),
     };
     // Variables with storage that no instruction mentions any more.
     let mut unreferenced: Vec<String> = Vec::new();

@@ -552,6 +552,7 @@ fn real_main() -> ExitCode {
                 backend::opt::narrow_bounded_sums(program);
                 backend::opt::narrow_scaled_indexes(program);
             }
+            backend::opt::direct_bits(program);
         }
     };
     prepare(&mut program);

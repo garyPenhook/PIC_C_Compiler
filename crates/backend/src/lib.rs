@@ -22,5 +22,6 @@ pub mod listing;
 pub mod opt;
 pub mod outline;
 pub mod peephole;
+mod tables;
 pub mod toolchain;
 pub mod types;

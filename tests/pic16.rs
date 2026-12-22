@@ -76,7 +76,7 @@ const WIDE: &[&str] = &[
     "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_rec",
     "generic", "globals", "goto_dead", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
     "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide", "assert",
-    "xcmacros", "flash_ptr_table", "const_agg", "const_copy", "xc8_bits", "xc8_const_at", "xc8_powerup", "ptr_narrow", "flash_reread", "ptr_index", "direct_copy", "div_pair_gap", "post_step", "flash_narrow",
+    "xcmacros", "flash_ptr_table", "const_agg", "const_copy", "xc8_bits", "xc8_const_at", "xc8_powerup", "ptr_narrow", "flash_reread", "ptr_index", "direct_copy", "div_pair_gap", "post_step", "flash_narrow", "bit_store", "either_space",
 ];
 
 /// The part named first in each data sheet's list, and an LF part of a family that has them.
