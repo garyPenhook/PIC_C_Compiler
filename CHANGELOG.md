@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.29.1
 
 * Smaller code for array elements on the PIC18. `bitbang.c` goes from 864 to 808 bytes, `bench.c` from 5176 to 5148;
   `large.c` is 6 bytes larger (8674 to 8680). What changed:

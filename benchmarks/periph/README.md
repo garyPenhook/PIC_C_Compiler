@@ -44,4 +44,4 @@ Flash, cpic 0.28.0 and 0.29.0, and XC8 4.00 with `-Os` for the five newer progra
 | `bitbang.c` | 880 | 864 | 902 | 458 | 448 | 497 |
 | `panel.c` | 940 | 940 | 1214 | 632 | 617 | 673 |
 
-After 0.29.0 `bitbang.c` takes 808 bytes and 441 words; the others are the same.
+In 0.29.1 `bitbang.c` takes 808 bytes and 441 words; the others are the same.
