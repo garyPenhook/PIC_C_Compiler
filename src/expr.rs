@@ -1256,6 +1256,14 @@ impl Lower<'_> {
         }
     }
 
+    /// For an lvalue that is read and then written (`a[i] += x`, `a[i]++`, a bit-field): C works its address out once, so an
+    /// index that may differ the second time (a volatile one) is read into a temporary here.
+    fn settle_index(&mut self, lv: &mut LVal) {
+        if lv.idx.as_ref().is_some_and(|i| !backend::ir::reread_safe(&self.vars, i)) {
+            self.freeze_lval(lv, self.cur.len());
+        }
+    }
+
     // ---- lvalues --------------------------------------------------------------------------------
 
     pub(crate) fn place_of(&self, lv: &LVal) -> Place {
@@ -3746,6 +3754,9 @@ impl Lower<'_> {
 
     fn assign_lv(&mut self, span: Span, op: Option<BinOp>, mut lv: LVal, l: &Expr, r: &Expr, want: bool) -> Option<Val> {
         if lv.ty.is_wide() && lv.bits.is_none() {
+            if op.is_some() {
+                self.settle_index(&mut lv);
+            }
             return self.assign_ll(span, op, lv, l, r, want);
         }
         if matches!(lv.ty, CTy::Agg(_)) && op.is_none() {
@@ -3764,6 +3775,8 @@ impl Lower<'_> {
             let before = self.cur.len();
             self.freeze_lval(&mut lv, mark);
             at += self.cur.len() - before;
+        } else if op.is_some() || lv.bits.is_some() {
+            self.settle_index(&mut lv);
         }
         if let Some((shift, width)) = lv.bits {
             return self.assign_bits(
@@ -3990,7 +4003,7 @@ impl Lower<'_> {
         self.incdec_lv(span, x, lv, delta, post, want)
     }
 
-    fn incdec_lv(&mut self, span: Span, x: &Expr, lv: LVal, delta: i32, post: bool, want: bool) -> Option<Val> {
+    fn incdec_lv(&mut self, span: Span, x: &Expr, mut lv: LVal, delta: i32, post: bool, want: bool) -> Option<Val> {
         if !self.modifiable(&lv, x.span) {
             return None;
         }
@@ -4008,6 +4021,7 @@ impl Lower<'_> {
             self.err("E-TYPE", span, "'++' and '--' need a real number or a pointer, not 'float _Complex'");
             return None;
         }
+        self.settle_index(&mut lv);
         if lv.ty.is_ll() {
             let old = self.read(&lv, span)?;
             let one = self.cv(INT, i128::from(delta));

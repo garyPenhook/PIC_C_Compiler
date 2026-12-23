@@ -4507,7 +4507,7 @@ impl<'p> Gen<'p> {
                 ExK::Const(0) => Some("clrf"),
                 ExK::Const(k) if *k & 0xFF == 0xFF && e.w == 8 => Some("setf"),
                 ExK::Bin(op @ (BinKind::Add | BinKind::Sub), l, r) if e.w == 8 => {
-                    let same = |x: &Ex| matches!(&x.k, ExK::Load(q) if q == p) && !x.has_call();
+                    let same = |x: &Ex| matches!(&x.k, ExK::Load(q) if q == p) && !x.has_call() && crate::ir::steady_address(&self.p.vars, p);
                     match (op, r.as_const(), l.as_const()) {
                         (BinKind::Add, Some(1), _) if same(l) => Some("incf"),
                         (BinKind::Add, _, Some(1)) if same(r) => Some("incf"),
@@ -4532,6 +4532,7 @@ impl<'p> Gen<'p> {
         // `arr(i) = arr(i) op operand` with an operand that needs no code: point FSR0 once, then work on the element
         // in place (the operand goes through W after the pointer is set, which uses W for the index).
         if p.indirect() && self.tgt.opt && p.bit.is_none() && p.bytes() <= 4 && !p.idx.as_ref().is_some_and(|i| i.has_call())
+            && crate::ir::steady_address(&self.p.vars, p)
             && let ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), l, r) = &e.k
             && e.w as u32 == 8 * p.bytes()
         {

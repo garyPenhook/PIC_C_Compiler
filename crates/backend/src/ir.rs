@@ -1141,6 +1141,11 @@ fn rbw_block(body: &[S], var: VarId, bytes: u32, after_exit: bool, set: &mut boo
     false
 }
 
+/// Whether the address of `p` is the same each time it is worked out, so that `p = p op x` may work it out once.
+pub fn steady_address(vars: &[Var], p: &Place) -> bool {
+    p.sel().all(|x| reread_safe(vars, x)) && !matches!(p.base, Base::Ptr(v) if vars[v].volatile)
+}
+
 /// True when reading `e` twice gives the same value and does nothing else: no call, no `Volatile` variable, no
 /// device register, no table read that advances TBLPTR. An operand that is not must be read once (the mask form of
 /// `Min` / `Max` reads each operand twice).

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Fixed: `a[i] op= x`, `a[i]++` and a store to a bit-field of `a[i]` read a `volatile` index twice, so an interrupt between the two
+  could make the statement read one element and write another. On the PIC18 `a[i] = a[i] + x` read it once, where the program
+  has two reads.
 * Fixed on the PIC16: a value handed from the parameter of one routine to that of another could be lost when the two share a
   byte of RAM, `y = f(x); g(y);` with `f` and `g` both put in place of their calls.
 

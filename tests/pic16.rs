@@ -178,3 +178,20 @@ fn data_eeprom() {
     let devices = ["16F18076".to_string(), "16F18326".to_string()];
     run(cross(&["eeprom_fn", "eeprom_obj", "eeprom_flow"], &devices), true);
 }
+
+/// `a[i] op= x` works the address out once, so a volatile index is read once; `a[i] = a[i] op x` reads it twice. (Built for
+/// speed: the code for the address would be a shared block, called twice.)
+#[test]
+fn a_volatile_index_is_read_as_often_as_it_is_written_in_the_program() {
+    let dir = common::scratch("pic16-volatile-index");
+    let src = dir.join("v.c");
+    for part in ["16F18076", "18F27Q10"] {
+        for (statement, reads) in [("a[vi] += 3;", 1), ("a[vi]++;", 1), ("w[vi] ^= 0x1234;", 1), ("a[vi] = a[vi] + 3;", 2), ("w[vi] = w[vi] + 1;", 2)] {
+            std::fs::write(&src, format!("volatile unsigned char vi;\nstatic unsigned char a[8];\nstatic unsigned int w[8];\nvolatile unsigned int out;\nint main(void)\n{{\n    {statement}\n    out = a[2] + w[3];\n    return 0;\n}}\n")).unwrap();
+            let hex = common::cpic_build_for(part, &src, &dir, &["-O2"]).unwrap();
+            let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
+            let main: Vec<&str> = text.lines().filter(|l| l.starts_with(char::is_whitespace) && l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "C_vi")).collect();
+            assert_eq!(main.len(), reads, "{part}: {statement}\n{text}");
+        }
+    }
+}
