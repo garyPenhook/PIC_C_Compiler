@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.31.0
 
 * Smaller code with `-Os` (the default), measured on the benchmarks: all PIC16 builds together 15948 to 15519 words, all PIC18
   builds 31940 to 31072 bytes, and none larger. `bench.c` goes from 2944 to 2737 words and from 5134 to 4808 bytes, `large.c` from

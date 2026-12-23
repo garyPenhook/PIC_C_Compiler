@@ -95,7 +95,7 @@ The same on the first nine:
 | `bitbang.c` | 808 | 804 | 902 | 441 | 428 | 497 |
 | `panel.c` | 940 | 930 | 1214 | 617 | 611 | 673 |
 
-Flash, cpic 0.30.0 and the version after it, for the programs that changed:
+Flash, cpic 0.30.0 and 0.31.0 (default options), for the programs that changed:
 
 | Program | Part | Before | After |
 |---|---|---|---|
