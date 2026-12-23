@@ -243,6 +243,35 @@ struct Raw {
     text: Vec<String>,
     /// Totals before the previous instruction, and its cost.
     prev: Option<(u32, u32, Cost)>,
+    /// Where its lines start in `Code::lines`.
+    from: usize,
+    /// Its jumps to code of other routines: where they are, the label, and whether the jump has a condition of its own.
+    outs: Vec<(usize, String, bool)>,
+    /// Control runs on into the next routine (an entry of a shared row of bytes, `outline::rows`).
+    runs_on: bool,
+}
+
+/// A label, or an instruction with its cost.
+enum Line {
+    Label,
+    Ins(String, Option<Cost>),
+}
+
+/// All the code, for what is reached by a jump.
+#[derive(Default)]
+struct Code {
+    lines: Vec<Line>,
+    /// Where each label is.
+    place: std::collections::HashMap<String, usize>,
+}
+
+impl Code {
+    /// Control does not go on after the instruction at `i`, which no skip passes over.
+    fn ends(&self, i: usize) -> bool {
+        let Line::Ins(t, _) = &self.lines[i] else { return false };
+        let skipped = self.lines[..i].iter().rev().find_map(|l| if let Line::Ins(t, _) = l { Some(is_skip(&mnemonic(t))) } else { None });
+        matches!(mnemonic(t).as_str(), "return" | "retfie" | "retlw" | "reset" | "bra" | "goto" | "ljmp") && skipped != Some(true)
+    }
 }
 
 /// The first operand of an instruction (`call F`, `bra _L3`, `decfsz R, f`), empty when there is none.
@@ -260,6 +289,10 @@ fn mnemonic(ins: &str) -> String {
 
 fn is_branch(mn: &str) -> bool {
     matches!(mn, "bra" | "goto" | "ljmp" | "bc" | "bn" | "bnc" | "bnn" | "bnov" | "bnz" | "bov" | "bz")
+}
+
+fn is_skip(mn: &str) -> bool {
+    matches!(mn, "btfsc" | "btfss" | "cpfseq" | "cpfsgt" | "cpfslt" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz" | "tstfsz")
 }
 
 fn is_call(mn: &str) -> bool {
@@ -314,10 +347,12 @@ fn counted(text: &[String], start: usize, calls_in_body: bool) -> Option<(u32, u
 /// Static cycles per routine for the code in `asm` (the text of the `.S` file). A routine runs from one label that is
 /// not local (`_L...`) to the next. Every instruction counts once, except the passes of a counter loop with a constant
 /// count (see `LoopCycles`), which all count; a `call` adds the whole of the routine it calls (once per call
-/// instruction, times the passes of the counted loops around it); every loop is listed. `words` is the size of an
-/// instruction in words (what a skip passes over).
+/// instruction, times the passes of the counted loops around it), and so does a jump into another routine: all of that one,
+/// or the code from a label inside it up to where that ends. Every loop is listed. `words` is the size of an instruction in
+/// words (what a skip passes over).
 pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<RoutineCycles> {
     let mut raws: Vec<Raw> = Vec::new();
+    let mut code = Code::default();
     let mut in_code = false;
     let lines: Vec<&str> = asm.lines().collect();
     for (i, line) in lines.iter().enumerate() {
@@ -330,11 +365,13 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
             && !label.contains(char::is_whitespace)
         {
             if !label.starts_with("_L") {
-                raws.push(Raw { name: label.to_string(), ..Raw::default() });
+                raws.push(Raw { name: label.to_string(), from: code.lines.len(), ..Raw::default() });
             } else if let Some(r) = raws.last_mut() {
                 let seen = Seen { straight: r.own.straight, taken: r.own.taken, calls: r.calls.len(), ins: r.text.len() };
                 r.seen.insert(label.to_string(), seen);
             }
+            code.place.entry(label.to_string()).or_insert(code.lines.len());
+            code.lines.push(Line::Label);
             continue;
         }
         let Some(ins) = instruction(line) else { continue };
@@ -344,7 +381,9 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
         let next = lines[i + 1..].iter().find_map(|l| instruction(l)).map_or(1, words);
         let r = raws.last_mut().unwrap();
         let mn = mnemonic(ins);
-        let Some(k) = cost(core, ins, next) else {
+        let price = cost(core, ins, next);
+        code.lines.push(Line::Ins(ins.to_string(), price));
+        let Some(k) = price else {
             r.own.unknown += 1;
             r.text.push(ins.to_string());
             r.prev = None;
@@ -391,6 +430,18 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
         }
         r.prev = Some((before.0, before.1, k));
     }
+    for i in 0..raws.len() {
+        let (from, to) = (raws[i].from, raws.get(i + 1).map_or(code.lines.len(), |r| r.from));
+        for at in from..to {
+            if let Line::Ins(t, _) = &code.lines[at]
+                && is_branch(&mnemonic(t))
+                && code.place.get(operand(t)).is_some_and(|p| !(from..to).contains(p))
+            {
+                raws[i].outs.push((at, operand(t).to_string(), !matches!(mnemonic(t).as_str(), "bra" | "goto" | "ljmp")));
+            }
+        }
+        raws[i].runs_on = raws[i].name.starts_with(crate::outline::rows::LABEL) && i + 1 < raws.len() && !(from..to).any(|at| code.ends(at));
+    }
     let index: std::collections::HashMap<&str, usize> = {
         let mut m = std::collections::HashMap::new();
         for (i, r) in raws.iter().enumerate() {
@@ -401,7 +452,7 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
     let mut state = vec![0u8; raws.len()];
     let mut memo = vec![Cycles::default(); raws.len()];
     for i in 0..raws.len() {
-        inclusive(i, &raws, &index, &mut state, &mut memo);
+        inclusive(i, &raws, &code, &index, &mut state, &mut memo);
     }
     raws.iter()
         .enumerate()
@@ -418,7 +469,7 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
                     let mut pass = Cycles { straight: l.straight, taken: l.taken, ..Cycles::default() };
                     let mut total = Cycles { straight: l.total_straight, taken: l.total_taken, ..Cycles::default() };
                     for (n, m) in &l.calls {
-                        let c = callee_cost(n, &raws, &index, &mut state, &mut memo);
+                        let c = callee_cost(n, &raws, &code, &index, &mut state, &mut memo);
                         pass.add_times(c, *m);
                         total.add_times(c, m.saturating_mul(l.passes.unwrap_or(1)));
                     }
@@ -433,15 +484,61 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
         .collect()
 }
 
-fn callee_cost(name: &str, raws: &[Raw], index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
+fn callee_cost(name: &str, raws: &[Raw], code: &Code, index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
     match index.get(name) {
         Some(&j) if state[j] == 1 => Cycles { recursive: true, ..Cycles::default() },
-        Some(&j) => inclusive(j, raws, index, state, memo),
+        Some(&j) => inclusive(j, raws, code, index, state, memo),
         None => Cycles { unknown: 1, ..Cycles::default() },
     }
 }
 
-fn inclusive(i: usize, raws: &[Raw], index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
+/// The code that the jump at line `from` to `label`, in another routine, goes to: that whole routine, or what runs from the
+/// label up to where control ends. Of a branch on the way only the way past it is followed.
+fn tail_cost(from: usize, label: &str, raws: &[Raw], code: &Code, index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
+    let routine = |at: usize| raws.partition_point(|r| r.from <= at).saturating_sub(1);
+    let start = routine(from);
+    let mut c = Cycles::default();
+    let mut been = std::collections::HashSet::new();
+    let mut label = label.to_string();
+    'jump: loop {
+        let Some(&to) = code.place.get(&label) else { return c };
+        let r = routine(to);
+        // Back in a routine that is being counted: its lines are in the count already. That is a loop, unless it only goes on
+        // further down.
+        if state[r] == 1 || !been.insert(to) {
+            c.loops_once += u32::from(r != start || to <= from);
+            return c;
+        }
+        if index.get(label.as_str()) == Some(&r) {
+            c.add_times(inclusive(r, raws, code, index, state, memo), 1);
+            return c;
+        }
+        for at in to..code.lines.len() {
+            let Line::Ins(t, k) = &code.lines[at] else { continue };
+            match k {
+                Some(k) => {
+                    c.straight = c.straight.saturating_add(k.fall);
+                    c.taken = c.taken.saturating_add(k.taken);
+                }
+                None => c.unknown += 1,
+            }
+            let mn = mnemonic(t);
+            if is_call(&mn) {
+                c.add_times(callee_cost(operand(t), raws, code, index, state, memo), 1);
+            }
+            if code.ends(at) {
+                if is_branch(&mn) {
+                    label = operand(t).to_string();
+                    continue 'jump;
+                }
+                return c;
+            }
+        }
+        return c;
+    }
+}
+
+fn inclusive(i: usize, raws: &[Raw], code: &Code, index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
     if state[i] == 2 {
         return memo[i];
     }
@@ -449,8 +546,15 @@ fn inclusive(i: usize, raws: &[Raw], index: &std::collections::HashMap<&str, usi
     let r = &raws[i];
     let mut c = Cycles { straight: r.own.straight, taken: r.own.taken, unknown: r.own.unknown, recursive: false, loops_once: r.loops_once };
     for (n, m) in &r.calls {
-        let callee = callee_cost(n, raws, index, state, memo);
+        let callee = callee_cost(n, raws, code, index, state, memo);
         c.add_times(callee, *m);
+    }
+    for (at, label, condition) in &r.outs {
+        let tail = tail_cost(*at, label, raws, code, index, state, memo);
+        c.add_times(if *condition { Cycles { straight: 0, ..tail } } else { tail }, 1);
+    }
+    if r.runs_on {
+        c.add_times(inclusive(i + 1, raws, code, index, state, memo), 1);
     }
     state[i] = 2;
     memo[i] = c;
@@ -613,6 +717,37 @@ mod tests {
         let r = analyse(Core::Pic18, asm, &crate::asm::words_of);
         assert_eq!(r[0].with_calls.straight, 2 + 2 + 2);
         assert_eq!(r[0].with_calls.loops_once, 1);
+    }
+
+    #[test]
+    fn a_jump_into_another_routine_adds_the_code_there() {
+        // F ends in the middle of G: nop 1 + bra 2, then nop 1 + call 2 + B 2 + return 2.
+        let asm = "PSECT code,class=CODE\nF:\n    nop\n    bra _Le0\nG:\n    nop\n    nop\n_Le0:\n    nop\n    call B\n    return\nB:\n    return\nH:\n    nop\n    goto G\nK:\n    bz _Le0\n    return\n";
+        let r = analyse(Core::Pic18, asm, &crate::asm::words_of);
+        let of = |n: &str| r.iter().find(|r| r.name == n).unwrap();
+        assert_eq!((of("F").own.straight, of("F").with_calls.straight), (3, 10));
+        assert_eq!(of("G").with_calls.straight, 9);
+        // a jump to a whole routine; one with a condition, which counts where branches are taken
+        assert_eq!(of("H").with_calls.straight, 3 + 9);
+        assert_eq!((of("K").with_calls.straight, of("K").with_calls.taken), (3, 4 + 7));
+    }
+
+    #[test]
+    fn a_jump_back_from_another_routine_is_a_loop() {
+        let asm = "PSECT code,class=CODE\nF:\n    nop\n_L1:\n    nop\n    bra _Le0\nG:\n    nop\n_Le0:\n    nop\n    bra _L1\n";
+        let r = analyse(Core::Pic18, asm, &crate::asm::words_of);
+        assert_eq!(r[0].with_calls, Cycles { straight: 4 + 3, taken: 4 + 3, loops_once: 1, ..Cycles::default() });
+        // on to a place further down, whose code is counted there: no loop
+        let asm = "PSECT code,class=CODE\nF:\n    bra _Le0\n_L1:\n    return\nG:\n    nop\n_Le0:\n    nop\n    bra _L1\n";
+        assert_eq!(analyse(Core::Pic18, asm, &crate::asm::words_of)[0].with_calls, Cycles { straight: 4 + 3, taken: 4 + 3, ..Cycles::default() });
+    }
+
+    #[test]
+    fn an_entry_of_a_shared_row_goes_on_into_the_row() {
+        let asm = "PSECT code,class=CODE\nF:\n    movlw 1\n    call __ROW0_0\n    call __ROW0_3\n    return\n__ROW0_0:\n    movwf FSR0L\n    movlw 0\n    bra __ROW0\n__ROW0_3:\n    movwf FSR0L\n    movlw 3\n__ROW0:\n    movwf FSR0H\n    moviw FSR0++\n    movwf x\n    return\n";
+        let r = analyse(Core::Pic16e, asm, &crate::asm::words_of16);
+        // the row 5; the first entry 4 more, the second 2
+        assert_eq!(r[0].with_calls.straight, 7 + 9 + 7);
     }
 
     #[test]

@@ -58,7 +58,7 @@ all the RAM that is left (section 5.7.3). With `--stack-size 64` the stack is 64
 ### 8.2.1 Program memory
 
 ```
-Program: 324 words (648 bytes); cycles are static: each instruction once, a call adds the callee, a counter loop with a constant count counts every pass, any other loop one pass; not a run time
+Program: 324 words (648 bytes); cycles are static: each instruction once, a call or a jump adds the code it goes to, a counter loop with a constant count counts every pass, any other loop one pass; not a run time
      123 words  (start-up and program body)  [129..130 cycles, 696..721 with calls, 3 loops counted once, recursive]
                  loop _L1: 4..5 cycles a pass, count unknown
       24 words  C_add  [26..27 cycles, 1 loop counted once]
@@ -90,6 +90,7 @@ Program: 324 words (648 bytes); cycles are static: each instruction once, a call
   | `__icall0`, `__icall1`, ... | the dispatcher for calls through function pointers of one signature (section 5.3.8.4) |
   | `__mul2`, `__div2`, ... | multiplication and division helpers (`__div2` also gives the remainder of `%`); the digit is the operand width in bytes. They are added when you use `*`, `/` or `%` on values that are not constants or powers of two |
   | `__PLn` | a shared piece of code, called from several places to save space (pointer-address arithmetic, sign extension, ...) |
+  | `__ROWn`, `__ROWn_h` | a shared row of instructions for the bytes of a wide value (a copy, a sum, a comparison), called with the addresses in `FSR0` and `FSR1` |
   | `C___pf_u16`, `C___pf_lit`, ... | the routines that `printf`, `sprintf` and `snprintf` formats expand into (they are ordinary C functions of `<stdio.h>`, so they have the `C_` prefix; section 9.6.3) |
   | `(string literals and constant tables)` | not code: the program memory taken by `const` tables and strings read through `const char *` |
 
@@ -98,7 +99,8 @@ Program: 324 words (648 bytes); cycles are static: each instruction once, a call
   taken, `b` the cost of the path where every conditional branch is taken (a taken branch costs one cycle more than one that
   falls through, and a skip that skips costs more). When the two are equal only one number is printed. The cycle counts of each
   instruction are the ones in the device's data sheet instruction-set tables.
-* **with calls** the same, with the cost of every routine called added. Printed only when the routine calls others.
+* **with calls** the same, with the cost of every routine called added, and of the code in another routine that this one jumps to
+  (routines that end in the same instructions share that ending). Printed only when the routine calls others or jumps into one.
 * **loops counted once** the number of loops the figure counts a single pass of, because the number of passes is not known to
   the compiler. The figure is therefore **not a run time** and not a worst case; it is a measure of the code between loops.
   A loop with a constant count (the counting loops that `__delay_ms` makes, a `for (i = 0; i < 10; i++)`) is counted for every

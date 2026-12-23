@@ -13,6 +13,7 @@
   * **This costs speed where wide values are worked on:** `bench.c` takes 19% more cycles on the 18F27Q10 and 10% more on the
     16F18076. `-O2`, which builds for speed, does not use the new calls and is as fast as before.
   * Compile time is up by a quarter to a half for large programs.
+* `--report`: the cycles "with calls" of a routine include the code of another routine that it jumps to, which was left out.
 
 ## 0.30.0
 

@@ -311,8 +311,8 @@ pub fn usage_summary(dev: &Device, g: &Generated, color: bool) -> String {
 
 pub fn report(dev: &Device, p: &Program, g: &Generated) -> String {
     let mut s = String::new();
-    s.push_str(&format!("Program: {} words ({} bytes); cycles are static: each instruction once, a call adds the callee, a counter loop with a constant count counts every pass, any other loop one pass; not a run time\n", g.out.words, g.out.words * 2));
-    // Static cycles per routine (see `cycles::analyse`): every instruction once, so a loop counts as one pass; a call adds the callee.
+    s.push_str(&format!("Program: {} words ({} bytes); cycles are static: each instruction once, a call or a jump adds the code it goes to, a counter loop with a constant count counts every pass, any other loop one pass; not a run time\n", g.out.words, g.out.words * 2));
+    // Static cycles per routine (see `cycles::analyse`): every instruction once, so a loop counts as one pass; a call adds the callee, and a jump into another routine what it goes to.
     let pic16 = dev.device.family == "pic16e";
     let cy = crate::cycles::Core::of_device(&dev.device.name).map(|c| crate::cycles::analyse(c, &g.out.text, &|t| if pic16 { crate::asm::words_of16(t) } else { crate::asm::words_of(t) }));
     let range = |a: u32, b: u32| if a != b { format!("{a}..{b}") } else { a.to_string() };
@@ -322,7 +322,7 @@ pub fn report(dev: &Device, p: &Program, g: &Generated) -> String {
         let note = rc.map(|r| {
             let inc = r.with_calls;
             let mut parts = vec![format!("{} cycles", range(r.own.straight, r.own.taken))];
-            if r.calls > 0 {
+            if r.calls > 0 || (inc.straight, inc.taken) != (r.own.straight, r.own.taken) {
                 parts.push(format!("{} with calls", range(inc.straight, inc.taken)));
             }
             if inc.loops_once > 0 {
