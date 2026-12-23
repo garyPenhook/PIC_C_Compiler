@@ -88,9 +88,24 @@ pub struct FlashObj {
     /// `static const char *const names[]`. `bytes` has zeros there; the code generator writes the three bytes of the
     /// address (a generic pointer to program memory) once the tables are placed.
     pub relocs: Vec<(u32, usize, u32)>,
+    /// Where this table holds the address of a variable: the byte offsets of its two bytes, zeros in `bytes`. The
+    /// addresses themselves are in the table's `St::Held`, where every pass that looks for `ExK::Addr` meets them.
+    pub held: Vec<u32>,
     /// A table of structures or unions: an element may start at an odd offset, and `relocs` covers only some of its
     /// pointer-sized members.
     pub packed: bool,
+}
+
+impl FlashObj {
+    /// Whether some of the `n` bytes from `off` on belong to an address, which is not known until everything has its place.
+    pub fn address_in(&self, off: u32, n: u32) -> bool {
+        self.relocs.iter().any(|r| r.0 < off + n && off < r.0 + 3) || self.held.iter().any(|&h| h < off + n && off < h + 2)
+    }
+
+    /// Whether the table holds any address.
+    pub fn has_addresses(&self) -> bool {
+        !self.relocs.is_empty() || !self.held.is_empty()
+    }
 }
 
 /// A scalar storage place: `bytes` bytes starting `off` bytes into `base`, or a single bit of
@@ -331,6 +346,9 @@ pub enum St {
     /// Points TBLPTR at the program-memory byte whose 24-bit address is the value of the expression (bit 23 is not
     /// part of the address and must be clear), for the `Base::FlashNext` loads that follow. PIC18 only.
     FlashSeekAt(Ex),
+    /// `Program::flash[i]` holds these addresses of variables (`ExK::Addr`, 16 bits) at these byte offsets. Makes no code: the
+    /// code generator writes them into the table once the variables have their places. Only in `Program::main`.
+    Held(usize, Vec<(u32, Ex)>),
     If(Vec<(Ex, Vec<S>)>, Vec<S>),
     While(Ex, Vec<S>),
     Repeat(Vec<S>, Ex),
@@ -422,6 +440,26 @@ pub struct Func {
 }
 
 impl Program {
+    /// Writes the data addresses that table `t` holds into its bytes, `at` giving the address a variable is reached by.
+    pub(crate) fn write_held(&self, t: usize, bytes: &mut [u8], at: &dyn Fn(VarId) -> Option<u32>) {
+        for s in &self.main.body {
+            let St::Held(u, places) = &s.st else { continue };
+            for (off, e) in places.iter().filter(|_| *u == t) {
+                let ExK::Addr(pl) = &e.k else { continue };
+                let Base::Var(v) = pl.base else { continue };
+                let addr = at(v).expect("a variable whose address is in a table has a place") + pl.off;
+                bytes[*off as usize..][..2].copy_from_slice(&(addr as u16).to_le_bytes());
+            }
+        }
+    }
+
+    /// The variables whose addresses only data may hold: those in tables in program memory (`St::Held`), and those the
+    /// start-up code stores, which it may copy from an image instead. No instruction names such an address.
+    pub(crate) fn held_vars(&self) -> std::collections::HashSet<VarId> {
+        let start = self.main.body.iter().take_while(|s| matches!(s.st, St::Held(..) | St::Assign(..))).count();
+        crate::opt::address_taken_vars([&self.main.body[..start]])
+    }
+
     /// The `fixed` objects as assembly, one absolute section each. `end` is the first address past the code, in the units
     /// of the addresses; an object that lies in the code, or in another object, is an error.
     pub fn fixed_asm(&self, delta: u32, end: u32) -> Result<String, String> {
@@ -623,6 +661,7 @@ pub fn blocks_count_loop(body: &[S], var: VarId, calls: bool, reads: bool) -> bo
         St::Continue | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
         St::FlashSeekAt(e) => ex(e),
+        St::Held(_, at) => at.iter().any(|(_, e)| ex(e)),
         St::DelayUs(e) | St::DelayMs(e) => ex(e),
     })
 }
@@ -633,6 +672,29 @@ pub fn sub_blocks(st: &St) -> Vec<&[S]> {
         St::If(arms, other) => arms.iter().map(|(_, b)| b.as_slice()).chain(std::iter::once(other.as_slice())).collect(),
         St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => vec![b.as_slice()],
         _ => Vec::new(),
+    }
+}
+
+/// The bit of the loop variable that is set for the first time by the step that ends a `free` loop, so that testing it
+/// is the whole end test. Counting up by one to a limit of `2^k - 1`, no value before `2^k` has bit `k`; counting down by
+/// one to 0, only -1 has the sign bit. `w` and `signed` are the variable's. A start that is no constant was compared
+/// with the limit on the way in; a signed one can still be below zero, where the bit may be set already.
+pub fn end_bit(from: &Ex, limit: &Ex, step: i64, w: u8, signed: bool) -> Option<u8> {
+    let l = limit.as_const()?;
+    if !matches!(w, 8 | 16 | 24 | 32) {
+        return None;
+    }
+    let from = from.as_const().map(|f| f & mask(w));
+    match step {
+        1 => {
+            let end = l.wrapping_add(1) & mask(w);
+            (end.is_power_of_two() && from.map_or(!signed, |f| f < end)).then(|| end.trailing_zeros() as u8)
+        }
+        -1 => {
+            let top = w - 1;
+            (l == 0 && from.map_or(signed, |f| f >> top == 0)).then_some(top)
+        }
+        _ => None,
     }
 }
 
@@ -657,6 +719,7 @@ pub fn mentions(body: &[S], var: VarId) -> bool {
         St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Inert(_) | St::Halt | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
         St::FlashSeekAt(e) => ex(e),
+        St::Held(_, at) => at.iter().any(|(_, e)| ex(e)),
     })
 }
 
@@ -831,6 +894,7 @@ impl Effects {
                 }
                 St::Call(f, args) => self.call(*f, args)?,
                 St::FlashSeekAt(e) => self.ex(e)?,
+                St::Held(_, at) => at.iter().try_for_each(|(_, e)| self.ex(e))?,
                 St::FlashSeek(_, _, e) => {
                     if let Some(e) = e {
                         self.ex(e)?;
@@ -1035,6 +1099,11 @@ fn rbw_block(body: &[S], var: VarId, bytes: u32, after_exit: bool, set: &mut boo
             }
             St::FlashSeekAt(e) => {
                 if ex(e, *set) {
+                    return true;
+                }
+            }
+            St::Held(_, at) => {
+                if at.iter().any(|(_, e)| ex(e, *set)) {
                     return true;
                 }
             }

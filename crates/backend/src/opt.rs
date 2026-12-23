@@ -21,7 +21,7 @@ use crate::types::{Ty, WORD};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Acc {
+pub(crate) enum Acc {
     Read,
     Write,
     Both,
@@ -482,7 +482,7 @@ pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
     for &f in &reach {
         used.extend(tables_of(&p.funcs[f].body));
     }
-    // a table of addresses keeps what it points to
+    // a table of addresses keeps the tables it points to
     let held: Vec<usize> = p.flash.iter().flat_map(|t| t.relocs.iter().map(|r| r.1)).collect();
     used.extend(held);
     let dead: HashSet<usize> = literals.difference(&used).copied().collect();
@@ -537,7 +537,7 @@ pub(crate) fn dead_vars(p: &Program, reach: &HashSet<FuncId>) -> HashSet<VarId> 
 }
 
 /// Read-only walk over statements and expressions.
-trait Visit {
+pub(crate) trait Visit {
     fn ex(&mut self, _: &Ex) {}
     fn place(&mut self, _: &Place, _: Acc) {}
     fn call(&mut self, _: FuncId, _: &[(Place, Ex)]) {}
@@ -573,7 +573,7 @@ fn w_src<V: Visit>(v: &mut V, s: &StrSrc) {
     }
 }
 
-fn w_ex<V: Visit>(v: &mut V, e: &Ex) {
+pub(crate) fn w_ex<V: Visit>(v: &mut V, e: &Ex) {
     v.ex(e);
     match &e.k {
         ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => {}
@@ -656,6 +656,7 @@ fn w_block<V: Visit>(v: &mut V, b: &[S]) {
                 }
             }
             St::FlashSeekAt(e) => w_ex(v, e),
+            St::Held(_, at) => at.iter().for_each(|(_, e)| w_ex(v, e)),
         }
     }
 }
@@ -769,6 +770,7 @@ fn m_stmt(s: &mut S, f: &mut dyn FnMut(&mut Ex)) {
             }
         }
         St::FlashSeekAt(e) => m_ex(e, f),
+        St::Held(_, at) => at.iter_mut().for_each(|(_, e)| m_ex(e, f)),
     }
 }
 
@@ -1222,8 +1224,7 @@ fn space_of(e: &Ex, vars: &[Var], funcs: &[Func], flash: &[FlashObj], sp: &HashM
                 Space::Flash
             }
         }
-        // an entry of a table of addresses of tables (`FlashObj::relocs`; a zero entry is null, which is not read through)
-        ExK::Load(p) if matches!(p.base, Base::Flash(t) if !flash[t].relocs.is_empty() && !flash[t].packed) => Space::Flash,
+        ExK::Load(p) if matches!(p.base, Base::Flash(_)) => held_addresses::entry_space(p, flash),
         ExK::Load(p) => match generic_var(p, vars) {
             Some(v) => sp.get(&v).copied().unwrap_or(Space::Either),
             None => Space::Either,
@@ -1833,6 +1834,7 @@ impl ByteScan<'_> {
                     }
                 },
                 St::FlashSeekAt(e) => self.ptr(e, None),
+                St::Held(_, at) => at.iter().for_each(|(_, e)| self.wide(e)),
                 St::Add(pl, _) => {
                     if let Some(d) = self.pl(pl) {
                         *self.dests.entry(d).or_default() += 1;
@@ -2125,7 +2127,7 @@ fn specialize_literals(p: &mut Program) -> bool {
             let f = p.flash.len();
             // The first `__SLIT` name not taken yet.
             let asm = (0..).map(|n| format!("__SLIT{n}")).find(|a| p.flash.iter().all(|t| &t.asm != a)).unwrap();
-            p.flash.push(FlashObj { asm, bytes: table, alias: None, relocs: Vec::new(), packed: false });
+            p.flash.push(FlashObj { asm, bytes: table, alias: None, relocs: Vec::new(), held: Vec::new(), packed: false });
             m_block(&mut p.funcs[fi].body, &mut |e: &mut Ex| {
                 if let ExK::Load(pl) = &mut e.k
                     && matches!(pl.base, Base::Ptr(v) if v == pv)
@@ -2334,7 +2336,7 @@ fn specialize_const_arrays(p: &mut Program) -> bool {
                     p.flash[t].alias = Some((target, o));
                     p.flash[t].asm = if o == 0 { asm.clone() } else { format!("{asm}+{o}") };
                 }
-                p.flash.push(FlashObj { asm, bytes: data, alias: None, relocs: Vec::new(), packed: false });
+                p.flash.push(FlashObj { asm, bytes: data, alias: None, relocs: Vec::new(), held: Vec::new(), packed: false });
                 for t in table_of.values_mut() {
                     if let Some(&o) = at.get(&t.0) {
                         *t = (target, t.1 + o);
@@ -2868,6 +2870,14 @@ fn not_ex(e: Ex) -> Ex {
     }
 }
 
+/// PIC18: a table seek takes the sum of a pointer and an offset itself, where the front end's temporary for it is read by
+/// nothing else. Once the width of every pointer is settled (`narrow_bytes` looks for the sums in variables of their own).
+pub fn fold_seek_sums(p: &mut Program) {
+    p.seek_sum = true;
+    while forward_temps(p) {}
+    p.seek_sum = false;
+}
+
 /// A temporary the front end made for a value (`(temporary)`, written once and read once, the read in the statement
 /// right after the write) is replaced by the value there: the write goes. A pointer to program or data memory that is
 /// a base plus an index, `T = P + k; ... *T`, is read as the place `*(P + k)` instead.
@@ -2911,7 +2921,9 @@ fn forward_temps(p: &mut Program) -> bool {
         w_block(&mut cnt, body);
         addr.extend(scan(body).addr);
     }
-    let temp = |v: VarId| vars[v].name == "(temporary)" && vars[v].kind == VarKind::Hidden && !vars[v].volatile && !vars[v].by_ref && !addr.contains(&v) && cnt.reads.get(&v) == Some(&1) && cnt.writes.get(&v) == Some(&1);
+    // (the result of a routine that was copied into its one caller is another)
+    let results: HashSet<VarId> = p.funcs.iter().filter_map(|f| f.result).collect();
+    let temp = |v: VarId| (vars[v].name == "(temporary)" && vars[v].kind == VarKind::Hidden || vars[v].kind == VarKind::Result && !results.contains(&v)) && !vars[v].volatile && !vars[v].by_ref && !addr.contains(&v) && cnt.reads.get(&v) == Some(&1) && cnt.writes.get(&v) == Some(&1);
     fn whole(pl: &Place, v: VarId, vars: &[Var]) -> bool {
         pl.base == Base::Var(v) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && u32::from(pl.width()) == vars[v].bytes * 8
     }
@@ -2945,10 +2957,13 @@ fn forward_temps(p: &mut Program) -> bool {
             };
             // the only argument of a call, which is stored into the parameter as an assignment would be
             let sole_arg = |st: &St| matches!(st, St::Call(_, args) if args.len() == 1 && matches!(&args[0].1.k, ExK::Load(rp) if whole(rp, t, vars)));
+            // a byte the table pointer is at, likewise
+            let next_byte = matches!(&e.k, ExK::Load(pl) if matches!(pl.base, Base::FlashNext(_)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none())
+                && matches!(b.get(i + 1).map(|n| &n.st), Some(St::Assign(d, r)) if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.sel().next().is_none() && d.bit.is_none());
             let stored_next = matches!(b.get(i + 1).map(|n| &n.st), Some(St::Assign(d, r))
                 if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)))
                 || b.get(i + 1).is_some_and(|n| sole_arg(&n.st));
-            if !temp(t) || !whole(dst, t, vars) || u32::from(e.w) != vars[t].bytes * 8 || !(movable(e, vars, addr) || (stored_next && plain_load(e))) {
+            if !temp(t) || !whole(dst, t, vars) || u32::from(e.w) != vars[t].bytes * 8 || !(movable(e, vars, addr) || next_byte || (stored_next && plain_load(e))) {
                 i += 1;
                 continue;
             }
@@ -2984,6 +2999,8 @@ fn forward_temps(p: &mut Program) -> bool {
                 St::Assign(d, r) => matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)),
                 // a table seek only where no pointer is kept in one byte: those (`narrow_bytes`) need the sum in a variable of its own
                 St::FlashSeekAt(r) => seek_sum && !has_call(r),
+                // the first condition of an `If` is worked out before anything else in it
+                St::If(arms, _) => arms.first().is_some_and(|(c, _)| !has_call(c)),
                 st => sole_arg(st),
             };
             if !ok_next {
@@ -2995,6 +3012,7 @@ fn forward_temps(p: &mut Program) -> bool {
             let (dplace, rhs): (Option<&mut Place>, &mut Ex) = match &mut next.st {
                 St::Assign(d, r) => (Some(d), r),
                 St::FlashSeekAt(r) => (None, r),
+                St::If(arms, _) => (None, &mut arms[0].0),
                 St::Call(_, args) => (None, &mut args[0].1),
                 _ => unreachable!(),
             };
@@ -3058,8 +3076,8 @@ fn forward_temps(p: &mut Program) -> bool {
 
 /// `T = c ? a : b` followed by `x = T`: a front-end temporary written by every arm of an `If` (or of the `If`s nested
 /// in its arms, as `a ? b : c ? d : e` makes) and read once, by the statement right after it. The arms write `x`
-/// instead, and the copy goes. Each arm must be the one assignment (its value is worked out before `x` changes, and no
-/// condition is evaluated after an arm ran), and every `If` must have an `else` so that every path writes `T`. `x` is a
+/// instead, and the copy goes. Each arm must end in the assignment (its value is worked out before `x` changes, and no
+/// condition is evaluated after an arm ran; an arm that leaves early writes neither), and every `If` must have an `else` so that every path writes `T`. `x` is a
 /// whole, non-volatile variable of the width of `T`, or narrower: each arm's value is then cut to that width.
 fn merge_branch_temps(p: &mut Program) -> bool {
     let vars = p.vars.clone();
@@ -3069,11 +3087,11 @@ fn merge_branch_temps(p: &mut Program) -> bool {
         w_block(&mut cnt, body);
         addr.extend(scan(body).addr);
     }
-    /// The number of assignments to `t`, when `b` is one or an `If` whose every arm is such a block.
+    /// The number of assignments to `t` that end `b`: its last statement is one, or an `If` whose every arm ends in them.
     fn leaves(b: &[S], t: VarId, vars: &[Var]) -> Option<u32> {
         match b {
-            [S { st: St::Assign(d, e), .. }] => (d.base == Base::Var(t) && d.idx.is_none() && d.bit.is_none() && d.dbit.is_none() && d.off == 0 && matches!(d.ty, Ty::Int(..)) && u32::from(d.width()) == vars[t].bytes * 8 && u32::from(e.w) == vars[t].bytes * 8).then_some(1),
-            [S { st: St::If(arms, other), .. }] => if_leaves(arms, other, t, vars),
+            [.., S { st: St::Assign(d, e), .. }] => (d.base == Base::Var(t) && d.idx.is_none() && d.bit.is_none() && d.dbit.is_none() && d.off == 0 && matches!(d.ty, Ty::Int(..)) && u32::from(d.width()) == vars[t].bytes * 8 && u32::from(e.w) == vars[t].bytes * 8).then_some(1),
+            [.., S { st: St::If(arms, other), .. }] => if_leaves(arms, other, t, vars),
             _ => None,
         }
     }
@@ -3082,7 +3100,7 @@ fn merge_branch_temps(p: &mut Program) -> bool {
     }
     /// Each assignment of such a block writes `x`, its value cut to the width of `x` where that is narrower.
     fn retarget(b: &mut [S], x: &Place, signed: bool) {
-        for s in b {
+        if let Some(s) = b.last_mut() {
             match &mut s.st {
                 St::Assign(d, e) => {
                     *d = x.clone();
@@ -3103,6 +3121,13 @@ fn merge_branch_temps(p: &mut Program) -> bool {
     }
     fn go(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, cnt: &Cnt) -> bool {
         let mut changed = false;
+        // from the inside out: merging the outer `If` first would cut an inner temporary's copy to the width of `x`, and
+        // that copy is then no plain read any more
+        for s in b.iter_mut() {
+            for sub in blocks_mut(&mut s.st) {
+                changed |= go(sub, vars, addr, cnt);
+            }
+        }
         let mut i = 0;
         while i + 1 < b.len() {
             let hit = (|| {
@@ -3144,11 +3169,6 @@ fn merge_branch_temps(p: &mut Program) -> bool {
                 continue;
             }
             i += 1;
-        }
-        for s in b.iter_mut() {
-            for sub in blocks_mut(&mut s.st) {
-                changed |= go(sub, vars, addr, cnt);
-            }
         }
         changed
     }
@@ -3396,6 +3416,7 @@ fn value_writes(b: &[S], vars: &[Var], vals: &mut HashMap<VarId, HashSet<u32>>) 
             // Every other kind writes no variable. Listed one by one, so a new kind of statement has to be decided here.
             St::FlashSeek(..)
             | St::FlashSeekAt(_)
+            | St::Held(..)
             | St::If(..)
             | St::While(..)
             | St::Repeat(..)
@@ -4219,9 +4240,12 @@ mod duplicate;
 pub(crate) mod regvars;
 mod address;
 pub use address::index_constants;
+mod held_addresses;
 mod known_ptr;
 mod one_space;
+mod result_place;
 mod unused_data;
+pub use result_place::results_in_place;
 pub use unused_data::drop_unused_data;
 pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};
 
@@ -4321,7 +4345,7 @@ pub fn coalesce_params(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
             let mut rd = Reads(qv, 0);
             w_block(&mut rd, std::slice::from_ref(&ff.body[k]));
             let other_args_read = rd.1 != 1;
-            if pvar.kind != VarKind::Param || pvar.owner != Some(g) || pvar.by_ref || pvar.volatile || all.addr.contains(&pv) || q.funcs[g].result == Some(pv)
+            if pvar.kind != VarKind::Param || pvar.owner != Some(g) || pvar.by_ref || pvar.volatile || all.addr.contains(&pv) || q.funcs.iter().any(|x| x.result == Some(pv))
                 || !matches!(qvar.kind, VarKind::Param | VarKind::Local) || qvar.owner != Some(fi) || qvar.by_ref || qvar.volatile || all.addr.contains(&qv) || ff.result == Some(qv)
                 || pvar.ty != qvar.ty || pvar.bytes != qvar.bytes || !whole(pl, pvar.bytes) || !whole(src, qvar.bytes) || e.w as u32 != qvar.bytes * 8
                 || after.read.contains(&qv) || after.written.contains(&qv) || other_args_read || renames.iter().any(|r| r.1 == qv)
@@ -4423,7 +4447,8 @@ pub fn coalesce_copies(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
                 let (lv, pvar) = (&q.vars[l], &q.vars[pv]);
                 let ok = lv.kind == VarKind::Local && lv.owner == Some(f) && !lv.by_ref && !lv.volatile && lv.init.is_none()
                     && pvar.kind == VarKind::Param && pvar.owner == Some(f) && !pvar.by_ref && !pvar.volatile
-                    && q.funcs[f].result != Some(l) && q.funcs[f].result != Some(pv)
+                    // (a routine that is called may build its result in either: `results_in_place`)
+                    && !q.funcs.iter().any(|g| g.result == Some(l) || g.result == Some(pv))
                     && !all.addr.contains(&l) && !all.addr.contains(&pv)
                     && lv.bytes == pvar.bytes && same_kind(&lv.ty, &pvar.ty) && e.w as u32 == lv.bytes * 8
                     && whole(dst, lv.bytes) && whole(src, pvar.bytes)
@@ -5229,8 +5254,13 @@ fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
 /// `T = v; v += k; ... T ...`, the value `v++` or `v--` has before the step, read once: what reads `T` reads `v`, and the
 /// step comes after it (`*p++` reads through `p` and then steps it). `T = v; v += k; if (T == c)` steps first and
 /// compares `v` with `c + k` (`while (n--)`), as a step changes equality with a constant by that step only.
+///
+/// The step also moves past a routine that is called (`send(*p++)`, `*p++ = receive()`), when `v` is a local or a parameter whose
+/// address is not taken: no other routine can tell when it changes. (A routine called again before it returned has its variables
+/// kept for it.)
 fn sink_steps(p: &mut Program) -> bool {
-    let Some(shared) = interrupt_vars(p) else { return false };
+    let Some(mut shared) = interrupt_vars(p) else { return false };
+    shared.extend(address_taken_vars(p.funcs.iter().map(|f| f.body.as_slice()).chain(std::iter::once(p.main.body.as_slice()))));
     let vars = p.vars.clone();
     fn count(body: &[S], t: VarId) -> usize {
         body.iter()
@@ -5323,11 +5353,7 @@ fn sink_steps(p: &mut Program) -> bool {
                         rename(pl);
                     }
                 });
-                for s in &mut blk[i + 2..=end] {
-                    if let St::Assign(dst, _) = &mut s.st {
-                        rename(dst);
-                    }
-                }
+                stmt_places(&mut blk[i + 2..=end], &mut |pl: &mut Place| rename(pl), &mut |_| {});
                 let step = blk.remove(i + 1);
                 blk.insert(end, step);
                 blk.remove(i);
@@ -5339,17 +5365,29 @@ fn sink_steps(p: &mut Program) -> bool {
     }
     /// The last statement the step at `i + 1` can move past, when the rewrite is allowed.
     fn sunk(blk: &[S], i: usize, t: VarId, v: VarId, vars: &[Var], uses: &dyn Fn(VarId) -> usize) -> Option<usize> {
+        /// Whether the step can move past `s`, which runs to its end on every path, and reads `t` at most (a store to it, or its
+        /// address, would not survive the renaming).
+        fn passes(s: &S, t: VarId, calls: bool) -> bool {
+            let reads = |e: &Ex| !e.touches(t, false) && (calls || !e.has_call());
+            let place = |pl: &Place| pl.base != Base::Var(t) && pl.sel().all(reads);
+            match &s.st {
+                St::Assign(dst, e) => place(dst) && reads(e),
+                St::Call(_, args) => calls && args.iter().all(|(d, e)| place(d) && reads(e)),
+                St::FlashSeekAt(e) => reads(e),
+                St::If(arms, other) => arms.iter().all(|(c, b)| reads(c) && b.iter().all(|s| passes(s, t, calls))) && other.iter().all(|s| passes(s, t, calls)),
+                _ => false,
+            }
+        }
         let uses_in_all = uses(t);
+        let calls = matches!(vars[v].kind, VarKind::Local | VarKind::Param);
         let (mut seen, mut end) = (1, None);
         for (j, s) in blk.iter().enumerate().skip(i + 2) {
-            let St::Assign(dst, e) = &s.st else { break };
             let one = std::slice::from_ref(s);
-            // `t` is only read here (a store to it, or its address, would not survive the renaming).
-            if crate::ir::mentions(one, v) || e.has_call() || dst.sel().any(Ex::has_call) || whole_var(dst, vars) == Some(t) || dst.base == Base::Var(t) || e.touches(t, false) {
+            if crate::ir::mentions(one, v) || !passes(s, t, calls) {
                 break;
             }
             if crate::ir::mentions(one, t) {
-                seen += 1;
+                seen += count(one, t);
                 end = Some(j);
             }
         }
@@ -6458,6 +6496,7 @@ fn optimize_core(p: &mut Program) {
         changed |= pointer_spaces(p);
         changed |= specialize_literals(p);
         changed |= specialize_const_arrays(p);
+        changed |= held_addresses::fold_address_reads(p);
         changed |= known_ptr::main_locals(p);
         changed |= propagate_ref_params(p);
         changed |= known_ptr::known_locals(p);
@@ -6903,7 +6942,7 @@ fn pool_literals(p: &mut Program) {
         let pool = p.vars.len();
         p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None });
         let f = p.flash.len();
-        p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None, relocs: Vec::new(), packed: false });
+        p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None, relocs: Vec::new(), held: Vec::new(), packed: false });
         let first = used[0].0;
         drop.extend(used.iter().map(|(i, _, _)| *i));
         drop.remove(&first);
@@ -6999,6 +7038,14 @@ mod local_storage_tests {
         assert!(!f.read.contains(&1) && !f.written.contains(&1));
         assert!(matches!(p.funcs[0].body[0].st, St::Clear(_)));
         assert_eq!(p.funcs[0].body.len(), 5);
+    }
+    #[test]
+    fn an_address_that_only_start_up_data_holds_is_known() {
+        // `uint8_t *p[] = { &v0 };` before the call of `main`, and a table in program memory with `&v1`
+        let mut p = fixture();
+        let addr = |v| Ex::new(ExK::Addr(place(v)), 16, false);
+        p.main.body = vec![assign(2, addr(0)), stmt(St::Held(0, vec![(0, addr(1))])), stmt(St::Call(0, vec![]))];
+        assert_eq!(p.held_vars(), HashSet::from([0, 1]));
     }
     #[test]
     fn a_copied_parameter_that_is_a_pointer_keeps_its_accesses() {

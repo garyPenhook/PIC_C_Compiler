@@ -683,7 +683,7 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             Some(vs) => objs.iter().enumerate().filter(|(i, _)| *i < nvars && vs.contains(i)).map(|(_, o)| o.name.clone()).collect(),
             None => plain.keys().cloned().collect(),
         };
-        let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default() });
+        let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default(), held: p.held_vars().into_iter().map(|v| p.vars[v].asm.clone()).collect(), results: p.funcs.iter().filter_map(|f| f.result).map(|v| p.vars[v].asm.clone()).collect() });
         let items = opt::drop_idle_movlb(items);
         let items = opt::drop_redundant_movlb(items);
         opt::drop_redundant_movlb(opt::drop_idle_movlb(items))
@@ -705,18 +705,16 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     // Repeated instruction runs into shared blocks, kept only when the whole image (with its paging) is smaller. A run
     // that does not end in a call costs a hardware-stack level while it runs, so those need three levels to spare.
     let share = |items: &[Item]| -> (u32, Vec<Item>) {
-        let mut best = (build(items).words, items.to_vec());
-        if tgt.opt && !p.speed {
-            let plain = stack_levels + 3 <= tgt.hw_stack;
-            for price in [1, 2] {
-                let out = crate::outline::outline_core(items.to_vec(), plain, price, crate::outline::Core::Pic16);
-                let w = build(&out).words;
-                if w < best.0 {
-                    best = (w, out);
-                }
-            }
+        let as_is = (build(items).words, items.to_vec());
+        if !tgt.opt || p.speed {
+            return as_is;
         }
-        best
+        let plain = stack_levels + 3 <= tgt.hw_stack;
+        let shared = crate::outline::smallest_way(|price, first_pick| {
+            let out = crate::outline::outline_core(items.to_vec(), plain, price, first_pick, crate::outline::Core::Pic16);
+            (build(&out).words, out)
+        });
+        if shared.0 < as_is.0 { shared } else { as_is }
     };
     // An index into a table that lies in one page needs no carry; the smaller image is kept, as on the PIC18.
     let items = match if tgt.opt && !tgt.linked_modules { crate::tables::drop_index_carry16(&items) } else { None } {
@@ -732,11 +730,12 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     let mut asmd = build(&items);
     // Tables that hold addresses of other tables (`FlashObj::relocs`): a word of the table holds one byte of the address
     // as the FSR reads it (the word address, with bit 15 set). The sizes are fixed, so the layout is the same again.
-    if p.flash.iter().any(|f| !f.relocs.is_empty()) {
+    if p.flash.iter().any(|f| f.has_addresses()) {
         let mut items = items;
-        for f in p.flash.iter().filter(|f| f.alias.is_none() && !f.relocs.is_empty()) {
+        for (t, f) in p.flash.iter().enumerate().filter(|(_, f)| f.alias.is_none() && f.has_addresses()) {
             let Some(at) = items.iter().position(|it| matches!(it, Item::Label(n) if *n == f.asm)) else { continue };
             let Some(Item::Data(bytes)) = items.get_mut(at + 1) else { continue };
+            p.write_held(t, bytes, &|v| layout.addr[v].map(expr::fsr_addr));
             for &(off, t, toff) in &f.relocs {
                 let (m, o) = p.flash[t].alias.map_or((t, 0), |(m, o)| (m, o));
                 let Some(&w) = asmd.labels.get(&p.flash[m].asm) else { continue };

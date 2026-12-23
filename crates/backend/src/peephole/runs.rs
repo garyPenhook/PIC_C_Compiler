@@ -417,7 +417,7 @@ mod tests {
         for (name, at) in [("X", 0x10), ("Y", 0x12), ("T", 0x14), ("F__RESULT", 0x16)] {
             plain.insert(name.to_string(), (at, 2));
         }
-        let env = Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec![], byte_results: vec![("F".into(), "F__RESULT".into())], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default() };
+        let env = Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec![], byte_results: vec![("F".into(), "F__RESULT".into())], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default(), held: Default::default(), results: Default::default() };
         let mut code = items(code);
         CORE16.with(|c| c.set(mid_range));
         pass(&mut code, &env);

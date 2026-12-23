@@ -570,6 +570,20 @@ fn real_main() -> ExitCode {
     target.soft_stack = stack_size;
     target.linked_modules = !modules.files.is_empty();
     let main_source = std::path::absolute(&file).unwrap_or_else(|_| file.clone()).display().to_string();
+    // What the other passes would not see through, last: on the PIC18 a table seek takes the sum of a pointer and an offset
+    // itself, once each pointer has its width, and on both 8-bit cores a routine builds its result where it is wanted
+    let finish = |program: &mut backend::ir::Program| {
+        if optimise && pic18 && program.flash_small {
+            backend::opt::fold_seek_sums(program);
+        }
+        // (a module of assembly may read a variable while a routine is still at work on what goes there)
+        if optimise && dev.device.family != "dspic33" && modules.files.is_empty() {
+            backend::opt::results_in_place(program);
+        }
+    };
+    // (the program with pointers of one byte starts from the one before that)
+    let mut unfinished = program.clone();
+    finish(&mut program);
     let mut generated = generate(&program, &target);
     // Two-byte pointers into program memory, when the whole image lies below 64 KB (no address above 0xFFFF is used: the
     // optimiser leaves a program that names one alone). Kept when the image is smaller.
@@ -580,16 +594,20 @@ fn real_main() -> ExitCode {
     {
         alt.flash_small = true;
         prepare(&mut alt);
+        let whole = alt.clone();
+        finish(&mut alt);
         let g = generate(&alt, &target);
         if g.errors.is_empty() && g.out.words < generated.out.words && g.out.words * 2 <= 0x1_0000 {
+            unfinished = whole;
             program = alt;
             generated = g;
         }
     }
     // Pointers of one byte cost the padding that keeps the tables in one page: kept when the image is smaller
     if optimise && pic18 && program.flash_small && generated.errors.is_empty() {
-        let mut alt = program.clone();
+        let mut alt = unfinished;
         if backend::opt::narrow_bytes(&mut alt) {
+            finish(&mut alt);
             let g = generate(&alt, &target);
             // CPIC_FORCE_BYTE_PTR (the tests of the page padding): keep them whatever the size
             if g.errors.is_empty() && (g.out.words < generated.out.words || std::env::var_os("CPIC_FORCE_BYTE_PTR").is_some()) {

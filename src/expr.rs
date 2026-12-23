@@ -764,6 +764,10 @@ impl Lower<'_> {
                         ),
                     );
                 }
+                // from here on the pointer reaches data memory only (`Lower::tables_wanted_in_ram`)
+                if v.ty.is_generic() && v.k != Some(0) && !literal && chosen.is_none() && (!to.is_generic() || bq.space == Space::Ram && aq.space != Space::Ram) {
+                    self.const_lost.insert(self.fid);
+                }
                 // `__rom` and `__ram`: refuse a target that is certainly in the other memory (a `const T *` that says nothing
                 // may hold either, and is taken at the programmer's word)
                 if implicit && v.k != Some(0) && bq.space != Space::Any {
@@ -862,6 +866,9 @@ impl Lower<'_> {
                         span,
                         format!("a pointer is converted to '{}' without a cast", to.name()),
                     );
+                }
+                if v.ty.is_generic() {
+                    self.const_lost.insert(self.fid);
                 }
                 let ex = conv(v.ex, to.width(), to.signed());
                 Some(Val {
@@ -2699,6 +2706,7 @@ impl Lower<'_> {
             bytes,
             alias: None,
             relocs: Vec::new(),
+            held: Vec::new(),
             packed: false,
         });
         self.flash.len() - 1

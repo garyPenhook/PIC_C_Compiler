@@ -22,9 +22,9 @@ fn fold_table_reads(p: &mut Program) {
                 && pl.idx.is_none()
                 && pl.bit.is_none()
                 && pl.dbit.is_none()
-                // an address is not known until the tables are placed
-                && flash[t].relocs.is_empty()
                 && let n = e.w.div_ceil(8) as usize
+                // an address is not known until everything has its place
+                && !flash[t].address_in(pl.off, n as u32)
                 && n <= 4
                 && pl.bytes() as usize == n
                 && let Some(bytes) = flash[t].bytes.get(pl.off as usize..pl.off as usize + n)
@@ -285,7 +285,9 @@ fn drop_tables(p: &mut Program, keep: &HashSet<String>) {
     for &t in &dead {
         p.flash[t].bytes.clear();
         p.flash[t].relocs.clear();
+        p.flash[t].held.clear();
     }
+    p.main.body.retain(|s| !matches!(&s.st, St::Held(t, _) if dead.contains(t)));
     // a routine that cannot run still names its tables: its body goes with them
     for (i, f) in p.funcs.iter_mut().enumerate() {
         if !reach.contains(&i) && !tables_of(&f.body).is_disjoint(&dead) {

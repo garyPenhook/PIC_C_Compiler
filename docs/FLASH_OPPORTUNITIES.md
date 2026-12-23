@@ -271,6 +271,26 @@ Items 12 to 17 were built on 2026-12-20.
   of the gain came from the `push`/`pop` pairs around code that left the saved register alone. Still open: a pointer is
   loaded again for each access through it (about 28 places in `large.c`).
 
+## Third review, 2026-12-22 (cpic 0.29.1)
+
+Eleven more programs that use many peripheral modules, on six more parts (`benchmarks/periph`), read in the generated assembly.
+All of these were built on 2026-12-22. Savings are over all the benchmarks: 32702 bytes on the PIC18, 16712 words on the PIC16.
+
+| # | Opportunity | Parts | Saving | How sure |
+|---|---|---|---|---|
+| 18 | Constant tables that hold addresses of variables, in program memory (built) | PIC18, PIC16 | 264 bytes in `k22_menu.c`; none in programs without such a table | measured |
+| 19 | Four ways to choose the shared blocks, the smallest kept; dear blocks put back; loops that end at one bit (built) | PIC18, PIC16 | 290 bytes, 131 words | measured |
+| 20 | Array elements changed and compared where they are, sums without a first copy, shorter shifts and `switch` chains (built) | PIC16 | 554 words, 317 of them in `bench.c` | measured |
+| 21 | Results built where they are wanted, table addresses added in `TBLPTR`, pointer steps past calls (built) | PIC18, PIC16 | about 200 bytes, 79 words | measured |
+
+Still open, counted in the listings of the same programs:
+
+* PIC16: 853 `movlb` in all. Placing small variables before large arrays, tried with four limits for "large", made the total (without
+  `large.c`) 1 to 17 words larger out of 11059, so a simple change of the order of placement is not the way to fewer.
+* PIC16: 32 copies of a result out of the variable the routine leaves it in, about 64 words.
+* PIC18: 24 byte moves that go through `__A`, about 48 bytes.
+* `q41_bus.c` is the one program of the twenty that XC8 `-Os` makes smaller (1454 bytes against 1480).
+
 ## Looked at and not recommended
 
 * **PIC16 constant tables after all the code**, to leave the lower pages to the code: `large.c` got about 175 words larger,

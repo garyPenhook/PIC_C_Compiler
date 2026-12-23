@@ -801,6 +801,7 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
                 }
             }
             St::FlashSeekAt(e) => ex_calls(e, out),
+            St::Held(..) => {}
         }
     }
 }
@@ -4495,6 +4496,28 @@ impl<'p> Gen<'p> {
 
     // ---- statements -----------------------------------------------------------------------
 
+    /// Works out a table address of one or two bytes in `TBLPTR` itself. Not one that is itself read from a table, or that calls
+    /// a routine: those use `TBLPTR` on the way.
+    fn sum_to_tblptr(&mut self, e: &Ex) -> bool {
+        struct Reads(bool);
+        impl crate::opt::Visit for Reads {
+            fn ex(&mut self, e: &Ex) {
+                self.0 |= match &e.k {
+                    ExK::Load(p) => !matches!(p.base, Base::Var(_)) || p.idx.is_some(),
+                    ExK::Const(_) | ExK::FlashAddr(..) | ExK::Conv(_) => false,
+                    ExK::Bin(op, ..) => !matches!(op, BinKind::Add | BinKind::Sub),
+                    _ => true,
+                };
+            }
+        }
+        let mut r = Reads(false);
+        crate::opt::w_ex(&mut r, e);
+        let Some(addr) = self.sfr_mem("TBLPTRL").addr.filter(|_| self.tgt.opt && !r.0) else { return false };
+        let to = Place { base: Base::Abs { name: "TBLPTRL".into(), addr }, off: 0, bit: None, idx: None, dbit: None, ty: crate::types::Ty::Int(e.w, false) };
+        self.store(&to, e);
+        true
+    }
+
     fn store(&mut self, p: &Place, e: &Ex) {
         if let Some(si) = self.stream_hit(p) {
             self.stream_write(si, e);
@@ -5737,6 +5760,14 @@ impl<'p> Gen<'p> {
             St::Copy { dst, src, bytes } => self.copy_mem(dst, src, *bytes),
             St::Direction { place, output } => self.direction(place, *output),
             St::Call(f, args) => self.do_call(*f, args, false),
+            // Written into the table when everything has its place (`Program::write_held`).
+            St::Held(_, at) => {
+                for (_, e) in at {
+                    if let ExK::Addr(Place { base: Base::Var(v), .. }) = &e.k {
+                        self.uses[*v] += 1;
+                    }
+                }
+            }
             St::FlashSeekAt(e) => {
                 // The address is three bytes of the value; TBLPTR is loaded from them, and a table read already made
                 // is no longer where TBLPTR points.
@@ -5753,19 +5784,23 @@ impl<'p> Gen<'p> {
                     // a pointer kept in one byte: the table page is the same for all of them (`Program::flash_pool`)
                     8 if self.p.flash_pool => {
                         let page = self.p.flash.iter().find(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.asm.clone()).unwrap_or_default();
-                        self.gen_to_acc(core);
-                        let a0 = self.a(0);
-                        self.movff(&tl, &a0);
+                        if !self.sum_to_tblptr(core) {
+                            self.gen_to_acc(core);
+                            let a0 = self.a(0);
+                            self.movff(&tl, &a0);
+                        }
                         self.ins(format!("movlw high({page})"));
                         self.fo("movwf", &th);
                         self.fo("clrf", &tu);
                     }
                     // a 16-bit address (a pointer kept in two bytes, program memory below 64 KB): the upper byte is zero
                     16 if !core.signed => {
-                        self.gen_to_acc(core);
-                        let (a0, a1) = (self.a(0), self.a(1));
-                        self.movff(&tl, &a0);
-                        self.movff(&th, &a1);
+                        if !self.sum_to_tblptr(core) {
+                            self.gen_to_acc(core);
+                            let (a0, a1) = (self.a(0), self.a(1));
+                            self.movff(&tl, &a0);
+                            self.movff(&th, &a1);
+                        }
                         self.fo("clrf", &tu);
                     }
                     _ => {
@@ -6461,7 +6496,7 @@ impl<'p> Gen<'p> {
             let post = self.sfr_mem("POSTINC0");
             self.fop("movf", &post, "w");
         }
-        if free && self.tgt.opt && (step == 1 || step == -1) && self.free_loop_end(var, limit, step, &top) {
+        if free && self.tgt.opt && (step == 1 || step == -1) && self.free_loop_end(var, from, limit, step, &top) {
             self.depth -= 1;
             self.label(&end);
             return;
@@ -6775,7 +6810,7 @@ impl<'p> Gen<'p> {
 
     /// The end of a `For` stepping by one whose variable nothing reads after the loop: step first, then go round
     /// again unless the value just left was the limit. One word and one cycle a pass less than testing first.
-    fn free_loop_end(&mut self, var: &Place, limit: &Ex, step: i64, top: &str) -> bool {
+    fn free_loop_end(&mut self, var: &Place, from: &Ex, limit: &Ex, step: i64, top: &str) -> bool {
         let (w, sg) = (var.width(), var.signed());
         let load = Ex::new(ExK::Load(var.clone()), w, sg);
         let k = limit.as_const();
@@ -6786,6 +6821,17 @@ impl<'p> Gen<'p> {
             if k.map(|l| l.wrapping_add(step as u32) & 0xFF) == Some(0) {
                 self.fop(if step > 0 { "incfsz" } else { "decfsz" }, &vm, "f");
                 self.br(Cc::Always, top);
+                return true;
+            }
+            if let Some(b) = crate::ir::end_bit(from, limit, step, w, sg) {
+                self.fop(if step > 0 { "incf" } else { "decf" }, &vm, "f");
+                if step > 0 {
+                    self.fbit("btfss", &vm, b);
+                    self.br(Cc::Always, top);
+                } else {
+                    // `decf` leaves the sign bit in N.
+                    self.br(Cc::Nn, top);
+                }
                 return true;
             }
             self.fop("movf", &vm, "w");
@@ -6799,6 +6845,11 @@ impl<'p> Gen<'p> {
         }
         let Some(l) = k else { return false };
         self.add_const(var, step as u32);
+        if let (Some(b), Some(Src::Mem(vm, _))) = (crate::ir::end_bit(from, limit, step, w, sg), self.simple(&load)) {
+            self.fbit("btfss", &vm.at(u32::from(b / 8)), b % 8);
+            self.br(Cc::Always, top);
+            return true;
+        }
         self.cmp_jump(CmpKind::Ne, &load, &Ex::konst(l.wrapping_add(step as u32) & mask(w), w, sg), top);
         true
     }
@@ -7708,6 +7759,50 @@ fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, fac
     (g, items)
 }
 
+/// The value of a constant or of the address of a variable, `at` giving the address a variable is reached by.
+pub(crate) fn placed_value(e: &Ex, at: &dyn Fn(VarId) -> Option<u32>) -> Option<u32> {
+    match &e.k {
+        ExK::Const(c) => Some(*c),
+        ExK::Addr(p) if p.idx.is_none() && p.bit.is_none() && p.dbit.is_none() => match p.base {
+            Base::Var(v) => Some((at(v)? + p.off) & 0xFFFF),
+            _ => None,
+        },
+        ExK::Conv(x) if !x.signed && e.w >= x.w => placed_value(x, at),
+        ExK::Bin(BinKind::Or, a, b) => Some(placed_value(a, at)? | placed_value(b, at)?),
+        _ => None,
+    }
+}
+
+/// The stores at the start of the program that stay behind the copies of the start-up images (`data_images`): the bytes they
+/// write. A constant that goes to one of them later (another member of the same union, C99 6.7.8p19) must not be moved in
+/// front of the store it replaces.
+#[derive(Default)]
+pub(crate) struct KeptStores(Vec<(u32, u32)>);
+
+impl KeptStores {
+    /// Notes a store to `pl`; false when it is not known which bytes it writes.
+    pub(crate) fn keep(&mut self, pl: &Place, layout: &Layout) -> bool {
+        let (Base::Var(v), None, None, None, Ty::Int(w, _)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty) else { return false };
+        let Some(a) = layout.addr[*v] else { return false };
+        self.0.push((a + pl.off, a + pl.off + u32::from(*w).div_ceil(8)));
+        true
+    }
+
+    /// Whether one of the stores writes any of the `n` bytes at `a`.
+    pub(crate) fn hit(&self, a: u32, n: u32) -> bool {
+        self.0.iter().any(|&(lo, hi)| lo < a + n && a < hi)
+    }
+}
+
+/// The address of something in program memory, widened or not.
+pub(crate) fn flash_address(e: &Ex) -> bool {
+    match &e.k {
+        ExK::FlashAddr(..) => true,
+        ExK::Conv(x) => flash_address(x),
+        _ => false,
+    }
+}
+
 /// The label of the table of initial values.
 const INIT_TABLE: &str = "__IVALS";
 
@@ -7897,16 +7992,27 @@ impl<'p> Gen<'p> {
             objs.entry(i).or_default().0.extend((0..self.p.vars[i].bytes).map(|k| (a + k, (v >> (8 * k)) as u8)));
         }
         let mut leading = 0;
+        let mut kept = KeptStores::default();
         for (n, st) in body.iter().enumerate() {
+            if let St::Held(..) = &st.st {
+                continue;
+            }
             let St::Assign(pl, ex) = &st.st else { break };
-            let (Base::Var(v), None, None, None, Ty::Int(w, _), ExK::Const(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, &ex.k) else { break };
+            // The address of something in program memory is not known yet: that store stays, after the copies.
+            if flash_address(ex) && kept.keep(pl, layout) {
+                continue;
+            }
+            let (Base::Var(v), None, None, None, Ty::Int(w, _), Some(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, placed_value(ex, &|v| layout.addr[v])) else { break };
             let var = &self.p.vars[*v];
             let Some(a) = layout.addr[*v] else { break };
             if var.kind != VarKind::Global || var.owner.is_some() || var.persistent || !matches!(*w, 8 | 16 | 24 | 32) || pl.off + u32::from(*w) / 8 > var.bytes {
                 break;
             }
+            if kept.hit(a + pl.off, u32::from(*w) / 8) {
+                break;
+            }
             let e = objs.entry(*v).or_default();
-            e.0.extend((0..u32::from(*w) / 8).map(|k| (a + pl.off + k, (*c >> (8 * k)) as u8)));
+            e.0.extend((0..u32::from(*w) / 8).map(|k| (a + pl.off + k, (c >> (8 * k)) as u8)));
             e.1.push(n);
             leading = n + 1;
         }
@@ -8471,6 +8577,8 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             Some(vs) => objs.iter().enumerate().filter(|(i, _)| *i < nvars && vs.contains(i)).map(|(_, o)| o.name.clone()).collect(),
             None => plain.keys().cloned().collect(),
         };
+        let results: HashSet<String> = p.funcs.iter().filter_map(|f| f.result).map(|v| p.vars[v].asm.clone()).collect();
+        let held: HashSet<String> = p.held_vars().into_iter().map(|v| p.vars[v].asm.clone()).collect();
         // Entered from outside the item list: reset, the interrupt vectors and handlers.
         let closed_entries = Some({
             let mut v: Vec<String> = ["__reset", "__ISR_H", "__ISR_L", "__v_hi", "__v_lo"].iter().map(|s| s.to_string()).collect();
@@ -8480,7 +8588,7 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             }
             v
         });
-        crate::peephole::optimise(items, &crate::peephole::Env { plain, access: tgt.access, access_sfr: tgt.access_sfr, keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: p.isrs.is_empty(), speed: p.speed, closed_entries, volatile })
+        crate::peephole::optimise(items, &crate::peephole::Env { plain, access: tgt.access, access_sfr: tgt.access_sfr, keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: p.isrs.is_empty(), speed: p.speed, closed_entries, volatile, held, results })
     } else {
         items
     };
@@ -8519,11 +8627,14 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             return items.to_vec();
         }
         let plain = stack_levels + 3 <= tgt.hw_stack;
-        // A call costs one word when it can be an `rcall` (a small image) and two when it cannot, so both prices are
-        // tried and the smaller image kept.
-        let (dear, cheap) = crate::opt::both(|| crate::outline::outline_priced(items.to_vec(), plain, 2), || crate::outline::outline_priced(items.to_vec(), plain, 1));
-        let best = if assemble(&cheap, 0).words < assemble(&dear, 0).words { cheap } else { dear };
-        crate::outline::place_near_callers(best)
+        // A call costs one word when it can be an `rcall` (a small image) and two when it cannot: both prices are tried, the
+        // blocks put next to their callers, and the smallest image kept.
+        crate::outline::smallest_way(|price, first_pick| {
+            let placed = crate::outline::place_near_callers(crate::outline::outline_priced(items.to_vec(), plain, price, first_pick));
+            let out = crate::outline::undo_dear_blocks(placed);
+            (assemble(&out, 0).words, out)
+        })
+        .1
     };
     // An index into a table that lies in one page needs no carry; keeping the tables in a page may take padding, so the
     // smaller image is kept. (With pointers of one byte the tables share a page as it is.) The search for shared blocks is
@@ -8570,12 +8681,13 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     };
     // Tables that hold addresses of other tables (`FlashObj::relocs`): the sizes are fixed, so the labels do not move
     // when the bytes are written.
-    let items = if p.flash.iter().any(|f| !f.relocs.is_empty()) {
+    let items = if p.flash.iter().any(FlashObj::has_addresses) {
         let labels = assemble(&items, 0).labels;
         let mut items = items;
-        for f in p.flash.iter().filter(|f| f.alias.is_none() && !f.relocs.is_empty()) {
+        for (t, f) in p.flash.iter().enumerate().filter(|(_, f)| f.alias.is_none() && f.has_addresses()) {
             let Some(at) = items.iter().position(|it| matches!(it, Item::Label(n) if *n == f.asm)) else { continue };
             let Some(Item::Data(bytes)) = items.get_mut(at + 1) else { continue };
+            p.write_held(t, bytes, &|v| layout.addr[v]);
             for &(off, t, toff) in &f.relocs {
                 let (m, o) = p.flash[t].alias.map_or((t, 0), |(m, o)| (m, o));
                 let Some(&w) = labels.get(&p.flash[m].asm) else { continue };

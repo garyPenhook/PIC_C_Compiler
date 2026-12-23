@@ -34,7 +34,14 @@ exec_tests!(
     either_space,
     lean_runs,
     elem_addr,
+    table_addr,
+    tight_code,
+    result_place,
+    result_local,
+    result_arg,
     shared_byte,
+    table_unconst,
+    image_union,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
@@ -537,6 +544,36 @@ fn lean_runs_other_builds() {
     common::check_on_unoptimised("lean_runs", "18F27Q10");
     common::check_on_unoptimised("lean_runs", "16F18076");
     common::check_on("lean_runs", "18F16Q41");
+}
+
+#[test]
+fn table_addr_other_builds() {
+    common::check_speed("table_addr", "16F18076");
+    common::check_on_unoptimised("table_addr", "18F27Q10");
+    common::check_on_unoptimised("table_addr", "16F18076");
+    common::check_on("table_addr", "18F16Q41");
+    common::check_on("table_addr", "18F46K22");
+}
+
+#[test]
+fn tight_code_other_builds() {
+    common::check_speed("tight_code", "16F18076");
+    common::check_on_unoptimised("tight_code", "18F27Q10");
+    common::check_on_unoptimised("tight_code", "16F18076");
+    common::check_on("tight_code", "18F16Q41");
+    common::check_on("tight_code", "18F46K22");
+}
+
+#[test]
+fn result_place_other_builds() {
+    common::check_speed("result_place", "16F18076");
+    common::check_on_unoptimised("result_place", "18F27Q10");
+    common::check_on_unoptimised("result_place", "16F18076");
+    for part in ["18F16Q41", "18F46K22"] {
+        for name in ["result_place", "result_local", "result_arg"] {
+            common::check_on(name, part);
+        }
+    }
 }
 
 #[test]

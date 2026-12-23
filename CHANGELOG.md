@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+* Smaller code, measured on the benchmarks and eleven new programs for six more parts (`benchmarks/periph`): all PIC16 builds
+  together 16712 to 15948 words, all PIC18 builds 32702 to 31940 bytes, and none larger. `bench.c` on the 16F18076 goes from
+  3289 to 2944 words, `large.c` from 4920 to 4748 (18F27Q10: 8680 to 8396 bytes). What changed:
+  * PIC18 and PIC16: a constant table that holds the addresses of variables, `static const struct item menu[] = { { "Hour",
+    &hour }, ... };` or `static uint8_t *const spots[] = { &a, &b };`, is kept in program memory. It took RAM, and code to
+    fill it at start-up. A menu program goes from 1288 to 1024 bytes. The table stays in RAM in a program that makes a data
+    pointer or a number of a pointer to `const`, `(struct item *)p`, or names the table in `asm`.
+  * PIC18 and PIC16: repeated code is shared in more than one way and the smallest program is kept. A loop that ends at a
+    power of two, or at zero, tests one bit. A routine whose result always goes to the same variable builds it there. `*p++` as an
+    argument, or as the place for the result of a call, needs no copy of the pointer.
+  * PIC16: `a[i] op= x` changes the element where it is; array elements and results of calls are compared where they are;
+    `x >>= 1` of a wide or `volatile` variable is done in place; shorter shifts by a variable count and `switch` chains.
+  * PIC18: the address of a table element is added up in the table pointer; a shared block that is too far from its callers is
+    put back into them.
+  * Compile time is about the same, but a very large PIC18 program takes longer (a test of 31 Kbytes 47 seconds, from 37).
 * Fixed: `a[i] op= x`, `a[i]++` and a store to a bit-field of `a[i]` read a `volatile` index twice, so an interrupt between the two
   could make the statement read one element and write another. On the PIC18 `a[i] = a[i] + x` read it once, where the program
   has two reads.

@@ -21,6 +21,9 @@
 
 use crate::asm::{assemble, assemble16, words_of, words_of16, Cc, Item};
 use crate::fxhash::HashMap;
+use image::{Cell, Names};
+
+mod image;
 
 /// Longest run, in instructions, that is looked for.
 const MAX_LEN: usize = 48;
@@ -112,11 +115,18 @@ fn class_of(it: &Item, ids: &mut HashMap<String, u32>, core: Core) -> Class {
     Some((kind, id, words))
 }
 
-fn tokenise(items: &[Item], cls: &[Class]) -> Vec<Tok> {
+/// `skips` says of each item whether it [`is_skip`].
+fn tokenise(items: &[Item], cls: &[Class], skips: &[bool]) -> Vec<Tok> {
     let mut toks: Vec<Tok> = Vec::new();
     let mut run = 0usize;
     let mut guarded = 0u32;
+    // Whether the last instruction skips the next one.
+    let mut skipping = false;
     for (i, it) in items.iter().enumerate() {
+        let after_skip = skipping;
+        if !matches!(it, Item::Comment(_) | Item::Fence | Item::Label(_)) {
+            skipping = skips[i];
+        }
         match it {
             Item::Keep(true) | Item::Fit(true) => {
                 guarded += 1;
@@ -137,7 +147,6 @@ fn tokenise(items: &[Item], cls: &[Class]) -> Vec<Tok> {
         }
         match cls[i] {
             Some((kind, id, words)) => {
-                let after_skip = items[..i].iter().rev().find(|x| !matches!(x, Item::Comment(_) | Item::Fence | Item::Label(_))).is_some_and(is_skip);
                 toks.push(Tok { id, item: i, words, kind, after_skip, run });
                 // A tail call ends the run: nothing after it may join a run that includes it.
                 if kind == Kind::Tail {
@@ -150,25 +159,16 @@ fn tokenise(items: &[Item], cls: &[Class]) -> Vec<Tok> {
     toks
 }
 
-/// Every run of 2 to [`MAX_LEN`] tokens that may become a block and occurs at two or more starts: its length and
-/// its starts, in order. A run cannot start after a skip or with a tail call, stays inside one straight run of
+/// Every run of 2 to [`MAX_LEN`] tokens that may become a block and occurs at two or more of `starts`, which begin with the
+/// same token: its length and its starts, in order. A run cannot start after a skip or with a tail call, stays inside one straight run of
 /// tokens and ends at a tail call; a run ending in a skip is not one, nor (without `allow_plain`) one that does not
 /// end in a call. Found by extending only the groups of starts that still agree, token by token, instead of
 /// recording every run at every start.
-fn repeated_runs(toks: &[Tok], allow_plain: bool) -> Vec<(usize, Vec<usize>)> {
+fn repeated_runs(toks: &[Tok], starts: Vec<usize>, allow_plain: bool) -> Vec<(usize, Vec<usize>)> {
     let n = toks.len();
     let mut out = Vec::new();
     // (length so far, starts whose first `length` tokens are the same), only groups of two or more.
-    let mut work: Vec<(usize, Vec<usize>)> = Vec::new();
-    {
-        let mut first: Vec<(u32, usize)> = (0..n).filter(|&s| !toks[s].after_skip && toks[s].kind != Kind::Tail).map(|s| (toks[s].id, s)).collect();
-        first.sort_unstable();
-        for g in first.chunk_by(|a, b| a.0 == b.0) {
-            if g.len() >= 2 {
-                work.push((1, g.iter().map(|&(_, s)| s).collect()));
-            }
-        }
-    }
+    let mut work: Vec<(usize, Vec<usize>)> = vec![(1, starts)];
     let mut next: Vec<(u32, usize)> = Vec::new();
     while let Some((len, starts)) = work.pop() {
         // The token before is the same in every start of the group: a tail call ends the run.
@@ -195,15 +195,48 @@ fn repeated_runs(toks: &[Tok], allow_plain: bool) -> Vec<(usize, Vec<usize>)> {
     out
 }
 
+/// The run to make a block of: its score, its length and its places, as token numbers or (in [`outline_core`]) item numbers.
+type Best = (i64, usize, Vec<usize>);
+
+/// The best run among those that begin at `starts` (as for [`repeated_runs`]), counting a call as `call_words` words and a
+/// `return` as one.
+fn best_run(toks: &[Tok], starts: Vec<usize>, allow_plain: bool, call_words: i64, first_pick: FirstPick) -> Option<Best> {
+    let mut best: Option<Best> = None;
+    for (len, starts) in repeated_runs(toks, starts, allow_plain) {
+        let first = starts[0];
+        let w: i64 = toks[first..first + len].iter().map(|t| t.words as i64).sum();
+        let tail = toks[first + len - 1].kind == Kind::Tail;
+        // Greedy and non-overlapping (the starts of a group are equal runs).
+        let mut picked: Vec<usize> = Vec::new();
+        for &s in &starts {
+            if picked.last().is_none_or(|&p| s >= p + len) {
+                picked.push(s);
+            }
+        }
+        let n = picked.len() as i64;
+        let gain = n * (w - call_words) - (w + if tail { 0 } else { 1 });
+        // Ties go to the longer run, then to the one that starts first, so the output does not depend on the order the runs
+        // are looked at.
+        let score = match first_pick {
+            FirstPick::Saves => gain,
+            FirstPick::SavesForItsSize => gain * 1000 / (w + 2),
+        };
+        if gain > 0 && best.as_ref().is_none_or(|b| (score, len, std::cmp::Reverse(picked[0])) > (b.0, b.1, std::cmp::Reverse(b.2[0]))) {
+            best = Some((score, len, picked));
+        }
+    }
+    best
+}
+
 /// Replaces repeated runs by calls to shared blocks. `allow_plain` lets runs that do not end in a call cost a
 /// hardware-stack level. Never returns a larger program than it was given.
 pub fn outline(items: Vec<Item>, allow_plain: bool) -> Vec<Item> {
-    outline_priced(items, allow_plain, 2)
+    outline_priced(items, allow_plain, 2, FirstPick::Saves)
 }
 
 /// `outline` with a call counted as `call_words` words (1 when every call will be an `rcall`, 2 for a `call`).
-pub fn outline_priced(items: Vec<Item>, allow_plain: bool, call_words: i64) -> Vec<Item> {
-    outline_core(items, allow_plain, call_words, Core::Pic18)
+pub fn outline_priced(items: Vec<Item>, allow_plain: bool, call_words: i64, first_pick: FirstPick) -> Vec<Item> {
+    outline_core(items, allow_plain, call_words, first_pick, Core::Pic18)
 }
 
 fn size_of(items: &[Item], core: Core) -> u32 {
@@ -213,39 +246,96 @@ fn size_of(items: &[Item], core: Core) -> u32 {
     }
 }
 
+/// Which run becomes a block first. A run taken breaks up the ones that overlap it, so the order decides what is left to
+/// share; neither order gives the smaller program every time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FirstPick {
+    /// The one that saves the most words.
+    Saves,
+    /// The one that saves the most for the length of its block (short runs with many places).
+    SavesForItsSize,
+}
+
+/// The ways to share blocks worth trying: what a call is taken to cost, and which run is taken first.
+pub const WAYS: [(i64, FirstPick); 4] = [(2, FirstPick::Saves), (1, FirstPick::Saves), (2, FirstPick::SavesForItsSize), (1, FirstPick::SavesForItsSize)];
+
+/// The smallest of what `build` makes for each of [`WAYS`], the first of equals; they are built at the same time.
+pub fn smallest_way(build: impl Fn(i64, FirstPick) -> (u32, Vec<Item>) + Sync) -> (u32, Vec<Item>) {
+    let one = |k: usize| build(WAYS[k].0, WAYS[k].1);
+    let smaller = |a: (u32, Vec<Item>), b: (u32, Vec<Item>)| if b.0 < a.0 { b } else { a };
+    let pair = |k: usize| {
+        let (a, b) = crate::opt::both(|| one(k), || one(k + 1));
+        smaller(a, b)
+    };
+    let (a, b) = crate::opt::both(|| pair(0), || pair(2));
+    smaller(a, b)
+}
+
 /// [`outline_priced`] for either core.
-pub fn outline_core(items: Vec<Item>, allow_plain: bool, call_words: i64, core: Core) -> Vec<Item> {
+pub fn outline_core(items: Vec<Item>, allow_plain: bool, call_words: i64, first_pick: FirstPick, core: Core) -> Vec<Item> {
+    share_runs(items, allow_plain, call_words, first_pick, core, true)
+}
+
+/// [`outline_core`]. The runs are looked at in groups that begin with the same two tokens, and with `remember` the best run
+/// of a group is kept from one block to the next: making a block changes only the runs that reach a place where it is called.
+/// The result is the same without, which takes many times as long.
+fn share_runs(items: Vec<Item>, allow_plain: bool, call_words: i64, first_pick: FirstPick, core: Core, remember: bool) -> Vec<Item> {
     let before = size_of(&items, core);
     let mut cur = items.clone();
     let mut ids: HashMap<String, u32> = HashMap::default();
     let mut bodies: Vec<(String, Vec<Item>)> = Vec::new();
     let mut cls: Vec<Class> = cur.iter().map(|it| class_of(it, &mut ids, core)).collect();
+    let mut skips: Vec<bool> = cur.iter().map(is_skip).collect();
+    // A number for each item, which it keeps while others are replaced (so they are in the order of the program only among
+    // the items that were there from the start), and the first number the calls of the last block made got.
+    let mut nums: Vec<usize> = (0..cur.len()).collect();
+    let mut next_num = cur.len();
+    let mut last_calls = 0;
+    // By the first two tokens: how many places begin with them, and the best run there, its places as item numbers.
+    let mut known: HashMap<(u32, u32), (usize, Option<Best>)> = HashMap::default();
     loop {
-        let toks = tokenise(&cur, &cls);
-        let cands = repeated_runs(&toks, allow_plain);
-        // The best run: most words saved, counting a call as two words and a `return` as one.
-        let mut best: Option<(i64, usize, Vec<usize>)> = None;
-        for (len, starts) in &cands {
-            let len = *len;
-            let first = starts[0];
-            let w: i64 = toks[first..first + len].iter().map(|t| t.words as i64).sum();
-            let tail = toks[first + len - 1].kind == Kind::Tail;
-            // Greedy and non-overlapping (the starts of a group are equal runs).
-            let mut picked: Vec<usize> = Vec::new();
-            for &s in starts {
-                if picked.last().is_none_or(|&p| s >= p + len) {
-                    picked.push(s);
+        let toks = tokenise(&cur, &cls, &skips);
+        // Whether a run from here can reach a call of the last block.
+        let mut changed = vec![!remember; toks.len()];
+        let mut call_at: Option<usize> = None;
+        for s in (0..toks.len()).rev() {
+            if nums[toks[s].item] >= last_calls {
+                call_at = Some(s);
+            }
+            changed[s] |= call_at.is_some_and(|c| c - s < MAX_LEN && toks[c].run == toks[s].run);
+        }
+        let mut pairs: Vec<((u32, u32), usize)> = (1..toks.len())
+            .map(|k| k - 1)
+            .filter(|&s| !toks[s].after_skip && toks[s].kind != Kind::Tail && toks[s + 1].run == toks[s].run)
+            .map(|s| ((toks[s].id, toks[s + 1].id), s))
+            .collect();
+        pairs.sort_unstable();
+        // The token of each item, by its number.
+        let mut tok_of = vec![usize::MAX; next_num];
+        for (k, t) in toks.iter().enumerate() {
+            tok_of[nums[t.item]] = k;
+        }
+        let mut best: Option<((i64, usize, std::cmp::Reverse<usize>), (u32, u32))> = None;
+        for g in pairs.chunk_by(|a, b| a.0 == b.0) {
+            let key = g[0].0;
+            if g.len() < 2 {
+                known.remove(&key);
+                continue;
+            }
+            if g.iter().any(|&(_, s)| changed[s]) || known.get(&key).is_none_or(|k| k.0 != g.len()) {
+                let run = best_run(&toks, g.iter().map(|&(_, s)| s).collect(), allow_plain, call_words, first_pick);
+                let run = run.map(|(score, len, at)| (score, len, at.into_iter().map(|s| nums[toks[s].item]).collect()));
+                known.insert(key, (g.len(), run));
+            }
+            if let Some((score, len, at)) = &known[&key].1 {
+                let rank = (*score, *len, std::cmp::Reverse(tok_of[at[0]]));
+                if best.as_ref().is_none_or(|b| rank > b.0) {
+                    best = Some((rank, key));
                 }
             }
-            let n = picked.len() as i64;
-            let gain = n * (w - call_words) - (w + if tail { 0 } else { 1 });
-            // Ties go to the longer run, then to the one that starts first, so the output does not depend on the
-            // order the map is walked in.
-            if gain > 0 && best.as_ref().is_none_or(|b| (gain, len, std::cmp::Reverse(picked[0])) > (b.0, b.1, std::cmp::Reverse(b.2[0]))) {
-                best = Some((gain, len, picked));
-            }
         }
-        let Some((_, len, picked)) = best else { break };
+        let best = best.and_then(|(_, key)| known[&key].1.as_ref()).map(|(_, len, at)| (*len, at.iter().map(|&n| tok_of[n]).collect::<Vec<usize>>()));
+        let Some((len, picked)) = best else { break };
         let name = format!("__PL{}", bodies.len());
         // The body from the first occurrence.
         let first = picked[0];
@@ -266,6 +356,9 @@ pub fn outline_core(items: Vec<Item>, allow_plain: bool, call_words: i64, core: 
         debug_assert!(occ.iter().all(|o| o.0 <= o.1) && occ.windows(2).all(|w| w[0].1 < w[1].0), "occurrences out of order: {occ:?}");
         let mut out: Vec<Item> = Vec::with_capacity(cur.len());
         let mut out_cls: Vec<Class> = Vec::with_capacity(cur.len());
+        let mut out_skips: Vec<bool> = Vec::with_capacity(cur.len());
+        let mut out_nums: Vec<usize> = Vec::with_capacity(cur.len());
+        last_calls = next_num;
         let call = Item::Call(name.clone());
         let call_cls = class_of(&call, &mut ids, core);
         let mut next_occ = occ.iter().peekable();
@@ -282,21 +375,30 @@ pub fn outline_core(items: Vec<Item>, allow_plain: bool, call_words: i64, core: 
             let Some(end) = inside else {
                 out.push(it);
                 out_cls.push(cls[i]);
+                out_skips.push(skips[i]);
+                out_nums.push(nums[i]);
                 continue;
             };
             if matches!(&it, Item::Comment(t) if t.starts_with("#line ")) {
                 out.push(it);
                 out_cls.push(None);
+                out_skips.push(false);
+                out_nums.push(nums[i]);
             }
             if i == end {
                 out.push(call.clone());
                 out_cls.push(call_cls);
+                out_skips.push(false);
+                out_nums.push(next_num);
+                next_num += 1;
                 inside = None;
             }
         }
         debug_assert!(next_occ.peek().is_none() && inside.is_none(), "an occurrence was not replaced");
         cur = out;
         cls = out_cls;
+        skips = out_skips;
+        nums = out_nums;
     }
     if bodies.is_empty() {
         return items;
@@ -309,6 +411,94 @@ pub fn outline_core(items: Vec<Item>, allow_plain: bool, call_words: i64, core: 
         cur.extend(body);
     }
     if size_of(&cur, core) < before { cur } else { items }
+}
+
+/// Puts a shared block back into the places that call it when the image gets smaller: the calls were priced before the
+/// code had its places, and a block that saves words with one-word calls can cost some with two-word ones. Sizes are of
+/// the whole PIC18 image, one block at a time, the least useful first.
+pub fn undo_dear_blocks(mut items: Vec<Item>) -> Vec<Item> {
+    let mut names = Names::default();
+    // The cell of each item (`None`: it takes no place).
+    let cell_of = |it: &Item, names: &mut Names| image::cells(std::slice::from_ref(it), names).first().copied();
+    let mut cells: Vec<Option<Cell>> = items.iter().map(|it| cell_of(it, &mut names)).collect();
+    let words = |cells: &[Option<Cell>], n: usize| image::layout(&cells.iter().flatten().copied().collect::<Vec<Cell>>(), n).0;
+    let mut best = words(&cells, names.len());
+    // (block, its calls, the words of its body), what each saves with calls of two words
+    let mut blocks: Vec<(i64, String)> = Vec::new();
+    for (at, it) in items.iter().enumerate() {
+        let Item::Label(l) = it else { continue };
+        if !l.starts_with("__PL") {
+            continue;
+        }
+        let Some(body) = block_body(&items, at) else { continue };
+        let w: i64 = body.iter().map(|b| if let Item::Call(_) = b { 1 } else { cells_words(b) }).sum();
+        let n = items.iter().filter(|x| matches!(x, Item::Call(t) if t == l)).count() as i64;
+        blocks.push((n * (w - 2) - w, l.clone()));
+    }
+    blocks.sort();
+    for (saves, l) in blocks {
+        if saves > 2 {
+            break;
+        }
+        let Some(at) = items.iter().position(|x| matches!(x, Item::Label(n) if *n == l)) else { continue };
+        let Some(body) = block_body(&items, at) else { continue };
+        // Any other mention of the block (a jump to it) keeps it.
+        if items.iter().any(|x| matches!(x, Item::Br(_, t) | Item::SkipBr(_, t) if *t == l)) {
+            continue;
+        }
+        let end = (at + 1..items.len()).find(|&k| ends_flow(&items[k])).expect("a block ends the flow");
+        let here = |k: usize, it: &Item| match it {
+            _ if (at..=end).contains(&k) => Some(false),
+            Item::Call(t) if *t == l => Some(true),
+            _ => None,
+        };
+        let body_cells: Vec<Option<Cell>> = body.iter().map(|it| cell_of(it, &mut names)).collect();
+        let mut trial: Vec<Option<Cell>> = Vec::with_capacity(cells.len() + 8);
+        for (k, it) in items.iter().enumerate() {
+            match here(k, it) {
+                None => trial.push(cells[k]),
+                Some(true) => trial.extend(&body_cells),
+                Some(false) => {}
+            }
+        }
+        let w = words(&trial, names.len());
+        if w < best {
+            best = w;
+            cells = trial;
+            items = items
+                .iter()
+                .enumerate()
+                .flat_map(|(k, it)| match here(k, it) {
+                    None => vec![it.clone()],
+                    Some(true) => body.clone(),
+                    Some(false) => vec![],
+                })
+                .collect();
+        }
+    }
+    items
+}
+
+fn cells_words(it: &Item) -> i64 {
+    if let Item::Ins(t) = it { i64::from(words_of(t)) } else { 0 }
+}
+
+/// What a call of the shared block at the label `at` stands for: its instructions, the closing jump as the call it was.
+fn block_body(items: &[Item], at: usize) -> Option<Vec<Item>> {
+    let mut body = Vec::new();
+    for it in &items[at + 1..] {
+        match it {
+            Item::Comment(_) | Item::Fence => {}
+            Item::Ins(t) if mnemonic(t) == "return" => return Some(body),
+            Item::Br(Cc::Always, t) => {
+                body.push(Item::Call(t.clone()));
+                return Some(body);
+            }
+            Item::Ins(_) | Item::Call(_) => body.push(it.clone()),
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// One piece of the program that can stand anywhere: it starts at a label, ends in an instruction after which control
@@ -380,87 +570,72 @@ pub fn place_near_callers(items: Vec<Item>) -> Vec<Item> {
     if ps.len() < 8 {
         return flatten(&ps);
     }
-    let first = assemble(&flatten(&ps), 0);
-    let mut best = first.words;
-    let mut labels = first.labels;
-    // Each trial assembles the whole image, so the number of them shrinks as the image grows (the busiest callees first).
-    let mut budget = 2_000_000 / best.max(1) as usize;
-    for _round in 0..3 {
+    let mut names = Names::default();
+    let cells: Vec<Vec<Cell>> = ps.iter().map(|p| image::cells(&p.items, &mut names)).collect();
+    let measure = |order: &[usize]| image::layout(&order.iter().flat_map(|&k| cells[k].iter().copied()).collect::<Vec<Cell>>(), names.len());
+    // A piece is known by its first label.
+    let first_label = |k: usize| cells[k].iter().find_map(|c| if let Cell::Label(l) = c { Some(*l) } else { None });
+    let mut owner: Vec<Option<usize>> = vec![None; names.len()];
+    for (k, c) in cells.iter().enumerate() {
+        for c in c {
+            if let Cell::Label(l) = c {
+                owner[*l as usize] = Some(k);
+            }
+        }
+    }
+    // The pieces that call or branch to each piece, one entry for each call.
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); ps.len()];
+    for (k, c) in cells.iter().enumerate() {
+        if first_label(k).is_none() {
+            continue;
+        }
+        for c in c {
+            if let Cell::Jump(t) | Cell::Cond(t) | Cell::Call(t) = c
+                && let Some(o) = owner[*t as usize]
+                && o != k
+            {
+                callers[o].push(k);
+            }
+        }
+    }
+    let mut order: Vec<usize> = (0..ps.len()).collect();
+    let (mut best, mut labels) = measure(&order);
+    // Each trial sizes the whole image, so the number of them shrinks as the image grows (the busiest callees first).
+    let mut budget = 12_000_000 / best.max(1) as usize;
+    let mut busiest: Vec<usize> = (0..ps.len()).filter(|&k| !ps[k].pinned && callers[k].len() >= 2 && first_label(k).is_some()).collect();
+    busiest.sort_by_key(|&k| std::cmp::Reverse(callers[k].len()));
+    for _round in 0..4 {
         let mut improved = false;
-        // Label -> piece index, and for each piece the pieces that call or branch to it.
-        let mut order: Vec<usize> = (0..ps.len()).collect();
-        let mut owner: HashMap<String, usize> = HashMap::default();
-        for (k, p) in ps.iter().enumerate() {
-            for it in &p.items {
-                if let Item::Label(l) = it {
-                    owner.insert(l.clone(), k);
-                }
-            }
-        }
-        // Identify pieces by the first label so the order survives moves.
-        let ids: Vec<Option<String>> = ps.iter().map(|p| p.items.iter().find_map(|i| if let Item::Label(l) = i { Some(l.clone()) } else { None })).collect();
-        let mut refs: Vec<Vec<String>> = vec![Vec::new(); ps.len()]; // callers (by id) of each piece
-        for p in &ps {
-            let Some(me) = p.items.iter().find_map(|i| if let Item::Label(l) = i { Some(l.clone()) } else { None }) else { continue };
-            for it in &p.items {
-                let t = match it {
-                    Item::Call(t) | Item::Br(_, t) | Item::SkipBr(_, t) => t,
-                    _ => continue,
-                };
-                if let Some(&o) = owner.get(t)
-                    && ids[o].as_deref() != Some(me.as_str())
-                {
-                    refs[o].push(me.clone());
-                }
-            }
-        }
-        order.sort_by_key(|&k| std::cmp::Reverse(refs[k].len()));
-        for k in order {
-            let Some(id) = ids[k].clone() else { continue };
-            if ps[k].pinned || refs[k].len() < 2 {
-                continue;
-            }
+        for &k in &busiest {
             // Every caller already within an `rcall`'s reach (with room for the length of the pieces): nothing to gain.
-            let here = labels.get(&id).copied().unwrap_or(0) as i64;
-            if refs[k].iter().all(|c| labels.get(c).is_some_and(|&a| (a as i64 - here).abs() < 700)) {
+            let addr = |k: usize, labels: &[u32]| first_label(k).map_or(0, |l| i64::from(labels[l as usize]));
+            let here = addr(k, &labels);
+            if callers[k].iter().all(|&c| (addr(c, &labels) - here).abs() < 700) {
                 continue;
             }
-            let Some(cur_at) = ps.iter().position(|p| p.items.iter().any(|i| matches!(i, Item::Label(l) if *l == id))) else { continue };
-            // Where the callers stand now.
-            let mut at: Vec<usize> = refs[k].iter().filter_map(|c| ps.iter().position(|p| p.items.iter().any(|i| matches!(i, Item::Label(l) if l == c)))).collect();
+            let cur_at = order.iter().position(|&x| x == k).expect("every piece is in the order");
+            // Where the callers stand now: after the middle one, and after the ones a quarter and three quarters along.
+            let mut at: Vec<usize> = callers[k].iter().filter_map(|c| order.iter().position(|x| x == c)).collect();
             at.sort_unstable();
             at.dedup();
-            let mut tries: Vec<usize> = vec![at[at.len() / 2], at[at.len() / 4]];
+            let mut tries: Vec<usize> = vec![at[at.len() / 2], at[at.len() / 4], at[at.len() * 3 / 4]];
             tries.dedup();
-            let mut win: Option<(u32, usize, HashMap<String, u32>)> = None;
+            let mut win: Option<(u32, Vec<usize>, Vec<u32>)> = None;
             for &t in &tries {
                 if t == cur_at || t + 1 == cur_at || budget == 0 {
                     continue;
                 }
                 budget -= 1;
-                let mut trial: Vec<Piece> = Vec::with_capacity(ps.len());
-                let moved = Piece { items: ps[cur_at].items.clone(), pinned: false };
-                let mut moved = Some(moved);
-                for (j, p) in ps.iter().enumerate() {
-                    if j == cur_at {
-                        continue;
-                    }
-                    trial.push(Piece { items: p.items.clone(), pinned: p.pinned });
-                    if j == t {
-                        trial.push(moved.take().expect("once"));
-                    }
-                }
-                let a = assemble(&flatten(&trial), 0);
-                if a.words < best && win.as_ref().is_none_or(|(b, _, _)| a.words < *b) {
-                    win = Some((a.words, t, a.labels));
+                let mut trial = order.clone();
+                trial.remove(cur_at);
+                trial.insert(if t > cur_at { t } else { t + 1 }, k);
+                let (w, l) = measure(&trial);
+                if w < best && win.as_ref().is_none_or(|(b, _, _)| w < *b) {
+                    win = Some((w, trial, l));
                 }
             }
-            if let Some((w, t, l)) = win {
-                labels = l;
-                let moved = ps.remove(cur_at);
-                let t = if t > cur_at { t - 1 } else { t };
-                ps.insert(t + 1, moved);
-                best = w;
+            if let Some((w, o, l)) = win {
+                (best, order, labels) = (w, o, l);
                 improved = true;
             }
         }
@@ -468,7 +643,8 @@ pub fn place_near_callers(items: Vec<Item>) -> Vec<Item> {
             break;
         }
     }
-    flatten(&ps)
+    let mut taken: Vec<Option<Piece>> = ps.drain(..).map(Some).collect();
+    order.into_iter().flat_map(|k| taken[k].take().expect("each piece once").items).collect()
 }
 
 #[cfg(test)]
@@ -502,6 +678,71 @@ mod tests {
         assert!(out.iter().any(|i| matches!(i, Item::Label(l) if l == "__PL0")));
         // The run ends in the call to F, so the block jumps to it and needs no `return` of its own.
         assert!(out.iter().any(|i| matches!(i, Item::Br(Cc::Always, t) if t == "F")));
+    }
+
+    #[test]
+    fn remembering_the_best_runs_changes_nothing() {
+        let mut shared = 0;
+        for seed in 1..200u32 {
+            let mut x = seed.wrapping_mul(2_654_435_761) | 1;
+            let mut below = |n: u32| {
+                x ^= x << 13;
+                x ^= x >> 17;
+                x ^= x << 5;
+                x % n
+            };
+            let mut items = vec![Item::Label("main".into())];
+            let kinds = 3 + below(7);
+            while items.len() < 30 + 4 * seed as usize {
+                match below(40) {
+                    0 => items.push(Item::Label(format!("L{}", items.len()))),
+                    1 | 2 => items.push(Item::Call(format!("F{}", below(2)))),
+                    3 => items.extend([ins("btfsc A, 0, c"), ins("incf B, f, c")]),
+                    4 => items.push(Item::Fence),
+                    5 => items.push(Item::Comment("#line 1".into())),
+                    // a copy of earlier code: long runs that overlap each other
+                    6..9 => {
+                        let from = below(items.len() as u32) as usize;
+                        let to = (from + 2 + below(60) as usize).min(items.len());
+                        let copy: Vec<Item> = items[from..to].iter().filter(|i| !matches!(i, Item::Label(_))).cloned().collect();
+                        items.extend(copy);
+                    }
+                    k if k % 2 == 0 => items.push(ins(&format!("movlw 0x{:02X}", below(kinds)))),
+                    _ => items.push(ins(&format!("movwf V{}, c", below(kinds)))),
+                }
+            }
+            items.extend([ins("return"), Item::Label("F0".into()), ins("return"), Item::Label("F1".into()), ins("return")]);
+            for (words, first) in WAYS {
+                let plain = seed % 5 != 0;
+                let quick = share_runs(items.clone(), plain, words, first, Core::Pic18, true);
+                let slow = share_runs(items.clone(), plain, words, first, Core::Pic18, false);
+                assert_eq!(format!("{quick:?}"), format!("{slow:?}"), "seed {seed}, {words} words, {first:?}");
+                shared += quick.iter().filter(|i| matches!(i, Item::Label(l) if l.starts_with("__PL"))).count();
+            }
+        }
+        assert!(shared > 5000, "only {shared} blocks");
+    }
+
+    /// Six calls of a block of two instructions: worth a word each where the calls take one word, a loss where they take two.
+    #[test]
+    fn a_block_out_of_reach_goes_back_into_its_callers() {
+        let program = |gap: usize| {
+            let mut items = vec![Item::Label("main".into())];
+            for _ in 0..6 {
+                items.push(Item::Call("__PL0".into()));
+                items.extend((0..gap).map(|_| ins("nop")));
+            }
+            items.push(ins("return"));
+            items.extend([Item::Label("__PL0".into()), ins("incf A, f, c"), ins("incf B, f, c"), ins("return")]);
+            items
+        };
+        let near = program(3);
+        assert_eq!(format!("{:?}", undo_dear_blocks(near.clone())), format!("{near:?}"));
+        let far = program(1500);
+        let out = undo_dear_blocks(far.clone());
+        assert!(words(&out) < words(&far));
+        assert!(!out.iter().any(|i| matches!(i, Item::Call(_) | Item::Label(_)) && !matches!(i, Item::Label(l) if l == "main")));
+        assert_eq!(out.iter().filter(|i| matches!(i, Item::Ins(t) if t == "incf B, f, c")).count(), 6);
     }
 
     #[test]

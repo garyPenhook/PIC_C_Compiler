@@ -198,7 +198,7 @@ pub enum Item {
 }
 
 /// Words in a 256-byte block of PIC18 program memory.
-const FIT_BLOCK: u32 = 128;
+pub(crate) const FIT_BLOCK: u32 = 128;
 
 /// Words an instruction occupies, from its mnemonic.
 pub fn words_of(text: &str) -> u32 {

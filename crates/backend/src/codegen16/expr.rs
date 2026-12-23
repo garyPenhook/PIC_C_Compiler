@@ -1011,6 +1011,44 @@ impl<'p> G<'p> {
             }
             return;
         }
+        let name = |i: u32| match (k, i) {
+            (BinKind::Add, 0) => "addwf",
+            (BinKind::Add, _) => "addwfc",
+            (BinKind::Sub, 0) => "subwf",
+            (BinKind::Sub, _) => "subwfb",
+            (BinKind::And, _) => "andwf",
+            (BinKind::Or, _) => "iorwf",
+            _ => "xorwf",
+        };
+        // Two variables in one bank, or a variable and a constant: the sum is built in A, with no copy of `a` there first.
+        if self.tgt.opt
+            && let ExK::Load(p) = &a.k
+            && self.simple(&a)
+            && p.width() == a.w
+            && let Some(m) = self.place_mem(p)
+            && match &bo {
+                Opd::M(b) | Opd::Z(b, _) => together(&m, b),
+                _ => true,
+            }
+        {
+            for i in 0..n {
+                let s = self.opd_byte(&bo, i);
+                let am = self.a(i);
+                match (k, &s) {
+                    (BinKind::And, Sb::K(0xFF)) | (BinKind::Or | BinKind::Xor, Sb::K(0)) => self.fop("movf", &m.at(i), "w"),
+                    (BinKind::And, Sb::K(0)) => {
+                        self.fo("clrf", &am);
+                        continue;
+                    }
+                    _ => {
+                        self.ld_w(&s);
+                        self.fop(name(i), &m.at(i), "w");
+                    }
+                }
+                self.fo("movwf", &am);
+            }
+            return;
+        }
         self.ev(&a);
         for i in 0..n {
             let s = self.opd_byte(&bo, i);
@@ -1024,16 +1062,7 @@ impl<'p> G<'p> {
                 _ => {}
             }
             self.ld_w(&s);
-            let op = match (k, i) {
-                (BinKind::Add, 0) => "addwf",
-                (BinKind::Add, _) => "addwfc",
-                (BinKind::Sub, 0) => "subwf",
-                (BinKind::Sub, _) => "subwfb",
-                (BinKind::And, _) => "andwf",
-                (BinKind::Or, _) => "iorwf",
-                _ => "xorwf",
-            };
-            self.fop(op, &am, "f");
+            self.fop(name(i), &am, "f");
         }
     }
 
@@ -1158,6 +1187,58 @@ impl<'p> G<'p> {
         }
         // Run-time count: evaluate it first (it may be a call), then the value.
         let cnt = fit(&Ex { signed: false, ..b.clone() }, 8);
+        if self.tgt.opt {
+            // The loop is entered at its test with the count one too high: no test for a count of 0 (255 steps 256 times on the way
+            // to 0, which shifts nothing more in).
+            let (top, test) = (self.fresh(), self.fresh());
+            let d0 = self.d(0);
+            let one_more = |g: &mut Self, o: Option<&Opd>| {
+                match o {
+                    Some(Opd::M(m)) => g.fop("incf", m, "w"),
+                    Some(o) => {
+                        let s = g.opd_byte(o, 0);
+                        g.ld_w(&s);
+                        g.ins("addlw 1");
+                    }
+                    None => g.ins("addlw 1"),
+                }
+                g.fo("movwf", &d0);
+            };
+            // A byte that needs no scratch to load is shifted in WREG.
+            if n == 1 && self.simple(&a) {
+                if self.simple(&cnt) {
+                    let co = self.operand(&cnt);
+                    one_more(self, Some(&co));
+                } else {
+                    self.ev(&cnt);
+                    one_more(self, None);
+                }
+                self.ev(&a);
+                self.br(Cc::Always, &test);
+                self.label(&top);
+                self.ins(format!("{} WREG, w", if left { "lslf" } else if e.signed { "asrf" } else { "lsrf" }));
+                self.label(&test);
+                self.items.push(Item::SkipBr(format!("decfsz {}, f", d0.text()), top));
+                return;
+            }
+            let co = self.operand(&cnt);
+            self.ev(&a);
+            if n == 1 {
+                let a0 = self.a(0);
+                self.fo("movwf", &a0);
+            }
+            one_more(self, Some(&co));
+            self.br(Cc::Always, &test);
+            self.label(&top);
+            self.shift1(left, e.signed, n);
+            self.label(&test);
+            self.items.push(Item::SkipBr(format!("decfsz {}, f", d0.text()), top));
+            if n == 1 {
+                let a0 = self.a(0);
+                self.fop("movf", &a0, "w");
+            }
+            return;
+        }
         let co = self.operand(&cnt);
         self.ev(&a);
         if n == 1 {
@@ -1894,12 +1975,71 @@ impl<'p> G<'p> {
         }
         let n = (a.w / 8) as u32;
         let bo = self.operand(b);
+        // An array element or what a pointer points at: a byte at a time as it is read, with no copy in A.
+        if self.tgt.opt
+            && n > 1
+            && let ExK::Load(p) = &a.k
+            && p.indirect()
+            && !p.is_bit()
+            && !matches!(p.base, Base::FlashNext(_))
+            && u32::from(p.width()) == 8 * n
+        {
+            let fsr = match self.pair_walk_fsr(p) {
+                Some(fsr) => fsr,
+                None => {
+                    self.set_fsr(0, p);
+                    0
+                }
+            };
+            // against zero: the bytes are ORed together, and one branch decides
+            let zero = matches!(bo, Opd::K(k) if k & mask(a.w) == 0);
+            let a0 = self.a(0);
+            let ne = self.fresh();
+            for i in 0..n {
+                let last = i == n - 1;
+                self.ins(format!("moviw {i}[FSR{fsr}]"));
+                if zero {
+                    match i {
+                        0 => self.fo("movwf", &a0),
+                        _ => self.fop("iorwf", &a0, if last { "w" } else { "f" }),
+                    }
+                } else {
+                    match self.opd_byte(&bo, i) {
+                        // (`moviw` has set Z)
+                        Sb::K(0) => {}
+                        Sb::K(k) => self.ins(format!("xorlw 0x{k:02X}")),
+                        s => {
+                            let Sb::M(m) = &s else { unreachable!() };
+                            self.fop("xorwf", m, "w");
+                        }
+                    }
+                }
+                if last {
+                    self.br(if eq { Cc::Z } else { Cc::Nz }, target);
+                } else if !zero {
+                    self.br(Cc::Nz, if eq { &ne } else { target });
+                }
+            }
+            self.label(&ne);
+            return;
+        }
         // The left side: a plain variable is compared in place, anything else goes through A.
         let ao = if self.simple(a) {
             match &a.k {
                 ExK::Load(p) => Opd::M(self.place_mem(p).expect("simple place")),
                 _ => Opd::K(a.as_const().unwrap_or(0)),
             }
+        } else if self.tgt.opt
+            && n > 1
+            && let ExK::Call(f, args) = &a.k
+            && !self.recursive_call(*f)
+            && !self.p.funcs[*f].reg
+            && let Some(r) = self.p.funcs[*f].result
+            && self.p.vars[r].bytes == n
+        {
+            // the result is compared where the routine left it
+            self.call_func(*f, args, true);
+            Opd::M(self.var_mem(r, 0))
         } else {
             self.ev(a);
             if n == 1 {
@@ -1956,6 +2096,15 @@ impl<'p> G<'p> {
             }
         }
         self.label(&ne);
+    }
+}
+
+/// Whether going from one of these to the other needs no bank selection, as far as is known (before the first layout, nothing is).
+fn together(a: &Mem, b: &Mem) -> bool {
+    let bank = |m: &Mem| m.addr().filter(|x| (0x0C..0x70).contains(&(x & 0x7F))).map(|x| x >> 7);
+    match (bank(a), bank(b)) {
+        (Some(x), Some(y)) => x == y,
+        _ => true,
     }
 }
 

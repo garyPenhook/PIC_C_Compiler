@@ -1582,6 +1582,7 @@ impl<'p> G<'p> {
                     self.i(l);
                 }
             }
+            St::Held(..) => self.err("internal: a table of data addresses"),
             St::FlashSeekAt(e) => {
                 // The address is a 24-bit generic pointer with bit 23 clear; the program memory of the part is below 64K
                 // bytes, so its low word is the table offset (TBLPAG stays 0).

@@ -920,8 +920,8 @@ An object declared `const` cannot be changed by the program. Where it is kept de
 | `const` object | Kept in |
 |---|---|
 | An object or array of an integer type (up to 32 bits, `_Bool` and enumerations too), `float` or `double`, or a structure or union made of these, initialised with constants and not `volatile` | program memory: read with table reads; it takes no RAM and no start-up code |
-| A structure or union that also holds pointers, or an array of them, when every pointer in it is null, a function, a string literal or another object in program memory | program memory on the PIC18 and PIC16; RAM on the dsPIC33 |
-| A `static const` array of string literals | program memory on the PIC18 and PIC16; RAM on the dsPIC33 |
+| A structure or union that also holds pointers, or an array of them, when every pointer in it is null, a function, a string literal, another object in program memory, or a global or `static` object in RAM | program memory on the PIC18 and PIC16; RAM on the dsPIC33 |
+| A `static const` array of such pointers, as `uint8_t *const settings[] = { &hour, &minute };` | program memory on the PIC18 and PIC16; RAM on the dsPIC33 |
 | Any other pointer or array of pointers, a 64-bit integer or anything that holds one, a structure with a `volatile` member, or an object with a value known only when the program runs | RAM, given its value at start-up or where it is declared |
 | An automatic scalar, structure or union | RAM, like any local |
 | An object placed with `__at` | program memory (section 5.4.4) |
@@ -932,7 +932,9 @@ definition is compiled (the source files are compiled in the order given): the d
 will be. Declared and only then defined, as in a file that includes its own header, it is in program memory.
 
 A pointer to an object in program memory must be a `const T *` (section 5.3.8.2): giving `&table[0]` to a `struct row *`
-is refused where the table is in program memory.
+is refused where the table is in program memory. A table that holds addresses of objects in RAM may be read that way: when
+the program makes a data pointer or a number of any pointer to `const`, `(struct row *)p`, or names the table in `asm`, such
+tables stay in RAM.
 
 <!-- check: results v:1 done:1; expect v=30 done=1 -->
 ```c
@@ -1134,7 +1136,7 @@ Its address is a constant, so it may initialise a static pointer: `static const 
 With an initial value the object is put there (XC8 DS-50002737L 5.4.4.2): the compiler writes its bytes into the hex file at
 that address. On the PIC16 the address is a word address, and each byte takes a word. The address must lie past the program's
 code, which starts at 0 (the summary gives its size), and two such objects must not overlap; both are errors. A table of
-addresses of other constants cannot be placed, and the dsPIC33 has no initialised form.
+addresses of other objects cannot be placed, and the dsPIC33 has no initialised form.
 
 <!-- check: results r:1 done:1; expect r=15 done=1 -->
 ```c

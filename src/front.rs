@@ -238,8 +238,10 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
                 sfr_fallback: fo.sfr_fallback,
                 vla_size: fo.vla_size,
             };
-            // lowered a second time when the first finds string literals that need a copy in RAM (`va_copy`)
+            // lowered a second time when the first finds string literals that need a copy in RAM (`va_copy`) or tables of
+            // addresses that have to stay there (`ram_tables`)
             let mut va_copy = std::collections::HashSet::new();
+            let mut ram_tables = false;
             let said = diags.items.len();
             loop {
                 let mut lower = Lower::new(dev, &opts, &mut diags);
@@ -247,6 +249,7 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
                 lower.asm_modules = fo.asm_modules.clone();
                 lower.pragma_ends = pragma_ends.clone();
                 lower.va_copy = va_copy.clone();
+                lower.ram_tables = ram_tables;
                 // the headers built into the compiler are named `<...>`
                 lower.builtin_files = sm
                     .names()
@@ -260,10 +263,12 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
                     lower.end_unit();
                 }
                 let mut wanted = std::collections::HashSet::new();
+                let to_ram = lower.tables_wanted_in_ram();
                 program = lower.finish(&dev.device.name, &mut wanted);
-                if wanted.is_subset(&va_copy) {
+                if wanted.is_subset(&va_copy) && !to_ram {
                     break;
                 }
+                ram_tables |= to_ram;
                 va_copy.extend(wanted);
                 diags.items.truncate(said);
             }

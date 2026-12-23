@@ -29,6 +29,7 @@
 //! the pass deletes stores to are saved by every handler that uses them.
 
 mod forms;
+mod pointers;
 mod runs;
 
 use crate::asm::{Cc, Ins, Item};
@@ -60,6 +61,10 @@ pub struct Env {
     /// `volatile` compiler-placed RAM objects: name to `(address, bytes)`. Not in `plain`: a pass may not add, drop or
     /// reorder an access to them, but may store a finished value straight into one (`pass_retarget_build`).
     pub volatile: HashMap<String, (u32, u32)>,
+    /// Variables whose address a table in program memory holds: like `addr_taken`, though no instruction shows it.
+    pub held: HashSet<String>,
+    /// The variables that hold the results of routines, which their callers read after the `return`.
+    pub results: HashSet<String>,
 }
 
 impl Env {
@@ -3139,7 +3144,7 @@ fn pass_forward_unary(items: &mut [Item], env: &Env) -> bool {
 /// (`movlw low(X)`), or inside an expression. Only these can be reached through an FSR; any other compiler-placed
 /// variable is read and written by name alone.
 fn addr_taken(items: &[Item], env: &Env) -> HashSet<String> {
-    let mut out = HashSet::default();
+    let mut out = env.held.clone();
     let mut add = |t: &str| {
         for id in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|x| !x.is_empty()) {
             if env.plain.contains_key(id) {
@@ -5152,6 +5157,93 @@ fn pass_xor_chain(items: &mut Vec<Item>, env: &Env) -> bool {
     false
 }
 
+/// Mid-range: `movlw A / xorwf V, w / bz L1 / movlw B / xorwf V, w / bz L2`, a `switch`: `WREG` holds `V xor A` after the first
+/// test, so the second is `xorlw A xor B`. Where `WREG` holds `V` itself to begin with, the first is `xorlw A`.
+fn pass_xor_chain16(items: &mut Vec<Item>, env: &Env) -> bool {
+    let keep = protected(items);
+    let next = |items: &[Item], i: usize| (i + 1..items.len()).find(|&k| !matches!(items[k], Item::Comment(_) | Item::Fence));
+    // `WREG` is this variable xor this constant
+    let mut w: Option<(String, u8)> = None;
+    let mut gone = vec![false; items.len()];
+    let mut i = 0;
+    while i < items.len() {
+        let at = i;
+        i += 1;
+        let t = match &items[at] {
+            Item::Comment(_) | Item::Fence => continue,
+            // `WREG` is the same on both sides of a branch
+            Item::Br(cc, _) if *cc != Cc::Always => continue,
+            Item::Ins(t) if !keep[at] => t,
+            _ => {
+                w = None;
+                continue;
+            }
+        };
+        let Some((m, o)) = parse(t) else {
+            w = None;
+            continue;
+        };
+        match (m.as_str(), &o[..]) {
+            ("movlb", _) => {}
+            ("movwf", [v]) => w = if env.is_plain(v) { Some((v.to_string(), 0)) } else { w.filter(|(x, _)| !is_indirect(v) && env.is_plain(x)) },
+            ("movf", [v, "w"]) => w = env.is_plain(v).then(|| (v.to_string(), 0)),
+            ("xorlw", [k]) => w = w.zip(parse_lit(k)).map(|((v, a), k)| (v, a ^ k)),
+            ("movlw", [k]) => {
+                let k = parse_lit(k);
+                // the `xorwf` it is for, and that a test of the result is all that follows
+                let hit = next(items, at).filter(|&x| !keep[x]).and_then(|x| {
+                    let Item::Ins(u) = &items[x] else { return None };
+                    let (m, o) = parse(u)?;
+                    let v = (m == "xorwf" && o.len() == 2 && o[1] == "w" && env.is_plain(o[0])).then(|| o[0].to_string())?;
+                    matches!(items.get(next(items, x)?), Some(Item::Br(Cc::Z | Cc::Nz, _))).then_some((x, v))
+                });
+                match (hit, k) {
+                    (Some((x, v)), Some(k)) => {
+                        if let Some((_, a)) = w.as_ref().filter(|(o, _)| same_byte(env, o, &v)) {
+                            items[x] = Item::Ins(Ins::new(format!("xorlw 0x{:02X}", a ^ k)));
+                            gone[at] = true;
+                        }
+                        w = Some((v, k));
+                        i = x + 1;
+                    }
+                    _ => w = None,
+                }
+            }
+            // The test for 1 or 255 in one word: made part of the chain where `WREG` still tells what the variable is.
+            ("decf" | "incf", [v, "w"]) if env.is_plain(v) => {
+                let k = if m == "decf" { 1 } else { 0xFF };
+                let v = v.to_string();
+                let known = w.take().filter(|(o, _)| same_byte(env, o, &v));
+                let test = next(items, at).filter(|&b| matches!(&items[b], Item::Br(Cc::Z | Cc::Nz, _)));
+                if let (Some((_, a)), Some(b)) = (known, test)
+                    && dead_paths(items, b, true, 0)
+                {
+                    items[at] = Item::Ins(Ins::new(format!("xorlw 0x{:02X}", a ^ k)));
+                    w = Some((v, k));
+                }
+            }
+            _ => {
+                let kept = effect(t).is_some_and(|e| {
+                    !e.writes.contains(&Loc::W)
+                        && w.as_ref().is_some_and(|(v, _)| {
+                            !e.writes.iter().any(|l| scratch(v).is_some_and(|s| *l == Loc::S(s))) && e.wmem.iter().all(|x| matches!(x, Mem::Sym(x) if !same_byte(env, x, v)))
+                        })
+                });
+                if !kept || is_skip(t) {
+                    w = None;
+                }
+            }
+        }
+    }
+    let changed = gone.iter().any(|&g| g);
+    let mut k = 0;
+    items.retain(|_| {
+        k += 1;
+        !gone[k - 1]
+    });
+    changed
+}
+
 /// `movlb k` when the bank is already `k` along the straight run before it.
 fn pass_redundant_movlb(items: &mut Vec<Item>) -> bool {
     let keep = protected(items);
@@ -6063,6 +6155,10 @@ fn byte_dead_paths(items: &[Item], from: usize, sym: &str, env: &Env) -> bool {
                 }
                 Item::Ins(t) => {
                     if matches!(parse(t), Some((m, _)) if m == "return" || m == "retlw" || m == "retfie") {
+                        // (a routine's result is read by its caller)
+                        if split_off(sym).is_none_or(|(n, _)| env.results.contains(n)) {
+                            return false;
+                        }
                         break;
                     }
                     // An unconditional jump written as an instruction (inside a protected region) goes to its label like `Br`.
@@ -7247,6 +7343,7 @@ pub fn optimise(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_forward(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_zero_load(&mut items));
         run_pass!(changed, ver, settled, slot, pass_retarget(&mut items, env));
+        run_pass!(changed, ver, settled, slot, pointers::pass_store_through(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_fold_postinc(&mut items));
         run_pass!(changed, ver, settled, slot, pass_postinc_operand(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_mask_fold(&mut items, env));
@@ -7337,6 +7434,7 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, pass_branch_over_branch(&mut items));
         run_pass!(changed, ver, settled, slot, pass_xorlw_zero(&mut items));
         run_pass!(changed, ver, settled, slot, pass_movwf_retest16(&mut items, env));
+        run_pass!(changed, ver, settled, slot, pass_xor_chain16(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_repeat_test(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_small(&mut items, env));
         run_pass!(changed, ver, settled, slot, forms::pass_forms(&mut items, env));
@@ -7413,34 +7511,11 @@ mod tests {
         plain.insert("X".to_string(), (0x10, 2));
         plain.insert("Y".to_string(), (0x12, 2));
         plain.insert("Z".to_string(), (0x14, 2));
-        Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec!["REG".into()], byte_results: vec![], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default() }
+        Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec!["REG".into()], byte_results: vec![], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default(), held: Default::default(), results: Default::default() }
     }
 
     fn ins(t: &str) -> Item {
         Item::Ins(Ins::new(t.to_string()))
-    }
-
-    /// `P` and `X` are the parameters of two routines and share a byte: the copy into `X` goes only once no pass that follows
-    /// names is left to take the store to `P` for one that nothing reads.
-    #[test]
-    fn a_copy_under_another_name_goes_last() {
-        let mut e = env();
-        e.plain.insert("P".to_string(), (0x20, 1));
-        e.plain.insert("L".to_string(), (0x21, 1));
-        e.plain.insert("X1".to_string(), (0x20, 1));
-        let code = [ins("movf P, w"), ins("movwf L"), Item::Fence, ins("movf L, w"), ins("movwf X1")];
-        let run = |by_address: bool| {
-            let mut v = code.to_vec();
-            pass_copy_back16(&mut v, &e, by_address);
-            v.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movwf X1")).count()
-        };
-        assert_eq!((run(false), run(true)), (1, 0));
-        // the whole optimiser leaves a store to the byte in front of what reads it
-        let all = [ins("movf Y, w"), ins("movwf P"), Item::Fence].into_iter().chain(code.iter().cloned()).chain([Item::Fence, ins("movf X1, w"), ins("addwf Z, f"), ins("return")]).collect::<Vec<_>>();
-        let out = optimise16(all, &e);
-        let at = |f: &dyn Fn(&str) -> bool| out.iter().position(|i| matches!(i, Item::Ins(t) if f(t)));
-        let read = at(&|t| t == "movf X1, w" || t == "movf P, w");
-        assert!(read.is_none_or(|r| at(&|t| t == "movwf P" || t == "movwf X1").is_some_and(|w| w < r)), "{out:?}");
     }
 
     #[test]
@@ -8507,6 +8582,53 @@ mod tests {
         // Something that writes W in between makes the reload real.
         let r = run16(&[ins("movwf __A0"), ins("movlw 3"), ins("movwf Y"), ins("movf __A0, w"), ins("xorwf Y, f"), Item::Fence]);
         assert!(r.contains(&"movf __A0, w".to_string()), "{r:?}");
+    }
+
+    /// `P` and `X` are the parameters of two routines and share a byte: the copy into `X` goes only once no pass that follows
+    /// names is left to take the store to `P` for one that nothing reads.
+    #[test]
+    fn a_copy_under_another_name_goes_last() {
+        let mut e = env();
+        e.plain.insert("P".to_string(), (0x20, 1));
+        e.plain.insert("L".to_string(), (0x21, 1));
+        e.plain.insert("X1".to_string(), (0x20, 1));
+        let code = [ins("movf P, w"), ins("movwf L"), Item::Fence, ins("movf L, w"), ins("movwf X1")];
+        let run = |by_address: bool| {
+            let mut v = code.to_vec();
+            pass_copy_back16(&mut v, &e, by_address);
+            v.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movwf X1")).count()
+        };
+        assert_eq!((run(false), run(true)), (1, 0));
+        // the whole optimiser leaves a store to the byte in front of what reads it
+        let all = [ins("movf Y, w"), ins("movwf P"), Item::Fence].into_iter().chain(code.iter().cloned()).chain([Item::Fence, ins("movf X1, w"), ins("addwf Z, f"), ins("return")]).collect::<Vec<_>>();
+        let out = optimise16(all, &e);
+        let at = |f: &dyn Fn(&str) -> bool| out.iter().position(|i| matches!(i, Item::Ins(t) if f(t)));
+        let read = at(&|t| t == "movf X1, w" || t == "movf P, w");
+        assert!(read.is_none_or(|r| at(&|t| t == "movwf P" || t == "movwf X1").is_some_and(|w| w < r)), "{out:?}");
+    }
+
+    #[test]
+    fn a_chain_of_compares_keeps_the_last_one_in_wreg() {
+        let run = |code: &[Item]| {
+            let mut v = code.to_vec();
+            pass_xor_chain16(&mut v, &env());
+            v.iter().filter_map(|i| if let Item::Ins(t) = i { Some(t.to_string()) } else { None }).collect::<Vec<_>>()
+        };
+        let case = |k: &str, l: &str| [ins(&format!("movlw {k}")), ins("xorwf X, w"), Item::Br(Cc::Z, l.into())];
+        let chain = |mid: Vec<Item>| [case("0x03", "_L1").to_vec(), mid, case("0x05", "_L2").to_vec()].concat();
+        assert_eq!(run(&chain(vec![])), ["movlw 0x03", "xorwf X, w", "xorlw 0x06"]);
+        // the variable itself is in WREG
+        assert_eq!(run(&[vec![ins("movf X, w")], chain(vec![])].concat()), ["movf X, w", "xorlw 0x03", "xorlw 0x06"]);
+        // a store of WREG, or of another variable, changes nothing
+        assert_eq!(run(&chain(vec![ins("clrf Y")])), ["movlw 0x03", "xorwf X, w", "clrf Y", "xorlw 0x06"]);
+        for barrier in [ins("incf X, f"), ins("clrf X"), ins("movf Y, w"), ins("movlw 0x07"), ins("incf INDF0, f"), Item::Label("_L3".into()), Item::Call("F".into()), Item::Raw("nop".into())] {
+            assert!(!run(&chain(vec![barrier.clone()])).iter().any(|t| t.starts_with("xorlw")), "{barrier:?}");
+        }
+        // another variable
+        let other = [ins("movlw 0x05"), ins("xorwf Y, w"), Item::Br(Cc::Z, "_L2".into())];
+        assert_eq!(run(&[case("0x03", "_L1").to_vec(), other.to_vec()].concat()), ["movlw 0x03", "xorwf X, w", "movlw 0x05", "xorwf Y, w"]);
+        // the difference is wanted, not whether there is one
+        assert_eq!(run(&[case("0x03", "_L1").to_vec(), vec![ins("movlw 0x05"), ins("xorwf X, w"), ins("movwf Y")]].concat()), ["movlw 0x03", "xorwf X, w", "movlw 0x05", "xorwf X, w", "movwf Y"]);
     }
 
     fn run16_keep(src: &[Item]) -> Vec<String> {

@@ -166,6 +166,7 @@ impl Proof<'_> {
                 St::DelayUs(e) | St::DelayMs(e) => self.expr(e),
                 St::FlashSeek(_, _, e) => e.as_ref().is_some_and(|e| self.expr(e)),
                 St::FlashSeekAt(e) => self.expr(e),
+                St::Held(_, at) => at.iter().any(|(_, e)| self.expr(e)),
                 St::Int { .. } => false,
                 // Dynamic loops, exits, calls, address escape and Save need stronger flow proofs.
                 _ => true,

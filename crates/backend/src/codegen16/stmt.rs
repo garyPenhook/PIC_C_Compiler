@@ -182,6 +182,14 @@ impl<'p> G<'p> {
             St::StrSet { dst, cap, parts, keep } => self.str_set(dst, *cap, parts, *keep),
             St::Direction { place, output } => self.direction(place, *output),
             St::Call(f, args) => self.call_func(*f, args, false),
+            // Written into the table when everything has its place (`Program::write_held`).
+            St::Held(_, at) => {
+                for (_, e) in at {
+                    if let ExK::Addr(p) = &e.k {
+                        self.const_fsr_addr(p);
+                    }
+                }
+            }
             St::FlashSeekAt(e) => {
                 // A generic pointer (24 bits): FSR1 takes its low 16 bits. A program memory address has bit 15 set,
                 // which makes `moviw` read the flash word's low byte; a data address reads data memory.
@@ -423,6 +431,26 @@ impl<'p> G<'p> {
                 }
                 return;
             }
+            // `x = x >> 1`, `x = x << 1`: each byte is read and written once, as through the accumulator, so a volatile
+            // variable is shifted where it is too.
+            if self.tgt.opt
+                && let ExK::Bin(op @ (BinKind::Shl | BinKind::Shr), l, k) = &e.k
+                && k.as_const() == Some(1)
+                && matches!(&l.k, ExK::Load(lp) if lp == p)
+                && matches!(p.base, Base::Var(_))
+                && l.w == w
+            {
+                if *op == BinKind::Shl {
+                    for i in 0..n {
+                        self.fop(if i == 0 { "lslf" } else { "rlf" }, &m.at(i), "f");
+                    }
+                } else {
+                    for i in (0..n).rev() {
+                        self.fop(if i < n - 1 { "rrf" } else if e.signed { "asrf" } else { "lsrf" }, &m.at(i), "f");
+                    }
+                }
+                return;
+            }
             // `x = x op y` is done in place, byte by byte, without going through the accumulator.
             if let ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), l, r) = &e.k
                 && matches!(&l.k, ExK::Load(lp) if lp == p)
@@ -515,6 +543,9 @@ impl<'p> G<'p> {
             }
             return;
         }
+        if self.tgt.opt && self.element_op(p, &e) {
+            return;
+        }
         // Through FSR0. A value that is cheap to compute afterwards is computed after the pointer is set;
         // anything else is evaluated first and parked in the temporary area.
         if self.simple(&e) {
@@ -541,6 +572,73 @@ impl<'p> G<'p> {
             self.ld_w(&s);
             self.ins(format!("movwi {k}[FSR0]"));
         }
+    }
+
+    /// `a[i] = a[i] op r`: the pointer is set once, and the element is changed where it is. Not where the address is made of
+    /// something volatile, which the statement reads twice.
+    fn element_op(&mut self, p: &Place, e: &Ex) -> bool {
+        let n = p.bytes();
+        let ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), l, r) = &e.k else { return false };
+        let same = |x: &Ex| matches!(&x.k, ExK::Load(q) if q == p) && x.w == e.w;
+        let r = if same(l) {
+            &**r
+        } else if *op != BinKind::Sub && same(r) {
+            &**l
+        } else {
+            return false;
+        };
+        // (a loop that walks an array keeps FSR0 at the element: it may not move)
+        let once = crate::ir::steady_address(&self.p.vars, p);
+        if u32::from(e.w) != 8 * n || p.is_bit() || matches!(p.base, Base::FlashNext(_)) || r.has_call() || !once || n > 1 && (self.walk.is_some() || !self.pair_walk.is_empty()) {
+            return false;
+        }
+        // (a constant taken away is one added)
+        let (op, k) = match (r.as_const(), op) {
+            (Some(k), BinKind::Sub) => (&BinKind::Add, Some(k.wrapping_neg() & mask(e.w))),
+            (Some(k), _) => (op, Some(k & mask(e.w))),
+            _ => (op, None),
+        };
+        let o = match k {
+            Some(k) => Opd::K(k),
+            None => self.operand_nz(r),
+        };
+        self.set_fsr(0, p);
+        if *op == BinKind::Add && (k == Some(1) || n == 1 && k == Some(0xFF)) {
+            self.ins(if k == Some(1) { "incf INDF0, f" } else { "decf INDF0, f" });
+            for _ in 1..n {
+                self.ins("addfsr FSR0, 1");
+                self.ins("btfsc STATUS, 2");
+                self.ins("incf INDF0, f");
+            }
+            return true;
+        }
+        let mut at = 0;
+        for i in 0..n {
+            let s = self.opd_byte(&o, i);
+            if matches!((op, &s), (BinKind::And, Sb::K(0xFF)) | (BinKind::Or | BinKind::Xor, Sb::K(0))) {
+                continue;
+            }
+            if i > at {
+                self.ins(format!("addfsr FSR0, {}", i - at));
+                at = i;
+            }
+            if matches!((op, &s), (BinKind::And, Sb::K(0))) {
+                self.ins("clrf INDF0");
+                continue;
+            }
+            self.ld_w(&s);
+            let name = match (op, i) {
+                (BinKind::Add, 0) => "addwf",
+                (BinKind::Add, _) => "addwfc",
+                (BinKind::Sub, 0) => "subwf",
+                (BinKind::Sub, _) => "subwfb",
+                (BinKind::And, _) => "andwf",
+                (BinKind::Or, _) => "iorwf",
+                _ => "xorwf",
+            };
+            self.ins(format!("{name} INDF0, f"));
+        }
+        true
     }
 
     /// `place = place op r` on the variable's own bytes.
@@ -921,7 +1019,15 @@ impl<'p> G<'p> {
         {
             let m = if w >= 32 { u32::MAX } else { (1u32 << w) - 1 };
             self.add_const(var, step as u32);
-            self.cmp_jump(CmpKind::Ne, &load(var), &Ex::konst(l.wrapping_add(step as u32) & m, w, sg), &top, true);
+            // (minus one in a byte is `incfsz v, w`, as short as the bit test)
+            let bit = crate::ir::end_bit(from, limit, step, w, sg).filter(|_| step > 0 || w > 8);
+            if let (Some(b), Some(vm)) = (bit, self.place_mem(var)) {
+                let byte = vm.at(u32::from(b / 8));
+                self.sel(&byte);
+                self.items.push(Item::SkipBr(format!("btfss {}, {}", byte.text(), b % 8), top));
+            } else {
+                self.cmp_jump(CmpKind::Ne, &load(var), &Ex::konst(l.wrapping_add(step as u32) & m, w, sg), &top, true);
+            }
             self.depth -= 1;
             self.label(&end);
             return;
@@ -1775,17 +1881,29 @@ impl<'p> G<'p> {
             objs.entry(i).or_default().0.extend((0..self.p.vars[i].bytes).map(|k| (a + k, (v >> (8 * k)) as u8)));
         }
         let mut leading = 0;
+        let mut kept = crate::codegen::KeptStores::default();
         for (n, st) in body.iter().enumerate() {
+            if let St::Held(..) = &st.st {
+                continue;
+            }
             let St::Assign(pl, ex) = &st.st else { break };
-            let (Base::Var(v), None, None, None, Ty::Int(w, _), ExK::Const(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, &ex.k) else { break };
+            // The address of something in program memory is not known yet: that store stays, after the copies.
+            if crate::codegen::flash_address(ex) && kept.keep(pl, layout) {
+                continue;
+            }
+            let value = crate::codegen::placed_value(ex, &|v| layout.addr[v].map(fsr_addr));
+            let (Base::Var(v), None, None, None, Ty::Int(w, _), Some(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, value) else { break };
             let var = &self.p.vars[*v];
             let Some(a) = layout.addr[*v] else { break };
             if var.kind != VarKind::Global || var.owner.is_some() || var.persistent || !matches!(*w, 8 | 16 | 24 | 32) || pl.off + u32::from(*w) / 8 > var.bytes {
                 break;
             }
+            if kept.hit(a + pl.off, u32::from(*w) / 8) {
+                break;
+            }
             let e = objs.entry(*v).or_default();
             let a = fsr_addr(a) + pl.off;
-            e.0.extend((0..u32::from(*w) / 8).map(|k| (a + k, (*c >> (8 * k)) as u8)));
+            e.0.extend((0..u32::from(*w) / 8).map(|k| (a + k, (c >> (8 * k)) as u8)));
             e.1.push(n);
             leading = n + 1;
         }

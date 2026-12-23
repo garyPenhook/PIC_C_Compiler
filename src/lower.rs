@@ -250,7 +250,19 @@ pub struct Lower<'a> {
     /// The variadic functions whose string literal arguments are copied to RAM, found by lowering the program once before
     /// (`finish`).
     pub va_copy: HashSet<FuncId>,
+    /// Constant tables that hold addresses stay in RAM: the program, lowered once before, may read one through a pointer
+    /// that has lost its `const` (`tables_wanted_in_ram`).
+    pub ram_tables: bool,
+    /// The tables that are in program memory only because `ram_tables` is not set, by assembly name.
+    moved_tables: Vec<String>,
+    /// The lines of every `asm` statement.
+    asm_lines: Vec<String>,
+    /// The functions (`None`: an initialiser) that make a data pointer or a number of a pointer that may point into program
+    /// memory.
+    pub(crate) const_lost: HashSet<Option<FuncId>>,
     pub(crate) startup: Vec<S>,
+    /// The addresses of variables that tables in program memory hold (`St::Held`), after the start-up code.
+    held: Vec<S>,
     // the function being lowered
     pub(crate) cur: Vec<S>,
     pub(crate) fid: Option<FuncId>,
@@ -401,6 +413,7 @@ impl<'a> Lower<'a> {
             static_main: None,
             builtin_files: HashSet::new(),
             startup: Vec::new(),
+            held: Vec::new(),
             cur: Vec::new(),
             fid: None,
             ret_ty: CTy::Void,
@@ -409,6 +422,10 @@ impl<'a> Lower<'a> {
             va_ptrs: Vec::new(),
             pf_temps: Vec::new(),
             va_copy: HashSet::new(),
+            ram_tables: false,
+            moved_tables: Vec::new(),
+            asm_lines: Vec::new(),
+            const_lost: HashSet::new(),
             ll_results: Vec::new(),
             agg_ret: None,
             result: None,
@@ -2224,6 +2241,7 @@ impl<'a> Lower<'a> {
                     bytes: vec![],
                     alias: None,
                     relocs: Vec::new(),
+                    held: Vec::new(),
                     packed: matches!(ty.base_elem(), CTy::Agg(_)),
                 });
                 Loc::Flash(self.flash.len() - 1)
@@ -2361,15 +2379,14 @@ impl<'a> Lower<'a> {
         {
             let relocs_ok = matches!(self.dev.device.family.as_str(), "pic18" | "pic16e");
             let failed = self.failed;
-            let Some((bytes, relocs)) = self.flash_image(&ty, init, span, relocs_ok) else {
+            let Some(image) = self.flash_image(&ty, init, span, relocs_ok) else {
                 if self.failed == failed {
                     self.err("E-INIT", span, format!("'{name}' is in program memory, so its initialiser must be constant"));
                 }
                 return;
             };
-            self.flash[t].bytes = bytes;
-            self.flash[t].relocs = relocs;
             self.flash[t].packed = matches!(ty.base_elem(), CTy::Agg(_));
+            self.fill_table(t, image, span);
             let ob = Obj {
                 ty,
                 defined: true,
@@ -2382,8 +2399,9 @@ impl<'a> Lower<'a> {
         }
         // a `const` object that is not volatile and is initialised with constants lives in program memory (a static
         // object of any shape, or an automatic array; an automatic scalar or structure is an ordinary variable). A
-        // structure that holds pointers goes there too, on the parts whose tables can hold the address of another, when
-        // every pointer is null, a function, or the address of something in program memory
+        // structure that holds pointers goes there too, on the parts whose tables can hold an address, when every pointer is
+        // null, a function, a number, or the address of something in program memory or of a static object in RAM; and so
+        // does a table of pointers
         let relocs_ok = matches!(self.dev.device.family.as_str(), "pic18" | "pic16e");
         // a declaration that nothing has used yet (the object's `extern` in its own header) does not hold it to RAM
         let declared = match &prior {
@@ -2395,57 +2413,19 @@ impl<'a> Lower<'a> {
             && q.is_const
             && !q.is_volatile
             && let Some(init) = init
-            && (flash_ok(&ty, false) || relocs_ok && matches!(ty.base_elem(), CTy::Agg(_)) && flash_ok(&ty, true))
+            && (flash_ok(&ty, false) || relocs_ok && (matches!(ty.base_elem(), CTy::Agg(_)) || is_static && ty.is_array()) && flash_ok(&ty, true))
             && storage != Storage::Register
             && (is_static || ty.is_array())
-            && let Some((bytes, relocs)) = self.quietly(|l| l.flash_image(&ty, init, span, relocs_ok))
+            && let Some(image) = self.quietly(|l| l.flash_image(&ty, init, span, relocs_ok))
+            && let moved = (ty.base_elem().is_pointer() || !image.held.is_empty())
+            && !(moved && self.ram_tables)
         {
-            self.new_flash_obj(name, span, ty, q, bytes, relocs);
+            self.new_flash_obj(name, span, ty, q, image);
+            if moved {
+                self.moved_tables.extend(self.flash.last().map(|t| t.asm.clone()));
+            }
             self.replace_declaration(declared);
             return;
-        }
-        // A table of string-literal addresses (`static const char *const names[] = { "a", "b" }`) on a PIC18 lives in program
-        // memory too: its entries are addresses the code generator writes once the tables are placed, where in RAM it would
-        // cost a copy of them at start-up. Anything but literals and zeros stays an ordinary array.
-        if first
-            && q.is_const
-            && !q.is_volatile
-            && is_static
-            && storage != Storage::Register
-            && matches!(self.dev.device.family.as_str(), "pic18" | "pic16e")
-            && ty.is_array()
-            && ty.base_elem().is_pointer()
-            && ty.base_elem().width() == 24
-            && let Some(init) = init
-            && let Some(slots) = self.quietly(|l| l.flat_init(&ty, init, span, true))
-            && slots.iter().all(|s| match s {
-                None | Some(Slot::Const(0)) => true,
-                Some(Slot::Expr(e)) => matches!(e.k, ExprK::Str(_) | ExprK::Str8(_)),
-                _ => false,
-            })
-            && slots.iter().any(|s| matches!(s, Some(Slot::Expr(_))))
-        {
-            let elem = ty.base_elem().clone();
-            let esz = elem.size().unwrap_or(3);
-            let mut relocs: Vec<(u32, usize, u32)> = Vec::new();
-            let mut ok = true;
-            for (i, s) in slots.iter().enumerate() {
-                let Some(Slot::Expr(e)) = s else { continue };
-                let (val, pre) = self.capture(|l| {
-                    let val = l.rv(e)?;
-                    l.assign_conv(val, &elem, e.span)
-                });
-                match val.and_then(|v| flash_target(&v.ex)) {
-                    Some((t, off)) if pre.is_empty() => relocs.push((i as u32 * esz, t, off)),
-                    _ => ok = false,
-                }
-            }
-            if ok {
-                let bytes = flash_bytes(&ty, &vec![None; slots.len()]);
-                self.new_flash_obj(name, span, ty, q, bytes, relocs);
-                self.replace_declaration(declared);
-                return;
-            }
         }
         let v = match &prior {
             Some(Obj {
@@ -2515,7 +2495,7 @@ impl<'a> Lower<'a> {
 
     /// Whether any code lowered so far reads, writes or takes the address of `v`.
     fn is_named(&self, v: VarId) -> bool {
-        let blocks = self.funcs.iter().flatten().map(|f| f.body.as_slice()).chain([self.startup.as_slice(), self.cur.as_slice()]);
+        let blocks = self.funcs.iter().flatten().map(|f| f.body.as_slice()).chain([self.startup.as_slice(), self.held.as_slice(), self.cur.as_slice()]);
         backend::opt::referenced(blocks).0.contains(&v)
     }
 
@@ -2530,13 +2510,24 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// The bytes of a constant object in program memory, and the addresses of other tables in it (`FlashObj::relocs`).
-    /// `None` when the initialiser is not one of constants: the object then has to be in RAM.
-    #[allow(clippy::type_complexity)]
-    fn flash_image(&mut self, ty: &CTy, init: &Init, span: Span, relocs_ok: bool) -> Option<(Vec<u8>, Vec<(u32, usize, u32)>)> {
+    /// What a constant object holds in program memory. `None` when the initialiser is not one of constants: the object then
+    /// has to be in RAM.
+    fn flash_image(&mut self, ty: &CTy, init: &Init, span: Span, relocs_ok: bool) -> Option<TableImage> {
         if !matches!(ty.base_elem(), CTy::Agg(_)) {
-            let vals = self.flat_init(ty, init, span, false)?;
-            return Some((flash_bytes(ty, &vals), Vec::new()));
+            let pointers = relocs_ok && ty.base_elem().is_pointer();
+            let slots = self.flat_init(ty, init, span, pointers)?;
+            if !pointers {
+                return Some(TableImage { bytes: flash_bytes(ty, &slots), ..Default::default() });
+            }
+            let elem = ty.base_elem().clone();
+            let size = elem.size()?;
+            let mut image = TableImage { bytes: vec![0; ty.size()? as usize], ..Default::default() };
+            for (i, slot) in slots.into_iter().enumerate() {
+                let Some(slot) = slot else { continue };
+                let leaf = Leaf { off: i as u32 * size, ty: elem.clone(), bits: None, slot, name: String::new(), span };
+                self.table_leaf(&mut image, &leaf, relocs_ok)?;
+            }
+            return Some(image);
         }
         let Init::List(items, sp) = init else { return None };
         let mut leaves = Vec::new();
@@ -2545,41 +2536,68 @@ impl<'a> Lower<'a> {
         if pos < items.len() {
             self.diags.warn("W-INIT", *sp, "excess elements in the initialiser");
         }
-        let mut image = vec![0u8; ty.size()? as usize];
-        let mut relocs: Vec<(u32, usize, u32)> = Vec::new();
+        let mut image = TableImage { bytes: vec![0u8; ty.size()? as usize], ..Default::default() };
         for l in &leaves {
-            // a later initialiser of the same place replaces the earlier one (C99 6.7.8p19)
-            if l.bits.is_none() {
-                relocs.retain(|r| r.0 != l.off);
-            }
-            match &l.slot {
-                Slot::Const(k) => put_const(&mut image, l, *k),
-                Slot::Expr(e) if l.ty.is_pointer() => {
-                    let (val, pre) = self.capture(|x| {
-                        let val = x.rv(e)?;
-                        x.assign_conv(val, &l.ty, e.span)
-                    });
-                    let val = val?;
-                    if !pre.is_empty() {
-                        return None;
-                    }
-                    if let Some(k) = val.k.or_else(|| const_value(&val.ex).map(i128::from)) {
-                        put_const(&mut image, l, k);
-                    } else if relocs_ok && l.ty.width() == 24 {
-                        let (t, off) = flash_target(&val.ex)?;
-                        put_const(&mut image, l, 0);
-                        relocs.push((l.off, t, off));
-                    } else {
-                        return None;
-                    }
-                }
-                Slot::Expr(_) | Slot::Agg(_) => return None,
-            }
+            self.table_leaf(&mut image, l, relocs_ok)?;
         }
-        Some((image, relocs))
+        Some(image)
     }
 
-    fn new_flash_obj(&mut self, name: &str, span: Span, ty: CTy, q: Quals, bytes: Vec<u8>, relocs: Vec<(u32, usize, u32)>) {
+    /// One initialised member or element of a constant object, a number or an address (`None`: neither).
+    fn table_leaf(&mut self, image: &mut TableImage, l: &Leaf, relocs_ok: bool) -> Option<()> {
+        // a later initialiser of the same place, or of another member of a union, replaces the earlier one (C99 6.7.8p19)
+        let end = l.off + l.ty.size().unwrap_or(1);
+        image.relocs.retain(|r| r.0 + 3 <= l.off || end <= r.0);
+        image.held.retain(|h| h.0 + 2 <= l.off || end <= h.0);
+        match &l.slot {
+            Slot::Const(k) => put_const(&mut image.bytes, l, *k),
+            Slot::Expr(e) if l.ty.is_pointer() => {
+                let (val, pre) = self.capture(|x| {
+                    let val = x.rv(e)?;
+                    x.assign_conv(val, &l.ty, e.span)
+                });
+                let val = val?;
+                if !pre.is_empty() {
+                    return None;
+                }
+                if let Some(k) = val.k.or_else(|| const_value(&val.ex)) {
+                    put_const(&mut image.bytes, l, k);
+                } else if !relocs_ok {
+                    return None;
+                } else if l.ty.width() == 24
+                    && let Some((t, off)) = flash_target(&val.ex)
+                {
+                    put_const(&mut image.bytes, l, 0);
+                    image.relocs.push((l.off, t, off));
+                } else {
+                    let (v, off, generic) = data_target(&val.ex, &self.vars)?;
+                    if l.ty.width() != if generic { 24 } else { 16 } {
+                        return None;
+                    }
+                    put_const(&mut image.bytes, l, if generic { 0x80_0000 } else { 0 });
+                    image.held.push((l.off, v, off));
+                }
+            }
+            Slot::Expr(_) | Slot::Agg(_) => return None,
+        }
+        Some(())
+    }
+
+    /// Gives table `t` its contents.
+    fn fill_table(&mut self, t: usize, mut image: TableImage, span: Span) {
+        image.held.sort_unstable();
+        self.held.retain(|s| !matches!(s.st, St::Held(u, _) if u == t));
+        self.flash[t].bytes = image.bytes;
+        self.flash[t].relocs = image.relocs;
+        self.flash[t].held = image.held.iter().map(|h| h.0).collect();
+        if image.held.is_empty() {
+            return;
+        }
+        let at = |v: VarId, off: u32| Ex::new(ExK::Addr(Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }), 16, false);
+        self.held.push(S { st: St::Held(t, image.held.iter().map(|&(o, v, off)| (o, at(v, off))).collect()), span });
+    }
+
+    fn new_flash_obj(&mut self, name: &str, span: Span, ty: CTy, q: Quals, image: TableImage) {
         let asm = self.unique(if self.fid.is_none() {
             format!("C_{name}")
         } else {
@@ -2587,11 +2605,13 @@ impl<'a> Lower<'a> {
         });
         self.flash.push(FlashObj {
             asm,
-            bytes,
+            bytes: Vec::new(),
             alias: None,
-            relocs,
+            relocs: Vec::new(),
+            held: Vec::new(),
             packed: matches!(ty.base_elem(), CTy::Agg(_)),
         });
+        self.fill_table(self.flash.len() - 1, image, span);
         let loc = Loc::Flash(self.flash.len() - 1);
         let ob = Obj {
             ty,
@@ -4344,7 +4364,7 @@ impl<'a> Lower<'a> {
                     return;
                 }
                 match made {
-                    Some(Sym::Obj(Obj { ty, loc: Loc::Flash(i), .. })) if self.flash[i].relocs.is_empty() => {
+                    Some(Sym::Obj(Obj { ty, loc: Loc::Flash(i), .. })) if !self.flash[i].has_addresses() => {
                         (ty, std::mem::take(&mut self.flash[i].bytes))
                     }
                     _ => {
@@ -4557,8 +4577,8 @@ impl<'a> Lower<'a> {
             self.err("E-CONST", span, format!("'{name}' cannot be kept in program memory, so it cannot be placed with '__at'"));
             return;
         };
-        if !self.flash[i].relocs.is_empty() {
-            self.err("E-CONST", span, format!("'{name}' holds addresses of other constants, which is not supported with '__at'"));
+        if self.flash[i].has_addresses() {
+            self.err("E-CONST", span, format!("'{name}' holds addresses of other objects, which is not supported with '__at'"));
             return;
         }
         let bytes = std::mem::take(&mut self.flash[i].bytes);
@@ -4906,6 +4926,33 @@ impl<'a> Lower<'a> {
         });
         self.dispatchers.push((fty.clone(), id));
         id
+    }
+
+    /// Whether the program has to be lowered again with `ram_tables`: a table of addresses is in program memory, and a
+    /// pointer to `const` is made into a data pointer or a number somewhere, or assembly names the table. In C the first may
+    /// still read the object it points to, and which object that is, is not known. A function of the library's headers counts
+    /// only when the program reaches it.
+    pub fn tables_wanted_in_ram(&self) -> bool {
+        if self.ram_tables || self.moved_tables.is_empty() {
+            return false;
+        }
+        let ours = |f: FuncId| !self.builtin_files.contains(&self.fsyms[f].span.file);
+        let root = |f: FuncId| ours(f) || self.fsyms[f].called && !self.call_edges.iter().any(|e| e.1 == f);
+        let mut used: Vec<bool> = (0..self.fsyms.len()).map(root).collect();
+        let mut todo: Vec<FuncId> = (0..used.len()).filter(|&f| used[f]).collect();
+        while let Some(f) = todo.pop() {
+            for &(a, b, _) in &self.call_edges {
+                if a == f && !used[b] {
+                    used[b] = true;
+                    todo.push(b);
+                }
+            }
+        }
+        let named = |text: &str| self.moved_tables.iter().any(|t| text.contains(t.as_str()));
+        self.const_lost.iter().any(|f| f.is_none_or(|f| used[f]))
+            || self.va_ptrs.iter().any(|(f, _, u)| matches!(u, VaPtr::ReadData(_)) && used[*f])
+            || self.asm_modules.iter().any(|m| named(&m.1))
+            || self.asm_lines.iter().any(|l| named(l))
     }
 
     /// The variadic functions that are passed a string literal and may take a pointer as a data pointer, which cannot
@@ -5682,6 +5729,7 @@ impl<'a> Lower<'a> {
             }
         }
         let mut body = std::mem::take(&mut self.startup);
+        body.append(&mut self.held);
         let sp = self.fsyms[main_id].span;
         body.push(S {
             st: St::Call(main_id, vec![]),
@@ -5864,6 +5912,7 @@ impl<'a> Lower<'a> {
                     .map(|l| l.trim().to_string())
                     .filter(|l| !l.is_empty())
                     .collect();
+                self.asm_lines.extend(lines.iter().cloned());
                 self.emit(St::Asm(lines));
             }
         }
@@ -6469,6 +6518,38 @@ fn flash_target(ex: &Ex) -> Option<(usize, u32)> {
         ExK::Conv(x) => flash_target(x),
         _ => None,
     }
+}
+
+/// What a constant object in program memory holds: its bytes, the addresses of other tables among them
+/// (`FlashObj::relocs`), and those of variables, as (byte offset, variable, offset in it).
+#[derive(Default)]
+struct TableImage {
+    bytes: Vec<u8>,
+    relocs: Vec<(u32, usize, u32)>,
+    held: Vec<(u32, VarId, u32)>,
+}
+
+/// The static object and the offset in it that a data address names, and whether it is in the generic form (24 bits, bit 23
+/// set). The offset is in the object or just past its end.
+fn data_target(ex: &Ex, vars: &[Var]) -> Option<(VarId, u32, bool)> {
+    fn at(ex: &Ex) -> Option<(VarId, i64, bool)> {
+        match &ex.k {
+            ExK::Addr(p) if p.idx.is_none() && p.bit.is_none() && p.dbit.is_none() => match p.base {
+                Base::Var(v) => Some((v, i64::from(p.off), false)),
+                _ => None,
+            },
+            ExK::Conv(x) if ex.w >= 16 => at(x),
+            ExK::Bin(BinKind::Or, a, b) if ex.w == 24 && b.as_const() == Some(0x80_0000) => at(a).map(|(v, off, _)| (v, off, true)),
+            ExK::Bin(op @ (BinKind::Add | BinKind::Sub), a, b) => {
+                let k = i64::from(b.as_const()? as u16 as i16);
+                at(a).map(|(v, off, g)| (v, if *op == BinKind::Add { off + k } else { off - k }, g))
+            }
+            _ => None,
+        }
+    }
+    let (v, off, generic) = at(ex)?;
+    let var = &vars[v];
+    (var.kind == VarKind::Global && ex.w == if generic { 24 } else { 16 } && (0..=i64::from(var.bytes)).contains(&off)).then_some((v, off as u32, generic))
 }
 
 /// Whether a `const` object of this type can be in program memory: integers, `float`, and arrays, structures and unions of
