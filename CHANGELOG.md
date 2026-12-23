@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.30.0
 
 * Smaller code, measured on the benchmarks and eleven new programs for six more parts (`benchmarks/periph`): all PIC16 builds
   together 16712 to 15948 words, all PIC18 builds 32702 to 31940 bytes, and none larger. `bench.c` on the 16F18076 goes from

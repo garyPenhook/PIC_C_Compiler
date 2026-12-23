@@ -60,7 +60,7 @@ Flash, cpic 0.28.0 and 0.29.0, and XC8 4.00 with `-Os` for the five newer progra
 
 In 0.29.1 `bitbang.c` takes 808 bytes and 441 words; the others are the same.
 
-Flash, cpic 0.29.1 and the version after it (default options), and XC8 4.00 with `-Os`, for the eleven newest programs;
+Flash, cpic 0.29.1 and 0.30.0 (default options), and XC8 4.00 with `-Os`, for the eleven newest programs;
 bytes on the PIC18, words on the PIC16:
 
 | Program | Part | Before | After | XC8 |
