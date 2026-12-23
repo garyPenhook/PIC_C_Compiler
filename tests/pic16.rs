@@ -97,7 +97,7 @@ const LARGE: &[&str] = &[
     "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "critical", "snprintf", "vsnprintf_int", "own_vprintf", "regptr", "xchdr", "blink",
     "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "narrow_opts", "float_alias", "float_chain", "ll", "ll2", "ll_const",
     "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "float_recursion", "review_misc", "stdlib", "stdlib_end", "string",
-    "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "lean_runs", "elem_addr", "table_addr", "tight_code", "result_place", "result_local", "result_arg", "shared_byte", "table_unconst", "image_union", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp", "byte_range", "mask_index", "vm_types", "ptr_elem",
+    "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "lean_runs", "elem_addr", "table_addr", "tight_code", "result_place", "result_local", "result_arg", "shared_byte", "byte_rows", "table_unconst", "image_union", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp", "byte_range", "mask_index", "vm_types", "ptr_elem",
 ];
 
 #[test]

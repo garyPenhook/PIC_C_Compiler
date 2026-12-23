@@ -58,7 +58,7 @@ fn run(names: Vec<String>, device: &str) -> Vec<String> {
 /// Programs that name PIC18 or PIC16 registers, vectors or configuration bits, which this part does not have. Where the
 /// feature matters here it has a program of its own in `tests/cdspic`.
 const NOT_FOR_THIS_PART: &[&str] = &[
-    "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "eidi", "isr1",
+    "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "byte_rows", "eidi", "isr1",
     "isr_calls", "isr_shared", "isr_shared2", "priorities", "snprintf_isr", "complex_use", "setjmp_isr",
     // XC8's `powerup` in PIC18 assembly
     "xc8_powerup",

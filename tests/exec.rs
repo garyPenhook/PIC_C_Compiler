@@ -40,6 +40,7 @@ exec_tests!(
     result_local,
     result_arg,
     shared_byte,
+    byte_rows,
     table_unconst,
     image_union,
     loop_after,

@@ -31,10 +31,10 @@ const SCRATCH: [&str; 4] = ["A", "B", "C", "D"];
 mod emit;
 mod expr;
 pub(crate) use expr::low8;
+mod banks;
 mod float;
 mod helpers;
 pub(crate) mod layout;
-mod opt;
 mod paging;
 mod stmt;
 
@@ -488,10 +488,15 @@ fn generate_banked(p: &Program, tgt: &Target, pow2_div: bool) -> (Generated, boo
     let banks: HashSet<u32> = baseline.objs.iter().zip(&baseline.layout.addr)
         .filter(|(o, _)| !o.force_access && o.bytes <= 80)
         .filter_map(|(_, a)| a.filter(|&a| layout::lin(a).is_some()).map(|a| a >> 7)).collect();
-    if banks.len() < 2 { return (baseline, used); }
+    if banks.is_empty() { return (baseline, used); }
     let (candidate, _) = generate_placed(p, tgt, true, pow2_div);
-    if candidate.errors.is_empty() && candidate.out.words < baseline.out.words
-        && crate::codegen::occupied_ram(&candidate, true) <= crate::codegen::occupied_ram(&baseline, true) {
+    // Frames that share bytes in one bank may not in two: more RAM is taken only while the part has plenty, and never from
+    // the software stack, which may be all that was left free.
+    let stack = |g: &Generated| g.objs.iter().position(|o| o.name == "__SWSTK").map_or(0, |k| if g.layout.addr[k].is_some() { g.objs[k].bytes as usize } else { 0 });
+    let taken = |g: &Generated| crate::codegen::occupied_ram(g, true) - stack(g);
+    let (more, less) = (taken(&candidate), taken(&baseline));
+    let ram: u32 = tgt.pic16.iter().flat_map(|m| &m.gpr).map(|&(s, e)| e - s).sum();
+    if candidate.errors.is_empty() && candidate.out.words < baseline.out.words && stack(&candidate) >= stack(&baseline) && (more <= less || 2 * more as u32 <= ram) {
         (candidate, used)
     } else {
         (baseline, used)
@@ -613,10 +618,15 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         };
         objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
         objs.push(Obj { name: "__SSP".into(), bytes: if swret { 2 } else { 0 }, weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
-        let planned = if affinity { layout::plan_affinity(&objs, mem, &indep, &items1) } else { plan_layout16(&objs, mem, &indep) };
+        let grows = swret && tgt.soft_stack.is_none();
+        let planned = match (affinity, grows) {
+            (true, true) => layout::plan_affinity_below_stack(&mut objs, mem, &indep, &items1, &tgt.sfr),
+            (true, false) => layout::plan_affinity(&objs, mem, &indep, &items1, &tgt.sfr),
+            (false, _) => plan_layout16(&objs, mem, &indep),
+        };
         let layout = match planned {
             Ok(mut l) => {
-                if swret && tgt.soft_stack.is_none() {
+                if grows && !affinity {
                     layout::grow_soft_stack(&mut l, &mut objs, mem);
                 }
                 l
@@ -684,9 +694,7 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             None => plain.keys().cloned().collect(),
         };
         let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default(), held: p.held_vars().into_iter().map(|v| p.vars[v].asm.clone()).collect(), results: p.funcs.iter().filter_map(|f| f.result).map(|v| p.vars[v].asm.clone()).collect() });
-        let items = opt::drop_idle_movlb(items);
-        let items = opt::drop_redundant_movlb(items);
-        opt::drop_redundant_movlb(opt::drop_idle_movlb(items))
+        banks::tidy(items, tgt.linked_modules)
     } else {
         items
     };
@@ -704,16 +712,35 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     };
     // Repeated instruction runs into shared blocks, kept only when the whole image (with its paging) is smaller. A run
     // that does not end in a call costs a hardware-stack level while it runs, so those need three levels to spare.
+    let ram_at: HashMap<String, u32> = objs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| Some((i, o, layout.addr[i]?)))
+        .flat_map(|(i, o, a)| if i >= nvars && i < nvars + 4 { (0..o.bytes).map(|k| (format!("__{}{k}", SCRATCH[i - nvars]), a + k)).collect() } else { vec![(o.name.clone(), a)] })
+        .collect();
+    let ram_addr = |o: &str| crate::codegen::operand_addr(o, &ram_at).filter(|_| !o.starts_with(|c: char| c.is_ascii_digit()));
+    let ram = crate::outline::rows::Ram { core: crate::outline::Core::Pic16, addr: &ram_addr, copy: "", outside: tgt.linked_modules };
     let share = |items: &[Item]| -> (u32, Vec<Item>) {
         let as_is = (build(items).words, items.to_vec());
         if !tgt.opt || p.speed {
             return as_is;
         }
         let plain = stack_levels + 3 <= tgt.hw_stack;
-        let shared = crate::outline::smallest_way(|price, first_pick| {
-            let out = crate::outline::outline_core(items.to_vec(), plain, price, first_pick, crate::outline::Core::Pic16);
-            (build(&out).words, out)
-        });
+        // With rows of bytes as calls too (`outline::rows`), where a block can be used inside one: two levels at a time. The
+        // pointer reaches the bytes in any bank, so the bank selected for a row may be one nothing needs now.
+        let mut programs = vec![items.to_vec()];
+        if stack_levels + 6 <= tgt.hw_stack {
+            let rows = crate::outline::rows::share_rows(items, &ram);
+            programs.extend(rows.into_iter().map(|i| banks::tidy(i, tgt.linked_modules)));
+        }
+        let words = |items: &[Item]| build(items).words;
+        let out = crate::outline::smallest_way(
+            programs,
+            words,
+            |items, price, first_pick| crate::outline::outline_core(items.to_vec(), plain, price, first_pick, crate::outline::Core::Pic16),
+            |out| out,
+        );
+        let shared = crate::outline::endings::merge_when_smaller(out, crate::outline::Core::Pic16, &words);
         if shared.0 < as_is.0 { shared } else { as_is }
     };
     // An index into a table that lies in one page needs no carry; the smaller image is kept, as on the PIC18.
@@ -808,14 +835,19 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     if let Some(a) = data_at {
         starts.push(("(string literals and constant tables)".into(), a));
     }
-    if let Some(&a) = asmd.labels.get("__PL0") {
+    let first_row = asmd.labels.iter().filter(|(l, _)| l.starts_with(crate::outline::rows::LABEL)).map(|(_, &a)| a).min();
+    for a in first_row.into_iter().chain(asmd.labels.get("__PL0").copied()) {
         starts.push(("(shared code blocks)".into(), a));
     }
     starts.sort_by_key(|s| s.1);
-    let mut func_words = Vec::new();
+    let mut func_words: Vec<(String, u32)> = Vec::new();
     for (i, (n, a)) in starts.iter().enumerate() {
         let end = starts.get(i + 1).map(|s| s.1).unwrap_or(asmd.words);
-        func_words.push((n.clone(), end - a));
+        // (shared code can stand in two places)
+        match func_words.iter_mut().find(|(m, _)| m == n) {
+            Some((_, words)) => *words += end - a,
+            None => func_words.push((n.clone(), end - a)),
+        }
     }
     if asmd.words > mem.prog_words {
         errors.push((Span::default(), format!("the program needs {} words of program memory but the device has {}", asmd.words, mem.prog_words)));

@@ -881,7 +881,7 @@ const MOVFF_REACH: u32 = 0x1000;
 
 /// The data address an operand names (`SYM`, a number, either followed by `+n` offsets: `C_x+1`, `0x1480+2+1`), when it can
 /// be told.
-fn operand_addr(op: &str, at: &HashMap<String, u32>) -> Option<u32> {
+pub(crate) fn operand_addr(op: &str, at: &HashMap<String, u32>) -> Option<u32> {
     let num = |s: &str| match s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         Some(h) => u32::from_str_radix(h, 16).ok(),
         None => s.parse::<u32>().ok(),
@@ -8620,21 +8620,48 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     } else {
         items
     };
+    // Variables with storage that no instruction mentions any more. (A shared row is given addresses, not names.)
+    let mut unreferenced: Vec<String> = Vec::new();
+    if tgt.opt {
+        let cand: Vec<usize> = (0..nvars).filter(|&i| layout.addr[i].is_some() && objs[i].bytes > 0 && p.vars[i].kind == VarKind::Global && !p.vars[i].volatile && !p.vars[i].by_ref).collect();
+        let names: HashSet<&str> = cand.iter().map(|&i| p.vars[i].asm.as_str()).collect();
+        let mut seen: HashSet<&str> = HashSet::default();
+        note_symbols(&items, &names, &mut seen);
+        unreferenced = cand.iter().map(|&i| p.vars[i].asm.clone()).filter(|n| !seen.contains(n.as_str())).collect();
+    }
     // Repeated instruction runs into shared blocks (not when speed is asked for). A run that does not end in a call costs one stack level while it runs, in the main chain
     // and in each interrupt priority, so those are used only when the device has three levels to spare.
+    let ram_at: HashMap<String, u32> = objs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| Some((i, o, layout.addr[i]?)))
+        .flat_map(|(i, o, a)| if i >= nvars && i < nvars + 4 { (0..o.bytes).map(|k| (format!("__{}{k}", SCRATCH[i - nvars]), a + k)).collect() } else { vec![(o.name.clone(), a)] })
+        .collect();
+    let ram_addr = |o: &str| operand_addr(o, &ram_at).filter(|_| !o.starts_with(|c: char| c.is_ascii_digit()));
+    let ram = crate::outline::rows::Ram { core: crate::outline::Core::Pic18, addr: &ram_addr, copy: if tgt.sfr.get("POSTINC0").is_some_and(|&a| a >= MOVFF_REACH) { "movffl" } else { "movff" }, outside: tgt.linked_modules };
     let share = |items: &[Item]| {
         if !tgt.opt || p.speed {
             return items.to_vec();
         }
         let plain = stack_levels + 3 <= tgt.hw_stack;
+        // With rows of bytes as calls too (`outline::rows`), where a block can be used inside one: two levels at a time.
+        let mut programs = vec![items.to_vec()];
+        if stack_levels + 6 <= tgt.hw_stack {
+            programs.extend(crate::outline::rows::share_rows(items, &ram));
+        }
         // A call costs one word when it can be an `rcall` (a small image) and two when it cannot: both prices are tried, the
         // blocks put next to their callers, and the smallest image kept.
-        crate::outline::smallest_way(|price, first_pick| {
-            let placed = crate::outline::place_near_callers(crate::outline::outline_priced(items.to_vec(), plain, price, first_pick));
-            let out = crate::outline::undo_dear_blocks(placed);
-            (assemble(&out, 0).words, out)
-        })
-        .1
+        let words = |items: &[Item]| assemble(items, 0).words;
+        let out = crate::outline::smallest_way(
+            programs,
+            words,
+            |items, price, first_pick| crate::outline::outline_priced(items.to_vec(), plain, price, first_pick),
+            |(_, shared)| {
+                let out = crate::outline::undo_dear_blocks(crate::outline::place_near_callers(shared));
+                (words(&out), out)
+            },
+        );
+        crate::outline::endings::merge_when_smaller(out, crate::outline::Core::Pic18, &words).1
     };
     // An index into a table that lies in one page needs no carry; keeping the tables in a page may take padding, so the
     // smaller image is kept. (With pointers of one byte the tables share a page as it is.) The search for shared blocks is
@@ -8649,15 +8676,6 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
         }
         None => share(&items),
     };
-    // Variables with storage that no instruction mentions any more.
-    let mut unreferenced: Vec<String> = Vec::new();
-    if tgt.opt {
-        let cand: Vec<usize> = (0..nvars).filter(|&i| layout.addr[i].is_some() && objs[i].bytes > 0 && p.vars[i].kind == VarKind::Global && !p.vars[i].volatile && !p.vars[i].by_ref).collect();
-        let names: HashSet<&str> = cand.iter().map(|&i| p.vars[i].asm.as_str()).collect();
-        let mut seen: HashSet<&str> = HashSet::default();
-        note_symbols(&items, &names, &mut seen);
-        unreferenced = cand.iter().map(|&i| p.vars[i].asm.clone()).filter(|n| !seen.contains(n.as_str())).collect();
-    }
     // Pointers of one byte (`Program::flash_pool`): the tables are one block that must not cross a 256-byte page.
     let items = if p.flash_pool {
         let first = p.flash.iter().find(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.asm.clone());
@@ -8779,14 +8797,19 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     if let Some(a) = data_at {
         starts.push(("(string literals and constant tables)".into(), a));
     }
-    if let Some(&a) = asmd.labels.get("__PL0") {
+    let first_row = asmd.labels.iter().filter(|(l, _)| l.starts_with(crate::outline::rows::LABEL)).map(|(_, &a)| a).min();
+    for a in first_row.into_iter().chain(asmd.labels.get("__PL0").copied()) {
         starts.push(("(shared code blocks)".into(), a));
     }
     starts.sort_by_key(|s| s.1);
-    let mut func_words = Vec::new();
+    let mut func_words: Vec<(String, u32)> = Vec::new();
     for (i, (n, a)) in starts.iter().enumerate() {
         let end = starts.get(i + 1).map(|s| s.1).unwrap_or(asmd.words);
-        func_words.push((n.clone(), end - a));
+        // (shared code can stand in two places)
+        match func_words.iter_mut().find(|(m, _)| m == n) {
+            Some((_, words)) => *words += end - a,
+            None => func_words.push((n.clone(), end - a)),
+        }
     }
     let mut debug = crate::dwarf::DebugInfo::default();
     {

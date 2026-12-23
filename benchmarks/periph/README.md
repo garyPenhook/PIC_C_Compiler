@@ -94,3 +94,27 @@ The same on the first nine:
 | `meter.c` | 774 | 774 | 988 | 507 | 494 | 574 |
 | `bitbang.c` | 808 | 804 | 902 | 441 | 428 | 497 |
 | `panel.c` | 940 | 930 | 1214 | 617 | 611 | 673 |
+
+Flash, cpic 0.30.0 and the version after it, for the programs that changed:
+
+| Program | Part | Before | After |
+|---|---|---|---|
+| `bitbang.c` | 16F18076 | 428 | 415 |
+| `f131_clb.c` | 16F13145 | 452 | 442 |
+| `f153_clock.c` | 16F15376 | 675 | 669 |
+| `f171_weigh.c` | 16F17146 | 708 | 699 |
+| `f183_ir.c` | 16F18345 | 501 | 497 |
+| `k22_menu.c` | 18F46K22 | 1024 | 1016 |
+| `meter.c` | 16F18076 | 494 | 492 |
+| `modbus.c` | 16F18076 | 580 | 566 |
+| `modbus.c` | 18F27Q10 | 1112 | 1102 |
+| `modbus.c` | 18F46K22 | 1098 | 1088 |
+| `nvm_log.c` | 16F18076 | 406 | 399 |
+| `panel.c` | 16F18076 | 611 | 596 |
+| `q41_bus.c` | 18F16Q41 | 1480 | 1404 |
+| `q41_meter.c` | 18F16Q41 | 1234 | 1216 |
+| `q41_motor.c` | 18F16Q41 | 1620 | 1610 |
+| `serial.c` | 16F18076 | 439 | 431 |
+| `serial.c` | 18F27Q10 | 658 | 656 |
+| `spi_lcd.c` | 16F18076 | 451 | 432 |
+| `spi_lcd.c` | 18F27Q10 | 740 | 736 |

@@ -7408,7 +7408,7 @@ fn pass_empty_banks16(items: &mut Vec<Item>) -> bool {
 }
 
 /// [`optimise`] for the enhanced mid-range core: the passes that do not depend on PIC18 instructions. The bank
-/// clean-up has its own pass (`codegen16::opt`), and there is no `movff` to forward or argument in WREG.
+/// clean-up has its own pass (`codegen16::banks`), and there is no `movff` to forward or argument in WREG.
 pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
     // Cleared on the way out even if a pass panics.
     struct Reset;

@@ -14,6 +14,7 @@ pub mod driver;
 pub mod dwarf;
 pub mod lines;
 pub mod expand;
+mod flow;
 pub mod fxhash;
 pub mod hexasm;
 pub mod hexdebug;

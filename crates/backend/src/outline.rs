@@ -23,7 +23,9 @@ use crate::asm::{assemble, assemble16, words_of, words_of16, Cc, Item};
 use crate::fxhash::HashMap;
 use image::{Cell, Names};
 
+pub(crate) mod endings;
 mod image;
+pub(crate) mod rows;
 
 /// Longest run, in instructions, that is looked for.
 const MAX_LEN: usize = 48;
@@ -259,16 +261,22 @@ pub enum FirstPick {
 /// The ways to share blocks worth trying: what a call is taken to cost, and which run is taken first.
 pub const WAYS: [(i64, FirstPick); 4] = [(2, FirstPick::Saves), (1, FirstPick::Saves), (2, FirstPick::SavesForItsSize), (1, FirstPick::SavesForItsSize)];
 
-/// The smallest of what `build` makes for each of [`WAYS`], the first of equals; they are built at the same time.
-pub fn smallest_way(build: impl Fn(i64, FirstPick) -> (u32, Vec<Item>) + Sync) -> (u32, Vec<Item>) {
-    let one = |k: usize| build(WAYS[k].0, WAYS[k].1);
-    let smaller = |a: (u32, Vec<Item>), b: (u32, Vec<Item>)| if b.0 < a.0 { b } else { a };
-    let pair = |k: usize| {
-        let (a, b) = crate::opt::both(|| one(k), || one(k + 1));
-        smaller(a, b)
+/// The smallest image of one of `programs` (the same one, written in different ways), the first of equals. `share` makes the
+/// blocks in one of the [`WAYS`] and `finish` the image, from the size so far and the items to the same of the image. The program that is smallest after the first way is
+/// the one the others are tried on, and the two smallest of those are finished.
+pub fn smallest_way(programs: Vec<Vec<Item>>, size: impl Fn(&[Item]) -> u32 + Sync, share: impl Fn(&[Item], i64, FirstPick) -> Vec<Item> + Sync, finish: impl Fn((u32, Vec<Item>)) -> (u32, Vec<Item>) + Sync) -> (u32, Vec<Item>) {
+    let way = |p: &[Item], k: usize| {
+        let shared = share(p, WAYS[k].0, WAYS[k].1);
+        (size(&shared), shared)
     };
-    let (a, b) = crate::opt::both(|| pair(0), || pair(2));
-    smaller(a, b)
+    let first = programs.into_iter().map(|p| (way(&p, 0), p));
+    let (one, program) = first.min_by_key(|(shared, _)| shared.0).expect("there is a program");
+    let (two, (three, four)) = crate::opt::both(|| way(&program, 1), || (way(&program, 2), way(&program, 3)));
+    let mut ways = [one, two, three, four];
+    ways.sort_by_key(|w| w.0);
+    let [a, b, ..] = ways;
+    let (a, b) = crate::opt::both(|| finish(a.clone()), || finish(b.clone()));
+    if b.0 < a.0 { b } else { a }
 }
 
 /// [`outline_priced`] for either core.

@@ -99,15 +99,44 @@ fn reserved_linear(mem: &Pic16Mem) -> Vec<u32> {
 }
 
 pub fn plan_layout16(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>]) -> Result<Layout, String> {
-    plan(objs, mem, indep, &[])
+    plan(objs, mem, indep, &Affinity::default(), u32::MAX)
 }
 
-/// A placement trial using transitions between directly accessed objects in the symbolic instruction stream.
-pub(crate) fn plan_affinity(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], items: &[Item]) -> Result<Layout, String> {
-    plan(objs, mem, indep, &affinities(objs, items))
+/// A placement trial using transitions between directly accessed objects, and between them and the special function
+/// registers (`sfr`: their addresses), in the symbolic instruction stream.
+pub(crate) fn plan_affinity(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], items: &[Item], sfr: &HashMap<String, u32>) -> Result<Layout, String> {
+    plan(objs, mem, indep, &affinities(objs, items, sfr), u32::MAX)
 }
 
-fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], edges: &[(usize, usize, u64)]) -> Result<Layout, String> {
+/// The same for a program whose software stack (the object before the last) takes the RAM that is left free
+/// (`grow_soft_stack`): the others stay in the part of RAM that `plan_layout16` gives them, so that the stack is not cut short.
+pub(crate) fn plan_affinity_below_stack(objs: &mut [Obj], mem: &Pic16Mem, indep: &[Vec<bool>], items: &[Item], sfr: &HashMap<String, u32>) -> Result<Layout, String> {
+    let k = objs.len() - 2;
+    let least = std::mem::take(&mut objs[k].bytes);
+    let layout = plan_layout16(objs, mem, indep).and_then(|plain| {
+        let end = (0..objs.len()).filter_map(|i| Some(lin(plain.addr[i]?)? + objs[i].bytes)).max().unwrap_or(0);
+        plan(objs, mem, indep, &affinities(objs, items, sfr), end)
+    });
+    objs[k].bytes = least;
+    let mut layout = layout?;
+    grow_soft_stack(&mut layout, objs, mem);
+    if layout.size[k] < least {
+        return Err(format!("out of data RAM placing `{}` ({least} bytes)", objs[k].name));
+    }
+    Ok(layout)
+}
+
+/// How often two things are reached one after the other, which costs a bank selection when they are in different banks.
+#[derive(Default, Debug, PartialEq)]
+struct Affinity {
+    /// Two objects.
+    pairs: Vec<(usize, usize, u64)>,
+    /// An object and a register in this bank.
+    banks: Vec<(usize, u32, u64)>,
+}
+
+/// `end`: the linear coordinate that no object in banked RAM may reach past.
+fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], near: &Affinity, end: u32) -> Result<Layout, String> {
     let mut addr: Vec<Option<u32>> = vec![None; objs.len()];
     // Length of each bank's block (0 when the part has none).
     let top_bank = mem.gpr.iter().map(|g| g.0 >> 7).max().unwrap_or(0);
@@ -117,7 +146,7 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], edges: &[(usize, usiz
     }
     let lin_end = (top_bank + 1) * BLOCK;
     let fits_banked = |a: u32, n: u32| -> bool {
-        if a + n > lin_end {
+        if a + n > lin_end.min(end) {
             return false;
         }
         if n <= BLOCK && a / BLOCK != (a + n - 1) / BLOCK {
@@ -159,13 +188,24 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], edges: &[(usize, usiz
         remaining.push(i);
     }
     let mut links = vec![Vec::new(); objs.len()];
-    for &(a, b, w) in edges {
+    for &(a, b, w) in &near.pairs {
         links[a].push((b, w));
         links[b].push((a, w));
     }
+    let mut pull: Vec<HashMap<u32, u64>> = vec![HashMap::default(); objs.len()];
+    for &(a, bank, w) in &near.banks {
+        *pull[a].entry(bank).or_default() += w;
+    }
+    let trial = !near.pairs.is_empty() || !near.banks.is_empty();
+    // What object `i` gains by standing at linear coordinate `l`, the others being where `addr` says.
+    let gain = |i: usize, l: u32, addr: &[Option<u32>]| -> u64 {
+        if objs[i].bytes > BLOCK { return 0; }
+        let near: u64 = links[i].iter().filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some() && a >> 7 == l / BLOCK) && objs[j].bytes <= BLOCK).map(|&(_, w)| w).sum();
+        near + pull[i].get(&(l / BLOCK)).copied().unwrap_or(0)
+    };
     while !remaining.is_empty() {
         // Grow a cluster from the hottest unplaced object, preferring its strongest neighbours.
-        let next = if edges.is_empty() { 0 } else {
+        let next = if !trial { 0 } else {
             (0..remaining.len()).max_by_key(|&k| {
                 let i = remaining[k];
                 let connected: u64 = links[i].iter().filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some())).map(|&(_, w)| w).sum();
@@ -174,45 +214,89 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], edges: &[(usize, usiz
         };
         let i = remaining.remove(next);
         let o = &objs[i];
-        let score = |l: u32| -> u64 {
-            if o.bytes > BLOCK { return 0; }
-            links[i].iter().filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some() && a >> 7 == l / BLOCK) && objs[j].bytes <= BLOCK).map(|&(_, w)| w).sum()
-        };
+        let score = |l: u32| gain(i, l, &addr);
         let Some(l) = banked.find(o.bytes, o.owner, indep, &fits_banked, &starts, &score) else {
             return Err(format!("out of data RAM placing `{}` ({} bytes)", o.name, o.bytes));
         };
         addr[i] = Some(phys(l));
         banked.placed.push((l, o.bytes, o.owner));
     }
+    // With all of them placed, each goes where it is best now, until nothing moves (the sum of the gains grows each time).
+    for _ in 0..if trial { 8 } else { 0 } {
+        let mut moved = false;
+        for &i in &order {
+            let o = &objs[i];
+            let Some(l) = addr[i].and_then(lin).filter(|_| o.bytes <= BLOCK && !(links[i].is_empty() && pull[i].is_empty())) else { continue };
+            let k = banked.placed.iter().position(|&p| p == (l, o.bytes, o.owner)).expect("a banked object is placed");
+            banked.placed.swap_remove(k);
+            let here = gain(i, l, &addr);
+            let to = banked.find(o.bytes, o.owner, indep, &fits_banked, &starts, &|l| gain(i, l, &addr)).filter(|&to| gain(i, to, &addr) > here).unwrap_or(l);
+            moved |= to != l;
+            addr[i] = Some(phys(to));
+            banked.placed.push((to, o.bytes, o.owner));
+        }
+        if !moved {
+            break;
+        }
+    }
     Ok(Layout { addr, size: objs.iter().map(|o| o.bytes).collect() })
 }
 
-/// Count consecutive direct RAM operands. Common scratch does not change the selected bank;
-/// control-flow boundaries and raw assembly end a run. This is a heuristic, never an alias proof.
-fn affinities(objs: &[Obj], items: &[Item]) -> Vec<(usize, usize, u64)> {
+/// Counts consecutive direct operands. Common RAM, the scratch in it and the core registers do not change the selected bank;
+/// calls, jumps and raw assembly end a run, and across a label or a branch that may be taken a pair counts half. This is a
+/// heuristic, never an alias proof.
+fn affinities(objs: &[Obj], items: &[Item], sfr: &HashMap<String, u32>) -> Affinity {
     let ids: HashMap<&str, usize> = objs.iter().enumerate().filter(|(_, o)| !o.force_access && o.bytes > 0 && o.bytes <= BLOCK).map(|(i, o)| (o.name.as_str(), i)).collect();
-    let mut edges = BTreeMap::new();
-    let mut previous = None;
+    let mut pairs = BTreeMap::new();
+    let mut banks = BTreeMap::new();
+    #[derive(Clone, Copy, PartialEq)]
+    enum At {
+        Obj(usize),
+        Bank(u32),
+    }
+    let mut previous: Option<At> = None;
+    let mut weight = 2u64;
     for item in items {
-        match item {
-            Item::Ins(t) => {
-                let Some((op, rest)) = t.split_once(' ') else { continue };
-                if !matches!(op, "movf" | "movwf" | "clrf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf" | "decf" | "incfsz" | "decfsz" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf" | "swapf" | "btfsc" | "btfss" | "bsf" | "bcf") { continue; }
-                let name = rest.split([',', '+', ' ']).next().unwrap_or("");
-                if let Some(&i) = ids.get(name) {
-                    if let Some(j) = previous {
-                        if i != j { *edges.entry((i.min(j), i.max(j))).or_insert(0u64) += 1; }
-                    }
-                    previous = Some(i);
-                } else if !name.starts_with("__") && !matches!(name, "WREG" | "STATUS") {
-                    previous = None;
-                }
+        let (t, branch) = match item {
+            Item::Ins(t) => (t.as_str(), false),
+            Item::SkipBr(t, _) => (t.as_str(), true),
+            Item::Label(_) | Item::Br(_, _) => {
+                if matches!(item, Item::Br(crate::asm::Cc::Always, _)) { previous = None; }
+                weight = 1;
+                continue;
             }
-            Item::Comment(_) => {}
-            _ => previous = None,
+            Item::Comment(_) | Item::Fence => continue,
+            _ => {
+                previous = None;
+                continue;
+            }
+        };
+        if let Some((op, rest)) = t.split_once(' ')
+            && matches!(op, "movf" | "movwf" | "clrf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf" | "decf" | "incfsz" | "decfsz" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf" | "swapf" | "btfsc" | "btfss" | "bsf" | "bcf")
+        {
+            let name = rest.split([',', '+', ' ']).next().unwrap_or("");
+            let now = match ids.get(name) {
+                Some(&i) => Some(At::Obj(i)),
+                // the first twelve addresses of a bank are the core registers, the same in every bank
+                None => sfr.get(name).filter(|&&a| (0x0C..0x20).contains(&(a & 0x7F))).map(|a| At::Bank(a >> 7)),
+            };
+            if let Some(now) = now {
+                match (previous, now) {
+                    (Some(At::Obj(i)), At::Obj(j)) if i != j => *pairs.entry((i.min(j), i.max(j))).or_insert(0u64) += weight,
+                    (Some(At::Obj(i)), At::Bank(b)) | (Some(At::Bank(b)), At::Obj(i)) => *banks.entry((i, b)).or_insert(0u64) += weight,
+                    _ => {}
+                }
+                previous = Some(now);
+                weight = 2;
+            } else if !name.starts_with("__") && !sfr.get(name).is_some_and(|a| a & 0x7F < 0x0C) && !matches!(name, "WREG" | "STATUS") {
+                previous = None;
+            }
+        }
+        if branch {
+            weight = 1;
         }
     }
-    edges.into_iter().map(|((a, b), w)| (a, b, w)).collect()
+    Affinity { pairs: pairs.into_iter().map(|((a, b), w)| (a, b, w)).collect(), banks: banks.into_iter().map(|((a, b), w)| (a, b, w)).collect() }
 }
 
 #[cfg(test)]
@@ -247,7 +331,7 @@ mod tests {
         let objs = vec![scratch, obj("HOT", 4, 1000, None), obj("A", 30, 100, None), obj("B", 30, 90, None), obj("C", 30, 80, None)];
         let mem = memory();
         let old = plan_layout16(&objs, &mem, &[]).unwrap();
-        let new = plan_affinity(&objs, &mem, &[], &accesses()).unwrap();
+        let new = plan_affinity(&objs, &mem, &[], &accesses(), &HashMap::default()).unwrap();
         assert_ne!(old.addr[2].unwrap() >> 7, old.addr[4].unwrap() >> 7);
         assert_eq!(new.addr[2].unwrap() >> 7, new.addr[4].unwrap() >> 7);
         assert_eq!(&old.addr[..2], &new.addr[..2]);
@@ -259,19 +343,50 @@ mod tests {
         mem.gpr[0].1 = 0x40;
         let indep = vec![vec![false, true, false], vec![true, false, false], vec![false, false, false]];
         let objs = vec![obj("A", 24, 30, Some(0)), obj("B", 24, 20, Some(1)), obj("C", 24, 10, Some(2)), obj("ARRAY", 81, 1, None)];
-        let new = plan_affinity(&objs, &mem, &indep, &accesses()).unwrap();
+        let new = plan_affinity(&objs, &mem, &indep, &accesses(), &HashMap::default()).unwrap();
         check(&objs, &new, &mem, &indep);
         assert_eq!(new.addr[0], new.addr[1]);
         assert_ne!(new.addr[0], new.addr[2]);
-        assert_eq!(new.addr, plan_affinity(&objs, &mem, &indep, &accesses()).unwrap().addr);
+        assert_eq!(new.addr, plan_affinity(&objs, &mem, &indep, &accesses(), &HashMap::default()).unwrap().addr);
     }
     #[test]
     fn access_edges_stop_at_control_flow_and_ignore_common_scratch() {
         let objs = vec![obj("A", 1, 1, None), obj("C", 1, 1, None)];
-        assert_eq!(affinities(&objs, &accesses()), vec![(0, 1, 1)]);
+        assert_eq!(affinities(&objs, &accesses(), &HashMap::default()).pairs, vec![(0, 1, 2)]);
         let mut items = accesses();
         items.insert(3, Item::Label("_L1".into()));
-        assert!(affinities(&objs, &items).is_empty());
+        assert_eq!(affinities(&objs, &items, &HashMap::default()).pairs, vec![(0, 1, 1)]);
+        items.insert(3, Item::Call("F".into()));
+        assert_eq!(affinities(&objs, &items, &HashMap::default()), Affinity::default());
+    }
+    #[test]
+    fn a_stack_that_grows_is_not_cut_short() {
+        // two bytes that would go to the middle of free RAM, next to a register there
+        let stack = || vec![obj("A", 2, 9, None), obj("B", 20, 5, None), obj("__SWSTK", 6, 0, None), Obj { force_access: true, ..obj("__SSP", 2, u64::MAX, None) }];
+        let mem = Pic16Mem { gpr: (0..8).map(|b| (b * 0x80 + 0x20, b * 0x80 + 0x70)).collect(), common: (0x70, 0x72), ..memory() };
+        let items = ["movf A, w", "movwf R", "movf A+1, w", "movwf R"].map(|s| Item::Ins(s.into()));
+        let sfr: HashMap<String, u32> = [("R".to_string(), 0x211)].into_iter().collect();
+        let mut plain = stack();
+        let mut l = plan_layout16(&plain, &mem, &[]).unwrap();
+        grow_soft_stack(&mut l, &mut plain, &mem);
+        assert_eq!(l.size[2], 8 * 80 - 22);
+        let mut objs = stack();
+        assert_eq!(plan_affinity(&objs, &mem, &[], &items, &sfr).unwrap().addr[0], Some(0x220));
+        let l = plan_affinity_below_stack(&mut objs, &mem, &[], &items, &sfr).unwrap();
+        assert_eq!((l.size[2], objs[2].bytes), (8 * 80 - 22, 8 * 80 - 22));
+        check(&objs[..2], &Layout { addr: l.addr[..2].to_vec(), size: l.size[..2].to_vec() }, &mem, &[]);
+    }
+    #[test]
+    fn an_object_goes_to_the_bank_of_the_register_it_is_used_with() {
+        let objs = vec![obj("A", 20, 2, None), obj("B", 20, 1, None)];
+        let sfr: HashMap<String, u32> = [("SSP1BUF".to_string(), 0x11), ("ADRESL".to_string(), 0x9b), ("STATUS".to_string(), 0x03)].into_iter().collect();
+        let items = ["movf ADRESL, w", "movwf A", "movf STATUS, w", "movwf B", "movf SSP1BUF, w", "movwf B"].map(|s| Item::Ins(s.into()));
+        let near = affinities(&objs, &items, &sfr);
+        assert_eq!((near.pairs, near.banks), (vec![(0, 1, 2)], vec![(0, 1, 2), (1, 0, 4)]));
+        let items = &items[..2];
+        let l = plan_affinity(&objs, &memory(), &[], items, &sfr).unwrap();
+        assert_eq!((l.addr[0].unwrap() >> 7, l.addr[1].unwrap() >> 7), (1, 0));
+        check(&objs, &l, &memory(), &[]);
     }
 }
 

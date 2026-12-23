@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+* Smaller code with `-Os` (the default), measured on the benchmarks: all PIC16 builds together 15948 to 15519 words, all PIC18
+  builds 31940 to 31072 bytes, and none larger. `bench.c` goes from 2944 to 2737 words and from 5134 to 4808 bytes, `large.c` from
+  4748 to 4662 words and from 8396 to 8026 bytes, `q41_bus.c` from 1480 to 1404 bytes. What changed:
+  * PIC18 and PIC16: copies, sums and comparisons of 16-bit and wider values are rows of the same instruction on neighbouring
+    bytes. Where it saves flash, such rows become calls of one routine that is given the addresses in `FSR0` and `FSR1`.
+  * PIC18 and PIC16: routines, or parts of one, that end in the same instructions share that ending.
+  * PIC16: the compiler knows which bank is selected after a call and at the start of a routine, and leaves out the selections
+    that this makes unnecessary. Variables are placed in the bank of the registers they are used with.
+  * **This costs speed where wide values are worked on:** `bench.c` takes 19% more cycles on the 18F27Q10 and 10% more on the
+    16F18076. `-O2`, which builds for speed, does not use the new calls and is as fast as before.
+  * Compile time is up by a quarter to a half for large programs.
+
 ## 0.30.0
 
 * Smaller code, measured on the benchmarks and eleven new programs for six more parts (`benchmarks/periph`): all PIC16 builds

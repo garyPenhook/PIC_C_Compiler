@@ -289,7 +289,28 @@ Still open, counted in the listings of the same programs:
   `large.c`) 1 to 17 words larger out of 11059, so a simple change of the order of placement is not the way to fewer.
 * PIC16: 32 copies of a result out of the variable the routine leaves it in, about 64 words.
 * PIC18: 24 byte moves that go through `__A`, about 48 bytes.
-* `q41_bus.c` is the one program of the twenty that XC8 `-Os` makes smaller (1454 bytes against 1480).
+* `q41_bus.c` is the one program of the twenty that XC8 `-Os` makes smaller (1454 bytes against 1480). (Closed by the fourth
+  review: 1404 bytes.)
+
+## Fourth review, 2026-12-23 (cpic 0.30.0)
+
+The same programs. All of these were built on 2026-12-23. Savings are over all the benchmarks: 31940 bytes on the PIC18, 15948
+words on the PIC16; together 868 bytes and 429 words.
+
+| # | Opportunity | Parts | Saving | How sure |
+|---|---|---|---|---|
+| 22 | Rows of the same instruction on neighbouring bytes as calls of one routine, the addresses in `FSR0` and `FSR1` (`outline/rows.rs`) | PIC18, PIC16 | about 780 bytes, 180 words | measured |
+| 23 | Bank selections followed through calls and returns (`flow.rs`, `codegen16/banks.rs`) | PIC16 | 140 words | measured |
+| 24 | Equal endings anywhere in the program merged into one (`outline/endings.rs`) | PIC18, PIC16 | about 84 bytes, 59 words | measured |
+| 25 | Placement that counts the bank of the registers a variable is used with (`codegen16/layout.rs`) | PIC16 | 35 words | measured |
+
+* Item 22 costs speed, so `-O2` leaves it out: with `-Os` `bench.c` takes 2584490 cycles where it took 2179512 (18F27Q10), and
+  2743169 where it took 2501476 (16F18076). Leaving rows inside loops alone gives back 4 to 15% of the cycles and loses 18 to 418
+  bytes and 10 to 135 words, so they are not left alone.
+* A row is only made a call where nothing reads the pointers, or `WREG`, before they are next loaded. That is worked out over the
+  whole program, through calls and returns, and an interrupt handler is taken to want them. `MOVIW` changes only the Z flag and
+  its step of the pointer none (DS40001799F, p. 385); `LFSR` and `MOVFF` change no flags (DS40002214G, pp. 838-839).
+* Compile time (quick build): `large.c` 9.2 to 11.6 seconds on the 18F27Q10 and 8.2 to 12.1 on the 16F18076.
 
 ## Looked at and not recommended
 
@@ -302,6 +323,11 @@ Still open, counted in the listings of the same programs:
   and 1 word smaller on the PIC16.
 * **Padding strings to an even length** costs at most a byte each, and the programs here have almost no strings.
 * **The 16 x 16 to 32 bit multiply helper**: already tried and dropped (`PLAN.md`).
+* **Setting up registers from a table** of addresses and values: about 48 bytes over all PIC18 programs, nothing on the PIC16.
+* **A second search for shared blocks inside the shared blocks**: 2 bytes and 16 words, for one more level of the return stack.
+* **Choosing banks by counting the selections each choice needs** (PIC16): 218 words worse than placing together what is used
+  together.
+* **Rows of `clrf`, and rows between two places in memory, on the PIC16**: about 16 words.
 
 ## How this was measured
 
