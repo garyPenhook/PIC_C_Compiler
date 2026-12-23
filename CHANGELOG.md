@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+* Fixed on the PIC16: a value handed from the parameter of one routine to that of another could be lost when the two share a
+  byte of RAM, `y = f(x); g(y);` with `f` and `g` both put in place of their calls.
+
 ## 0.29.1
 
 * Smaller code for array elements on the PIC18. `bitbang.c` goes from 864 to 808 bytes, `bench.c` from 5176 to 5148;

@@ -5559,8 +5559,8 @@ fn pass_copy_back(items: &mut Vec<Item>, env: &Env, by_address: bool) -> bool {
 /// [`pass_copy_back`] for the enhanced mid-range core, where a byte copy is `movf s, w` / `movwf d`: the `movwf d`
 /// is deleted when `d` already holds the byte `s` (a result stored to its variable and read straight back into `__A`).
 /// The `movf` is left for the `WREG` passes. A pair whose scratch byte was last written by a call with its result in
-/// the scratch registers survives a statement end, as in [`pass_copy_back`].
-fn pass_copy_back16(items: &mut Vec<Item>, env: &Env) -> bool {
+/// the scratch registers survives a statement end, and `by_address` has the same meaning, as in [`pass_copy_back`].
+fn pass_copy_back16(items: &mut Vec<Item>, env: &Env, by_address: bool) -> bool {
     let keep = protected(items);
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut carry: Vec<(String, String)> = Vec::new();
@@ -5600,8 +5600,9 @@ fn pass_copy_back16(items: &mut Vec<Item>, env: &Env) -> bool {
                 };
                 let (mn, ops) = parse(t).unwrap_or_default();
                 let movwf = (mn == "movwf" && ops.len() == 1).then(|| ops[0].trim().to_string());
+                let same = |a: &str, b: &str| if by_address { same_byte(env, a, b) } else { same_name(a, b) };
                 if let (Some(d), Some(s)) = (&movwf, &wsrc)
-                    && pairs.iter().any(|(a, b)| (same_byte(env, a, s) && same_byte(env, b, d)) || (same_byte(env, a, d) && same_byte(env, b, s)))
+                    && pairs.iter().any(|(a, b)| (same(a, s) && same(b, d)) || (same(a, d) && same(b, s)))
                 {
                     dead[i] = true;
                     continue;
@@ -7342,7 +7343,7 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
         run_pass!(changed, ver, settled, slot, runs::pass_runs(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_loads(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_branch_to_return(&mut items));
-        run_pass!(changed, ver, settled, slot, pass_copy_back16(&mut items, env));
+        run_pass!(changed, ver, settled, slot, pass_copy_back16(&mut items, env, false));
         run_pass!(changed, ver, settled, slot, pass_forward16(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_copy_prop(&mut items, env));
         run_pass!(changed, ver, settled, slot, pass_dead_temp_stores(&mut items, env));
@@ -7368,6 +7369,10 @@ pub fn optimise16(mut items: Vec<Item>, env: &Env) -> Vec<Item> {
     }
     // Last, as it makes the result in `WREG` something callers depend on.
     runs::pass_w_return16(&mut items, env);
+    // No pass that follows names comes after this one.
+    while pass_copy_back16(&mut items, env, true) {
+        pass_dead_loads(&mut items, env);
+    }
     items
 }
 
@@ -7413,6 +7418,29 @@ mod tests {
 
     fn ins(t: &str) -> Item {
         Item::Ins(Ins::new(t.to_string()))
+    }
+
+    /// `P` and `X` are the parameters of two routines and share a byte: the copy into `X` goes only once no pass that follows
+    /// names is left to take the store to `P` for one that nothing reads.
+    #[test]
+    fn a_copy_under_another_name_goes_last() {
+        let mut e = env();
+        e.plain.insert("P".to_string(), (0x20, 1));
+        e.plain.insert("L".to_string(), (0x21, 1));
+        e.plain.insert("X1".to_string(), (0x20, 1));
+        let code = [ins("movf P, w"), ins("movwf L"), Item::Fence, ins("movf L, w"), ins("movwf X1")];
+        let run = |by_address: bool| {
+            let mut v = code.to_vec();
+            pass_copy_back16(&mut v, &e, by_address);
+            v.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movwf X1")).count()
+        };
+        assert_eq!((run(false), run(true)), (1, 0));
+        // the whole optimiser leaves a store to the byte in front of what reads it
+        let all = [ins("movf Y, w"), ins("movwf P"), Item::Fence].into_iter().chain(code.iter().cloned()).chain([Item::Fence, ins("movf X1, w"), ins("addwf Z, f"), ins("return")]).collect::<Vec<_>>();
+        let out = optimise16(all, &e);
+        let at = |f: &dyn Fn(&str) -> bool| out.iter().position(|i| matches!(i, Item::Ins(t) if f(t)));
+        let read = at(&|t| t == "movf X1, w" || t == "movf P, w");
+        assert!(read.is_none_or(|r| at(&|t| t == "movwf P" || t == "movwf X1").is_some_and(|w| w < r)), "{out:?}");
     }
 
     #[test]

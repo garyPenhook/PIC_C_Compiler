@@ -34,6 +34,7 @@ exec_tests!(
     either_space,
     lean_runs,
     elem_addr,
+    shared_byte,
     loop_after,
     // one program for each row of docs/CONFORMANCE.md
     conf_lex,
