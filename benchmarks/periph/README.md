@@ -35,6 +35,8 @@ These nine build with cpic and XC8 for the PIC18F27Q10 and the PIC16F18076. The 
 target/release/cpic benchmarks/periph/serial.c --device 18F27Q10 -o serial.hex --save-temps
 ```
 
+Programs with delays need the clock: add `-D_XTAL_FREQ=32000000UL`, the setting of the sizes for the eleven newest programs below.
+
 Flash, cpic 0.27.1 and the version after it (default options); bytes on the PIC18, words on the PIC16:
 
 | Program | 18F27Q10 before | after | 16F18076 before | after |
