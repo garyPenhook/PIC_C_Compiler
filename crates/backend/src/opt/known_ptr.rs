@@ -107,7 +107,7 @@ fn rewritten(body: &[S], v: VarId, target: &Ex, at: &Place, g: VarId, size: u32,
             _ => 1,
         };
         // (a word at an odd address is a trap on the dsPIC33, which a program may want: the pointer stays)
-        if at.off % 2 != 0 && len > 1 || pl.idx.is_some() && at.off != 0 || off >= size || off + len > size {
+        if !at.off.is_multiple_of(2) && len > 1 || pl.idx.is_some() && at.off != 0 || off >= size || off + len > size {
             ok = false;
         }
         pl.base = Base::Var(g);
