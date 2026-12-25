@@ -716,7 +716,7 @@ impl<'a> Lower<'a> {
                 CTy::Int(8, false, Kind::Std)
             }
             BaseTy::LongLong(sg) => CTy::ll(*sg),
-            BaseTy::Complex => CTy::complex(),
+            BaseTy::Complex(k) => CTy::complex(*k),
             BaseTy::Nullptr => CTy::nullptr_t(),
             BaseTy::Float => CTy::Float(Kind::Std),
             BaseTy::Double => CTy::Float(Kind::Double),
@@ -848,7 +848,7 @@ impl<'a> Lower<'a> {
                     tag: a.tag.clone(),
                     def: std::cell::RefCell::new(None),
                     ll: None,
-                    complex: false,
+                    complex: None,
                     nullptr: false,
                 });
                 self.next_agg += 1;
@@ -871,7 +871,7 @@ impl<'a> Lower<'a> {
                 tag: a.tag.clone(),
                 def: std::cell::RefCell::new(None),
                 ll: None,
-                complex: false,
+                complex: None,
                 nullptr: false,
             });
             self.next_agg += 1;

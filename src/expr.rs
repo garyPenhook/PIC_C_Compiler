@@ -4049,7 +4049,7 @@ impl Lower<'_> {
             return None;
         }
         if lv.ty.is_complex() {
-            self.err("E-TYPE", span, "'++' and '--' need a real number or a pointer, not 'float _Complex'");
+            self.err("E-TYPE", span, format!("'++' and '--' need a real number or a pointer, not '{}'", lv.ty.name()));
             return None;
         }
         self.settle_index(&mut lv);

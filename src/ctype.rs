@@ -10,8 +10,8 @@ use backend::types::Ty;
 use std::rc::Rc;
 
 /// Which of the C types that share a representation a type is: plain `char` or `signed char`/`unsigned char`, `short` or
-/// `int`, `float`, `double` or `long double`. `==` never looks at it, so the code generated is the same whichever it is;
-/// only diagnostics and `_Generic` ask, through `distinct`.
+/// `int`, `float`, `double` or `long double` (or the `_Complex` of one of those). `==` never looks at it, so the code
+/// generated is the same whichever it is; only diagnostics and `_Generic` ask, through `distinct`.
 #[derive(Clone, Copy, Debug)]
 pub enum Kind {
     /// The one of its representation that needs no mark: `signed char`, `unsigned char`, `int`, `long`, `float`.
@@ -67,6 +67,9 @@ fn differ(a: &CTy, b: &CTy, seen: &mut Vec<(usize, usize)>) -> bool {
         (CTy::Func(x), CTy::Func(y)) => {
             differ(&x.ret, &y.ret, seen)
                 || !x.unspecified && !y.unspecified && x.params.iter().zip(&y.params).any(|(p, q)| differ(p, q, seen))
+        }
+        (CTy::Agg(x), CTy::Agg(y)) if x.complex.is_some() && y.complex.is_some() => {
+            x.complex.map(|k| std::mem::discriminant(&k)) != y.complex.map(|k| std::mem::discriminant(&k))
         }
         (CTy::Agg(x), CTy::Agg(y)) if x.id != y.id && !seen.contains(&(x.id, y.id)) => {
             seen.push((x.id, y.id));
@@ -146,8 +149,9 @@ pub struct AggTy {
     /// `Some(signed)` for the built-in 64-bit integer types `long long` and `unsigned long long` (ADR 0005): an object of
     /// eight bytes copied like a structure, whose arithmetic is done by the library `include/__ll.h`.
     pub ll: Option<bool>,
-    /// The built-in `_Complex` type: the real and the imaginary `float`, held and copied as a `long long` is.
-    pub complex: bool,
+    /// `Some` for the built-in `_Complex` types, saying whose complex type it is: the real and the imaginary `float`,
+    /// held and copied as a `long long` is. The three have one `id`, so that `==` takes them as one.
+    pub complex: Option<Kind>,
     /// The marker `nullptr_t` points to (C23): see `CTy::nullptr_t`.
     pub nullptr: bool,
 }
@@ -399,7 +403,7 @@ thread_local! {
 }
 
 /// The built-in eight-byte types, copied like structures.
-fn eight_bytes(id: usize, ll: Option<bool>, complex: bool) -> CTy {
+fn eight_bytes(id: usize, ll: Option<bool>, complex: Option<Kind>) -> CTy {
     CTy::Agg(Rc::new(AggTy {
         id,
         is_union: false,
@@ -418,11 +422,11 @@ fn eight_bytes(id: usize, ll: Option<bool>, complex: bool) -> CTy {
 }
 
 fn ll_type(signed: bool) -> CTy {
-    eight_bytes(usize::MAX - usize::from(signed), Some(signed), false)
+    eight_bytes(usize::MAX - usize::from(signed), Some(signed), None)
 }
 
 thread_local! {
-    static COMPLEX_TYPE: CTy = eight_bytes(usize::MAX - 2, None, true);
+    static COMPLEX_TYPES: [CTy; 3] = [Kind::Std, Kind::Double, Kind::LongDouble].map(|k| eight_bytes(usize::MAX - 2, None, Some(k)));
     /// `nullptr_t` (C23 6.2.5): a pointer, 16 bits, to a marker that is no type a program can name. It is no other pointer
     /// type, so `_Generic` tells it apart; a conversion of it to a pointer type or `_Bool` gives null.
     static NULLPTR_TYPE: CTy = CTy::Ptr(
@@ -432,7 +436,7 @@ thread_local! {
             tag: Some("nullptr_t".into()),
             def: std::cell::RefCell::new(None),
             ll: None,
-            complex: false,
+            complex: None,
             nullptr: true,
         }))),
         Quals::default(),
@@ -455,9 +459,17 @@ impl CTy {
     pub fn string_elem(unsigned_char: bool, utf8: bool) -> CTy {
         if utf8 { CTy::Int(8, false, Kind::Std) } else { CTy::plain_char(!unsigned_char) }
     }
-    /// `_Complex`.
-    pub fn complex() -> CTy {
-        COMPLEX_TYPE.with(Clone::clone)
+    /// `float _Complex`, `double _Complex` or `long double _Complex`, by the real type's kind.
+    pub fn complex(of: Kind) -> CTy {
+        COMPLEX_TYPES.with(|t| t[usize::from(of.float_rank())].clone())
+    }
+    /// The kind of the real type that corresponds to a floating or complex type; that of `float` for any other.
+    pub fn real_kind(&self) -> Kind {
+        match self {
+            CTy::Float(k) => *k,
+            CTy::Agg(a) => a.complex.unwrap_or(Kind::Std),
+            _ => Kind::Std,
+        }
     }
     /// `nullptr_t`.
     pub fn nullptr_t() -> CTy {
@@ -467,7 +479,7 @@ impl CTy {
         matches!(self, CTy::Ptr(p, _) if matches!(&**p, CTy::Agg(a) if a.nullptr))
     }
     pub fn is_complex(&self) -> bool {
-        matches!(self, CTy::Agg(a) if a.complex)
+        matches!(self, CTy::Agg(a) if a.complex.is_some())
     }
     /// An arithmetic type that is an eight-byte object: a 64-bit integer or a complex number.
     pub fn is_wide(&self) -> bool {
@@ -661,7 +673,7 @@ impl CTy {
             CTy::Func(f) => format!("{} (...)", f.ret.name()),
             CTy::Agg(a) if a.ll == Some(true) => "long long".into(),
             CTy::Agg(a) if a.ll == Some(false) => "unsigned long long".into(),
-            CTy::Agg(a) if a.complex => "float _Complex".into(),
+            CTy::Agg(a) if a.complex.is_some() => format!("{} _Complex", CTy::Float(self.real_kind()).name()),
             CTy::Agg(a) => format!(
                 "{} {}",
                 if a.is_union { "union" } else { "struct" },
@@ -705,14 +717,14 @@ pub fn promote(t: &CTy) -> CTy {
 
 /// C99 6.3.1.8: the type both operands convert to.
 pub fn common(a: &CTy, b: &CTy) -> CTy {
+    // the floating type, or the complex one, of the higher rank (6.3.1.8)
+    let (x, y) = (a.real_kind(), b.real_kind());
+    let kind = if x.float_rank() >= y.float_rank() { x } else { y };
     if a.is_complex() || b.is_complex() {
-        return CTy::complex();
+        return CTy::complex(kind);
     }
     if a.is_float() || b.is_float() {
-        // the floating type of the higher rank (6.3.1.8)
-        let kind = |t: &CTy| if let CTy::Float(k) = t { *k } else { Kind::Std };
-        let (x, y) = (kind(a), kind(b));
-        return CTy::Float(if x.float_rank() >= y.float_rank() { x } else { y });
+        return CTy::Float(kind);
     }
     if a.is_ll() || b.is_ll() {
         // `long long` holds every value of the narrower types, so only an unsigned 64-bit operand makes it unsigned

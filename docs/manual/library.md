@@ -1451,8 +1451,9 @@ int main(void)
 It includes `<math.h>` (section 9.9) and `<complex.h>` (section 9.10.6). `float`, `double` and `long double` share one
 representation here, so there is one real and one complex form of each function, and the macros choose between those two:
 `sqrt(x)` is `csqrt(x)` for a complex `x` and the `sqrt` of `<math.h>` otherwise. The result has the type of the
-arguments, as C has it: `sqrt` of a `float` is a `float`, of a `double` or an integer a `double`. `fabs` of a complex
-number is `cabs`.
+arguments, as C has it: `sqrt` of a `float` is a `float`, of a `double` or an integer a `double`, of a `float _Complex` a
+`float _Complex`. `fabs` of a complex number is `cabs`. `creal`, `cimag`, `carg`, `conj` and `cproj` follow the type of
+their argument too.
 
 <!-- check: results ok:1 done:1; expect ok=1 -->
 ```c
@@ -1703,15 +1704,17 @@ int main(void)
 
 ### 9.10.6 `<complex.h>`
 
-`float _Complex` is eight bytes, the real part first; `double _Complex` and `long double _Complex` are the same type. It
-has `+ - * /`, `==`, `!=`, `!`, `?:` and compound assignment. A real operand stays real, so `z * 2.0f` multiplies the two
-parts and nothing else. Converting a real number gives a zero imaginary part; converting a complex number to a real type
-keeps the real part.
+`float _Complex` is eight bytes, the real part first. `double _Complex` and `long double _Complex` are other types with the
+same representation: the diagnostics and `_Generic` tell the three apart, and the code is the same. They have `+ - * /`,
+`==`, `!=`, `!`, `?:` and compound assignment, and an operation gives the type of the higher rank. A real operand stays
+real, so `z * 2.0f` multiplies the two parts and nothing else. Converting a real number gives a zero imaginary part;
+converting a complex number to a real type keeps the real part.
 
 The header has `complex`, `I`, `_Complex_I`, `CMPLX`, `CMPLXF`, `CMPLXL` and the functions of C99 7.3: `creal`, `cimag`,
 `cabs`, `carg`, `conj`, `cproj`, `cexp`, `clog`, `csqrt`, `cpow`, `csin`, `ccos`, `ctan`, `casin`, `cacos`, `catan`,
-`csinh`, `ccosh`, `ctanh`, `casinh`, `cacosh`, `catanh`. The names ending in `f` and `l` run the same code; those of `creal`, `cimag`,
-`cabs` and `carg` have their own result types. It includes
+`csinh`, `ccosh`, `ctanh`, `casinh`, `cacosh`, `catanh`. The plain names take and give `double _Complex` or `double`, and
+those ending in `f` and `l` the `float` and `long double` ones, running the same code. `CMPLXF(x, y)`, `CMPLX` and
+`CMPLXL` make the three types; `I` is a `float _Complex`. It includes
 `<math.h>`, which does the work, so it declares those names too. `CMPLX` and `I` are constants, and may initialise a
 static object.
 

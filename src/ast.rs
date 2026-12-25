@@ -1,5 +1,6 @@
 //! The syntax tree. Declarations keep their declarators as written; the checker turns them into types.
 
+use crate::ctype::Kind;
 use backend::diag::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,8 +56,8 @@ pub enum BaseTy {
     Float,
     Double,
     LongDouble,
-    /// `float _Complex` and the `double` forms, which are the same type.
-    Complex,
+    /// `float _Complex`, `double _Complex` or `long double _Complex`.
+    Complex(Kind),
     /// `nullptr_t` (C23), spelt `__cpic_nullptr_t` for `<stddef.h>`'s typedef.
     Nullptr,
     Typedef(String),

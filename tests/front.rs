@@ -2332,6 +2332,50 @@ int main(void) { return 0; }
 }
 
 #[test]
+fn the_three_complex_types_stay_distinct() {
+    // gcc -std=c11 accepts both of these; only the types are asked about
+    accepts(r#"
+#include <complex.h>
+#define C(x) _Generic((x), float _Complex: 1, double _Complex: 2, long double _Complex: 3, default: 0)
+#define F(x) _Generic((x), float: 1, double: 2, long double: 3, default: 0)
+float f; double d; long double ld; long long w;
+float _Complex fz; double _Complex dz; long double _Complex lz;
+struct { float _Complex a; double _Complex b; } m;
+_Static_assert(C(fz) == 1 && C(dz) == 2 && C(lz) == 3 && C(m.a) == 1 && C(m.b) == 2, "objects");
+_Static_assert(C(I) == 1 && C(_Complex_I) == 1 && C(CMPLXF(1, 2)) == 1 && C(CMPLX(1, 2)) == 2 && C(CMPLXL(f, d)) == 3, "constants");
+_Static_assert(C(fz + fz) == 1 && C(fz + f) == 1 && C(fz * 2) == 1 && C(fz - w) == 1 && C(-fz) == 1 && C(2 + 3 * I) == 1, "float results");
+_Static_assert(C(fz + 1.0) == 2 && C(f + dz) == 2 && C(d * fz) == 2 && C(fz / dz) == 2 && C(1 ? fz : dz) == 2 && C((double _Complex)f) == 2, "double results");
+_Static_assert(C(dz + ld) == 3 && C(lz - fz) == 3 && C(ld / fz) == 3, "long double results");
+_Static_assert(F((double)fz) == 2 && F((float)lz) == 1, "the real part");
+_Static_assert(F(creal(fz)) == 2 && F(crealf(dz)) == 1 && F(creall(fz)) == 3 && F(cimagf(lz)) == 1 && F(cabsl(fz)) == 3 && F(carg(fz)) == 2, "parts");
+_Static_assert(C(conj(fz)) == 2 && C(conjf(dz)) == 1 && C(conjl(fz)) == 3 && C(cprojf(lz)) == 1 && C(cpowf(dz, lz)) == 1 && C(csqrtl(fz)) == 3 && C(cexp(fz)) == 2 && C(catanhf(fz)) == 1, "functions");
+int main(void) { return 0; }
+"#);
+    accepts(r#"
+#include <tgmath.h>
+#define C(x) _Generic((x), float _Complex: 1, double _Complex: 2, long double _Complex: 3, default: 0)
+#define F(x) _Generic((x), float: 1, double: 2, long double: 3, default: 0)
+float f; double d; long double ld;
+float _Complex fz; double _Complex dz; long double _Complex lz;
+_Static_assert(C(sqrt(fz)) == 1 && C(sqrt(dz)) == 2 && C(sqrt(lz)) == 3 && C(atanh(fz)) == 1 && C(exp(lz)) == 3, "one complex argument");
+_Static_assert(F(sqrt(f)) == 1 && F(sqrt(d)) == 2 && F(sqrt(ld)) == 3 && F(sqrt(2)) == 2, "one real argument");
+_Static_assert(F(fabs(fz)) == 1 && F(fabs(dz)) == 2 && F(fabs(lz)) == 3 && F(fabs(f)) == 1, "fabs");
+_Static_assert(C(pow(fz, f)) == 1 && C(pow(f, fz)) == 1 && C(pow(fz, d)) == 2 && C(pow(dz, lz)) == 3 && F(pow(f, f)) == 1, "pow");
+_Static_assert(F(creal(fz)) == 1 && F(creal(dz)) == 2 && F(creal(lz)) == 3 && F(creal(f)) == 1 && F(cimag(fz)) == 1 && F(cimag(2)) == 2 && F(carg(lz)) == 3 && F(carg(f)) == 1, "parts");
+_Static_assert(C(conj(fz)) == 1 && C(conj(dz)) == 2 && C(conj(lz)) == 3 && C(conj(f)) == 1 && C(conj(1)) == 2 && C(cproj(fz)) == 1 && C(cproj(ld)) == 3, "conj and cproj");
+int main(void) { return 0; }
+"#);
+    rejects("int main(void) { float _Complex z = 0; return _Generic(z, double _Complex: 1); }", "E-GENERIC");
+    for src in [
+        "int main(void) { float _Complex z = 0; double _Complex *p = &z; return !p; }",
+        "double _Complex z; long double _Complex *p = &z; int main(void) { return !p; }",
+    ] {
+        warns(src, "W-PTR-TYPE");
+    }
+    warns("float _Complex z; double _Complex z; int main(void) { return 0; }", "W-REDECL-TYPE");
+}
+
+#[test]
 fn mixing_pointers_to_distinct_types_warns() {
     for src in [
         "int main(void) { unsigned char u = 0; char *p = &u; return *p; }",
@@ -2507,7 +2551,7 @@ int main(void) {
 #define F(x) _Generic((x), float: 1, double: 2, long double: 3, float _Complex: 4, default: 0)
 float x, y; double d; long double l; float _Complex w; int n;
 _Static_assert(F(sqrt(x)) == 1 && F(sqrt(d)) == 2 && F(sqrt(l)) == 3 && F(sqrt(n)) == 2 && F(sqrt(w)) == 4, "one argument");
-_Static_assert(F(floor(x)) == 1 && F(fabs(x)) == 1 && F(fabs(w)) == 2 && F(fabs(l)) == 3, "real results");
+_Static_assert(F(floor(x)) == 1 && F(fabs(x)) == 1 && F(fabs(w)) == 1 && F(fabs(l)) == 3, "real results");
 _Static_assert(F(pow(x, x)) == 1 && F(pow(x, d)) == 2 && F(pow(x, n)) == 2 && F(atan2(x, y)) == 1 && F(fmax(x, l)) == 3, "two");
 _Static_assert(F(sqrt(sqrt(sqrt(x)))) == 1 && F(fma(x, x, x)) == 1, "nested");
 int main(void) { x = sqrt(x) + floor(x) + pow(x, y) + sinf(x); return (int)lrint(x); }

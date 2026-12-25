@@ -71,7 +71,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | `u8""`, `u""`, `U""`, `u''`, `U''` (6.4.4.4, 6.4.5) | Supported | the elements of `u` and `U` are 2 and 4 bytes; `u8` is a narrow string; `u8'a'` needs C23 |
 | `<uchar.h>` (7.28) | Partly | `char16_t` and `char32_t` only; `mbrtoc16`, `c16rtomb`, `mbrtoc32` and `c32rtomb` are not provided |
 | `max_align_t` (7.19) | Supported | `char` |
-| Complex arithmetic (7.3, 6.2.5) | Partly | `_Complex` of `float`, `double` and `long double`, which are one type; `CMPLX`; `<complex.h>` and `<tgmath.h>` for it. `_Imaginary` is `E-UNSUPPORTED` (it is optional) |
+| Complex arithmetic (7.3, 6.2.5) | Partly | `_Complex` of `float`, `double` and `long double`, three types with one representation; `CMPLX`; `<complex.h>` and `<tgmath.h>` for it. `_Imaginary` is `E-UNSUPPORTED` (it is optional) |
 | Variable length arrays (6.7.6.2) | Supported | optional in C11, and supported with the limits of section 5.3.9; `__STDC_NO_VLA__` stays 1 because the arrays live in a pool |
 | Anonymous `struct` in a `union`, `_Static_assert` in a structure | Supported | |
 | `<stdio.h>` `gets` | Not provided | removed by C11 |

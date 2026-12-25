@@ -1,7 +1,7 @@
 //! The parser: tokens to the syntax tree (C99 6.5-6.9). It stops at the first syntax error; the error is in `diags`.
 
 use crate::ast::*;
-use crate::ctype::BITINT_MAX;
+use crate::ctype::{BITINT_MAX, Kind};
 use crate::lex::{
     Number, Tk, Token, body_of, char_value, parse_number, prefix_of, unescape, unescape_wide,
     wide_kind,
@@ -841,7 +841,11 @@ impl Parser<'_> {
                 if !(kw_float || kw_double) {
                     return self.err(span, "'_Complex' goes with 'float', 'double' or 'long double'");
                 }
-                BaseTy::Complex
+                BaseTy::Complex(match (kw_float, longs) {
+                    (true, _) => Kind::Std,
+                    (false, 0) => Kind::Double,
+                    _ => Kind::LongDouble,
+                })
             } else if kw_void {
                 BaseTy::Void
             } else if kw_bool {

@@ -1,6 +1,6 @@
-//! `_Complex` (C99 6.2.5p11). `float`, `double` and `long double` are one type, so there is one complex type: an object of
-//! eight bytes, the real part in the low four. It is held, copied and passed as a `long long` is (`ll.rs`); a constant has
-//! the bits of both parts in `Val::k`. The arithmetic is the library `include/__complex.h`.
+//! `_Complex` (C99 6.2.5p11). `float`, `double` and `long double` share a representation, so the three complex types do
+//! too: an object of eight bytes, the real part in the low four. It is held, copied and passed as a `long long` is
+//! (`ll.rs`); a constant has the bits of both parts in `Val::k`. The arithmetic is the library `include/__complex.h`.
 
 use crate::ctype::Kind;
 use crate::ast::{BinOp, Expr};
@@ -22,9 +22,9 @@ fn join(re: f32, im: f32) -> i128 {
 }
 
 impl Lower<'_> {
-    /// A complex value from the bits of its parts, held in a temporary.
-    fn cx_make(&mut self, re: Ex, im: Ex, span: Span) -> Val {
-        let t = self.ll_temp(&CTy::complex());
+    /// A value of the complex type `ty` from the bits of its parts, held in a temporary.
+    fn cx_make(&mut self, ty: &CTy, re: Ex, im: Ex, span: Span) -> Val {
+        let t = self.ll_temp(ty);
         let p = self.ll_place_pub(&t);
         self.span = span;
         for (off, ex) in [(0, re), (4, im)] {
@@ -75,12 +75,12 @@ impl Lower<'_> {
             return None;
         }
         if to.is_complex() {
-            let re = self.convert(v, &CTy::Float(Kind::Std), span, false)?;
+            let re = self.convert(v, &CTy::Float(to.real_kind()), span, false)?;
             return Some(match re.k {
                 Some(k) => self.cv(to.clone(), i128::from(k as u32)),
                 None => {
                     let ex = self.full(&re);
-                    self.cx_make(ex, konst(0, 32, false), span)
+                    self.cx_make(to, ex, konst(0, 32, false), span)
                 }
             });
         }
@@ -92,11 +92,12 @@ impl Lower<'_> {
                 boolean: false,
             });
         }
+        let real = CTy::Float(v.ty.real_kind());
         let re = match v.k {
-            Some(k) => self.cv(CTy::Float(Kind::Std), i128::from(k as u32)),
+            Some(k) => self.cv(real, i128::from(k as u32)),
             None => {
                 let (ex, _) = self.ll_words(&v, span);
-                self.mk(CTy::Float(Kind::Std), ex)
+                self.mk(real, ex)
             }
         };
         self.convert(re, to, span, warn)
@@ -108,14 +109,17 @@ impl Lower<'_> {
             self.err("E-TYPE", span, "'__builtin_complex' takes the real and the imaginary part");
             return None;
         };
+        // the parts keep their floating type, whose complex type the result then is
         let part = |l: &mut Self, e: &Expr| {
             let v = l.rv(e)?;
-            l.convert(v, &CTy::Float(Kind::Std), e.span, false)
+            let real = CTy::Float(v.ty.real_kind());
+            l.convert(v, &real, e.span, false)
         };
         let mark = self.cur.len();
         let mut re = part(self, re)?;
         let second = self.cur.len();
         let im = part(self, im)?;
+        let ty = CTy::complex(common(&re.ty, &im.ty).real_kind());
         // a second argument that makes a call leaves the first as it was
         if self.cur.len() > second && self.cur.len() > mark {
             let mut at = second;
@@ -124,11 +128,11 @@ impl Lower<'_> {
         Some(match (re.k, im.k) {
             (Some(x), Some(y)) => {
                 let k = i128::from(x as u32) | (i128::from(y as u32) << 32);
-                self.cv(CTy::complex(), k)
+                self.cv(ty, k)
             }
             _ => {
                 let (x, y) = (self.full(&re), self.full(&im));
-                self.cx_make(x, y, span)
+                self.cx_make(&ty, x, y, span)
             }
         })
     }
@@ -141,10 +145,11 @@ impl Lower<'_> {
         self.cx_call("__cx_neg", &v, None, span)
     }
 
-    /// Calls a routine that writes a complex result from a complex operand and, for some, a second one.
+    /// Calls a routine that writes a complex result, of the type of `a`, from the complex operand `a` and, for some, a
+    /// second one.
     fn cx_call(&mut self, name: &str, a: &Val, b: Option<Ex>, span: Span) -> Option<Val> {
         let pa = self.ll_place(a, span);
-        let t = self.ll_temp(&CTy::complex());
+        let t = self.ll_temp(&a.ty);
         let pr = self.ll_place_pub(&t);
         let at = |p: &Place| Ex::new(ExK::Addr(p.clone()), 16, false);
         let mut args = vec![at(&pr), at(&pa)];
@@ -168,13 +173,15 @@ impl Lower<'_> {
         // which operand is real: it is converted to `float`, the other stays as it is
         let ra = !a.ty.is_complex();
         let rb = !b.ty.is_complex();
-        let to = |real: bool| if real && !cmp { CTy::Float(Kind::Std) } else { CTy::complex() };
+        // the type of the result, and the floating type a real operand has in it
+        let rt = CTy::complex(common(&a.ty, &b.ty).real_kind());
+        let to = |real: bool| if real && !cmp { CTy::Float(rt.real_kind()) } else { rt.clone() };
         // `x / z` needs both as complex
-        let ta = if op == BinOp::Div { CTy::complex() } else { to(ra) };
+        let ta = if op == BinOp::Div { rt.clone() } else { to(ra) };
         let a = self.convert(a, &ta, span, false)?;
         let b = self.convert(b, &to(rb), span, false)?;
         if let (Some(x), Some(y)) = (a.k, b.k)
-            && let Some(v) = self.cx_fold(op, x, a.ty.is_float(), y, b.ty.is_float())
+            && let Some(v) = self.cx_fold(op, &rt, x, a.ty.is_float(), y, b.ty.is_float())
         {
             return Some(v);
         }
@@ -215,7 +222,7 @@ impl Lower<'_> {
     }
 
     /// Two constant operands, by the formulas of the library; `None` leaves a division by zero to run time.
-    fn cx_fold(&mut self, op: BinOp, x: i128, x_real: bool, y: i128, y_real: bool) -> Option<Val> {
+    fn cx_fold(&mut self, op: BinOp, rt: &CTy, x: i128, x_real: bool, y: i128, y_real: bool) -> Option<Val> {
         let (a, mut b) = split(x);
         let (c, mut d) = split(y);
         // a real constant is its bits alone, so its imaginary half is zero here; it takes no part in the formulas
@@ -255,6 +262,6 @@ impl Lower<'_> {
                 }
             }
         };
-        Some(self.cv(CTy::complex(), join(re, im)))
+        Some(self.cv(rt.clone(), join(re, im)))
     }
 }

@@ -8,6 +8,9 @@
     (`W-REDECL-TYPE`).
   * **`_Generic` tells them apart, which can change what a program selects:** a `short` no longer takes an `int:` association,
     nor a plain `char` an `unsigned char:` one. An association list may now name all of them.
+* `float _Complex`, `double _Complex` and `long double _Complex` are three types in the same way. `<complex.h>` has the
+  standard's signatures for them, `CMPLX` and `CMPLXL` give the wider two, and `<tgmath.h>` follows the type of a complex
+  argument, for `creal`, `cimag`, `carg`, `conj` and `cproj` as well.
 * The library has the standard's floating types: `sqrt` returns `double` and `sqrtf` `float`, and so for `<math.h>`, the real
   parts of `<complex.h>`, `atof`, `strtod`, `wcstod`, `double_t` and the results of `<tgmath.h>`. The code generated is the
   same. A program that uses much of `<complex.h>` can differ by a few bytes, since the new declarations move objects in RAM
