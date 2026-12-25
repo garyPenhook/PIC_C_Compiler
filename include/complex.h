@@ -1,7 +1,7 @@
 /* <complex.h> (C99 7.3). `float`, `double` and `long double` are all IEEE 754 single precision, so each function is
    written once, under its plain (`double _Complex`) name, and the functions of <math.h> do the work, so this header
    declares those too. The `f` and `l` names have their own types, and a call of one is a call of that function: their
-   macros add nothing to the code. The function of such a name is there for `&csinf`. */
+   macros add nothing to the code. The function of such a name is there for a call written `(csinf)(z)`. */
 #ifndef _CPIC_COMPLEX_H
 #define _CPIC_COMPLEX_H
 #include <math.h>
