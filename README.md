@@ -106,6 +106,9 @@ To build without installing: `cargo build --release`, which writes `target/relea
 /* blink.c: blinks the LED on RB0 of a PIC18F27Q10 */
 #include <cpic.h>
 
+#pragma config FEXTOSC = OFF, RSTOSC = HFINTOSC_64MHZ, WDTE = OFF
+#define _XTAL_FREQ 64000000         /* the clock in Hz, for __delay_ms */
+
 int main(void)
 {
     TRISB = 0xFE;                   /* RB0 is an output */

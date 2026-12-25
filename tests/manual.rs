@@ -1,5 +1,5 @@
-//! The examples of the user's guide (`docs/MANUAL.md` and `docs/manual/*.md`): every C example is compiled, so that the
-//! guide cannot show code the compiler does not accept, and what the text says of an example is checked.
+//! The examples of `README.md` and of the user's guide (`docs/MANUAL.md` and `docs/manual/*.md`): every C example is
+//! compiled, so that they cannot show code the compiler does not accept, and what the text says of an example is checked.
 //!
 //! A C example is a fenced block marked `c`. An HTML comment just above it, `<!-- check: ... -->`, says what to check;
 //! items are separated by `;`:
@@ -49,7 +49,7 @@ struct Example {
 
 fn docs() -> Vec<PathBuf> {
     let root = common::root();
-    let mut v = vec![root.join("docs/MANUAL.md")];
+    let mut v = vec![root.join("README.md"), root.join("docs/MANUAL.md")];
     let mut more: Vec<PathBuf> = std::fs::read_dir(root.join("docs/manual"))
         .unwrap()
         .map(|e| e.unwrap().path())
