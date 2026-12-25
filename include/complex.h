@@ -13,10 +13,10 @@
 
 union __cx_parts { float _Complex z; float p[2]; };
 
-static float creal(float _Complex z) { return (float)z; }
-static float cimag(float _Complex z) { union __cx_parts u; u.z = z; return u.p[1]; }
-static float cabs(float _Complex z) { return hypot(creal(z), cimag(z)); }
-static float carg(float _Complex z) { return atan2(cimag(z), creal(z)); }
+static double creal(float _Complex z) { return (float)z; }
+static double cimag(float _Complex z) { union __cx_parts u; u.z = z; return u.p[1]; }
+static double cabs(float _Complex z) { return hypot(creal(z), cimag(z)); }
+static double carg(float _Complex z) { return atan2(cimag(z), creal(z)); }
 static float _Complex conj(float _Complex z) { return CMPLX(creal(z), -cimag(z)); }
 
 static float _Complex cproj(float _Complex z)
@@ -157,14 +157,22 @@ static float _Complex catan(float _Complex z)
     return CMPLX(cimag(w), -creal(w));
 }
 
-#define crealf creal
-#define creall creal
-#define cimagf cimag
-#define cimagl cimag
-#define cabsf cabs
-#define cabsl cabs
-#define cargf carg
-#define cargl carg
+static float crealf(float _Complex z) { return (float)(creal)(z); }
+#define crealf(z) ((float)(creal)((z)))
+static long double creall(float _Complex z) { return (long double)(creal)(z); }
+#define creall(z) ((long double)(creal)((z)))
+static float cimagf(float _Complex z) { return (float)(cimag)(z); }
+#define cimagf(z) ((float)(cimag)((z)))
+static long double cimagl(float _Complex z) { return (long double)(cimag)(z); }
+#define cimagl(z) ((long double)(cimag)((z)))
+static float cabsf(float _Complex z) { return (float)(cabs)(z); }
+#define cabsf(z) ((float)(cabs)((z)))
+static long double cabsl(float _Complex z) { return (long double)(cabs)(z); }
+#define cabsl(z) ((long double)(cabs)((z)))
+static float cargf(float _Complex z) { return (float)(carg)(z); }
+#define cargf(z) ((float)(carg)((z)))
+static long double cargl(float _Complex z) { return (long double)(carg)(z); }
+#define cargl(z) ((long double)(carg)((z)))
 #define conjf conj
 #define conjl conj
 #define cprojf cproj

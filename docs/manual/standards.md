@@ -62,7 +62,7 @@ Of the language that C11 added to C99, and of the library, this is what `cpic` h
 | Feature (clause) | Status | Notes |
 |---|---|---|
 | `_Static_assert` (6.7.10) | Supported | at file scope, in a block and among the members of a structure; the message is optional here, as in C23 |
-| `_Generic` (6.5.1.1) | Supported | `char` and `unsigned char` are one type, `short` and `int` are one, and `float`, `double` and `long double` are one (section 5.3), so two associations of such types are `E-GENERIC` |
+| `_Generic` (6.5.1.1) | Supported | `char`, `signed char` and `unsigned char` are different types, as are `short` and `int`, and `float`, `double` and `long double` (section 5.3) |
 | `_Alignas`, `_Alignof`, `<stdalign.h>` (6.7.5, 6.5.3.4) | Partly | `_Alignof` is 1 for every type on the PIC18; `_Alignas(0)`, `_Alignas(1)` and `_Alignas(type)` are accepted, and a larger alignment is `E-UNSUPPORTED`, since data is never aligned |
 | `_Noreturn`, `<stdnoreturn.h>` (6.7.4) | Supported | accepted and not checked: a `_Noreturn` function that returns simply returns |
 | Anonymous structures and unions (6.7.2.1) | Supported | |
@@ -209,7 +209,7 @@ attribute is read and ignored, as 6.7.13.1 allows.
   features of this appendix, no more.
 * **The conditional features are not planned:** decimal floating types, `_Atomic`, threads, Annex F and Annex G's rules,
   Annex K.
-* **`char` is unsigned**, and is the same type as `unsigned char` to `_Generic`, as in XC8 (section 5.3.1); choices like
+* **`char` is unsigned**, as in XC8, and is still a type apart from `unsigned char` (section 5.3.1); choices like
   this are in chapter 11 and [`DIALECT.md`](../DIALECT.md).
 
 ## F.6 Examples

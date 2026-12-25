@@ -2,6 +2,7 @@
 //! eight bytes, the real part in the low four. It is held, copied and passed as a `long long` is (`ll.rs`); a constant has
 //! the bits of both parts in `Val::k`. The arithmetic is the library `include/__complex.h`.
 
+use crate::ctype::Kind;
 use crate::ast::{BinOp, Expr};
 use crate::ctype::*;
 use crate::expr::Val;
@@ -74,7 +75,7 @@ impl Lower<'_> {
             return None;
         }
         if to.is_complex() {
-            let re = self.convert(v, &CTy::Float, span, false)?;
+            let re = self.convert(v, &CTy::Float(Kind::Std), span, false)?;
             return Some(match re.k {
                 Some(k) => self.cv(to.clone(), i128::from(k as u32)),
                 None => {
@@ -92,10 +93,10 @@ impl Lower<'_> {
             });
         }
         let re = match v.k {
-            Some(k) => self.cv(CTy::Float, i128::from(k as u32)),
+            Some(k) => self.cv(CTy::Float(Kind::Std), i128::from(k as u32)),
             None => {
                 let (ex, _) = self.ll_words(&v, span);
-                self.mk(CTy::Float, ex)
+                self.mk(CTy::Float(Kind::Std), ex)
             }
         };
         self.convert(re, to, span, warn)
@@ -109,7 +110,7 @@ impl Lower<'_> {
         };
         let part = |l: &mut Self, e: &Expr| {
             let v = l.rv(e)?;
-            l.convert(v, &CTy::Float, e.span, false)
+            l.convert(v, &CTy::Float(Kind::Std), e.span, false)
         };
         let mark = self.cur.len();
         let mut re = part(self, re)?;
@@ -167,7 +168,7 @@ impl Lower<'_> {
         // which operand is real: it is converted to `float`, the other stays as it is
         let ra = !a.ty.is_complex();
         let rb = !b.ty.is_complex();
-        let to = |real: bool| if real && !cmp { CTy::Float } else { CTy::complex() };
+        let to = |real: bool| if real && !cmp { CTy::Float(Kind::Std) } else { CTy::complex() };
         // `x / z` needs both as complex
         let ta = if op == BinOp::Div { CTy::complex() } else { to(ra) };
         let a = self.convert(a, &ta, span, false)?;
@@ -180,7 +181,7 @@ impl Lower<'_> {
         if cmp {
             let (pa, pb) = (self.ll_place(&a, span), self.ll_place(&b, span));
             let at = |p: &Place| Ex::new(ExK::Addr(p.clone()), 16, false);
-            let eq = self.fcall("__cx_eq", vec![at(&pa), at(&pb)], CTy::Int(8, false), span)?.ex;
+            let eq = self.fcall("__cx_eq", vec![at(&pa), at(&pb)], CTy::Int(8, false, Kind::Std), span)?.ex;
             return Some(self.bool_val(if op == BinOp::Eq { eq } else { not_b(eq) }));
         }
         if a.ty.is_float() {

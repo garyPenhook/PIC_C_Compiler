@@ -327,7 +327,7 @@ static float wcstof(const wchar_t *s, wchar_t **end)
     __wcs_end(end, s, skip, text, stop);
     return v;
 }
-#define wcstod(s, end) wcstof(s, end)
+#define wcstod(s, end) ((double)wcstof(s, end))
 
 /* -- output and time ----------------------------------------------------------------------------------------------- */
 

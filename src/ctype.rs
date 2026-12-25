@@ -9,15 +9,87 @@ use backend::ir::{BinKind, CmpKind, Ex, ExK, Place, VarId, mask};
 use backend::types::Ty;
 use std::rc::Rc;
 
+/// Which of the C types that share a representation a type is: plain `char` or `signed char`/`unsigned char`, `short` or
+/// `int`, `float`, `double` or `long double`. `==` never looks at it, so the code generated is the same whichever it is;
+/// only diagnostics and `_Generic` ask, through `distinct`.
+#[derive(Clone, Copy, Debug)]
+pub enum Kind {
+    /// The one of its representation that needs no mark: `signed char`, `unsigned char`, `int`, `long`, `float`.
+    Std,
+    PlainChar,
+    Short,
+    Double,
+    LongDouble,
+}
+
+impl PartialEq for Kind {
+    fn eq(&self, _: &Kind) -> bool {
+        true
+    }
+}
+
+impl Kind {
+    /// The floating types in the order of their conversion rank (C99 6.3.1.8).
+    fn float_rank(self) -> u8 {
+        match self {
+            Kind::Double => 1,
+            Kind::LongDouble => 2,
+            _ => 0,
+        }
+    }
+}
+
+/// Whether two types that `==` and `compatible` take as one, because they share a representation, are different types in C.
+pub fn distinct(a: &CTy, b: &CTy) -> bool {
+    differ(a, b, &mut Vec::new())
+}
+
+/// The names of two distinct types for a message: their own, or where those read alike (two function types, or pointers to
+/// them), of the first parts of them that differ.
+pub fn names_of_difference(a: &CTy, b: &CTy) -> (String, String) {
+    let (x, y) = (a.name(), b.name());
+    // of two function types it is the return type or parameter that says something
+    if x != y && !matches!((a, b), (CTy::Func(_), CTy::Func(_))) {
+        return (x, y);
+    }
+    let parts: Vec<(&CTy, &CTy)> = match (a, b) {
+        (CTy::Array(p, _), CTy::Array(q, _)) | (CTy::Ptr(p, _), CTy::Ptr(q, _)) => vec![(p, q)],
+        (CTy::Func(f), CTy::Func(g)) => std::iter::once((&f.ret, &g.ret)).chain(f.params.iter().zip(&g.params)).collect(),
+        _ => vec![],
+    };
+    parts.into_iter().find(|(p, q)| distinct(p, q)).map_or((x, y), |(p, q)| names_of_difference(p, q))
+}
+
+fn differ(a: &CTy, b: &CTy, seen: &mut Vec<(usize, usize)>) -> bool {
+    match (a, b) {
+        (CTy::Int(_, _, x), CTy::Int(_, _, y)) | (CTy::Float(x), CTy::Float(y)) => std::mem::discriminant(x) != std::mem::discriminant(y),
+        (CTy::Array(x, _), CTy::Array(y, _)) | (CTy::Ptr(x, _), CTy::Ptr(y, _)) => differ(x, y, seen),
+        (CTy::Func(x), CTy::Func(y)) => {
+            differ(&x.ret, &y.ret, seen)
+                || !x.unspecified && !y.unspecified && x.params.iter().zip(&y.params).any(|(p, q)| differ(p, q, seen))
+        }
+        (CTy::Agg(x), CTy::Agg(y)) if x.id != y.id && !seen.contains(&(x.id, y.id)) => {
+            seen.push((x.id, y.id));
+            let (dx, dy) = (x.def.borrow(), y.def.borrow());
+            match (dx.as_ref(), dy.as_ref()) {
+                (Some(dx), Some(dy)) => dx.members.iter().zip(&dy.members).any(|(m, n)| differ(&m.ty, &n.ty, seen)),
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum CTy {
     Void,
     Bool,
-    /// IEEE 754 single precision, 32 bits: `float`, and also `double` and `long double`, as in XC8. It is held as its bit
+    /// IEEE 754 single precision, 32 bits: `float`, and also `double` and `long double`, as in XC8 (the `Kind` says which
+    /// was written). It is held as its bit
     /// pattern in an unsigned 32-bit value; arithmetic and conversions are calls of the library in `include/__float.h`.
-    Float,
-    /// Width in bits (8, 16 or 32) and signedness.
-    Int(u8, bool),
+    Float(Kind),
+    /// Width in bits (8, 16, 24 or 32), signedness, and which C type of that representation it is.
+    Int(u8, bool, Kind),
     /// `_BitInt(N)` (C23): exactly N value bits (N up to `BITINT_MAX`) and signedness. It is held in the smallest of 8, 16, 24
     /// and 32 bits that has room (`bitint_container`), always as the value, sign-extended or zero-extended; arithmetic is
     /// done in that container and wrapped to N bits (ADR 0013). It is not promoted, and is a type of its own.
@@ -119,8 +191,8 @@ pub fn debug_type(ty: &CTy, seen: &mut HashMap<usize, Arc<DType>>) -> Option<Arc
     Some(Arc::new(match ty {
         CTy::Void | CTy::Func(_) => return None,
         CTy::Bool => DType::base("_Bool", 1, dwarf::ENC_BOOL),
-        CTy::Float => DType::base("float", 4, dwarf::ENC_FLOAT),
-        CTy::Int(w, signed) => DType::int(u32::from(*w) / 8, *signed),
+        CTy::Float(_) => DType::base("float", 4, dwarf::ENC_FLOAT),
+        CTy::Int(w, signed, _) => DType::int(u32::from(*w) / 8, *signed),
         CTy::BitInt(n, signed) => DType::int(u32::from(bitint_container(*n)) / 8, *signed),
         CTy::Array(e, Len::Known(n)) => DType::Array(debug_type(e, seen)?, *n),
         CTy::Array(..) => return None,
@@ -317,10 +389,10 @@ pub fn bitint_container(n: u8) -> u8 {
     n.div_ceil(8) * 8
 }
 
-pub const INT: CTy = CTy::Int(16, true);
-pub const UINT: CTy = CTy::Int(16, false);
-pub const LONG: CTy = CTy::Int(32, true);
-pub const ULONG: CTy = CTy::Int(32, false);
+pub const INT: CTy = CTy::Int(16, true, Kind::Std);
+pub const UINT: CTy = CTy::Int(16, false, Kind::Std);
+pub const LONG: CTy = CTy::Int(32, true, Kind::Std);
+pub const ULONG: CTy = CTy::Int(32, false, Kind::Std);
 
 thread_local! {
     static LL_TYPES: [CTy; 2] = [ll_type(true), ll_type(false)];
@@ -375,6 +447,14 @@ impl CTy {
     pub fn is_ll(&self) -> bool {
         matches!(self, CTy::Agg(a) if a.ll.is_some())
     }
+    /// Plain `char`, which is signed or not as `-fsigned-char` says and is the same type either way.
+    pub fn plain_char(signed: bool) -> CTy {
+        CTy::Int(8, signed, Kind::PlainChar)
+    }
+    /// The element type of a narrow string literal: plain `char`, or for C23's `u8""` `char8_t`, which is `unsigned char`.
+    pub fn string_elem(unsigned_char: bool, utf8: bool) -> CTy {
+        if utf8 { CTy::Int(8, false, Kind::Std) } else { CTy::plain_char(!unsigned_char) }
+    }
     /// `_Complex`.
     pub fn complex() -> CTy {
         COMPLEX_TYPE.with(Clone::clone)
@@ -400,7 +480,7 @@ impl CTy {
     /// A `_BitInt` as the integer type of its container, which holds its value as it is; any other type as it is.
     pub fn container(&self) -> CTy {
         match self {
-            CTy::BitInt(n, s) => CTy::Int(bitint_container(*n), *s),
+            CTy::BitInt(n, s) => CTy::Int(bitint_container(*n), *s, Kind::Std),
             t => t.clone(),
         }
     }
@@ -432,7 +512,7 @@ impl CTy {
         }
     }
     pub fn is_float(&self) -> bool {
-        matches!(self, CTy::Float)
+        matches!(self, CTy::Float(_))
     }
     /// A structure with a flexible array member, or a union holding one.
     pub fn has_flexible(&self) -> bool {
@@ -473,8 +553,8 @@ impl CTy {
     pub fn width(&self) -> u8 {
         match self {
             CTy::Bool => 8,
-            CTy::Float => 32,
-            CTy::Int(w, _) => *w,
+            CTy::Float(_) => 32,
+            CTy::Int(w, _, _) => *w,
             CTy::BitInt(n, _) => bitint_container(*n),
             CTy::Agg(a) if a.ll.is_some() => 64,
             CTy::Ptr(..) if self.is_fnptr() => 8,
@@ -489,15 +569,15 @@ impl CTy {
         }
     }
     pub fn signed(&self) -> bool {
-        matches!(self, CTy::Int(_, true) | CTy::BitInt(_, true)) || matches!(self, CTy::Agg(a) if a.ll == Some(true))
+        matches!(self, CTy::Int(_, true, _) | CTy::BitInt(_, true)) || matches!(self, CTy::Agg(a) if a.ll == Some(true))
     }
     /// Bytes the object takes; `None` for an incomplete or function type.
     pub fn size(&self) -> Option<u32> {
         match self {
             CTy::Void | CTy::Func(_) => None,
             CTy::Bool => Some(1),
-            CTy::Float => Some(4),
-            CTy::Int(w, _) => Some(u32::from(*w) / 8),
+            CTy::Float(_) => Some(4),
+            CTy::Int(w, _, _) => Some(u32::from(*w) / 8),
             CTy::BitInt(n, _) => Some(u32::from(bitint_container(*n)) / 8),
             CTy::Array(e, Len::Known(n)) => Some(e.size()? * n),
             CTy::Array(..) => None,
@@ -543,8 +623,8 @@ impl CTy {
     pub fn ir(&self) -> Ty {
         match self {
             CTy::Bool => Ty::Int(8, false),
-            CTy::Float => Ty::Int(32, false),
-            CTy::Int(w, s) => Ty::Int(*w, *s),
+            CTy::Float(_) => Ty::Int(32, false),
+            CTy::Int(w, s, _) => Ty::Int(*w, *s),
             CTy::BitInt(n, s) => Ty::Int(bitint_container(*n), *s),
             CTy::Array(e, n) => Ty::Array(Box::new(e.ir()), if let Len::Known(n) = n { *n } else { 0 }),
             CTy::Ptr(..) => Ty::Int(self.width(), false),
@@ -561,14 +641,19 @@ impl CTy {
         match self {
             CTy::Void => "void".into(),
             CTy::Bool => "_Bool".into(),
-            CTy::Float => "float".into(),
-            CTy::Int(8, false) => "unsigned char".into(),
-            CTy::Int(8, true) => "signed char".into(),
-            CTy::Int(16, true) => "int".into(),
-            CTy::Int(16, false) => "unsigned int".into(),
-            CTy::Int(32, true) => "long".into(),
-            CTy::Int(32, false) => "unsigned long".into(),
-            CTy::Int(w, s) => format!("{}int{w}", if *s { "" } else { "u" }),
+            CTy::Float(Kind::Double) => "double".into(),
+            CTy::Float(Kind::LongDouble) => "long double".into(),
+            CTy::Float(_) => "float".into(),
+            CTy::Int(8, _, Kind::PlainChar) => "char".into(),
+            CTy::Int(16, true, Kind::Short) => "short".into(),
+            CTy::Int(16, false, Kind::Short) => "unsigned short".into(),
+            CTy::Int(8, false, _) => "unsigned char".into(),
+            CTy::Int(8, true, _) => "signed char".into(),
+            CTy::Int(16, true, _) => "int".into(),
+            CTy::Int(16, false, _) => "unsigned int".into(),
+            CTy::Int(32, true, _) => "long".into(),
+            CTy::Int(32, false, _) => "unsigned long".into(),
+            CTy::Int(w, s, _) => format!("{}int{w}", if *s { "" } else { "u" }),
             CTy::BitInt(n, s) => format!("{}_BitInt({n})", if *s { "" } else { "unsigned " }),
             CTy::Array(e, Len::Known(n)) => format!("{}[{n}]", e.name()),
             CTy::Array(e, Len::Unknown) => format!("{}[]", e.name()),
@@ -611,7 +696,9 @@ impl CTy {
 pub fn promote(t: &CTy) -> CTy {
     match t {
         CTy::Bool => INT,
-        CTy::Int(w, _) if *w < 16 => INT,
+        CTy::Int(w, _, _) if *w < 16 => INT,
+        // `short` becomes `int`, whose values it has
+        CTy::Int(w, s, _) => CTy::Int(*w, *s, Kind::Std),
         t => t.clone(),
     }
 }
@@ -622,7 +709,10 @@ pub fn common(a: &CTy, b: &CTy) -> CTy {
         return CTy::complex();
     }
     if a.is_float() || b.is_float() {
-        return CTy::Float;
+        // the floating type of the higher rank (6.3.1.8)
+        let kind = |t: &CTy| if let CTy::Float(k) = t { *k } else { Kind::Std };
+        let (x, y) = (kind(a), kind(b));
+        return CTy::Float(if x.float_rank() >= y.float_rank() { x } else { y });
     }
     if a.is_ll() || b.is_ll() {
         // `long long` holds every value of the narrower types, so only an unsigned 64-bit operand makes it unsigned
@@ -659,9 +749,9 @@ pub fn field_storage(shift: u8, width: u8) -> u8 {
 /// wider one has its own type, `unsigned int` for 16 unsigned bits.
 pub fn field_value_ty(ty: &CTy, width: u8) -> CTy {
     match ty {
-        CTy::Int(_, s) if width <= 8 => CTy::Int(8, *s),
-        CTy::Int(..) if width < 16 => CTy::Int(16, true),
-        CTy::Int(_, s) if width == 16 => CTy::Int(16, *s),
+        CTy::Int(w, s, k) if width <= 8 => CTy::Int(8, *s, if *w == 8 { *k } else { Kind::Std }),
+        CTy::Int(..) if width < 16 => CTy::Int(16, true, Kind::Std),
+        CTy::Int(_, s, k) if width == 16 => CTy::Int(16, *s, *k),
         t => t.clone(),
     }
 }
@@ -837,10 +927,10 @@ mod tests {
 
     #[test]
     fn promotions_and_common_types() {
-        assert_eq!(promote(&CTy::Int(8, false)), INT);
+        assert_eq!(promote(&CTy::Int(8, false, Kind::Std)), INT);
         assert_eq!(promote(&CTy::Bool), INT);
         assert_eq!(promote(&UINT), UINT);
-        assert_eq!(common(&CTy::Int(8, false), &CTy::Int(8, true)), INT);
+        assert_eq!(common(&CTy::Int(8, false, Kind::Std), &CTy::Int(8, true, Kind::Std)), INT);
         assert_eq!(common(&UINT, &INT), UINT);
         assert_eq!(common(&LONG, &UINT), LONG);
         assert_eq!(common(&ULONG, &INT), ULONG);

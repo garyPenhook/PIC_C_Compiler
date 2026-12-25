@@ -101,6 +101,7 @@ _STDBIT_DERIVED(ull, unsigned long long, 64)
 #define _STDBIT_GENERIC(name, x) \
     _Generic((x), \
         unsigned char: stdc_##name##_uc, \
+        unsigned short: stdc_##name##_us, \
         unsigned int: stdc_##name##_ui, \
         unsigned long: stdc_##name##_ul, \
         unsigned long long: stdc_##name##_ull)(x)

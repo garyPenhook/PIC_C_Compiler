@@ -1,5 +1,6 @@
 /* <math.h> (C99 7.12). `float`, `double` and `long double` are all IEEE 754 single precision (DIALECT.md), so each
-   function is written once, under its `double` name, and the `f` and `l` names are the same function.
+   function is written once, under its `double` name. The `f` and `l` names have their own types, and a call of one is a
+   call of that function: their macros add nothing to the code. The function of such a name is there for `&sinf`.
 
    There are no subnormal numbers: one given as an argument is read as zero, and a result too small for a normal number is
    zero. A domain error sets `errno` to EDOM and returns a NaN; a pole or an overflow sets ERANGE and returns an infinity;
@@ -16,7 +17,7 @@ static int __errno_value;
 #endif
 
 typedef float float_t;
-typedef float double_t;
+typedef double double_t;
 
 /* the 32 bits of a `float`, which the functions work on */
 typedef unsigned long __m_u32;
@@ -114,18 +115,18 @@ static float __m_underflow(__m_u32 sign)
 
 /* ---- sign, neighbours, comparisons ------------------------------------------------------------------------------- */
 
-static float fabs(float x) { return __m_f(__m_u(x) & __M_ABS); }
+static double fabs(double x) { return __m_f(__m_u(x) & __M_ABS); }
 
-static float copysign(float x, float y) { return __m_f((__m_u(x) & __M_ABS) | (__m_u(y) & __M_SIGN)); }
+static double copysign(double x, double y) { return __m_f((__m_u(x) & __M_ABS) | (__m_u(y) & __M_SIGN)); }
 
-static float nan(const char *tag)
+static double nan(const char *tag)
 {
     (void)tag;
     return NAN;
 }
 
 /* the next number after x towards y; the numbers next to zero are the smallest normal ones */
-static float nextafter(float x, float y)
+static double nextafter(double x, double y)
 {
     __m_u32 u = __m_u(x), a = u & __M_ABS, v = __m_u(y);
     if (a > __M_EXP || (v & __M_ABS) > __M_EXP)
@@ -148,7 +149,7 @@ static float nextafter(float x, float y)
     return __m_f(u);
 }
 
-static float fmax(float x, float y)
+static double fmax(double x, double y)
 {
     if (__m_isnan(x))
         return y;
@@ -159,7 +160,7 @@ static float fmax(float x, float y)
     return x > y ? x : y;
 }
 
-static float fmin(float x, float y)
+static double fmin(double x, double y)
 {
     if (__m_isnan(x))
         return y;
@@ -170,7 +171,7 @@ static float fmin(float x, float y)
     return x < y ? x : y;
 }
 
-static float fdim(float x, float y)
+static double fdim(double x, double y)
 {
     float r;
     if (__m_isnan(x) || __m_isnan(y))
@@ -188,7 +189,7 @@ static float fdim(float x, float y)
 /* the fraction bits of a magnitude below 2^23; for one below 1 all of it is fraction and this is not asked */
 #define __M_FRACTION(e) (__M_MANT >> ((e) - 127))
 
-static float trunc(float x)
+static double trunc(double x)
 {
     __m_u32 u = __m_u(x);
     int e = (int)((u >> 23) & 0xFF);
@@ -199,7 +200,7 @@ static float trunc(float x)
     return __m_f(u & ~__M_FRACTION(e));
 }
 
-static float floor(float x)
+static double floor(double x)
 {
     __m_u32 u = __m_u(x);
     int e = (int)((u >> 23) & 0xFF);
@@ -218,13 +219,13 @@ static float floor(float x)
     return __m_f(u);
 }
 
-static float ceil(float x)
+static double ceil(double x)
 {
     return -floor(-x);
 }
 
 /* to the nearest, halves away from zero */
-static float round(float x)
+static double round(double x)
 {
     __m_u32 u = __m_u(x);
     int e = (int)((u >> 23) & 0xFF);
@@ -239,7 +240,7 @@ static float round(float x)
 }
 
 /* to the nearest, halves to even: the rounding the arithmetic uses */
-static float rint(float x)
+static double rint(double x)
 {
     __m_u32 u = __m_u(x), f, half;
     int e = (int)((u >> 23) & 0xFF);
@@ -258,7 +259,7 @@ static float rint(float x)
     return __m_f(u);
 }
 
-static float nearbyint(float x) { return rint(x); }
+static double nearbyint(double x) { return rint(x); }
 
 /* the whole number `x` as a `long`, with a domain error when it does not fit */
 static long __m_tolong(float x)
@@ -270,8 +271,8 @@ static long __m_tolong(float x)
     return (long)x;
 }
 
-static long lrint(float x) { return __m_tolong(rint(x)); }
-static long lround(float x) { return __m_tolong(round(x)); }
+static long lrint(double x) { return __m_tolong(rint(x)); }
+static long lround(double x) { return __m_tolong(round(x)); }
 
 static long long __m_tollong(float x)
 {
@@ -282,12 +283,12 @@ static long long __m_tollong(float x)
     return (long long)x;
 }
 
-static long long llrint(float x) { return __m_tollong(rint(x)); }
-static long long llround(float x) { return __m_tollong(round(x)); }
+static long long llrint(double x) { return __m_tollong(rint(x)); }
+static long long llround(double x) { return __m_tollong(round(x)); }
 
 /* ---- taking a number apart and putting it together ---------------------------------------------------------------- */
 
-static float frexp(float x, int *exp)
+static double frexp(double x, int *exp)
 {
     __m_u32 u = __m_u(x);
     int e = (int)((u >> 23) & 0xFF);
@@ -323,7 +324,7 @@ static float __m_scale(float x, long n)
     return __m_f(s);
 }
 
-static float scalbln(float x, long n)
+static double scalbln(double x, long n)
 {
     float r = __m_scale(x, n);
     if (__m_isfinite(x) && x != 0.0f) {
@@ -333,10 +334,10 @@ static float scalbln(float x, long n)
     return r;
 }
 
-static float scalbn(float x, int n) { return scalbln(x, n); }
-static float ldexp(float x, int n) { return scalbln(x, n); }
+static double scalbn(double x, int n) { return scalbln(x, n); }
+static double ldexp(double x, int n) { return scalbln(x, n); }
 
-static int ilogb(float x)
+static int ilogb(double x)
 {
     __m_u32 a = __m_u(x) & __M_ABS;
     if (a > __M_EXP) {
@@ -354,7 +355,7 @@ static int ilogb(float x)
     return (int)(a >> 23) - 127;
 }
 
-static float logb(float x)
+static double logb(double x)
 {
     __m_u32 a = __m_u(x) & __M_ABS;
     if (a > __M_EXP)
@@ -366,7 +367,7 @@ static float logb(float x)
     return (float)((int)(a >> 23) - 127);
 }
 
-static float modf(float x, float *whole)
+static double modf(double x, double *whole)
 {
     float w;
     if (__m_isinf(x)) {
@@ -414,7 +415,7 @@ static float __m_mod(__m_u32 x, __m_u32 y, unsigned char *q)
     return __m_f(((__m_u32)ex << 23) | (mx & __M_MANT));
 }
 
-static float fmod(float x, float y)
+static double fmod(double x, double y)
 {
     __m_u32 u = __m_u(x), a = u & __M_ABS, b = __m_u(y) & __M_ABS;
     unsigned char q;
@@ -430,7 +431,7 @@ static float fmod(float x, float y)
 }
 
 /* x - n * y with n the whole number nearest to x / y, ties to even; *quo gets the sign of x / y and the low 7 bits of |n| */
-static float remquo(float x, float y, int *quo)
+static double remquo(double x, double y, int *quo)
 {
     __m_u32 u = __m_u(x), v = __m_u(y), a = u & __M_ABS, b = v & __M_ABS, s = u & __M_SIGN;
     unsigned char q = 0;
@@ -472,7 +473,7 @@ static float remquo(float x, float y, int *quo)
     return __m_f(__m_u(r) ^ s);
 }
 
-static float remainder(float x, float y)
+static double remainder(double x, double y)
 {
     int q;
     return remquo(x, y, &q);
@@ -517,7 +518,7 @@ static float __m_fastsum(float a, float b, float *e)
 /* ---- roots -------------------------------------------------------------------------------------------------------- */
 
 /* correctly rounded: the root of the mantissa, one bit at a time */
-static float sqrt(float x)
+static double sqrt(double x)
 {
     __m_u32 u = __m_u(x), m, q = 0, rem = 0;
     int e = (int)((u >> 23) & 0xFF);
@@ -561,7 +562,7 @@ static float sqrt(float x)
     return __m_f(((__m_u32)(e / 2 + 126) << 23) + q);
 }
 
-static float cbrt(float x)
+static double cbrt(double x)
 {
     __m_u32 u = __m_u(x), a = u & __M_ABS;
     float v, y, p, pe, q, qe, r;
@@ -586,7 +587,7 @@ static float cbrt(float x)
     return __m_f(__m_u(y) | (u & __M_SIGN));
 }
 
-static float hypot(float x, float y)
+static double hypot(double x, double y)
 {
     __m_u32 a = __m_u(x) & __M_ABS, b = __m_u(y) & __M_ABS, t;
     float p, pe, q, qe, s, se, r;
@@ -622,7 +623,7 @@ static float hypot(float x, float y)
 
 /* ---- fused multiply and add: the product exactly, added to z, rounded once ----------------------------------------- */
 
-static float fma(float x, float y, float z)
+static double fma(double x, double y, double z)
 {
     __m_u32 a = __m_u(x), b = __m_u(y), c = __m_u(z), sp, sc, hi, lo, mid, ph, pl, ch, cl, t, tl;
     int ea = (int)((a >> 23) & 0xFF), eb = (int)((b >> 23) & 0xFF), ec = (int)((c >> 23) & 0xFF), e, d;
@@ -770,7 +771,7 @@ static float __m_expsum(float hi, float lo, __m_u32 sign)
     return __m_expscale(__m_expk(s, t - (s - r)), n, sign);
 }
 
-static float exp(float x)
+static double exp(double x)
 {
     __m_u32 u = __m_u(x), a = u & __M_ABS;
     if (a >= __M_EXP)                    /* a NaN or an infinity */
@@ -778,7 +779,7 @@ static float exp(float x)
     return __m_expsum(x, 0.0f, 0);
 }
 
-static float exp2(float x)
+static double exp2(double x)
 {
     float k, r, hi, lo;
     if (__m_isnan(x))
@@ -796,7 +797,7 @@ static float exp2(float x)
     return __m_expscale(__m_expk(hi, lo), (int)k, 0);
 }
 
-static float expm1(float x)
+static double expm1(double x)
 {
     float z, p;
     if (__m_isnan(x))
@@ -856,7 +857,7 @@ static unsigned char __m_logbad(float x, float *y)
     return 1;
 }
 
-static float log(float x)
+static double log(double x)
 {
     float f, hi, lo, k, y;
     if (__m_logbad(x, &y))
@@ -880,14 +881,14 @@ static float __m_logbase(float x, float bh, float bl, float kh, float kl)
     return s + (se + b);
 }
 
-static float log2(float x) { return __m_logbase(x, 1.44287109375f, -1.7605285393e-04f, 1.0f, 0.0f); }
+static double log2(double x) { return __m_logbase(x, 1.44287109375f, -1.7605285393e-04f, 1.0f, 0.0f); }
 
-static float log10(float x)
+static double log10(double x)
 {
     return __m_logbase(x, 0.434326171875f, -3.1689971701e-05f, 0.3010253906f, 4.605038981e-06f);
 }
 
-static float log1p(float x)
+static double log1p(double x)
 {
     float s, c, f, hi, lo, k;
     if (__m_isnan(x))
@@ -948,7 +949,7 @@ static unsigned char __m_whole(float y)
     return (a >> (150 - e)) & 1 || e == 127 ? 1 : 2;
 }
 
-static float pow(float x, float y)
+static double pow(double x, double y)
 {
     __m_u32 u = __m_u(x), v = __m_u(y), a = u & __M_ABS, b = v & __M_ABS, sign = 0;
     float hi, lo, t, te, th, tl;
@@ -1139,7 +1140,7 @@ static float __m_sinq(__m_u32 a, unsigned char q0)
     return (q & 2) ? -y : y;
 }
 
-static float sin(float x)
+static double sin(double x)
 {
     __m_u32 u = __m_u(x), a = u & __M_ABS;
     if (a >= __M_EXP)
@@ -1150,7 +1151,7 @@ static float sin(float x)
     return __m_sinq(a, u & __M_SIGN ? 2 : 0);
 }
 
-static float cos(float x)
+static double cos(double x)
 {
     __m_u32 a = __m_u(x) & __M_ABS;
     if (a >= __M_EXP)
@@ -1158,7 +1159,7 @@ static float cos(float x)
     return __m_sinq(a, 1);
 }
 
-static float tan(float x)
+static double tan(double x)
 {
     __m_u32 u = __m_u(x), a = u & __M_ABS;
     float r, rl, s, c, y;
@@ -1205,14 +1206,14 @@ static float __m_atank(float t)
     return t + __m_atanp(t);
 }
 
-static float atan(float x)
+static double atan(double x)
 {
     if (__m_isnan(x))
         return x;
     return copysign(__m_atank(fabs(x)), x);
 }
 
-static float atan2(float y, float x)
+static double atan2(double y, double x)
 {
     float ax = fabs(x), ay = fabs(y), a;
     if (__m_isnan(x) || __m_isnan(y))
@@ -1248,7 +1249,7 @@ static float __m_asinhalf(float a, float *c)
     return s;
 }
 
-static float asin(float x)
+static double asin(double x)
 {
     float a = fabs(x), s, c, y;
     if (__m_isnan(x))
@@ -1262,7 +1263,7 @@ static float asin(float x)
     return copysign(y, x);
 }
 
-static float acos(float x)
+static double acos(double x)
 {
     float a = fabs(x), s, c, w;
     if (__m_isnan(x))
@@ -1280,7 +1281,7 @@ static float acos(float x)
 
 /* ---- hyperbolic functions ------------------------------------------------------------------------------------------ */
 
-static float sinh(float x)
+static double sinh(double x)
 {
     float a = fabs(x), t, y;
     if (!__m_isfinite(x))
@@ -1300,7 +1301,7 @@ static float sinh(float x)
     return copysign(y, x);
 }
 
-static float cosh(float x)
+static double cosh(double x)
 {
     float a = fabs(x), t;
     if (!__m_isfinite(x))
@@ -1320,7 +1321,7 @@ static float cosh(float x)
     return __m_range(0);
 }
 
-static float tanh(float x)
+static double tanh(double x)
 {
     float a = fabs(x), t, y;
     if (__m_isnan(x))
@@ -1339,7 +1340,7 @@ static float tanh(float x)
     return copysign(y, x);
 }
 
-static float asinh(float x)
+static double asinh(double x)
 {
     float a = fabs(x), y;
     if (!__m_isfinite(x) || a < 0.000244140625f)
@@ -1351,7 +1352,7 @@ static float asinh(float x)
     return copysign(y, x);
 }
 
-static float acosh(float x)
+static double acosh(double x)
 {
     float t;
     if (__m_isnan(x))
@@ -1364,7 +1365,7 @@ static float acosh(float x)
     return log1p(t + sqrt(t * t + 2.0f * t));
 }
 
-static float atanh(float x)
+static double atanh(double x)
 {
     float a = fabs(x), y;
     if (__m_isnan(x))
@@ -1411,7 +1412,7 @@ static float __m_erfck(float a)
     return __m_expsum(-h, -l, 0) * (p * u);
 }
 
-static float erf(float x)
+static double erf(double x)
 {
     float a = fabs(x), y;
     if (__m_isnan(x))
@@ -1424,7 +1425,7 @@ static float erf(float x)
     return copysign(y, x);
 }
 
-static float erfc(float x)
+static double erfc(double x)
 {
     float a = fabs(x), y;
     if (__m_isnan(x))
@@ -1455,7 +1456,7 @@ static float __m_lg1(float t)
 
 /* Gamma(x), 0 < x < 36 or a negative non-integer above -42, as the product of Gamma(1 + t) and the steps to x, kept to
    twice the precision */
-static float tgamma(float x)
+static double tgamma(double x)
 {
     float t, g, p, pl, e, v;
     __m_u32 u = __m_u(x), a = u & __M_ABS;
@@ -1583,7 +1584,7 @@ static float __m_lgpos(float x)
     return h + (l + (0.41893854737281799f + t * (0.083333335816860199f - t * t * 0.0027777778450399637f)));
 }
 
-static float lgamma(float x)
+static double lgamma(double x)
 {
     float a = fabs(x);
     if (__m_isnan(x))
@@ -1602,120 +1603,248 @@ static float lgamma(float x)
 
 /* ---- the names for `float` and `long double` ------------------------------------------------------------------------ */
 
-#define acosf acos
-#define acosl acos
-#define asinf asin
-#define asinl asin
-#define atanf atan
-#define atanl atan
-#define atan2f atan2
-#define atan2l atan2
-#define cosf cos
-#define cosl cos
-#define sinf sin
-#define sinl sin
-#define tanf tan
-#define tanl tan
-#define acoshf acosh
-#define acoshl acosh
-#define asinhf asinh
-#define asinhl asinh
-#define atanhf atanh
-#define atanhl atanh
-#define coshf cosh
-#define coshl cosh
-#define sinhf sinh
-#define sinhl sinh
-#define tanhf tanh
-#define tanhl tanh
-#define expf exp
-#define expl exp
-#define exp2f exp2
-#define exp2l exp2
-#define expm1f expm1
-#define expm1l expm1
-#define frexpf frexp
-#define frexpl frexp
-#define ilogbf ilogb
-#define ilogbl ilogb
-#define ldexpf ldexp
-#define ldexpl ldexp
-#define logf log
-#define logl log
-#define log10f log10
-#define log10l log10
-#define log1pf log1p
-#define log1pl log1p
-#define log2f log2
-#define log2l log2
-#define logbf logb
-#define logbl logb
-#define modff modf
-#define modfl modf
-#define scalbnf scalbn
-#define scalbnl scalbn
-#define scalblnf scalbln
-#define scalblnl scalbln
-#define cbrtf cbrt
-#define cbrtl cbrt
-#define fabsf fabs
-#define fabsl fabs
-#define hypotf hypot
-#define hypotl hypot
-#define powf pow
-#define powl pow
-#define sqrtf sqrt
-#define sqrtl sqrt
-#define erff erf
-#define erfl erf
-#define erfcf erfc
-#define erfcl erfc
-#define lgammaf lgamma
-#define lgammal lgamma
-#define tgammaf tgamma
-#define tgammal tgamma
-#define ceilf ceil
-#define ceill ceil
-#define floorf floor
-#define floorl floor
-#define nearbyintf nearbyint
-#define nearbyintl nearbyint
-#define rintf rint
-#define rintl rint
-#define lrintf lrint
-#define lrintl lrint
-#define llrintf llrint
-#define llrintl llrint
-#define roundf round
-#define roundl round
-#define lroundf lround
-#define lroundl lround
-#define llroundf llround
-#define llroundl llround
-#define truncf trunc
-#define truncl trunc
-#define fmodf fmod
-#define fmodl fmod
-#define remainderf remainder
-#define remainderl remainder
-#define remquof remquo
-#define remquol remquo
-#define copysignf copysign
-#define copysignl copysign
-#define nanf nan
-#define nanl nan
-#define nextafterf nextafter
-#define nextafterl nextafter
+static float acosf(float x) { return (float)(acos)(x); }
+#define acosf(x) ((float)(acos)((float)(x)))
+static long double acosl(long double x) { return (long double)(acos)(x); }
+#define acosl(x) ((long double)(acos)((long double)(x)))
+static float asinf(float x) { return (float)(asin)(x); }
+#define asinf(x) ((float)(asin)((float)(x)))
+static long double asinl(long double x) { return (long double)(asin)(x); }
+#define asinl(x) ((long double)(asin)((long double)(x)))
+static float atanf(float x) { return (float)(atan)(x); }
+#define atanf(x) ((float)(atan)((float)(x)))
+static long double atanl(long double x) { return (long double)(atan)(x); }
+#define atanl(x) ((long double)(atan)((long double)(x)))
+static float atan2f(float y, float x) { return (float)(atan2)(y, x); }
+#define atan2f(y, x) ((float)(atan2)((float)(y), (float)(x)))
+static long double atan2l(long double y, long double x) { return (long double)(atan2)(y, x); }
+#define atan2l(y, x) ((long double)(atan2)((long double)(y), (long double)(x)))
+static float cosf(float x) { return (float)(cos)(x); }
+#define cosf(x) ((float)(cos)((float)(x)))
+static long double cosl(long double x) { return (long double)(cos)(x); }
+#define cosl(x) ((long double)(cos)((long double)(x)))
+static float sinf(float x) { return (float)(sin)(x); }
+#define sinf(x) ((float)(sin)((float)(x)))
+static long double sinl(long double x) { return (long double)(sin)(x); }
+#define sinl(x) ((long double)(sin)((long double)(x)))
+static float tanf(float x) { return (float)(tan)(x); }
+#define tanf(x) ((float)(tan)((float)(x)))
+static long double tanl(long double x) { return (long double)(tan)(x); }
+#define tanl(x) ((long double)(tan)((long double)(x)))
+static float acoshf(float x) { return (float)(acosh)(x); }
+#define acoshf(x) ((float)(acosh)((float)(x)))
+static long double acoshl(long double x) { return (long double)(acosh)(x); }
+#define acoshl(x) ((long double)(acosh)((long double)(x)))
+static float asinhf(float x) { return (float)(asinh)(x); }
+#define asinhf(x) ((float)(asinh)((float)(x)))
+static long double asinhl(long double x) { return (long double)(asinh)(x); }
+#define asinhl(x) ((long double)(asinh)((long double)(x)))
+static float atanhf(float x) { return (float)(atanh)(x); }
+#define atanhf(x) ((float)(atanh)((float)(x)))
+static long double atanhl(long double x) { return (long double)(atanh)(x); }
+#define atanhl(x) ((long double)(atanh)((long double)(x)))
+static float coshf(float x) { return (float)(cosh)(x); }
+#define coshf(x) ((float)(cosh)((float)(x)))
+static long double coshl(long double x) { return (long double)(cosh)(x); }
+#define coshl(x) ((long double)(cosh)((long double)(x)))
+static float sinhf(float x) { return (float)(sinh)(x); }
+#define sinhf(x) ((float)(sinh)((float)(x)))
+static long double sinhl(long double x) { return (long double)(sinh)(x); }
+#define sinhl(x) ((long double)(sinh)((long double)(x)))
+static float tanhf(float x) { return (float)(tanh)(x); }
+#define tanhf(x) ((float)(tanh)((float)(x)))
+static long double tanhl(long double x) { return (long double)(tanh)(x); }
+#define tanhl(x) ((long double)(tanh)((long double)(x)))
+static float expf(float x) { return (float)(exp)(x); }
+#define expf(x) ((float)(exp)((float)(x)))
+static long double expl(long double x) { return (long double)(exp)(x); }
+#define expl(x) ((long double)(exp)((long double)(x)))
+static float exp2f(float x) { return (float)(exp2)(x); }
+#define exp2f(x) ((float)(exp2)((float)(x)))
+static long double exp2l(long double x) { return (long double)(exp2)(x); }
+#define exp2l(x) ((long double)(exp2)((long double)(x)))
+static float expm1f(float x) { return (float)(expm1)(x); }
+#define expm1f(x) ((float)(expm1)((float)(x)))
+static long double expm1l(long double x) { return (long double)(expm1)(x); }
+#define expm1l(x) ((long double)(expm1)((long double)(x)))
+static float frexpf(float x, int *exp) { return (float)(frexp)(x, exp); }
+#define frexpf(x, exp) ((float)(frexp)((float)(x), (exp)))
+static long double frexpl(long double x, int *exp) { return (long double)(frexp)(x, exp); }
+#define frexpl(x, exp) ((long double)(frexp)((long double)(x), (exp)))
+static int ilogbf(float x) { return (ilogb)(x); }
+#define ilogbf(x) ((ilogb)((float)(x)))
+static int ilogbl(long double x) { return (ilogb)(x); }
+#define ilogbl(x) ((ilogb)((long double)(x)))
+static float ldexpf(float x, int n) { return (float)(ldexp)(x, n); }
+#define ldexpf(x, n) ((float)(ldexp)((float)(x), (n)))
+static long double ldexpl(long double x, int n) { return (long double)(ldexp)(x, n); }
+#define ldexpl(x, n) ((long double)(ldexp)((long double)(x), (n)))
+static float logf(float x) { return (float)(log)(x); }
+#define logf(x) ((float)(log)((float)(x)))
+static long double logl(long double x) { return (long double)(log)(x); }
+#define logl(x) ((long double)(log)((long double)(x)))
+static float log10f(float x) { return (float)(log10)(x); }
+#define log10f(x) ((float)(log10)((float)(x)))
+static long double log10l(long double x) { return (long double)(log10)(x); }
+#define log10l(x) ((long double)(log10)((long double)(x)))
+static float log1pf(float x) { return (float)(log1p)(x); }
+#define log1pf(x) ((float)(log1p)((float)(x)))
+static long double log1pl(long double x) { return (long double)(log1p)(x); }
+#define log1pl(x) ((long double)(log1p)((long double)(x)))
+static float log2f(float x) { return (float)(log2)(x); }
+#define log2f(x) ((float)(log2)((float)(x)))
+static long double log2l(long double x) { return (long double)(log2)(x); }
+#define log2l(x) ((long double)(log2)((long double)(x)))
+static float logbf(float x) { return (float)(logb)(x); }
+#define logbf(x) ((float)(logb)((float)(x)))
+static long double logbl(long double x) { return (long double)(logb)(x); }
+#define logbl(x) ((long double)(logb)((long double)(x)))
+static float modff(float x, float *whole)
+{
+    double w;
+    float r = (float)(modf)(x, &w);
+    *whole = (float)w;
+    return r;
+}
+#define modff(x, whole) \
+    _Generic((whole), float *: (float)(modf)((float)(x), (double *)(whole)))
+static long double modfl(long double x, long double *whole)
+{
+    double w;
+    long double r = (long double)(modf)(x, &w);
+    *whole = (long double)w;
+    return r;
+}
+#define modfl(x, whole) \
+    _Generic((whole), long double *: (long double)(modf)((long double)(x), (double *)(whole)))
+static float scalbnf(float x, int n) { return (float)(scalbn)(x, n); }
+#define scalbnf(x, n) ((float)(scalbn)((float)(x), (n)))
+static long double scalbnl(long double x, int n) { return (long double)(scalbn)(x, n); }
+#define scalbnl(x, n) ((long double)(scalbn)((long double)(x), (n)))
+static float scalblnf(float x, long n) { return (float)(scalbln)(x, n); }
+#define scalblnf(x, n) ((float)(scalbln)((float)(x), (n)))
+static long double scalblnl(long double x, long n) { return (long double)(scalbln)(x, n); }
+#define scalblnl(x, n) ((long double)(scalbln)((long double)(x), (n)))
+static float cbrtf(float x) { return (float)(cbrt)(x); }
+#define cbrtf(x) ((float)(cbrt)((float)(x)))
+static long double cbrtl(long double x) { return (long double)(cbrt)(x); }
+#define cbrtl(x) ((long double)(cbrt)((long double)(x)))
+static float fabsf(float x) { return (float)(fabs)(x); }
+#define fabsf(x) ((float)(fabs)((float)(x)))
+static long double fabsl(long double x) { return (long double)(fabs)(x); }
+#define fabsl(x) ((long double)(fabs)((long double)(x)))
+static float hypotf(float x, float y) { return (float)(hypot)(x, y); }
+#define hypotf(x, y) ((float)(hypot)((float)(x), (float)(y)))
+static long double hypotl(long double x, long double y) { return (long double)(hypot)(x, y); }
+#define hypotl(x, y) ((long double)(hypot)((long double)(x), (long double)(y)))
+static float powf(float x, float y) { return (float)(pow)(x, y); }
+#define powf(x, y) ((float)(pow)((float)(x), (float)(y)))
+static long double powl(long double x, long double y) { return (long double)(pow)(x, y); }
+#define powl(x, y) ((long double)(pow)((long double)(x), (long double)(y)))
+static float sqrtf(float x) { return (float)(sqrt)(x); }
+#define sqrtf(x) ((float)(sqrt)((float)(x)))
+static long double sqrtl(long double x) { return (long double)(sqrt)(x); }
+#define sqrtl(x) ((long double)(sqrt)((long double)(x)))
+static float erff(float x) { return (float)(erf)(x); }
+#define erff(x) ((float)(erf)((float)(x)))
+static long double erfl(long double x) { return (long double)(erf)(x); }
+#define erfl(x) ((long double)(erf)((long double)(x)))
+static float erfcf(float x) { return (float)(erfc)(x); }
+#define erfcf(x) ((float)(erfc)((float)(x)))
+static long double erfcl(long double x) { return (long double)(erfc)(x); }
+#define erfcl(x) ((long double)(erfc)((long double)(x)))
+static float lgammaf(float x) { return (float)(lgamma)(x); }
+#define lgammaf(x) ((float)(lgamma)((float)(x)))
+static long double lgammal(long double x) { return (long double)(lgamma)(x); }
+#define lgammal(x) ((long double)(lgamma)((long double)(x)))
+static float tgammaf(float x) { return (float)(tgamma)(x); }
+#define tgammaf(x) ((float)(tgamma)((float)(x)))
+static long double tgammal(long double x) { return (long double)(tgamma)(x); }
+#define tgammal(x) ((long double)(tgamma)((long double)(x)))
+static float ceilf(float x) { return (float)(ceil)(x); }
+#define ceilf(x) ((float)(ceil)((float)(x)))
+static long double ceill(long double x) { return (long double)(ceil)(x); }
+#define ceill(x) ((long double)(ceil)((long double)(x)))
+static float floorf(float x) { return (float)(floor)(x); }
+#define floorf(x) ((float)(floor)((float)(x)))
+static long double floorl(long double x) { return (long double)(floor)(x); }
+#define floorl(x) ((long double)(floor)((long double)(x)))
+static float nearbyintf(float x) { return (float)(nearbyint)(x); }
+#define nearbyintf(x) ((float)(nearbyint)((float)(x)))
+static long double nearbyintl(long double x) { return (long double)(nearbyint)(x); }
+#define nearbyintl(x) ((long double)(nearbyint)((long double)(x)))
+static float rintf(float x) { return (float)(rint)(x); }
+#define rintf(x) ((float)(rint)((float)(x)))
+static long double rintl(long double x) { return (long double)(rint)(x); }
+#define rintl(x) ((long double)(rint)((long double)(x)))
+static long lrintf(float x) { return (lrint)(x); }
+#define lrintf(x) ((lrint)((float)(x)))
+static long lrintl(long double x) { return (lrint)(x); }
+#define lrintl(x) ((lrint)((long double)(x)))
+static long long llrintf(float x) { return (llrint)(x); }
+#define llrintf(x) ((llrint)((float)(x)))
+static long long llrintl(long double x) { return (llrint)(x); }
+#define llrintl(x) ((llrint)((long double)(x)))
+static float roundf(float x) { return (float)(round)(x); }
+#define roundf(x) ((float)(round)((float)(x)))
+static long double roundl(long double x) { return (long double)(round)(x); }
+#define roundl(x) ((long double)(round)((long double)(x)))
+static long lroundf(float x) { return (lround)(x); }
+#define lroundf(x) ((lround)((float)(x)))
+static long lroundl(long double x) { return (lround)(x); }
+#define lroundl(x) ((lround)((long double)(x)))
+static long long llroundf(float x) { return (llround)(x); }
+#define llroundf(x) ((llround)((float)(x)))
+static long long llroundl(long double x) { return (llround)(x); }
+#define llroundl(x) ((llround)((long double)(x)))
+static float truncf(float x) { return (float)(trunc)(x); }
+#define truncf(x) ((float)(trunc)((float)(x)))
+static long double truncl(long double x) { return (long double)(trunc)(x); }
+#define truncl(x) ((long double)(trunc)((long double)(x)))
+static float fmodf(float x, float y) { return (float)(fmod)(x, y); }
+#define fmodf(x, y) ((float)(fmod)((float)(x), (float)(y)))
+static long double fmodl(long double x, long double y) { return (long double)(fmod)(x, y); }
+#define fmodl(x, y) ((long double)(fmod)((long double)(x), (long double)(y)))
+static float remainderf(float x, float y) { return (float)(remainder)(x, y); }
+#define remainderf(x, y) ((float)(remainder)((float)(x), (float)(y)))
+static long double remainderl(long double x, long double y) { return (long double)(remainder)(x, y); }
+#define remainderl(x, y) ((long double)(remainder)((long double)(x), (long double)(y)))
+static float remquof(float x, float y, int *quo) { return (float)(remquo)(x, y, quo); }
+#define remquof(x, y, quo) ((float)(remquo)((float)(x), (float)(y), (quo)))
+static long double remquol(long double x, long double y, int *quo) { return (long double)(remquo)(x, y, quo); }
+#define remquol(x, y, quo) ((long double)(remquo)((long double)(x), (long double)(y), (quo)))
+static float copysignf(float x, float y) { return (float)(copysign)(x, y); }
+#define copysignf(x, y) ((float)(copysign)((float)(x), (float)(y)))
+static long double copysignl(long double x, long double y) { return (long double)(copysign)(x, y); }
+#define copysignl(x, y) ((long double)(copysign)((long double)(x), (long double)(y)))
+static float nanf(const char *tag) { return (float)(nan)(tag); }
+#define nanf(tag) ((float)(nan)((tag)))
+static long double nanl(const char *tag) { return (long double)(nan)(tag); }
+#define nanl(tag) ((long double)(nan)((tag)))
+static float nextafterf(float x, float y) { return (float)(nextafter)(x, y); }
+#define nextafterf(x, y) ((float)(nextafter)((float)(x), (float)(y)))
+static long double nextafterl(long double x, long double y) { return (long double)(nextafter)(x, y); }
+#define nextafterl(x, y) ((long double)(nextafter)((long double)(x), (long double)(y)))
 #define nexttoward nextafter
-#define nexttowardf nextafter
-#define nexttowardl nextafter
-#define fdimf fdim
-#define fdiml fdim
-#define fmaxf fmax
-#define fmaxl fmax
-#define fminf fmin
-#define fminl fmin
-#define fmaf fma
-#define fmal fma
+static float nexttowardf(float x, long double y) { return (float)(nextafter)(x, y); }
+#define nexttowardf(x, y) ((float)(nextafter)((float)(x), (long double)(y)))
+static long double nexttowardl(long double x, long double y) { return (long double)(nextafter)(x, y); }
+#define nexttowardl(x, y) ((long double)(nextafter)((long double)(x), (long double)(y)))
+static float fdimf(float x, float y) { return (float)(fdim)(x, y); }
+#define fdimf(x, y) ((float)(fdim)((float)(x), (float)(y)))
+static long double fdiml(long double x, long double y) { return (long double)(fdim)(x, y); }
+#define fdiml(x, y) ((long double)(fdim)((long double)(x), (long double)(y)))
+static float fmaxf(float x, float y) { return (float)(fmax)(x, y); }
+#define fmaxf(x, y) ((float)(fmax)((float)(x), (float)(y)))
+static long double fmaxl(long double x, long double y) { return (long double)(fmax)(x, y); }
+#define fmaxl(x, y) ((long double)(fmax)((long double)(x), (long double)(y)))
+static float fminf(float x, float y) { return (float)(fmin)(x, y); }
+#define fminf(x, y) ((float)(fmin)((float)(x), (float)(y)))
+static long double fminl(long double x, long double y) { return (long double)(fmin)(x, y); }
+#define fminl(x, y) ((long double)(fmin)((long double)(x), (long double)(y)))
+static float fmaf(float x, float y, float z) { return (float)(fma)(x, y, z); }
+#define fmaf(x, y, z) ((float)(fma)((float)(x), (float)(y), (float)(z)))
+static long double fmal(long double x, long double y, long double z) { return (long double)(fma)(x, y, z); }
+#define fmal(x, y, z) ((long double)(fma)((long double)(x), (long double)(y), (long double)(z)))
 
 #endif

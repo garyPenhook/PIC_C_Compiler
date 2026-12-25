@@ -1,5 +1,6 @@
 //! Tokens and the lexer (translation phases 1-3 of C99 5.1.1.2: line splicing, comments, tokens).
 
+use crate::ctype::Kind;
 use crate::ast::WKind;
 use backend::diag::{Diagnostics, Span};
 use std::collections::HashSet;
@@ -626,7 +627,8 @@ pub struct IntLit {
 
 pub enum Number {
     Int(IntLit),
-    Float(f32, bool),
+    /// The value, and `Kind::Std` for `float` (suffix `f`), `Double` or `LongDouble`.
+    Float(f32, Kind),
 }
 
 /// A hexadecimal floating constant (`0x1.8p3`, C99 6.4.4.2) rounded once, to nearest even, to binary32. A result too small
@@ -706,19 +708,20 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
     };
     if is_float {
         // for a hexadecimal constant the `f` after the binary exponent is the suffix, not a digit
-        let (body, single) = match lower.strip_suffix('f') {
-            Some(b) => (b, true),
-            None => (lower.strip_suffix('l').unwrap_or(&lower), false),
+        let (body, kind) = match (lower.strip_suffix('f'), lower.strip_suffix('l')) {
+            (Some(b), _) => (b, Kind::Std),
+            (None, Some(b)) => (b, Kind::LongDouble),
+            (None, None) => (lower.as_str(), Kind::Double),
         };
         if is_hex {
             return hex_float(body)
-                .map(|v| Number::Float(v, single))
+                .map(|v| Number::Float(v, kind))
                 .ok_or_else(|| format!("invalid floating constant '{t}'"));
         }
         // straight to binary32: going through binary64 first rounds twice and can be an ulp off near a midpoint
         return body
             .parse::<f32>()
-            .map(|v| Number::Float(v, single))
+            .map(|v| Number::Float(v, kind))
             .map_err(|_| format!("invalid floating constant '{t}'"));
     }
     let (digits, radix, decimal) = if let Some(h) = lower.strip_prefix("0x") {
@@ -842,7 +845,7 @@ mod tests {
         assert_eq!(int("5LL").longs, 2);
         assert!(parse_number("12abc").is_err());
         assert!(parse_number("99999999999999999999").is_err());
-        assert!(matches!(parse_number("1.5f").unwrap(), Number::Float(v, true) if v == 1.5));
+        assert!(matches!(parse_number("1.5f").unwrap(), Number::Float(v, Kind::Std) if v == 1.5));
         let hf = |t: &str| match parse_number(t).unwrap() {
             Number::Float(v, _) => v,
             _ => panic!(),
@@ -856,7 +859,7 @@ mod tests {
         assert_eq!(hf("0x1p-130"), 0.0);
         assert!(parse_number("0x1.8").is_err());
         assert_eq!(hf("16777217.0000000000000001"), 16777218.0);
-        assert!(matches!(parse_number("1e3").unwrap(), Number::Float(v, false) if v == 1000.0));
+        assert!(matches!(parse_number("1e3").unwrap(), Number::Float(v, Kind::Double) if v == 1000.0));
     }
 
     #[test]

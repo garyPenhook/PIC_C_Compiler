@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+* `char`, `signed char` and `unsigned char` are now three types, as are `short` and `int`, and `float`, `double` and `long double`.
+  Their representation and the code generated are unchanged. What changes:
+  * A mismatch that compiled silently is warned about: pointers (`W-PTR-TYPE`, `W-PTR-CMP`) and declarations of one name
+    (`W-REDECL-TYPE`).
+  * **`_Generic` tells them apart, which can change what a program selects:** a `short` no longer takes an `int:` association,
+    nor a plain `char` an `unsigned char:` one. An association list may now name all of them.
+* The library has the standard's floating types: `sqrt` returns `double` and `sqrtf` `float`, and so for `<math.h>`, the real
+  parts of `<complex.h>`, `atof`, `strtod`, `wcstod`, `double_t` and the results of `<tgmath.h>`. The code generated is the
+  same. A program that uses much of `<complex.h>` can differ by a few bytes, since the new declarations move objects in RAM
+  (32 bytes in 22638 in one test program).
+* `= {}` in C99 and C11 is warned about (`W-C23`).
+* An `inline` function with external linkage that uses a `static` name is warned about (`W-INLINE`).
+
 ## 0.31.0
 
 * Smaller code with `-Os` (the default), measured on the benchmarks: all PIC16 builds together 15948 to 15519 words, all PIC18

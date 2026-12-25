@@ -441,8 +441,8 @@ static float strtof(const char *s, char **end)
 }
 
 #define strtof(s, end) _Generic((end), const char **: __strtod_c, default: strtof)((s), (end))
-#define strtod(s, end) strtof(s, end)
-static float atof(const char *s) { return __strtod_c(s, 0); }
+#define strtod(s, end) ((double)strtof(s, end))
+static double atof(const char *s) { return __strtod_c(s, 0); }
 
 static void _Exit(int status)
 {

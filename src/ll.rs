@@ -6,6 +6,7 @@
 //! temporary for the result. A constant is a `Val` with `k` set and no code; it is stored into a temporary only when some
 //! routine needs its bytes.
 
+use crate::ctype::Kind;
 use crate::ast::{BinOp, Expr, Quals};
 use crate::ctype::*;
 use crate::expr::{LVal, Val};
@@ -233,11 +234,11 @@ impl Lower<'_> {
         }
         if to.is_float() {
             if let Some(k) = v.k {
-                return Some(self.cv(CTy::Float, i128::from((k as f32).to_bits())));
+                return Some(self.cv(to.clone(), i128::from((k as f32).to_bits())));
             }
             let p = self.ll_place(&v, span);
             let sgn = Ex::konst(u32::from(v.ty.signed()), 8, false);
-            return self.fcall("__ll_tof", vec![addr(&p), sgn], CTy::Float, span);
+            return self.fcall("__ll_tof", vec![addr(&p), sgn], to.clone(), span);
         }
         if !to.is_integer() {
             return bad(self, &v);
@@ -315,7 +316,7 @@ impl Lower<'_> {
         }
         let (pa, pb) = (self.ll_place(&a, span), self.ll_place(&b, span));
         if cmp {
-            let u8t = CTy::Int(8, false);
+            let u8t = CTy::Int(8, false, Kind::Std);
             let call = |l: &mut Self, n: &str, x: &Place, y: &Place| {
                 l.fcall(n, vec![addr(x), addr(y)], u8t.clone(), span)
             };

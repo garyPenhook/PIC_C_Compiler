@@ -22,7 +22,9 @@ fn build_host(dir: &Path) -> PathBuf {
     let header = std::fs::read_to_string(common::root().join("include/math.h")).unwrap();
     let word = "typedef unsigned long __m_u32;";
     assert!(header.contains(word));
-    std::fs::write(dir.join("cpic_math.h"), header.replace(word, "typedef uint32_t __m_u32;")).unwrap();
+    // `double` and `long double` are binary32 to cpic, so the host is to compute them as `float` too
+    let header = header.replace(word, "typedef uint32_t __m_u32;").replace("long double", "float").replace("double", "float");
+    std::fs::write(dir.join("cpic_math.h"), header).unwrap();
     let (mut rename, mut unrename) = (String::new(), String::new());
     let mut hide = |n: &str| {
         rename += &format!("#pragma push_macro(\"{n}\")\n#undef {n}\n");
@@ -36,7 +38,12 @@ fn build_host(dir: &Path) -> PathBuf {
             hide(&format!("{n}{suffix}"));
         }
     }
-    for n in NAMES.split_whitespace().chain(["float_t", "double_t"]) {
+    for n in NAMES.split_whitespace().chain(["nexttoward"]) {
+        for suffix in ["", "f", "l"] {
+            rename += &format!("#define {n}{suffix} m_{n}{suffix}\n");
+        }
+    }
+    for n in ["float_t", "double_t"] {
         rename += &format!("#define {n} m_{n}\n");
     }
     unrename += "#undef float_t\n#undef double_t\n";

@@ -4,6 +4,8 @@
 //! statements in sequence-point order; `Ex` stays free of them. What the compiler
 //! does not support stops here with a diagnostic.
 
+use crate::ctype::distinct;
+use crate::ctype::Kind;
 use crate::ctype::debug_type;
 use crate::ast::*;
 use crate::ctype::*;
@@ -244,6 +246,12 @@ pub struct Lower<'a> {
     open_objects: Vec<(String, Span)>,
     /// Functions this file has declared without `inline`, or with `extern`.
     pub(crate) not_inline: HashSet<FuncId>,
+    /// The functions this file declares `static`.
+    pub(crate) internal_funcs: HashSet<String>,
+    /// The `inline` function with external linkage whose body is being lowered, and where it is named; and what such bodies
+    /// used that they may not if no declaration makes them external definitions (see `end_unit`).
+    inline_body: Option<(FuncId, Span)>,
+    inline_uses: std::cell::RefCell<Vec<(FuncId, String, Span)>>,
     /// A `static main`, taken when no file has an external one.
     pub(crate) static_main: Option<FuncId>,
     pub builtin_files: HashSet<u32>,
@@ -410,6 +418,9 @@ impl<'a> Lower<'a> {
             declaration_errors: Vec::new(),
             open_objects: Vec::new(),
             not_inline: HashSet::new(),
+            internal_funcs: HashSet::new(),
+            inline_body: None,
+            inline_uses: Default::default(),
             static_main: None,
             builtin_files: HashSet::new(),
             startup: Vec::new(),
@@ -572,14 +583,34 @@ impl<'a> Lower<'a> {
     pub(crate) fn temp(&mut self, w: u8, signed: bool) -> VarId {
         self.ntemp += 1;
         let asm = format!("{}__T{}", self.fasm(), self.ntemp);
-        let ty = CTy::Int(w, signed);
+        let ty = CTy::Int(w, signed, Kind::Std);
         self.new_var(asm, "(temporary)", &ty, VarKind::Hidden, self.fid, false)
     }
 
     // ---- scopes ---------------------------------------------------------------------------------
 
     pub(crate) fn lookup(&self, name: &str) -> Option<&Sym> {
-        self.scopes.iter().rev().find_map(|s| s.get(name))
+        let (depth, sym) = self.scopes.iter().enumerate().rev().find_map(|(i, s)| s.get(name).map(|sym| (i, sym)))?;
+        if let Some((id, span)) = self.inline_body {
+            let internal = match sym {
+                Sym::Func(_) => self.internal_funcs.contains(name),
+                // the file scope's object of the name, also where a block's `extern` declares it again
+                Sym::Obj(o) => {
+                    self.internal.contains(name) && (depth == 0 || matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if g.loc == o.loc))
+                }
+                _ => false,
+            };
+            if internal {
+                self.note_inline_use(id, name, span);
+            }
+        }
+        Some(sym)
+    }
+    fn note_inline_use(&self, id: FuncId, name: &str, span: Span) {
+        let mut uses = self.inline_uses.borrow_mut();
+        if !uses.iter().any(|(i, n, _)| *i == id && n == name) {
+            uses.push((id, name.to_string(), span));
+        }
     }
     /// Whether the innermost block declares `name` without linkage (C99 6.2.2): a typedef, an enumeration constant, or an
     /// object of its own, which is one that is neither the file scope's object of the name nor the program's.
@@ -657,15 +688,17 @@ impl<'a> Lower<'a> {
         let ty = match &spec.base {
             BaseTy::Void => CTy::Void,
             BaseTy::Bool => CTy::Bool,
-            BaseTy::Char(s) => CTy::Int(8, s.unwrap_or(!self.opts.unsigned_char)),
-            BaseTy::Short(s) | BaseTy::Int(s) => CTy::Int(16, *s),
-            BaseTy::Long(s) => CTy::Int(32, *s),
+            BaseTy::Char(None) => CTy::plain_char(!self.opts.unsigned_char),
+            BaseTy::Char(Some(s)) => CTy::Int(8, *s, Kind::Std),
+            BaseTy::Short(s) => CTy::Int(16, *s, Kind::Short),
+            BaseTy::Int(s) => CTy::Int(16, *s, Kind::Std),
+            BaseTy::Long(s) => CTy::Int(32, *s, Kind::Std),
             BaseTy::Int24(s) => {
                 // the generated device header declares its 24-bit registers with it: only the program's own use counts
                 if !self.builtin_files.contains(&sp.file) {
                     self.has_int24 = true;
                 }
-                CTy::Int(24, *s)
+                CTy::Int(24, *s, Kind::Std)
             }
             // a `__bit` object is a one-bit unsigned field of the byte `__at` names: it reads as 0 or 1, and a value stored in
             // it keeps its lowest bit (XC8 DS-50002737L 5.3.2.1), where a `_Bool` would keep whether it is zero
@@ -680,12 +713,14 @@ impl<'a> Lower<'a> {
                     self.failed = true;
                     return None;
                 }
-                CTy::Int(8, false)
+                CTy::Int(8, false, Kind::Std)
             }
             BaseTy::LongLong(sg) => CTy::ll(*sg),
             BaseTy::Complex => CTy::complex(),
             BaseTy::Nullptr => CTy::nullptr_t(),
-            BaseTy::Float | BaseTy::Double | BaseTy::LongDouble => CTy::Float,
+            BaseTy::Float => CTy::Float(Kind::Std),
+            BaseTy::Double => CTy::Float(Kind::Double),
+            BaseTy::LongDouble => CTy::Float(Kind::LongDouble),
             BaseTy::Typedef(n) => match self.lookup(n) {
                 Some(Sym::Typedef(t, q)) => {
                     let (t, q) = (t.clone(), *q);
@@ -1128,9 +1163,9 @@ impl<'a> Lower<'a> {
             } else if mty == CTy::Bool {
                 CTy::Bool
             } else if w <= 8 {
-                CTy::Int(8, signed)
+                CTy::Int(8, signed, Kind::Std)
             } else {
-                CTy::Int(most, signed)
+                CTy::Int(most, signed, Kind::Std)
             };
             members.push(Member {
                 name: Some(n),
@@ -1310,7 +1345,7 @@ impl<'a> Lower<'a> {
                 }
             }
             let fits = match &fixed {
-                Some(CTy::Int(w, sg)) => {
+                Some(CTy::Int(w, sg, _)) => {
                     let (min, max) = if *sg { (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1) } else { (0, (1i128 << w) - 1) };
                     (min..=max).contains(&next)
                 }
@@ -1351,9 +1386,9 @@ impl<'a> Lower<'a> {
         let ty = if let Some(f) = fixed {
             f
         } else if signed && lo >= -128 && hi <= 127 || !signed && hi <= 255 {
-            CTy::Int(8, signed)
+            CTy::Int(8, signed, Kind::Std)
         } else if wide && c23 {
-            let ty = CTy::Int(32, signed);
+            let ty = CTy::Int(32, signed, Kind::Std);
             for (n, k) in &names {
                 self.define(n, Sym::EnumConst(*k, ty.clone()));
             }
@@ -1366,7 +1401,7 @@ impl<'a> Lower<'a> {
                     "an enumeration value does not fit 16 bits and is truncated",
                 );
             }
-            CTy::Int(16, signed)
+            CTy::Int(16, signed, Kind::Std)
         };
         if let Some(k) = tag_key {
             self.define(&k, Sym::Tag(ty.clone()));
@@ -1623,6 +1658,10 @@ impl<'a> Lower<'a> {
         if !self.import_func(name, fty, span, link) {
             return None;
         }
+        self.check_identity(link, name, &CTy::Func(fty.clone()), span);
+        if link == Linkage::Internal {
+            self.internal_funcs.insert(name.to_string());
+        }
         self.links
             .declared(link, name, CTy::Func(fty.clone()), Quals::default(), span);
         if let Some(sym) = self.scopes[0].get(name).cloned() {
@@ -1770,7 +1809,7 @@ impl<'a> Lower<'a> {
         let v = self.new_var(
             format!("{asm}__VA"),
             "(variable arguments)",
-            &CTy::Array(Box::new(CTy::Int(8, false)), Len::Known(1)),
+            &CTy::Array(Box::new(CTy::Int(8, false, Kind::Std)), Len::Known(1)),
             VarKind::Param,
             Some(id),
             false,
@@ -1877,7 +1916,7 @@ impl<'a> Lower<'a> {
         if let Some(prio) = f.spec.isr {
             let named = f.spec.vectors.as_deref().filter(|v| !v.irqs.is_empty());
             // with `irq()` the routine may take the number of the source that called it
-            let source = named.is_some() && matches!(fty.params.as_slice(), [CTy::Int(8, _)]);
+            let source = named.is_some() && matches!(fty.params.as_slice(), [CTy::Int(8, _, _)]);
             if !(fty.params.is_empty() || source) || fty.ret != CTy::Void || fty.variadic {
                 self.unsupported(
                     nspan,
@@ -1902,7 +1941,7 @@ impl<'a> Lower<'a> {
             self.isrs.push((id, prio, nspan));
         }
         if name == "main"
-            && (!fty.params.is_empty() || !matches!(fty.ret, CTy::Void | CTy::Int(16, true)))
+            && (!fty.params.is_empty() || !matches!(fty.ret, CTy::Void | CTy::Int(16, true, _)))
         {
             self.err(
                 "E-TYPE",
@@ -1922,6 +1961,8 @@ impl<'a> Lower<'a> {
             }
         }
         self.fid = Some(id);
+        let external_inline = f.spec.inline && f.spec.storage == Storage::None && !self.internal_funcs.contains(&name);
+        self.inline_body = external_inline.then_some((id, nspan));
         self.ret_ty = fty.ret.clone();
         self.result = self.fsyms[id].result;
         self.ret_ptr = self.fsyms[id].ret_ptr;
@@ -2035,6 +2076,7 @@ impl<'a> Lower<'a> {
             no_inline: false,
         });
         self.fid = None;
+        self.inline_body = None;
     }
 
     // ---- declarations ---------------------------------------------------------------------------
@@ -2067,6 +2109,18 @@ impl<'a> Lower<'a> {
     /// The end of a source file: the definitions it left tentative with an incomplete type are made (C99 6.9.2p2). An array
     /// never given a size has one element; a structure or union has to have been defined by now.
     pub(crate) fn end_unit(&mut self) {
+        // C99 6.7.4p3: an inline definition of a function with external linkage (no declaration of it in the file is without
+        // `inline` or has `extern`) refers to nothing with internal linkage and has no modifiable static object
+        for (id, name, span) in std::mem::take(self.inline_uses.get_mut()) {
+            if !self.not_inline.contains(&id) {
+                let function = &self.fsyms[id].name;
+                self.diags.warn(
+                    "W-INLINE",
+                    span,
+                    format!("'{function}' is inline with external linkage, so it may not use '{name}', which is private to this file or to it: add 'static' to the function"),
+                );
+            }
+        }
         let mut told = HashSet::new();
         for (name, span) in std::mem::take(&mut self.open_objects) {
             let Some(Sym::Obj(o)) = self.scopes[0].get(&name).cloned() else {
@@ -2128,6 +2182,12 @@ impl<'a> Lower<'a> {
         } else {
             Linkage::Internal
         };
+        if !global && storage == Storage::Static && !q.is_const
+            && let Some((id, at)) = self.inline_body
+        {
+            // a modifiable object of static duration inside the function
+            self.note_inline_use(id, name, at);
+        }
         if global && storage == Storage::Static {
             if link == Linkage::Internal && !self.internal.contains(name) {
                 if self.scopes[0].contains_key(name) {
@@ -2144,6 +2204,9 @@ impl<'a> Lower<'a> {
         let defines = !(storage == Storage::Extern && init.is_none());
         if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
             return;
+        }
+        if global || link != Linkage::Internal {
+            self.check_identity(link, name, &ty, span);
         }
         self.declare_object_here(name, span, ty, q, storage, init);
         if link != Linkage::Internal {
@@ -2638,7 +2701,7 @@ impl<'a> Lower<'a> {
         };
         let one = match ty {
             CTy::Array(el, _) => match &e.k {
-                ExprK::Str(_) | ExprK::Str8(_) => matches!(**el, CTy::Int(8, _)),
+                ExprK::Str(_) | ExprK::Str8(_) => matches!(**el, CTy::Int(8, _, _)),
                 ExprK::WStr(_, w) => **el == wide_ty(*w),
                 _ => false,
             },
@@ -2676,7 +2739,7 @@ impl<'a> Lower<'a> {
     /// `__func__` is an array, not a string literal: it cannot fill a character array, and brace elision must not take it
     /// for the array's first element.
     fn not_func_name(&mut self, elem: &CTy, e: &Expr) -> Option<()> {
-        if matches!(e.k, ExprK::FuncName(_)) && matches!(elem, CTy::Int(8, _)) {
+        if matches!(e.k, ExprK::FuncName(_)) && matches!(elem, CTy::Int(8, _, _)) {
             self.err("E-INIT", e.span, "an array cannot be initialised with __func__, which is not a string literal");
             return None;
         }
@@ -2688,7 +2751,7 @@ impl<'a> Lower<'a> {
         match unbraced(elem, init) {
             Init::Expr(Expr {
                 k: ExprK::Str(s) | ExprK::Str8(s), ..
-            }) if matches!(elem, CTy::Int(8, _)) => Some(s.len() as u32 + 1),
+            }) if matches!(elem, CTy::Int(8, _, _)) => Some(s.len() as u32 + 1),
             Init::Expr(Expr {
                 k: ExprK::WStr(u, w),
                 ..
@@ -2758,7 +2821,7 @@ impl<'a> Lower<'a> {
                     span: ssp,
                 }),
             ) => {
-                if !matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _))) {
+                if !matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _, _))) {
                     self.err(
                         "E-INIT",
                         *ssp,
@@ -2912,7 +2975,7 @@ impl<'a> Lower<'a> {
                         span,
                     }),
                 ) => {
-                    if !matches!(**elem, CTy::Array(ref e, _) if matches!(**e, CTy::Int(8, _)))
+                    if !matches!(**elem, CTy::Array(ref e, _) if matches!(**e, CTy::Int(8, _, _)))
                         || s.len() > per
                     {
                         self.err(
@@ -3006,7 +3069,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn fit_const(&mut self, k: i128, ty: &CTy, span: Span) -> i128 {
         match ty {
             CTy::Bool => i128::from(k != 0),
-            CTy::Int(w, s) => {
+            CTy::Int(w, s, _) => {
                 let r = wrap(k, *w, *s);
                 if r != k {
                     self.diags.warn(
@@ -3500,7 +3563,7 @@ impl<'a> Lower<'a> {
                 Init::Expr(Expr {
                     k: ExprK::Str(s) | ExprK::Str8(s),
                     span,
-                }) if matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _))) => {
+                }) if matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _, _))) => {
                     let n = ty.size()? as usize;
                     if s.len() > n {
                         self.err(
@@ -3516,7 +3579,7 @@ impl<'a> Lower<'a> {
                     for (i, b) in s.iter().enumerate() {
                         out.push(Leaf {
                             off: off + i as u32,
-                            ty: CTy::Int(8, false),
+                            ty: CTy::Int(8, false, Kind::Std),
                             bits: None,
                             slot: Slot::Const(i128::from(*b)),
                             name: name.to_string(),
@@ -3826,7 +3889,12 @@ impl<'a> Lower<'a> {
                 // every other ordinary identifier
                 match self.scopes.last().and_then(|s| s.get(&name)) {
                     // (a variably modified typedef is declared once)
-                    Some(Sym::Typedef(t, p)) if *t == ty && !ty.is_vm() && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) => {}
+                    Some(Sym::Typedef(t, p)) if *t == ty && !ty.is_vm() && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) => {
+                        if distinct(t, &ty) {
+                            let message = format!("the typedef '{name}' was '{}' and is now '{}'", t.name(), ty.name());
+                            self.diags.warn("W-REDECL-TYPE", nspan, message);
+                        }
+                    }
                     Some(Sym::Typedef(..)) => self.err("E-REDECL", nspan, format!("conflicting types for the typedef '{name}'")),
                     Some(_) => self.err("E-REDECL", nspan, format!("'{name}' redeclared as a different kind of symbol")),
                     None => self.define(&name, Sym::Typedef(ty, q)),
@@ -4001,7 +4069,7 @@ impl<'a> Lower<'a> {
                 return None;
             }
         };
-        let scalar = matches!(ty, CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float | CTy::Ptr(..));
+        let scalar = matches!(ty, CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float(_) | CTy::Ptr(..));
         if !scalar {
             self.unsupported(span, &format!("'{name}': 'constexpr' of {} (only a number or a null pointer is)", ty.name()));
             return None;
@@ -4055,7 +4123,7 @@ impl<'a> Lower<'a> {
                 }
                 Some(k)
             }
-            CTy::Float => {
+            CTy::Float(_) => {
                 if v.ty.is_float() {
                     Some(k)
                 } else if v.ty.is_integer() || v.ty.is_bitint() {
@@ -4097,7 +4165,7 @@ impl<'a> Lower<'a> {
             }
         }
         let (sp, ty, off) = walk(self, e)?;
-        if !matches!(ty, CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float) {
+        if !matches!(ty, CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float(_)) {
             return None;
         }
         let k = self.constexpr_aggs[&sp].iter().find(|l| l.0 == off).map_or(0, |l| l.2);
@@ -4136,7 +4204,7 @@ impl<'a> Lower<'a> {
     /// One initialiser expression for `ty`: a string for a character array, or a constant for a scalar.
     fn cx_scalar_or_string(&mut self, name: &str, ty: &CTy, e: &Expr, off: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
         match (ty, &e.k) {
-            (CTy::Array(el, _), ExprK::Str(s) | ExprK::Str8(s)) if matches!(**el, CTy::Int(8, _)) => {
+            (CTy::Array(el, _), ExprK::Str(s) | ExprK::Str8(s)) if matches!(**el, CTy::Int(8, _, _)) => {
                 let n = ty.size().unwrap_or(0) as usize;
                 if s.len() > n {
                     self.err("E-INIT", e.span, format!("'{name}': a string of {} characters does not fit an array of {n}", s.len()));
@@ -4149,7 +4217,7 @@ impl<'a> Lower<'a> {
                 }
                 Some(())
             }
-            (CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float, _) => {
+            (CTy::Int(..) | CTy::BitInt(..) | CTy::Bool | CTy::Float(_), _) => {
                 let v = self.constexpr_leaf(name, ty, e)?;
                 if v != 0 {
                     out.push((off, ty.clone(), v));
@@ -4286,7 +4354,7 @@ impl<'a> Lower<'a> {
             }
             Init::Expr(e) => {
                 let whole = match mty {
-                    CTy::Array(el, _) => matches!(e.k, ExprK::Str(_) | ExprK::Str8(_)) && matches!(**el, CTy::Int(8, _)),
+                    CTy::Array(el, _) => matches!(e.k, ExprK::Str(_) | ExprK::Str8(_)) && matches!(**el, CTy::Int(8, _, _)),
                     _ => !matches!(mty, CTy::Agg(_)),
                 };
                 if whole {
@@ -4429,7 +4497,7 @@ impl<'a> Lower<'a> {
             self.internal.insert(name.to_string());
         }
         let defines = storage != Storage::Extern;
-        let ty = CTy::Int(8, false);
+        let ty = CTy::Int(8, false, Kind::Std);
         if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
             return;
         }
@@ -4875,7 +4943,7 @@ impl<'a> Lower<'a> {
         let mut params = vec![self.new_var(
             format!("{asm}__fn"),
             "fn",
-            &CTy::Int(8, false),
+            &CTy::Int(8, false, Kind::Std),
             VarKind::Param,
             Some(id),
             false,
@@ -4905,7 +4973,7 @@ impl<'a> Lower<'a> {
             name: "(call through a pointer)".into(),
             ty: Rc::new(FnTy {
                 ret: fty.ret.clone(),
-                params: std::iter::once(CTy::Int(8, false))
+                params: std::iter::once(CTy::Int(8, false, Kind::Std))
                     .chain(fty.params.iter().cloned())
                     .collect(),
                 variadic: false,
@@ -4972,7 +5040,7 @@ impl<'a> Lower<'a> {
     /// handed on to it, which for a function with `...` of its own takes a parameter of the type of a `va_list` (or of a
     /// pointer to one).
     fn may_read_list(&self, f: FuncId, g: FuncId) -> bool {
-        let list = |t: &CTy| matches!(t, CTy::Ptr(c, q) if matches!(**c, CTy::Int(8, false)) && !q.is_const);
+        let list = |t: &CTy| matches!(t, CTy::Ptr(c, q) if matches!(**c, CTy::Int(8, false, _)) && !q.is_const);
         let takes_list = |t: &CTy| list(t) || matches!(t, CTy::Ptr(p, _) if list(p));
         let info = &self.fsyms[g];
         g == f || (info.va.is_none() || info.ty.params.iter().any(takes_list)) && self.reaches(f, g)
@@ -5443,8 +5511,8 @@ impl<'a> Lower<'a> {
                 };
                 self.call_edges.push((did, fid, info.span));
                 let id_ex = load(
-                    var(info.params[0], &CTy::Int(8, false)),
-                    &CTy::Int(8, false),
+                    var(info.params[0], &CTy::Int(8, false, Kind::Std)),
+                    &CTy::Int(8, false, Kind::Std),
                 );
                 let cond = compare(CmpKind::Eq, id_ex, konst((k + 1) as i128, 8, false));
                 tail = vec![S {
@@ -6225,7 +6293,7 @@ impl<'a> Lower<'a> {
         }
         let pt = if wide { v.ty.clone() } else { promote(&v.ty) };
         // a byte subject that is not a plain variable is copied as a byte: a case value outside its range cannot match
-        let byte_ty = if let CTy::Int(8, sg) = v.ty { Some(sg) } else { None };
+        let byte_ty = if let CTy::Int(8, sg, _) = v.ty { Some(sg) } else { None };
         let byte_v = byte_ty.as_ref().map(|_| v.clone());
         let Some(v) = self.convert(v, &pt, span, false) else {
             return;
@@ -6556,7 +6624,7 @@ fn data_target(ex: &Ex, vars: &[Var]) -> Option<(VarId, u32, bool)> {
 /// them, with pointers among them when `pointers` is set. A `long long` or complex number cannot, nor can a `volatile` member.
 fn flash_ok(ty: &CTy, pointers: bool) -> bool {
     match ty {
-        CTy::Int(..) | CTy::Bool | CTy::Float => true,
+        CTy::Int(..) | CTy::Bool | CTy::Float(_) => true,
         CTy::Array(el, _) => flash_ok(el, pointers),
         CTy::Agg(a) => !ty.is_wide() && a.def.borrow().as_ref().is_some_and(|d| d.members.iter().all(|m| !m.q.is_volatile && flash_ok(&m.ty, pointers))),
         CTy::Ptr(..) => pointers,
@@ -6677,7 +6745,7 @@ fn unbraced<'a>(elem: &CTy, init: &'a Init) -> &'a Init {
         && desig.is_empty()
         && match &e.k {
             // `__func__` as well, to be refused as an array's initialiser rather than taken for its first element
-            ExprK::Str(_) | ExprK::Str8(_) | ExprK::FuncName(_) => matches!(elem, CTy::Int(8, _)),
+            ExprK::Str(_) | ExprK::Str8(_) | ExprK::FuncName(_) => matches!(elem, CTy::Int(8, _, _)),
             ExprK::WStr(_, w) => *elem == wide_ty(*w),
             _ => false,
         }

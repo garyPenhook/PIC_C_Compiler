@@ -47,7 +47,7 @@ These are reported by the driver after the front end has accepted the program, o
 
 **Errors:** [`E-SYNTAX`](#e-syntax), [`E-LEX`](#e-lex), [`E-PP`](#e-pp), [`E-PP-INCLUDE`](#e-pp-include), [`E-PP-ERROR`](#e-pp-error), [`E-DECL`](#e-decl), [`E-REDECL`](#e-redecl), [`E-UNDEF`](#e-undef), [`E-TYPE`](#e-type), [`E-LVALUE`](#e-lvalue), [`E-CONST`](#e-const), [`E-STATIC-ASSERT`](#e-static-assert), [`E-INIT`](#e-init), [`E-ARGS`](#e-args), [`E-INDEX`](#e-index), [`E-CASE`](#e-case), [`E-LABEL`](#e-label), [`E-STMT`](#e-stmt), [`E-MAIN`](#e-main), [`E-ISR`](#e-isr), [`E-CONFIG`](#e-config), [`E-DELAY`](#e-delay), [`E-PRINTF`](#e-printf), [`E-DEPTH`](#e-depth), [`E-GENERIC`](#e-generic), [`E-ALIGN`](#e-align), [`E-VLA`](#e-vla), [`E-VA`](#e-va), [`E-UNSUPPORTED`](#e-unsupported)
 
-**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PERSISTENT`](#w-persistent), [`W-SECTION`](#w-section), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va), [`W-DEPRECATED`](#w-deprecated), [`W-NODISCARD`](#w-nodiscard)
+**Warnings:** [`W-OVERFLOW`](#w-overflow), [`W-INIT`](#w-init), [`W-C23`](#w-c23), [`W-PTR-TYPE`](#w-ptr-type), [`W-REDECL-TYPE`](#w-redecl-type), [`W-INLINE`](#w-inline), [`W-PTR-INT`](#w-ptr-int), [`W-PTR-SIGN`](#w-ptr-sign), [`W-PTR-QUAL`](#w-ptr-qual), [`W-PTR-CMP`](#w-ptr-cmp), [`W-RETURN`](#w-return), [`W-RETURN-LOCAL`](#w-return-local), [`W-SHIFT`](#w-shift), [`W-DIV0`](#w-div0), [`W-BOUNDS`](#w-bounds), [`W-UNUSED`](#w-unused), [`W-DECL`](#w-decl), [`W-MULTICHAR`](#w-multichar), [`W-TRIGRAPH`](#w-trigraph), [`W-AT`](#w-at), [`W-PERSISTENT`](#w-persistent), [`W-SECTION`](#w-section), [`W-PRINTF`](#w-printf), [`W-CONFIG`](#w-config), [`W-PP-WARNING`](#w-pp-warning), [`W-PP-REDEF`](#w-pp-redef), [`W-VA`](#w-va), [`W-DEPRECATED`](#w-deprecated), [`W-NODISCARD`](#w-nodiscard)
 
 
 ## 10.4 Errors
@@ -695,30 +695,29 @@ cpic: 1 error; nothing was written
 
 ### E-GENERIC
 
-**A `_Generic` that cannot choose.** No association matches the controlling expression and there is no `default`; or two associations name the same type; or there are two `default`s. This compiler has one type for `char` and `unsigned char` (plain `char` is unsigned), one for `short` and `int`, and one for `float`, `double` and `long double`, so an association list that names two of such a pair names one type twice. The controlling expression is converted as for an operand (qualifiers dropped, an array or a function becomes a pointer) and is not evaluated.
+**A `_Generic` that cannot choose.** No association matches the controlling expression and there is no `default`; or two associations name the same type; or there are two `default`s. `char`, `signed char` and `unsigned char` are three types, as are `short` and `int`, and `float`, `double` and `long double`, though each group shares a representation (section 5.3). The controlling expression is converted as for an operand (qualifiers dropped, an array or a function becomes a pointer) and is not evaluated.
 
 Example:
 
 <!-- check: error E-GENERIC -->
 ```c
-int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
+int main(void) { return _Generic(1, short: 1, short int: 2, default: 3); }
 ```
 
 The compiler says:
 
 <!-- check: output -->
 ```
-example.c:1:47: error[E-GENERIC]: two associations of _Generic name the same type 'float'
-    int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
-                                                  ^^^^^^
-  = help: this compiler has one type for char and unsigned char, for short and int, and for float, double and long double
+example.c:1:47: error[E-GENERIC]: two associations of _Generic name the same type 'short'
+    int main(void) { return _Generic(1, short: 1, short int: 2, default: 3); }
+                                                  ^^^^^
 example.c:1:37: note: the first one is here
-    int main(void) { return _Generic(1, float: 1, double: 2, default: 3); }
+    int main(void) { return _Generic(1, short: 1, short int: 2, default: 3); }
                                         ^^^^^
 cpic: 1 error; nothing was written
 ```
 
-**What to do.** Name one type of each pair, or select on something else (a pointer type, a structure, `long`).
+**What to do.** Name each type once, and add the type the message names, or a `default`, when none matches.
 
 ### E-ALIGN
 
@@ -881,6 +880,60 @@ example.c:5:13: warning[W-PTR-INT]: a pointer is converted to 'int' without a ca
 
 **What to do.** Add a cast (`(unsigned int)p`) to show the conversion is meant. A null pointer constant `0` needs none.
 
+### W-C23
+
+**A C23 form before C23.** An empty initialiser `{}` in a C99 or C11 program. It is taken as C23 means it, all zeros.
+
+Example:
+
+<!-- check: warn W-C23 -->
+```c
+int main(void)
+{
+    int a[4] = {};
+    return a[0];
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:3:16: warning[W-C23]: an empty initialiser '{}' is C23: write '{0}', or build with -std=c23
+        int a[4] = {};
+                   ^
+```
+
+**What to do.** Write `{0}`, or build with `-std=c23`.
+
+### W-PTR-TYPE
+
+**Pointers to different types.** A pointer is converted without a cast, or subtracted, or chosen by `?:`, with a pointer to a type that shares its representation and is still another type: `char` and `unsigned char`, `short` and `int`, `float` and `double`. The program is built as if they were one, but another compiler may refuse it.
+
+Example:
+
+<!-- check: warn W-PTR-TYPE -->
+```c
+short sample;
+
+int main(void)
+{
+    int *p = &sample;
+    return *p;
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:5:14: warning[W-PTR-TYPE]: 'short *' and 'int *' point to different types
+        int *p = &sample;
+                 ^
+```
+
+**What to do.** Use the type of the object, or cast.
+
 ### W-PTR-SIGN
 
 **Pointer signedness.** A pointer to a signed integer type is converted to a pointer to the unsigned type of the same size, or the reverse.
@@ -928,7 +981,7 @@ The compiler says:
 
 <!-- check: output -->
 ```
-example.c:4:15: warning[W-PTR-QUAL]: converting 'const unsigned char *' to 'unsigned char *' discards a qualifier
+example.c:4:15: warning[W-PTR-QUAL]: converting 'const char *' to 'char *' discards a qualifier
         char *p = msg;
                   ^^^
 ```
@@ -971,6 +1024,73 @@ example.c:5:14: warning[W-PTR-CMP]: comparison of distinct pointer types 'int *'
 ```
 
 **What to do.** Cast one of them to the other's type, or compare `void *` values.
+
+### W-REDECL-TYPE
+
+**Declared with another type.** Two declarations of one name, or two `typedef`s, use types that share a representation and are still different types. C requires them to be the same.
+
+Example:
+
+<!-- check: warn W-REDECL-TYPE -->
+```c
+short scale(void);
+
+int scale(void)
+{
+    return 3;
+}
+
+int main(void)
+{
+    return scale();
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:3:5: warning[W-REDECL-TYPE]: 'scale' was declared with 'short' and now with 'int'
+    int scale(void)
+        ^^^^^
+example.c:1:7: note: previous declaration is here
+    short scale(void);
+          ^^^^^
+```
+
+**What to do.** Make the declarations agree.
+
+### W-INLINE
+
+**An inline function that uses a private name.** A function declared `inline` with neither `static` nor `extern`, and with no other declaration without `inline`, has external linkage, and C does not let it use a `static` name of its file or have a `static` object it may change.
+
+Example:
+
+<!-- check: warn W-INLINE -->
+```c
+static int gain = 2;
+
+inline int scaled(int x)
+{
+    return x * gain;
+}
+
+int main(void)
+{
+    return scaled(3);
+}
+```
+
+The compiler says:
+
+<!-- check: output -->
+```
+example.c:3:12: warning[W-INLINE]: 'scaled' is inline with external linkage, so it may not use 'gain', which is private to this file or to it: add 'static' to the function
+    inline int scaled(int x)
+               ^^^^^^
+```
+
+**What to do.** Make the function `static inline`.
 
 ### W-RETURN
 

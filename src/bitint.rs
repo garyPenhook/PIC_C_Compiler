@@ -8,6 +8,7 @@
 //! operands the one that is wider decides the type of the result, the standard type when the widths are the same (6.3.1.8).
 //! The widest is `BITINT_MAX`, 32 bits.
 
+use crate::ctype::Kind;
 use crate::ctype::*;
 use crate::expr::Val;
 use crate::ast::BinOp;
@@ -90,7 +91,7 @@ impl Lower<'_> {
                 return self.arith(op, a, b, span);
             };
             let r = self.arith(op, self.demote(a), b, span)?;
-            let r = self.convert(r, &CTy::Int(bitint_container(n), s), span, false)?;
+            let r = self.convert(r, &CTy::Int(bitint_container(n), s, Kind::Std), span, false)?;
             return Some(self.bitint_tag(r, n, s));
         }
         let pa = if a.ty.is_bitint() { a.ty.clone() } else { promote(&a.ty) };
@@ -121,7 +122,7 @@ impl Lower<'_> {
         if matches!(op, BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne) {
             return Some(r);
         }
-        let r = self.convert(r, &CTy::Int(bitint_container(n), s), span, false)?;
+        let r = self.convert(r, &CTy::Int(bitint_container(n), s, Kind::Std), span, false)?;
         Some(self.bitint_tag(r, n, s))
     }
 

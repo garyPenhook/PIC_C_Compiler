@@ -1448,11 +1448,11 @@ int main(void)
 
 ### 9.8.9 `<tgmath.h>`
 
-It includes `<math.h>` (section 9.9) and `<complex.h>` (section 9.10.6). `float`, `double` and `long double` are one type
-here, so there is one real and one complex form of each function, and the macros choose between those two: `sqrt(x)` is
-`csqrt(x)` for a complex `x` and the `sqrt` of `<math.h>` otherwise, where an integer argument is converted to `float`.
-So are `acos`, `asin`, `atan`, `acosh`, `asinh`, `atanh`, `cos`, `sin`, `tan`, `cosh`, `sinh`, `tanh`, `exp`, `log` and
-`pow`; `fabs` of a complex number is `cabs`.
+It includes `<math.h>` (section 9.9) and `<complex.h>` (section 9.10.6). `float`, `double` and `long double` share one
+representation here, so there is one real and one complex form of each function, and the macros choose between those two:
+`sqrt(x)` is `csqrt(x)` for a complex `x` and the `sqrt` of `<math.h>` otherwise. The result has the type of the
+arguments, as C has it: `sqrt` of a `float` is a `float`, of a `double` or an integer a `double`. `fabs` of a complex
+number is `cabs`.
 
 <!-- check: results ok:1 done:1; expect ok=1 -->
 ```c
@@ -1538,8 +1538,10 @@ magnitude in the narrowest of 16, 32 and 64 bits that holds the three types, so 
 
 ## 9.9 `<math.h>` and `<errno.h>`
 
-`<math.h>` has the functions and macros of C99 7.12. `float`, `double` and `long double` are the same type here, so `sin`,
-`sinf` and `sinl` are one function, and so with every other name. `float_t` and `double_t` are `float`.
+`<math.h>` has the functions and macros of C99 7.12. `float`, `double` and `long double` share one representation here, so
+`sin`, `sinf` and `sinl` run the same code, and so with every other name; each has the types C gives it. A call of `sinf`
+or `sinl` is a macro for a call of `sin` and adds nothing to it; `&sinf` names a function of its own. `float_t` is `float`
+and `double_t` is `double`.
 
 | Group | Functions |
 |---|---|
@@ -1708,7 +1710,8 @@ keeps the real part.
 
 The header has `complex`, `I`, `_Complex_I`, `CMPLX`, `CMPLXF`, `CMPLXL` and the functions of C99 7.3: `creal`, `cimag`,
 `cabs`, `carg`, `conj`, `cproj`, `cexp`, `clog`, `csqrt`, `cpow`, `csin`, `ccos`, `ctan`, `casin`, `cacos`, `catan`,
-`csinh`, `ccosh`, `ctanh`, `casinh`, `cacosh`, `catanh`. The names ending in `f` and `l` are macros for these. It includes
+`csinh`, `ccosh`, `ctanh`, `casinh`, `cacosh`, `catanh`. The names ending in `f` and `l` run the same code; those of `creal`, `cimag`,
+`cabs` and `carg` have their own result types. It includes
 `<math.h>`, which does the work, so it declares those names too. `CMPLX` and `I` are constants, and may initialise a
 static object.
 

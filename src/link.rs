@@ -36,6 +36,8 @@ pub(crate) struct Links {
     library: HashMap<String, Linked>,
     /// Every declaration of a name with linkage: its type, qualifiers and place.
     declared: Vec<(Linkage, String, CTy, Quals, Span)>,
+    /// The type each name was first declared with, as written; for a `static` one, by its file.
+    identities: HashMap<(Linkage, Option<usize>, String), (CTy, Span)>,
 }
 
 impl Links {
@@ -76,12 +78,34 @@ fn no_prototype(f: &Rc<FnTy>) -> Rc<FnTy> {
 }
 
 impl Lower<'_> {
+    /// Warns when a declaration spells a type that shares its representation with an earlier one's but is another type, as
+    /// `short` after `int`: C does not let the two name one thing (6.2.7, 6.7p4). Nothing else follows from it, and
+    /// declarations that do not agree at all are refused elsewhere.
+    pub(crate) fn check_identity(&mut self, link: Linkage, name: &str, ty: &CTy, span: Span) {
+        let key = (link, (link == Linkage::Internal).then_some(self.unit), name.to_string());
+        match self.links.identities.get(&key) {
+            // a prototype says more than a `()` declaration: it is what later ones are compared with
+            Some((CTy::Func(first), _)) if first.unspecified && matches!(ty, CTy::Func(f) if !f.unspecified) => {}
+            Some((first, prev)) => {
+                if compatible(first, ty) && distinct(first, ty) {
+                    let (was, is) = names_of_difference(first, ty);
+                    let (message, prev) = (format!("'{name}' was declared with '{was}' and now with '{is}'"), *prev);
+                    self.diags.warn_with("W-REDECL-TYPE", span, message).note(prev, "previous declaration is here");
+                }
+                return;
+            }
+            None => {}
+        }
+        self.links.identities.insert(key, (ty.clone(), span));
+    }
+
     /// Starts the next source file: its own file scope.
     pub fn begin_unit(&mut self) {
         self.unit += 1;
         self.scopes = vec![HashMap::new()];
         self.internal.clear();
         self.not_inline.clear();
+        self.internal_funcs.clear();
         // the parser numbers `struct` and `enum` specifiers from 0 in every file
         self.enum_types.clear();
         self.opaque_enums.clear();

@@ -433,6 +433,9 @@ impl Parser<'_> {
                 }
             }
             self.expect("}")?;
+            if items.is_empty() && !self.c23 {
+                self.diags.warn("W-C23", open.span, "an empty initialiser '{}' is C23: write '{0}', or build with -std=c23");
+            }
             return Ok(Init::List(items, open.span));
         }
         Ok(Init::Expr(self.assign_expr()?))
@@ -2045,8 +2048,8 @@ impl Parser<'_> {
                         k: ExprK::Int(i.value, i.unsigned, i.longs, i.decimal),
                         span,
                     }),
-                    Ok(Number::Float(v, single)) => Ok(Expr {
-                        k: ExprK::Float(v, single),
+                    Ok(Number::Float(v, kind)) => Ok(Expr {
+                        k: ExprK::Float(v, kind),
                         span,
                     }),
                     Err(m) => self.err(span, m),

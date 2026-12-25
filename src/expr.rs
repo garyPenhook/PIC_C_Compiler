@@ -1,5 +1,6 @@
 //! Expressions: typed values, conversions, lvalues, assignments and calls (C99 6.5).
 
+use crate::ctype::{Kind, distinct, names_of_difference};
 use crate::ast::*;
 use crate::ctype::*;
 use crate::lower::*;
@@ -459,7 +460,7 @@ impl Lower<'_> {
             None
         };
         if v.ty.is_float() && to.is_float() {
-            return Some(v);
+            return Some(Val { ty: to.clone(), ..v });
         }
         if v.ty.is_float() {
             if *to == CTy::Bool {
@@ -470,7 +471,7 @@ impl Lower<'_> {
                     boolean: false,
                 });
             }
-            let CTy::Int(w, s) = to else { return bad(self) };
+            let CTy::Int(w, s, _) = to else { return bad(self) };
             if let Some(k) = v.k {
                 let f = f32::from_bits(k as u32);
                 // the library's rules: not a number is 0, and a number out of range gives the nearest limit
@@ -486,9 +487,9 @@ impl Lower<'_> {
                 return Some(self.cv(to.clone(), r));
             }
             let (name, rt) = if *s {
-                ("__ftol", CTy::Int(32, true))
+                ("__ftol", CTy::Int(32, true, Kind::Std))
             } else {
-                ("__ftoul", CTy::Int(32, false))
+                ("__ftoul", CTy::Int(32, false, Kind::Std))
             };
             let r = self.fcall(name, vec![v.ex], rt, span)?;
             let ex = conv(r.ex, *w, *s);
@@ -506,13 +507,13 @@ impl Lower<'_> {
             };
         }
         if let Some(k) = v.k {
-            return Some(self.cv(CTy::Float, i128::from(flush(k as f32).to_bits())));
+            return Some(self.cv(to.clone(), i128::from(flush(k as f32).to_bits())));
         }
         let ex = conv(self.full(&v), 32, s);
         let r = self.fcall(
             if s { "__itof" } else { "__utof" },
             vec![ex],
-            CTy::Float,
+            to.clone(),
             span,
         )?;
         Some(r)
@@ -536,8 +537,9 @@ impl Lower<'_> {
             );
             return None;
         }
-        let a = self.convert(a, &CTy::Float, span, false)?;
-        let b = self.convert(b, &CTy::Float, span, false)?;
+        let ty = common(&a.ty, &b.ty);
+        let a = self.convert(a, &ty, span, false)?;
+        let b = self.convert(b, &ty, span, false)?;
         if let (Some(x), Some(y)) = (a.k, b.k) {
             let (x, y) = (f32::from_bits(x as u32), f32::from_bits(y as u32));
             let normal = |f: f32| f == 0.0 || f.is_normal() || f.is_infinite() || f.is_nan();
@@ -560,16 +562,16 @@ impl Lower<'_> {
                     _ => x / y,
                 };
                 if !r.is_nan() {
-                    return Some(self.cv(CTy::Float, i128::from(flush(r).to_bits())));
+                    return Some(self.cv(ty, i128::from(flush(r).to_bits())));
                 }
                 // `0.0f / 0.0f` and the like from numbers: the NaN the library's routines give, so that it is a constant
                 if !x.is_nan() && !y.is_nan() {
-                    return Some(self.cv(CTy::Float, i128::from(0x7FC0_0000_u32)));
+                    return Some(self.cv(ty, i128::from(0x7FC0_0000_u32)));
                 }
             }
         }
         let (x, y) = (a.ex, b.ex);
-        let u = CTy::Int(8, false);
+        let u = CTy::Int(8, false, Kind::Std);
         let call = |l: &mut Self, n: &str, p: Vec<Ex>| l.fcall(n, p, u.clone(), span);
         if cmp {
             let r = match op {
@@ -588,7 +590,7 @@ impl Lower<'_> {
             BinOp::Mul => "__fmul",
             _ => "__fdiv",
         };
-        self.fcall(n, vec![x, y], CTy::Float, span)
+        self.fcall(n, vec![x, y], ty, span)
     }
 
     // A string literal has type `char[]` in C, so a program may give it to a `char *`. A literal is in program memory,
@@ -659,7 +661,7 @@ impl Lower<'_> {
             return v;
         }
         let data = self.flash[f].bytes.clone();
-        let ty = CTy::Array(Box::new(CTy::Int(8, false)), Len::Known(data.len() as u32));
+        let ty = CTy::Array(Box::new(CTy::Int(8, false, Kind::Std)), Len::Known(data.len() as u32));
         let v = self.new_var("C_STRRAM".to_string(), "(string literal copy)", &ty, VarKind::Global, None, false);
         // static storage starts as zeros
         for (i, &b) in data.iter().enumerate().filter(|(_, b)| **b != 0) {
@@ -722,7 +724,7 @@ impl Lower<'_> {
             return None;
         }
         if v.ty.is_fnptr() || to.is_fnptr() {
-            return self.convert_fnptr(v, to, span);
+            return self.convert_fnptr(v, to, span, implicit);
         }
         match (&v.ty, to) {
             (CTy::Ptr(a, aq), CTy::Ptr(b, bq)) => {
@@ -730,7 +732,7 @@ impl Lower<'_> {
                 let same_tag = self.opts.std == crate::pp::Std::C23 && matches!((&**a, &**b), (CTy::Agg(_), CTy::Agg(_))) && crate::ctype::compatible(a, b);
                 if a != b && !same_tag && **a != CTy::Void && **b != CTy::Void && implicit {
                     let same_size_ints =
-                        matches!((&**a, &**b), (CTy::Int(x, _), CTy::Int(y, _)) if x == y);
+                        matches!((&**a, &**b), (CTy::Int(x, _, _), CTy::Int(y, _, _)) if x == y);
                     if same_size_ints {
                         self.diags.warn(
                             "W-PTR-SIGN",
@@ -741,6 +743,8 @@ impl Lower<'_> {
                         self.err("E-TYPE", span, format!("cannot convert '{}' to '{}': the pointers point to different types", v.ty.name(), to.name()));
                         return None;
                     }
+                } else if implicit && distinct(a, b) {
+                    self.warn_distinct(&v.ty, to, span);
                 }
                 // a string literal given to a `char *` is ordinary C: its copy in RAM is what the pointer gets
                 let unqualified = v.ty.is_generic() && !to.is_generic();
@@ -889,9 +893,21 @@ impl Lower<'_> {
         }
     }
 
+    /// Two pointer types that are used as one, because their targets share a representation, though C has them as two
+    /// (6.2.7): it asks for a diagnostic, and the program is built as it is.
+    fn warn_distinct(&mut self, a: &CTy, b: &CTy, span: Span) {
+        let message = if a.name() == b.name() {
+            let (x, y) = names_of_difference(a, b);
+            format!("the pointed-to types have '{x}' in one and '{y}' in the other")
+        } else {
+            format!("'{}' and '{}' point to different types", a.name(), b.name())
+        };
+        self.diags.warn("W-PTR-TYPE", span, message);
+    }
+
     /// Conversions of function pointers: between pointers of one type, from the constant 0 (null), to `_Bool`. A pointer
     /// holds a number that names a function, so it cannot be turned into an address or an integer.
-    fn convert_fnptr(&mut self, v: Val, to: &CTy, span: Span) -> Option<Val> {
+    fn convert_fnptr(&mut self, v: Val, to: &CTy, span: Span, implicit: bool) -> Option<Val> {
         match (&v.ty, to) {
             (CTy::Ptr(a, _), CTy::Ptr(b, _)) if v.ty.is_fnptr() && to.is_fnptr() => {
                 let same = matches!((&**a, &**b), (CTy::Func(x), CTy::Func(y))
@@ -907,6 +923,9 @@ impl Lower<'_> {
                         ),
                     );
                     return None;
+                }
+                if implicit && distinct(a, b) {
+                    self.warn_distinct(&v.ty, to, span);
                 }
                 Some(Val {
                     ty: to.clone(),
@@ -1070,7 +1089,7 @@ impl Lower<'_> {
         }
         if let ExprK::Str(b) | ExprK::Str8(b) | ExprK::FuncName(b) = &e.k {
             return Some(CTy::Array(
-                Box::new(CTy::Int(8, !self.opts.unsigned_char && !matches!(e.k, ExprK::Str8(_)))),
+                Box::new(CTy::string_elem(self.opts.unsigned_char, matches!(e.k, ExprK::Str8(_)))),
                 Len::Known(b.len() as u32 + 1),
             ));
         }
@@ -1343,7 +1362,7 @@ impl Lower<'_> {
                 v,
                 &LVal {
                     bits: None,
-                    ty: CTy::Int(field_storage(shift, width), false),
+                    ty: CTy::Int(field_storage(shift, width), false, Kind::Std),
                     ..lv.clone()
                 },
                 span,
@@ -1883,7 +1902,7 @@ impl Lower<'_> {
                             loc: Loc::Abs(s.addr, s.name.clone()),
                             off: 0,
                             idx: None,
-                            ty: CTy::Int(s.width as u8, false),
+                            ty: CTy::Int(s.width as u8, false, Kind::Std),
                             q: Quals {
                                 is_volatile: true,
                                 ..Quals::default()
@@ -1902,7 +1921,7 @@ impl Lower<'_> {
                             loc: Loc::Abs(j.addr, j.name.clone()),
                             off: 0,
                             idx: None,
-                            ty: CTy::Int(16, false),
+                            ty: CTy::Int(16, false, Kind::Std),
                             q: Quals {
                                 is_volatile: true,
                                 ..Quals::default()
@@ -1970,7 +1989,7 @@ impl Lower<'_> {
             loc: Loc::Abs(reg.addr, reg.name.clone()),
             off: u32::from(f.pos / 8),
             idx: None,
-            ty: CTy::Int(8, false),
+            ty: CTy::Int(8, false, Kind::Std),
             q: Quals {
                 is_volatile: true,
                 ..Quals::default()
@@ -2010,7 +2029,7 @@ impl Lower<'_> {
             },
             ExprK::Member(b, n, arrow) => {
                 if !*arrow && let Some(reg) = self.sfr_bits(b) {
-                    return reg.fields.iter().any(|f| f.name == *n).then_some(CTy::Int(8, false));
+                    return reg.fields.iter().any(|f| f.name == *n).then_some(CTy::Int(8, false, Kind::Std));
                 }
                 let t = if *arrow {
                     match self.lvalue_type(b)? {
@@ -2323,7 +2342,7 @@ impl Lower<'_> {
             ExprK::Int(v, unsigned, longs, decimal) => {
                 self.int_literal(*v, *unsigned, *longs, *decimal, span)
             }
-            ExprK::Float(v, _) => Some(self.cv(CTy::Float, i128::from(flush(*v).to_bits()))),
+            ExprK::Float(v, kind) => Some(self.cv(CTy::Float(*kind), i128::from(flush(*v).to_bits()))),
             ExprK::Char(v) => {
                 // a one-character constant has the value of that character as a `char`, which then has type int (C99 6.4.4.4p10)
                 let k = if (0..=255).contains(v) && *v < 256 {
@@ -2342,13 +2361,13 @@ impl Lower<'_> {
                 // `u8"..."` is one of `char8_t`, which is `unsigned char` (C23)
                 let mut data = bytes.clone();
                 data.push(0);
-                let ch = CTy::Int(8, !self.opts.unsigned_char && !matches!(e.k, ExprK::Str8(_)));
+                let ch = CTy::string_elem(self.opts.unsigned_char, matches!(e.k, ExprK::Str8(_)));
                 Some(self.flash_string(data, ch))
             }
             ExprK::FuncName(name) => Some(self.func_name_value(name)),
             ExprK::WChar(v, k) => Some(self.cv(wide_ty(*k), i128::from(*v))),
             ExprK::Nullptr => Some(self.cv(CTy::nullptr_t(), 0)),
-            ExprK::Char8(v) => Some(self.cv(CTy::Int(8, false), i128::from(*v))),
+            ExprK::Char8(v) => Some(self.cv(CTy::Int(8, false, Kind::Std), i128::from(*v))),
             ExprK::WStr(units, k) => {
                 // the same, with elements of 16 or 32 bits, least significant byte first
                 let el = wide_ty(*k);
@@ -2500,7 +2519,7 @@ impl Lower<'_> {
             // a literal is a `char` array, `__func__` a `const char` one
             Some((
                 CTy::Array(
-                    Box::new(CTy::Int(8, !self.opts.unsigned_char && !matches!(e.k, ExprK::Str8(_)))),
+                    Box::new(CTy::string_elem(self.opts.unsigned_char, matches!(e.k, ExprK::Str8(_)))),
                     Len::Known(b.len() as u32 + 1),
                 ),
                 Quals { is_const: matches!(e.k, ExprK::FuncName(_)), ..Quals::default() },
@@ -2547,9 +2566,8 @@ impl Lower<'_> {
         Some((ty, if unqual { Quals::default() } else { Quals { is_restrict: false, ..q } }))
     }
 
-    /// The expression a `_Generic` selects (C11 6.5.1.1). Types here are the compiler's own, which cannot tell `char` from
-    /// `unsigned char` (plain `char` is unsigned), `short` from `int`, or `float` from `double` and `long double`: two
-    /// associations that name such a pair are one type and are refused (DIALECT.md).
+    /// The expression a `_Generic` selects (C11 6.5.1.1). Types that share a representation, such as `short` and `int`, are
+    /// told apart (`distinct`).
     fn generic_pick<'a>(
         &mut self,
         ctl: &Expr,
@@ -2594,20 +2612,19 @@ impl Lower<'_> {
                 continue;
             }
             let ty = norm(ty);
-            if let Some((_, first, _)) = seen.iter().find(|(t, _, _)| *t == ty) {
+            if let Some((_, first, _)) = seen.iter().find(|(t, _, _)| *t == ty && !distinct(t, &ty)) {
                 let d = self.diags.error_with(
                     "E-GENERIC",
                     a.span,
                     format!("two associations of _Generic name the same type '{}'", ty.name()),
                 );
                 d.note(*first, "the first one is here");
-                d.help("this compiler has one type for char and unsigned char, for short and int, and for float, double and long double");
                 self.failed = true;
                 ok = false;
                 continue;
             }
             seen.push((ty.clone(), a.span, ty.name()));
-            if ty == ctl_ty {
+            if ty == ctl_ty && !distinct(&ty, &ctl_ty) {
                 chosen = Some(&a.expr);
             }
         }
@@ -2742,7 +2759,7 @@ impl Lower<'_> {
                 f
             }
         };
-        self.flash_pointer(f, CTy::Int(8, !self.opts.unsigned_char))
+        self.flash_pointer(f, CTy::plain_char(!self.opts.unsigned_char))
     }
 
     fn size_of(&mut self, t: &CTy, span: Span) -> Option<Val> {
@@ -2921,7 +2938,7 @@ impl Lower<'_> {
                         return Some(v);
                     }
                     if let Some(k) = v.k {
-                        return Some(self.cv(CTy::Float, i128::from(k as u32 ^ 0x8000_0000)));
+                        return Some(self.cv(v.ty, i128::from(k as u32 ^ 0x8000_0000)));
                     }
                     let ex = Ex::new(
                         ExK::Bin(
@@ -2932,7 +2949,7 @@ impl Lower<'_> {
                         32,
                         false,
                     );
-                    return Some(self.mk(CTy::Float, ex));
+                    return Some(self.mk(v.ty, ex));
                 }
                 if v.ty.is_complex() && op != UnOp::BitNot {
                     return if op == UnOp::Plus { Some(v) } else { self.cx_neg(v, span) };
@@ -3187,6 +3204,9 @@ impl Lower<'_> {
                     {
                         return bad(self, &a, &b);
                     }
+                    if distinct(&a.ty, &b.ty) {
+                        self.warn_distinct(&a.ty, &b.ty, span);
+                    }
                     let size = elem_size(self, &a.ty)?;
                     let diff = conv(
                         Ex::new(
@@ -3220,7 +3240,7 @@ impl Lower<'_> {
                         let (CTy::Ptr(x, _), CTy::Ptr(y, _)) = (&a.ty, &b.ty) else {
                             unreachable!()
                         };
-                        if x != y && **x != CTy::Void && **y != CTy::Void && !a.ty.is_nullptr() && !b.ty.is_nullptr() {
+                        if (x != y || distinct(x, y)) && **x != CTy::Void && **y != CTy::Void && !a.ty.is_nullptr() && !b.ty.is_nullptr() {
                             self.diags.warn(
                                 "W-PTR-CMP",
                                 span,
@@ -3422,6 +3442,9 @@ impl Lower<'_> {
                 (CTy::Ptr(x, xq), CTy::Ptr(y, yq))
                     if x == y || **x == CTy::Void || **y == CTy::Void =>
                 {
+                    if distinct(x, y) {
+                        self.warn_distinct(&va.ty, &vb.ty, span);
+                    }
                     let q = Quals {
                         is_const: xq.is_const || yq.is_const,
                         is_volatile: xq.is_volatile || yq.is_volatile,
@@ -4564,7 +4587,7 @@ impl Lower<'_> {
             Some(a) => konst(i128::from(a) + i128::from(k), 8, false),
             None => ex,
         };
-        Val { ty: CTy::Int(8, false), k: None, ex, boolean: false }
+        Val { ty: CTy::Int(8, false, Kind::Std), k: None, ex, boolean: false }
     }
 
     /// Writes the RAM object `ram` back to EEPROM at `at`.
@@ -4572,7 +4595,7 @@ impl Lower<'_> {
         let Loc::Var(t) = ram.loc else { return None };
         for k in 0..ram.ty.size()? {
             let place = Place { base: Base::Var(t), off: k, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
-            let byte = Val { ty: CTy::Int(8, false), k: None, ex: Ex::new(ExK::Load(place), 8, false), boolean: false };
+            let byte = Val { ty: CTy::Int(8, false, Kind::Std), k: None, ex: Ex::new(ExK::Load(place), 8, false), boolean: false };
             let address = Self::ee_byte(&at, k);
             self.pf_call("__cpic_eeprom_write", vec![address, byte], span)?;
         }
@@ -4609,14 +4632,14 @@ impl Lower<'_> {
             loc: Loc::Var(va),
             off: 0,
             idx: None,
-            ty: CTy::Int(8, false),
+            ty: CTy::Int(8, false, Kind::Std),
             q: Quals::default(),
             name: "(variable arguments)".into(),
             bits: None,
         };
         let ex = self.addr_of(&lv, span)?;
         Some(Val {
-            ty: CTy::Ptr(Box::new(CTy::Int(8, false)), Quals::default()),
+            ty: CTy::Ptr(Box::new(CTy::Int(8, false, Kind::Std)), Quals::default()),
             ex,
             k: None,
             boolean: false,
@@ -4661,7 +4684,7 @@ impl Lower<'_> {
             _ => t.clone(),
         };
         let pv = self.rv(ap)?;
-        let list = CTy::Ptr(Box::new(CTy::Int(8, false)), Quals::default());
+        let list = CTy::Ptr(Box::new(CTy::Int(8, false, Kind::Std)), Quals::default());
         if !matches!(&pv.ty, CTy::Ptr(p, _) if **p == list) {
             self.err("E-TYPE", ap.span, "va_arg takes a va_list");
             return None;
@@ -4746,7 +4769,7 @@ impl Lower<'_> {
         let before = self.diags.items.len();
         let unusable = match &freq.k {
             ExprK::Ident(n) if n == "_XTAL_FREQ" && self.lookup(n).is_none() => Some("_XTAL_FREQ is not defined"),
-            _ if self.quietly(|l| l.type_of(freq)) == Some(CTy::Float) => Some("_XTAL_FREQ is a floating-point value"),
+            _ if self.quietly(|l| l.type_of(freq)) == Some(CTy::Float(Kind::Std)) => Some("_XTAL_FREQ is a floating-point value"),
             _ => None,
         };
         // the look at the type is not the evaluation: its warnings come again below
@@ -5074,7 +5097,7 @@ impl Lower<'_> {
         self.freeze_args(&mut vals);
         let mut vals = vals.into_iter();
         let chp = CTy::Ptr(
-            Box::new(CTy::Int(8, !self.opts.unsigned_char)),
+            Box::new(CTy::plain_char(!self.opts.unsigned_char)),
             Quals::default(),
         );
         let begin = if to_buf {
@@ -5088,13 +5111,13 @@ impl Lower<'_> {
         } else {
             self.pf_call("__pf_begin", vec![begin], span)?;
         }
-        let k8 = |l: &Self, k: u8| l.cv(CTy::Int(8, false), i128::from(k));
+        let k8 = |l: &Self, k: u8| l.cv(CTy::Int(8, false, Kind::Std), i128::from(k));
         for piece in pieces {
             match piece {
                 Piece::Lit(bytes) if bytes.len() <= 2 && !bytes.contains(&0) => {
                     // a character or two cost less written one at a time than as a string
                     for b in bytes {
-                        let ct = CTy::Int(8, !self.opts.unsigned_char);
+                        let ct = CTy::plain_char(!self.opts.unsigned_char);
                         let c = self.cv(ct, i128::from(b));
                         self.pf_call("__pf_out", vec![c], span)?;
                     }
@@ -5135,7 +5158,7 @@ impl Lower<'_> {
                                 format!("'%{length}{c}' needs an integer, but the argument is '{}': it is printed converted to an integer; use '%f'", v.ty.name()),
                             );
                         } else if let Some(w) = match v.ty {
-                            CTy::Int(w, _) => Some(u32::from(w)),
+                            CTy::Int(w, _, _) => Some(u32::from(w)),
                             ref t if t.is_ll() => Some(64),
                             _ => None,
                         } && w > takes
@@ -5150,7 +5173,7 @@ impl Lower<'_> {
                     }
                     // `%hhd` and `%hhu` print the value as converted to `char`; `%hd` to `short`, which is an `int` here
                     let v = if hh && matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') && !ll && !long {
-                        self.convert(v, &CTy::Int(8, matches!(conv, b'd' | b'i')), cs, false)?
+                        self.convert(v, &CTy::Int(8, matches!(conv, b'd' | b'i'), Kind::Std), cs, false)?
                     } else {
                         v
                     };
@@ -5171,7 +5194,7 @@ impl Lower<'_> {
                         let min = k8(self, width.max(1));
                         match conv {
                             b'c' => {
-                                let v = self.convert(v, &CTy::Int(8, !self.opts.unsigned_char), cs, false)?;
+                                let v = self.convert(v, &CTy::plain_char(!self.opts.unsigned_char), cs, false)?;
                                 self.pf_call("__pf_out", vec![v], span)?;
                             }
                             b's' => {
@@ -5180,18 +5203,18 @@ impl Lower<'_> {
                             }
                             b'd' | b'i' => {
                                 self.printf_decimal[usize::from(long)] = true;
-                                let (t, h) = if long { (CTy::Int(32, true), "__pf_pld") } else { (CTy::Int(16, true), "__pf_pd") };
+                                let (t, h) = if long { (CTy::Int(32, true, Kind::Std), "__pf_pld") } else { (CTy::Int(16, true, Kind::Std), "__pf_pd") };
                                 let v = self.convert(v, &t, cs, false)?;
                                 self.pf_call(h, vec![v], span)?;
                             }
                             b'u' => {
                                 self.printf_decimal[usize::from(long)] = true;
-                                let (t, h) = if long { (CTy::Int(32, false), "__pf_pul") } else { (CTy::Int(16, false), "__pf_pu") };
+                                let (t, h) = if long { (CTy::Int(32, false, Kind::Std), "__pf_pul") } else { (CTy::Int(16, false, Kind::Std), "__pf_pu") };
                                 let v = self.convert(v, &t, cs, false)?;
                                 self.pf_call(h, vec![v, min], span)?;
                             }
                             _ => {
-                                let (t, h) = if long { (CTy::Int(32, false), "__pf_pxl") } else { (CTy::Int(16, false), "__pf_px") };
+                                let (t, h) = if long { (CTy::Int(32, false, Kind::Std), "__pf_pxl") } else { (CTy::Int(16, false, Kind::Std), "__pf_px") };
                                 let v = self.convert(v, &t, cs, false)?;
                                 let a = k8(self, if conv == b'X' { b'A' - 10 } else { b'a' - 10 });
                                 self.pf_call(h, vec![v, a, min], span)?;
@@ -5199,7 +5222,7 @@ impl Lower<'_> {
                         }
                         continue;
                     }
-                    let u8t = CTy::Int(8, false);
+                    let u8t = CTy::Int(8, false, Kind::Std);
                     let (w, f) = match width_arg {
                         None => (k8(self, width), k8(self, flags)),
                         Some(a) => {
@@ -5256,13 +5279,13 @@ impl Lower<'_> {
                                 return None;
                             }
                             let bits = Val {
-                                ty: CTy::Int(32, false),
+                                ty: CTy::Int(32, false, Kind::Std),
                                 ..v
                             };
                             if conv == b'f' {
                                 self.pf_call("__pf_f", vec![bits, precision, w, f], span)?;
                             } else {
-                                let c = self.cv(CTy::Int(8, !self.opts.unsigned_char), i128::from(conv));
+                                let c = self.cv(CTy::plain_char(!self.opts.unsigned_char), i128::from(conv));
                                 self.pf_call("__pf_eg", vec![bits, precision, w, f, c], span)?;
                             }
                         }
@@ -5271,23 +5294,23 @@ impl Lower<'_> {
                                 self.err("E-PRINTF", cs, format!("'%p' needs a pointer to an object, not '{}'", v.ty.name()));
                                 return None;
                             }
-                            let v = self.convert(v, &CTy::Int(32, false), cs, false)?;
+                            let v = self.convert(v, &CTy::Int(32, false, Kind::Std), cs, false)?;
                             self.pf_call("__pf_p", vec![v, w, f], span)?;
                         }
                         b'd' | b'i' => {
                             let (t, h) = if long {
-                                (CTy::Int(32, true), "__pf_d32")
+                                (CTy::Int(32, true, Kind::Std), "__pf_d32")
                             } else {
-                                (CTy::Int(16, true), "__pf_d16")
+                                (CTy::Int(16, true, Kind::Std), "__pf_d16")
                             };
                             let v = self.convert(v, &t, cs, false)?;
                             self.pf_call(h, vec![v, w, f], span)?;
                         }
                         b'u' | b'o' | b'x' | b'X' => {
                             let (t, h) = if long {
-                                (CTy::Int(32, false), "__pf_u32")
+                                (CTy::Int(32, false, Kind::Std), "__pf_u32")
                             } else {
-                                (CTy::Int(16, false), "__pf_u16")
+                                (CTy::Int(16, false, Kind::Std), "__pf_u16")
                             };
                             let base = match conv {
                                 b'u' => 10,
@@ -5340,7 +5363,7 @@ impl Lower<'_> {
             return None;
         }
         let quals = Quals { is_const: true, ..Quals::default() };
-        let cp = CTy::Ptr(Box::new(CTy::Int(8, !self.opts.unsigned_char)), quals);
+        let cp = CTy::Ptr(Box::new(CTy::plain_char(!self.opts.unsigned_char)), quals);
         self.convert(v, &cp, span, false)
     }
 

@@ -332,6 +332,10 @@ Signed types are two's complement. Multi-byte values are stored with the least s
 `uint64_t`, the `least` and `fast` types, `intptr_t`, `intmax_t`, and their limits); the 24-bit types have no `<stdint.h>`
 name. `<limits.h>` gives the limits above.
 
+Types of one size and signedness are still different types, as C has it: `char` is neither `signed char` nor `unsigned char`,
+and `short` is not `int`. The code is the same whichever is used; `_Generic` tells them apart, and mixing pointers to two of
+them is warned about (`W-PTR-TYPE`), as is declaring one name with two of them (`W-REDECL-TYPE`).
+
 <!-- check: results ok:1 done:1; expect ok=1 done=1 -->
 ```c
 #include <limits.h>
@@ -353,7 +357,7 @@ int main(void)
 
 ### 5.3.2 Floating-point data types
 
-`float`, `double` and `long double` are one type in all but name: the 32-bit IEEE 754 binary32 format, with a sign bit, 8 bits of
+`float`, `double` and `long double` are distinct types with one representation: the 32-bit IEEE 754 binary32 format, with a sign bit, 8 bits of
 exponent and 23 of fraction, as in XC8. `<float.h>` describes it (`FLT_DIG` 6, `FLT_EPSILON` about 1.19e−7, `FLT_MAX` about
 3.40e38), with the `DBL_` and `LDBL_` macros equal to the `FLT_` ones.
 
@@ -712,7 +716,9 @@ when the pointer points to RAM.
 Conversions between the kinds follow [ADR 0003](../adr/0003-pointer-kinds.md): a data pointer converts to a generic pointer
 without a cast (adding `const`); `void *` converts to and from any data pointer; a null pointer constant converts to every
 kind. A conversion that drops `const` or changes the signedness of the pointed-to type is warned about (`W-PTR-QUAL`,
-`W-PTR-SIGN`), and one between a pointer and an integer that is not a cast is warned about too (`W-PTR-INT`).
+`W-PTR-SIGN`), as is one between types that share a representation and are still different, such as `short` and `int` or
+`char` and `unsigned char` (`W-PTR-TYPE`), and one between a pointer and an integer that is not a cast is warned about too
+(`W-PTR-INT`).
 
 <!-- check: warn W-PTR-QUAL -->
 ```c

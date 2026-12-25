@@ -22,6 +22,7 @@
 //! every one taken after it (`vla_gotos`). A jump into the scope of an identifier with a variably modified type, past its
 //! declaration, is not valid C and is refused.
 
+use crate::ctype::Kind;
 use crate::ast::*;
 use crate::ctype::*;
 use crate::expr::Val;
@@ -109,7 +110,7 @@ impl Lower<'_> {
         if let Some(p) = self.vla_pool {
             return p;
         }
-        let aty = CTy::Array(Box::new(CTy::Int(8, false)), Len::Known(self.opts.vla_size));
+        let aty = CTy::Array(Box::new(CTy::Int(8, false, Kind::Std)), Len::Known(self.opts.vla_size));
         let pool = self.new_var(
             "C___vla_pool".into(),
             "__vla_pool",

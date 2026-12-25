@@ -1315,14 +1315,12 @@ fn generic_selection_is_checked() {
         "int main(void) { return _Generic(1, default: 1, default: 2); }",
         "E-GENERIC",
     );
-    // this target has one type for each of these pairs, so naming both is naming one twice
+    // types with one representation are still different types, so both may be named
     for pair in ["short: 1, int: 2", "char: 1, unsigned char: 2", "float: 1, double: 2"] {
-        let o = rejects(
-            &format!("int main(void) {{ return _Generic(1, {pair}, default: 3); }}"),
-            "E-GENERIC",
-        );
-        assert!(o.report.contains("same type"), "{}", o.report);
+        accepts(&format!("int main(void) {{ return _Generic(1, {pair}, default: 3); }}"));
     }
+    let o = rejects("int main(void) { return _Generic(1, short: 1, short int: 2, default: 3); }", "E-GENERIC");
+    assert!(o.report.contains("same type"), "{}", o.report);
     // a qualified association never matches (the controlling type has no qualifiers)
     accepts("int main(void) { return _Generic(1, const int: 1, int: 2); }");
     rejects("int main(void) { return _Generic(1); }", "E-SYNTAX");
@@ -2291,4 +2289,228 @@ fn c23_small_changes() {
     ok("#if __has_c_attribute(noreturn) != 202202L || __has_c_attribute(__noreturn__) != 202202L || __has_c_attribute(maybe_unused) != 201904L || __has_c_attribute(fallthrough) != 201910L || __has_c_attribute(deprecated) != 201904L || __has_c_attribute(nodiscard) != 202003L || __has_c_attribute(gnu::used) || __has_c_attribute(nosuch)\n#error\n#endif\nint main(void) { return 0; }");
     // C11 does not read them
     rejects("[[maybe_unused]] int x; int main(void) { return 0; }", "E-SYNTAX");
+}
+
+/// The source is accepted and none of `codes` is reported.
+fn quiet_about(src: &str, codes: &[&str]) {
+    let o = build(src);
+    assert!(o.program.is_some() && !o.codes.iter().any(|c| codes.contains(c)), "{src}\ngot {:?}\n{}", o.codes, o.report);
+}
+
+const IDENTITY_CODES: &[&str] = &["W-PTR-TYPE", "W-PTR-CMP", "W-REDECL-TYPE", "W-PTR-SIGN"];
+
+#[test]
+fn types_with_one_representation_stay_distinct_in_generic() {
+    // each assertion holds only if the selected association is the one of the expression's own C type
+    let src = r#"
+#include <stdint.h>
+#define C(x) _Generic((x), char: 1, signed char: 2, unsigned char: 3, default: 0)
+#define S(x) _Generic((x), short: 1, int: 2, unsigned short: 3, unsigned int: 4, default: 0)
+#define F(x) _Generic((x), float: 1, double: 2, long double: 3, default: 0)
+char c; signed char sc; unsigned char uc; short s; unsigned short us; int i; float f; double d; long double ld;
+struct { char c; short s; double d; } m;
+short fs(void); double fd(void);
+typedef short word;
+_Static_assert(C(c) == 1 && C(sc) == 2 && C(uc) == 3, "characters");
+_Static_assert(C((char)0) == 1 && C("a"[0]) == 1 && C((uint8_t)0) == 3 && C((int8_t)0) == 2 && C(m.c) == 1, "more characters");
+_Static_assert(S(s) == 1 && S(i) == 2 && S(us) == 3 && S(0u) == 4 && S((word)0) == 1 && S(m.s) == 1 && S(fs()) == 1, "shorts");
+_Static_assert(S(s + s) == 2 && S(+s) == 2 && S(-s) == 2 && S(~s) == 2 && S(c + c) == 2 && S(c << 1) == 0 + 2, "promotion");
+_Static_assert(S(us + us) == 4 && S(1 ? s : s) == 2, "promotion of unsigned short, and ?:");
+_Static_assert(F(f) == 1 && F(d) == 2 && F(ld) == 3 && F(1.0f) == 1 && F(1.0) == 2 && F(1.0L) == 3 && F(fd()) == 2, "floating");
+_Static_assert(F(f + f) == 1 && F(f + 1) == 1 && F(f + 1.0) == 2 && F(d + ld) == 3 && F(-d) == 2 && F(1 ? f : d) == 2 && F(m.d) == 2, "floating results");
+_Static_assert(_Generic((short *)0, short *: 1, int *: 2) == 1 && _Generic(&d, float *: 1, double *: 2) == 2, "pointers");
+int n; long long wide;
+_Static_assert(F((double)n) == 2 && F((double)wide) == 2 && F((float)wide) == 1 && F((long double)1) == 3 && F((double)n * 2) == 2 && F((double)1LL) == 2, "conversions from integers");
+_Static_assert(sizeof(short) == sizeof(int) && sizeof(double) == 4 && sizeof(long double) == 4, "sizes are unchanged");
+int main(void) { return 0; }
+"#;
+    accepts(src);
+    // `-fsigned-char` changes the range of plain `char`, not which type it is
+    let o = build_with(src, |o| o.unsigned_char = false);
+    assert!(o.program.is_some() && o.errors == 0, "{}", o.report);
+    rejects("int main(void) { short s = 0; return _Generic(s, int: 1); }", "E-GENERIC");
+}
+
+#[test]
+fn mixing_pointers_to_distinct_types_warns() {
+    for src in [
+        "int main(void) { unsigned char u = 0; char *p = &u; return *p; }",
+        "int main(void) { short s = 0; int *p = &s; return *p; }",
+        "int main(void) { short s = 0; int *p; p = &s; return *p; }",
+        "int main(void) { float f = 0; double *p = &f; return (int)*p; }",
+        "int main(void) { double d = 0; long double *p = &d; return (int)*p; }",
+        "void g(int *p) { *p = 1; } int main(void) { short s; g(&s); return s; }",
+        "short s; int *g(void) { return &s; } int main(void) { return *g(); }",
+        "short s; int *p = &s; int main(void) { return *p; }",
+        "short s; int main(void) { static int *p = &s; return *p; }",
+        "short a[2]; struct { int *p; } m = { a }; int main(void) { return *m.p; }",
+        "int main(void) { char *c = 0; unsigned char **p = &c; return !p; }",
+        "int main(void) { unsigned char *p = \"abc\"; return *p; }",
+        "int main(void) { short s; int i; int *p = 1 ? &i : &s; return *p; }",
+        "void f(short x) { (void)x; } int main(void) { void (*g)(int) = f; g(1); return 0; }",
+    ] {
+        warns(src, "W-PTR-TYPE");
+    }
+    warns("int main(void) { short s; int i; return &s == &i; }", "W-PTR-CMP");
+    warns("int main(void) { char *a = 0; unsigned char *b = 0; return a < b; }", "W-PTR-CMP");
+    warns("int main(void) { short s; int *p = &s; return (int)(p - &s); }", "W-PTR-TYPE");
+    // the same type under another name, `void *`, and a cast are fine
+    for src in [
+        "#include <stdint.h>\nint main(void) { unsigned char u = 0; uint8_t *p = &u; return *p; }",
+        "typedef short word; int main(void) { short s = 0; word *p = &s; return *p; }",
+        "int main(void) { short s = 0; void *v = &s; int *p = v; return *p; }",
+        "int main(void) { short s = 0; int *p = (int *)&s; return *p; }",
+        "int main(void) { const char *p = \"abc\"; char *q = \"x\"; char a[] = \"y\"; char *r = a; return *p + *q + *r; }",
+        "double d; double *p = &d; int main(void) { return (int)*p; }",
+    ] {
+        quiet_about(src, IDENTITY_CODES);
+    }
+}
+
+#[test]
+fn redeclaring_with_a_distinct_type_warns() {
+    for src in [
+        "short f(void); int f(void) { return 0; } int main(void) { return f(); }",
+        "void g(char); void g(unsigned char c) { (void)c; } int main(void) { g(1); return 0; }",
+        "extern short x; int x; int main(void) { return x; }",
+        "double d; extern float d; int main(void) { return (int)d; }",
+        "static short f(void); static int f(void) { return 0; } int main(void) { return f(); }",
+        "static short x; static int x; int main(void) { return x; }",
+        "extern short x; int main(void) { extern int x; return x; } short x;",
+        "typedef short T; typedef int T; int main(void) { T x = 0; return x; }",
+    ] {
+        warns(src, "W-REDECL-TYPE");
+    }
+    quiet_about("short f(short); short f(short x) { return x; } extern double d; double d; int main(void) { return f((short)d); }", IDENTITY_CODES);
+    quiet_about("extern int a[]; int a[3]; int main(void) { return a[0]; }", IDENTITY_CODES);
+}
+
+#[test]
+fn empty_braces_warn_before_c23() {
+    for src in ["int main(void) { int a[2] = {}; return a[0]; }", "struct { int a; } s = {}; int main(void) { return s.a; }"] {
+        warns(src, "W-C23");
+        let o = build_with(src, |o| o.std = Std::C23);
+        assert!(o.program.is_some() && !o.codes.contains(&"W-C23"), "{}", o.report);
+    }
+    quiet_about("int main(void) { int a[2] = {0}; return a[0]; }", &["W-C23"]);
+}
+
+#[test]
+fn an_external_inline_function_that_uses_internal_names_warns() {
+    for src in [
+        "static int g; inline int f(void) { return g; } int main(void) { return f(); }",
+        "static int g; inline void f(void) { g = 1; } int main(void) { f(); return 0; }",
+        "static int h(void) { return 1; } inline int f(void) { return h(); } int main(void) { return f(); }",
+        "inline int f(void) { static int n; return n++; } int main(void) { return f(); }",
+        "static int g; inline int f(void) { extern int g; return g; } int main(void) { return f(); }",
+    ] {
+        warns(src, "W-INLINE");
+    }
+    for src in [
+        "static int g; static inline int f(void) { return g; } int main(void) { return f(); }",
+        "static int g; extern inline int f(void) { return g; } int main(void) { return f(); }",
+        "static int g; inline int f(void) { return g; } extern int f(void); int main(void) { return f(); }",
+        "static int g; int f(void); inline int f(void) { return g; } int main(void) { return f(); }",
+        "static int g; int f(void) { return g; } int main(void) { return f(); }",
+        "inline int f(int g) { static const int k = 2; return g + k; } static int g; int main(void) { return f(g); }",
+        "static int g; inline int f(void) { int g = 3; return g; } int main(void) { return f() + g; }",
+        "static int g; static inline int f(void); inline int f(void) { return g; } int main(void) { return f(); }",
+    ] {
+        quiet_about(src, &["W-INLINE"]);
+    }
+}
+
+/// The built-in headers mix none of these types themselves, whichever way plain `char` is.
+#[test]
+fn the_built_in_headers_are_quiet_about_type_identity() {
+    let src = r#"
+#include <assert.h>
+#include <complex.h>
+#include <ctype.h>
+#include <errno.h>
+#include <fenv.h>
+#include <float.h>
+#include <inttypes.h>
+#include <locale.h>
+#include <math.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <tgmath.h>
+#include <time.h>
+#include <uchar.h>
+#include <wchar.h>
+#include <wctype.h>
+#if __STDC_VERSION__ >= 202311L
+#include <stdbit.h>
+#include <stdckdint.h>
+#endif
+void putch(char c) { (void)c; }
+char buf[24]; unsigned char ub[4]; signed char sb[4]; short sh; volatile int r;
+int main(void) {
+    printf("%d %u %ld %f %s %c", 1, 2u, 3L, 1.5, buf, 'x');
+    snprintf(buf, sizeof buf, "%hhd %hd %lld %g", 1, 2, 3LL, 2.5);
+    r = atoi("1") + (int)atol("2") + (int)strtol(buf, 0, 10) + (int)strtod(buf, 0) + (int)strtoll(buf, 0, 10);
+    memcpy(ub, sb, 2); memset(sb, 0, 2);
+    r += memchr(ub, 1, 2) != 0; r += memchr(sb, 1, 2) != 0; r += memchr(&sh, 1, 2) != 0;
+    r += strchr(buf, 'a') != 0;
+    r += (int)sqrt(2.0) + (int)pow(2.0, 3.0) + isalpha('a');
+#if __STDC_VERSION__ >= 202311L
+    unsigned short us = 1; unsigned char uc = 1; int out; short sout;
+    r += stdc_leading_zeros(us) + stdc_count_ones(uc) + stdc_bit_width(1u);
+    r += ckd_add(&out, 1, 2) + ckd_mul(&sout, (short)3, 4u);
+    char *found = strchr(buf, 'b'); r += found != 0;
+#endif
+    return 0;
+}
+"#;
+    for (std, unsigned_char) in [(Std::C11, true), (Std::C11, false), (Std::C23, true), (Std::C23, false)] {
+        let o = build_with(src, |o| {
+            o.std = std;
+            o.unsigned_char = unsigned_char;
+        });
+        let bad: Vec<_> = o.codes.iter().filter(|c| IDENTITY_CODES.contains(c) || matches!(**c, "W-C23" | "W-INLINE" | "W-PTR-QUAL" | "W-PP-REDEF")).collect();
+        assert!(o.program.is_some() && bad.is_empty(), "{:?} {unsigned_char}\n{}", bad, o.report);
+    }
+}
+
+/// The library's floating functions have the types the standard gives them, under each of the three names and in
+/// `<tgmath.h>`, which takes the type from the arguments.
+#[test]
+fn library_floating_types_are_the_standard_ones() {
+    let math = r#"
+#include <math.h>
+#include <complex.h>
+#include <stdlib.h>
+#include <wchar.h>
+#define F(x) _Generic((x), float: 1, double: 2, long double: 3, default: 0)
+float x, part; double y; long double z; double _Complex w; int e;
+_Static_assert(F(sqrt(y)) == 2 && F(sqrtf(x)) == 1 && F(sqrtl(z)) == 3, "sqrt");
+_Static_assert(F(powf(x, x)) == 1 && F(fmaf(x, x, x)) == 1 && F(modff(x, &part)) == 1 && F(frexpl(z, &e)) == 3 && F(nanf("")) == 1, "others");
+_Static_assert(F(nexttowardf(x, z)) == 1 && F(nexttoward(y, z)) == 2, "nexttoward");
+_Static_assert(F(atof("1")) == 2 && F(strtod("1", 0)) == 2 && F(strtof("1", 0)) == 1 && F(wcstod(L"1", 0)) == 2, "conversions");
+_Static_assert(F(creal(w)) == 2 && F(crealf(w)) == 1 && F(cabsl(w)) == 3, "complex parts");
+_Static_assert(F((float_t)0) == 1 && F((double_t)0) == 2, "evaluation types");
+double (*pd)(double) = cos; float (*pf)(float) = cosf; long double (*pl)(long double) = cosl;
+int main(void) {
+    float (*local)(float) = &sinf;
+    float (*mod)(float, float *) = modff;
+    y = pd(y) + pf(x) + local(x) + mod(x, &part) + modff(x, &part) + lrintf(x) + ilogbl(z);
+    return 0;
+}
+"#;
+    quiet_about(math, IDENTITY_CODES);
+    let generic = r#"
+#include <tgmath.h>
+#define F(x) _Generic((x), float: 1, double: 2, long double: 3, float _Complex: 4, default: 0)
+float x, y; double d; long double l; float _Complex w; int n;
+_Static_assert(F(sqrt(x)) == 1 && F(sqrt(d)) == 2 && F(sqrt(l)) == 3 && F(sqrt(n)) == 2 && F(sqrt(w)) == 4, "one argument");
+_Static_assert(F(floor(x)) == 1 && F(fabs(x)) == 1 && F(fabs(w)) == 2 && F(fabs(l)) == 3, "real results");
+_Static_assert(F(pow(x, x)) == 1 && F(pow(x, d)) == 2 && F(pow(x, n)) == 2 && F(atan2(x, y)) == 1 && F(fmax(x, l)) == 3, "two");
+_Static_assert(F(sqrt(sqrt(sqrt(x)))) == 1 && F(fma(x, x, x)) == 1, "nested");
+int main(void) { x = sqrt(x) + floor(x) + pow(x, y) + sinf(x); return (int)lrint(x); }
+"#;
+    quiet_about(generic, IDENTITY_CODES);
 }
