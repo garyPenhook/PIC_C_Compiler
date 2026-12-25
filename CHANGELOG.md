@@ -10,7 +10,8 @@
     nor a plain `char` an `unsigned char:` one. An association list may now name all of them.
 * `float _Complex`, `double _Complex` and `long double _Complex` are three types in the same way. `<complex.h>` has the
   standard's signatures for them, `CMPLX` and `CMPLXL` give the wider two, and `<tgmath.h>` follows the type of a complex
-  argument, for `creal`, `cimag`, `carg`, `conj` and `cproj` as well.
+  argument, for `creal`, `cimag`, `carg`, `conj` and `cproj` as well. On the dsPIC33 those five can take more RAM for a
+  computed argument (40 bytes in one test program); the code is the same.
 * A cast converts a function pointer to a pointer to another function type and back, as C allows; it was refused. Without
   a cast it still is.
 * The library has the standard's floating types: `sqrt` returns `double` and `sqrtf` `float`, and so for `<math.h>`, the real
