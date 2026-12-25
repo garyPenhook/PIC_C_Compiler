@@ -1208,6 +1208,29 @@ fn function_pointers() {
     accepts(&format!(
         "{pre}typedef int (*fn)(int);\nfn tab[2] = {{ f, 0 }};\nint main(void){{ return tab[0](3); }}"
     ));
+    // a cast makes a pointer to a function of any type, and back
+    accepts(&format!(
+        "{pre}typedef void (*any)(void);\nstatic const any tab[] = {{ (any)f, g }};\n\
+         int main(void){{ static any s = (any)f; any q = (any)f; q = (any)f; return ((int (*)(int))tab[0])(1) + ((int (*)(int))q)(2) + (s != 0); }}"
+    ));
+    // without one they must have one type
+    for body in [
+        "void (*q)(void) = f; return !q;",
+        "static void (*q)(void) = f; return !q;",
+        "void (*q)(void); q = f; return !q;",
+        "void (*t[1])(void) = { f }; return !t[0];",
+        "struct { void (*q)(void); } s = { f }; return !s.q;",
+        "void (*q)(void) = g; int on = 1; return !(on ? f : q);",
+    ] {
+        rejects(&format!("{pre}int main(void){{ {body} }}"), "E-TYPE");
+    }
+    rejects(&format!("{pre}static void h(void (*q)(void)) {{ q(); }}\nint main(void){{ h(f); return 0; }}"), "E-TYPE");
+    rejects(&format!("{pre}static void (*h(void))(void) {{ return f; }}\nint main(void){{ h()(); return 0; }}"), "E-TYPE");
+    // a cast gives no address and no number
+    for body in ["return (int)f;", "void *v = (void *)f; return !v;", "char *v = (char *)f; return !v;",
+                 "int x = 0; void (*q)(void) = (void (*)(void))&x; return !q;", "int n = 1; void (*q)(void) = (void (*)(void))n; return !q;"] {
+        rejects(&format!("{pre}int main(void){{ {body} }}"), "E-TYPE");
+    }
     // different types, an integer, arithmetic, wrong argument counts, a pointer that is not to a function
     rejects(
         &format!("{pre}int main(void){{ void (*q)(void) = f; return 0; }}"),

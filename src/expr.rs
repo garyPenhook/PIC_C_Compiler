@@ -905,19 +905,21 @@ impl Lower<'_> {
         self.diags.warn("W-PTR-TYPE", span, message);
     }
 
-    /// Conversions of function pointers: between pointers of one type, from the constant 0 (null), to `_Bool`. A pointer
-    /// holds a number that names a function, so it cannot be turned into an address or an integer.
+    /// Conversions of function pointers: between pointers of one type, by a cast to a pointer of any other function type
+    /// (C99 6.3.2.3p8), from the constant 0 (null), to `_Bool`. A pointer holds a number that names a function, so it
+    /// cannot be turned into an address or an integer. A cast keeps the number: the call that finds the function again is
+    /// one through its own type, and through one whose result or parameters do not match it calls nothing (`dispatcher_for`).
     fn convert_fnptr(&mut self, v: Val, to: &CTy, span: Span, implicit: bool) -> Option<Val> {
         match (&v.ty, to) {
             (CTy::Ptr(a, _), CTy::Ptr(b, _)) if v.ty.is_fnptr() && to.is_fnptr() => {
                 let same = matches!((&**a, &**b), (CTy::Func(x), CTy::Func(y))
                     if x.ret == y.ret && x.params == y.params && x.variadic == y.variadic);
-                if !same {
+                if !same && implicit {
                     self.err(
                         "E-TYPE",
                         span,
                         format!(
-                            "cannot convert '{}' to '{}': the functions have different types",
+                            "cannot convert '{}' to '{}' without a cast: the functions have different types",
                             v.ty.name(),
                             to.name()
                         ),
@@ -944,7 +946,7 @@ impl Lower<'_> {
                 boolean: false,
             }),
             _ => {
-                self.err("E-TYPE", span, format!("cannot convert '{}' to '{}' (a function pointer is only a null or a function of the same type)", v.ty.name(), to.name()));
+                self.err("E-TYPE", span, format!("cannot convert '{}' to '{}' (a function pointer is only a null or a pointer to a function)", v.ty.name(), to.name()));
                 None
             }
         }

@@ -11,6 +11,8 @@
 * `float _Complex`, `double _Complex` and `long double _Complex` are three types in the same way. `<complex.h>` has the
   standard's signatures for them, `CMPLX` and `CMPLXL` give the wider two, and `<tgmath.h>` follows the type of a complex
   argument, for `creal`, `cimag`, `carg`, `conj` and `cproj` as well.
+* A cast converts a function pointer to a pointer to another function type and back, as C allows; it was refused. Without
+  a cast it still is.
 * The library has the standard's floating types: `sqrt` returns `double` and `sqrtf` `float`, and so for `<math.h>`, the real
   parts of `<complex.h>`, `atof`, `strtod`, `wcstod`, `double_t` and the results of `<tgmath.h>`. The code generated is the
   same. A program that uses much of `<complex.h>` can differ by a few bytes, since the new declarations move objects in RAM

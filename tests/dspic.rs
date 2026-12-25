@@ -107,7 +107,7 @@ fn every_part_of_the_family_runs_the_core_programs() {
     if !common::require_sim("the dsPIC33 parts") {
         return;
     }
-    let core: Vec<String> = ["smoke", "structs", "fnptr", "pointers", "isr", "isr_irq", "alignas", "at_ram", "asm_module", "flexible"].iter().map(|s| s.to_string()).collect();
+    let core: Vec<String> = ["smoke", "structs", "fnptr", "fnptr_cast", "fnptr_mismatch", "pointers", "isr", "isr_irq", "alignas", "at_ram", "asm_module", "flexible"].iter().map(|s| s.to_string()).collect();
     for part in ["DSPIC33CK32MC102", "DSPIC33CK32MC103", "DSPIC33CK32MC105", "DSPIC33CK64MC102", "DSPIC33CK64MC103"] {
         run_set_on(core.clone(), part);
     }

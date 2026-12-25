@@ -735,7 +735,12 @@ compiler therefore still sees every call a program can make, and works out the s
 for direct calls.
 
 * At most 255 functions may have their address taken.
-* A function pointer cannot be converted to an integer or to a data pointer, nor to a pointer to another function type.
+* A cast converts a function pointer to a pointer to any other function type and back, and it still names the same
+  function. So `void (*)(void)` can hold any of them, cast back before the call. A call through a type whose result or
+  parameters do not match the function's, which C leaves undefined, calls nothing here, and its result is not set.
+  Types that share a representation match.
+* Without a cast the two types must be the same (`E-TYPE`).
+* A function pointer cannot be converted to an integer or to a data pointer.
 * `sizeof` a function pointer is 1 (XC8: 2 or 3).
 * A function reached through a pointer from an interrupt routine and from the main line is copied, as for direct calls.
 

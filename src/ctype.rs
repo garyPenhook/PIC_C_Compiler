@@ -320,7 +320,9 @@ pub fn equivalent_signature(a: &FnTy, b: &FnTy) -> bool {
 
 /// Whether a function of type `a` can be the one a call through a pointer to `b` reaches.
 pub fn same_signature(a: &FnTy, b: &FnTy) -> bool {
-    compatible(&a.ret, &b.ret)
+    // a variadic function is never called through a pointer: its variable arguments would not be there
+    a.variadic == b.variadic
+        && compatible(&a.ret, &b.ret)
         && a.params.len() == b.params.len()
         && a.params.iter().zip(&b.params).all(|(p, q)| compatible(p, q))
 }
