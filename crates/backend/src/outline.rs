@@ -323,7 +323,9 @@ fn share_runs(items: Vec<Item>, allow_plain: bool, call_words: i64, first_pick: 
         for (k, t) in toks.iter().enumerate() {
             tok_of[nums[t.item]] = k;
         }
-        let mut best: Option<((i64, usize, std::cmp::Reverse<usize>), (u32, u32))> = None;
+        // the best candidate so far: its rank, then the pair
+        type Rank = (i64, usize, std::cmp::Reverse<usize>);
+        let mut best: Option<(Rank, (u32, u32))> = None;
         for g in pairs.chunk_by(|a, b| a.0 == b.0) {
             let key = g[0].0;
             if g.len() < 2 {

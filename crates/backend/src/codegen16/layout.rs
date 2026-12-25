@@ -299,6 +299,47 @@ fn affinities(objs: &[Obj], items: &[Item], sfr: &HashMap<String, u32>) -> Affin
     Affinity { pairs: pairs.into_iter().map(|((a, b), w)| (a, b, w)).collect(), banks: banks.into_iter().map(|((a, b), w)| (a, b, w)).collect() }
 }
 
+/// Moves the software stack (`__SWSTK`, the object before `__SSP`, which is last) to the longest run of banked RAM no
+/// other object uses, when that is longer than its place. The run is in the linear coordinate, which is how FSR0 sees
+/// it, so it may cross blocks; a recursion is then bounded by the RAM the program leaves free.
+pub fn grow_soft_stack(layout: &mut Layout, objs: &mut [Obj], mem: &Pic16Mem) {
+    let k = objs.len() - 2;
+    let top_bank = mem.gpr.iter().map(|g| g.0 >> 7).max().unwrap_or(0);
+    let mut blen = vec![0u32; top_bank as usize + 1];
+    for &(s, e) in &mem.gpr {
+        blen[(s >> 7) as usize] = e - s;
+    }
+    let lin_end = (top_bank + 1) * BLOCK;
+    let mut free: Vec<bool> = (0..lin_end).map(|l| l % BLOCK < blen[(l / BLOCK) as usize]).collect();
+    for l in reserved_linear(mem).into_iter().filter(|&l| l < lin_end) {
+        free[l as usize] = false;
+    }
+    for i in (0..objs.len()).filter(|&i| i != k) {
+        if let (Some(a), n) = (layout.addr[i], layout.size[i])
+            && let Some(l) = lin(a)
+        {
+            for x in l..(l + n).min(lin_end) {
+                free[x as usize] = false;
+            }
+        }
+    }
+    let (mut best, mut run) = ((0u32, 0u32), None);
+    for l in 0..=lin_end {
+        if l < lin_end && free[l as usize] {
+            run.get_or_insert(l);
+        } else if let Some(s) = run.take()
+            && l - s > best.1
+        {
+            best = (s, l - s);
+        }
+    }
+    if best.1 > layout.size[k] {
+        layout.addr[k] = Some(phys(best.0));
+        layout.size[k] = best.1;
+        objs[k].bytes = best.1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,46 +428,5 @@ mod tests {
         let l = plan_affinity(&objs, &memory(), &[], items, &sfr).unwrap();
         assert_eq!((l.addr[0].unwrap() >> 7, l.addr[1].unwrap() >> 7), (1, 0));
         check(&objs, &l, &memory(), &[]);
-    }
-}
-
-/// Moves the software stack (`__SWSTK`, the object before `__SSP`, which is last) to the longest run of banked RAM no
-/// other object uses, when that is longer than its place. The run is in the linear coordinate, which is how FSR0 sees
-/// it, so it may cross blocks; a recursion is then bounded by the RAM the program leaves free.
-pub fn grow_soft_stack(layout: &mut Layout, objs: &mut [Obj], mem: &Pic16Mem) {
-    let k = objs.len() - 2;
-    let top_bank = mem.gpr.iter().map(|g| g.0 >> 7).max().unwrap_or(0);
-    let mut blen = vec![0u32; top_bank as usize + 1];
-    for &(s, e) in &mem.gpr {
-        blen[(s >> 7) as usize] = e - s;
-    }
-    let lin_end = (top_bank + 1) * BLOCK;
-    let mut free: Vec<bool> = (0..lin_end).map(|l| l % BLOCK < blen[(l / BLOCK) as usize]).collect();
-    for l in reserved_linear(mem).into_iter().filter(|&l| l < lin_end) {
-        free[l as usize] = false;
-    }
-    for i in (0..objs.len()).filter(|&i| i != k) {
-        if let (Some(a), n) = (layout.addr[i], layout.size[i])
-            && let Some(l) = lin(a)
-        {
-            for x in l..(l + n).min(lin_end) {
-                free[x as usize] = false;
-            }
-        }
-    }
-    let (mut best, mut run) = ((0u32, 0u32), None);
-    for l in 0..=lin_end {
-        if l < lin_end && free[l as usize] {
-            run.get_or_insert(l);
-        } else if let Some(s) = run.take()
-            && l - s > best.1
-        {
-            best = (s, l - s);
-        }
-    }
-    if best.1 > layout.size[k] {
-        layout.addr[k] = Some(phys(best.0));
-        layout.size[k] = best.1;
-        objs[k].bytes = best.1;
     }
 }

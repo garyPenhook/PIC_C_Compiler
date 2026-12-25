@@ -156,6 +156,9 @@ pub(crate) struct SwitchCtx {
     pub vm: usize,
 }
 
+/// The vector numbers (`None`: default) and table addresses one routine's `irq()` and `base()` give, each with its place.
+type IrqVectors = (Vec<(Option<u32>, Span)>, Vec<(u32, Span)>);
+
 pub struct Lower<'a> {
     pub(crate) dev: &'a devdesc::Device,
     pub(crate) opts: &'a Options,
@@ -196,7 +199,7 @@ pub struct Lower<'a> {
     /// Interrupt service routines: the function, the priority its `__interrupt` names and where it is defined.
     pub(crate) isrs: Vec<(FuncId, IsrPrio, Span)>,
     /// The vector numbers (`None`: default) and table addresses of the routines that give `irq()`.
-    vectors: HashMap<FuncId, (Vec<(Option<u32>, Span)>, Vec<(u32, Span)>)>,
+    vectors: HashMap<FuncId, IrqVectors>,
     /// The dsPIC33: the interrupt source or trap an `irq(NAME)` gives a routine, which the code generator takes as its name.
     dspic_source: HashMap<FuncId, String>,
     /// Declaration specifiers (by span) with an `_Alignas` of 2 or more, which the dsPIC33 honours.
@@ -361,6 +364,12 @@ pub struct Lower<'a> {
     /// Functions that declare one, for the check against interrupt routines.
     pub(crate) vla_funcs: Vec<(FuncId, Span)>,
 }
+
+/// A member to initialise: its type, byte offset, bit-field and name.
+type Part = (CTy, u32, Option<(u8, u8)>, String);
+
+/// One vector table being built: the routine of each vector, the default one and where the table was first named.
+type TableUse = (Vec<Option<usize>>, Option<usize>, Span);
 
 impl<'a> Lower<'a> {
     pub fn new(
@@ -1062,7 +1071,7 @@ impl<'a> Lower<'a> {
                 && let Loc::Var(v) = o.loc
             {
                 self.vars[v].ty = ty.ir();
-                self.vars[v].ctype = debug_type(&ty, &mut self.debug_types);
+                self.vars[v].ctype = debug_type(ty, &mut self.debug_types);
                 self.vars[v].bytes = ty.size().unwrap_or(0);
                 self.vars[v].volatile |= o.q.is_volatile || ty.has_union() || ty.has_volatile_member();
             }
@@ -2188,8 +2197,8 @@ impl<'a> Lower<'a> {
             // a modifiable object of static duration inside the function
             self.note_inline_use(id, name, at);
         }
-        if global && storage == Storage::Static {
-            if link == Linkage::Internal && !self.internal.contains(name) {
+        if global && storage == Storage::Static
+            && link == Linkage::Internal && !self.internal.contains(name) {
                 if self.scopes[0].contains_key(name) {
                     self.err(
                         "E-REDECL",
@@ -2200,7 +2209,6 @@ impl<'a> Lower<'a> {
                 }
                 self.internal.insert(name.to_string());
             }
-        }
         let defines = !(storage == Storage::Extern && init.is_none());
         if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
             return;
@@ -3394,7 +3402,7 @@ impl<'a> Lower<'a> {
             return self.init_elem(ty, items, pos, off, rt, out, None, "");
         }
         // the members in order: (type, byte offset, bit-field, name)
-        let parts: Vec<(CTy, u32, Option<(u8, u8)>, String)>;
+        let parts: Vec<Part>;
         let is_array = matches!(ty, CTy::Array(..));
         let mut union = false;
         match ty {
@@ -4626,15 +4634,14 @@ impl<'a> Lower<'a> {
             return;
         }
         let prior = self.scopes[0].remove(name);
-        if let Some(Sym::Obj(o)) = &prior {
-            if !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty) && same_quals(o.q, q)) {
+        if let Some(Sym::Obj(o)) = &prior
+            && !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty) && same_quals(o.q, q)) {
                 let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is redeclared with a different type or address"));
                 d.note(o.span, "previous declaration is here");
                 d.help("write '__at' on the earlier declaration too");
                 self.failed = true;
                 return;
             }
-        }
         let errors = self.diags.error_count();
         self.declare_object_here(name, span, ty, q, Storage::None, Some(init));
         if self.diags.error_count() > errors {
@@ -5623,7 +5630,7 @@ impl<'a> Lower<'a> {
     fn vector_tables(&mut self, isrs: &[(FuncId, Level)]) -> Vec<VectorTable> {
         let Some(count) = self.vector_count() else { return Vec::new() };
         // for each table address: the routine of each vector, and the default routine
-        let mut tables: std::collections::BTreeMap<u32, (Vec<Option<usize>>, Option<usize>, Span)> = Default::default();
+        let mut tables: std::collections::BTreeMap<u32, TableUse> = Default::default();
         for (k, &(id, _)) in isrs.iter().enumerate() {
             let Some((irqs, bases)) = self.vectors.get(&id).cloned() else { continue };
             for (base, at) in bases {
@@ -6070,11 +6077,10 @@ impl<'a> Lower<'a> {
                 let Some(v) = self.assign_conv(v, &rt, e.span) else {
                     return;
                 };
-                if rt.is_pointer() {
-                    if let Some(n) = automatic_address(&v.ex, &self.vars) {
+                if rt.is_pointer()
+                    && let Some(n) = automatic_address(&v.ex, &self.vars) {
                         self.diags.warn("W-RETURN-LOCAL", e.span, format!("returning the address of the local '{n}', which no longer exists when the function returns"));
                     }
-                }
                 let mut ex = self.full(&v);
                 if self.ret_bit {
                     ex = Ex::new(ExK::Bin(BinKind::And, Box::new(ex), Box::new(Ex::konst(1, 8, false))), 8, false);
@@ -6375,11 +6381,10 @@ impl<'a> Lower<'a> {
             .iter()
             .filter_map(|(v, l, _)| {
                 let Case::Value(k) = *v else { return None };
-                if let Some((lo, hi)) = byte_range {
-                    if k < lo || k > hi {
+                if let Some((lo, hi)) = byte_range
+                    && (k < lo || k > hi) {
                         return None;
                     }
-                }
                 Some({
                     let low = if wide { i128::from(k as u32) } else { k };
                     let test = compare(

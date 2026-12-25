@@ -79,13 +79,11 @@ pub(super) fn selections(items: &[Item], long: &[bool], labels: &HashMap<String,
             if i + 1 < n {
                 out.push(i + 1);
             }
-            if skipped(&items[i]) {
-                if let Some(j) = (i + 1..n).find(|&j| super::size16(&items[j], long[j], true) > 0) {
-                    if j + 1 < n {
+            if skipped(&items[i])
+                && let Some(j) = (i + 1..n).find(|&j| super::size16(&items[j], long[j], true) > 0)
+                    && j + 1 < n {
                         out.push(j + 1);
                     }
-                }
-            }
         }
         out
     };
@@ -160,11 +158,10 @@ pub(super) fn selections(items: &[Item], long: &[bool], labels: &HashMap<String,
                 join(&mut at, &mut todo, i + 1, if preserves.get(t.as_str()).copied().unwrap_or(false) { p } else { UNKNOWN });
             }
         } else {
-            if matches!(&items[i], Item::Br(cc, _) if *cc != Cc::Always) || matches!(&items[i], Item::SkipBr(..)) {
-                if i + 1 < n {
+            if (matches!(&items[i], Item::Br(cc, _) if *cc != Cc::Always) || matches!(&items[i], Item::SkipBr(..)))
+                && i + 1 < n {
                     join(&mut at, &mut todo, i + 1, cur);
                 }
-            }
             for j in edges(i) {
                 let taken = matches!(&items[i], Item::Br(_, t) | Item::SkipBr(_, t) if index.get(t.as_str()) == Some(&j));
                 let value = if taken && selected(&items[i], long[i]) { target(&items[i]).and_then(page).unwrap_or(UNKNOWN) } else { cur };

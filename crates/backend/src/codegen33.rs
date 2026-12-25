@@ -177,7 +177,7 @@ impl<'p> G<'p> {
         self.i(if s == 4 { format!("pop.d {}", reg(r)) } else { format!("pop {}", reg(r)) });
     }
     /// Moves the result in `W1:W0` to `W3:W2` (or `W0` to `W2`).
-    fn to_second(&mut self, s: u8) {
+    fn copy_to_second(&mut self, s: u8) {
         if s == 4 {
             self.i("mov.d W0,W2");
         } else {
@@ -189,13 +189,11 @@ impl<'p> G<'p> {
 
     /// The address register of a data address (a PORT written goes to its latch).
     fn abs_addr(&self, addr: u32, name: &str, write: bool) -> u32 {
-        if write {
-            if let Some(port) = name.strip_prefix("PORT") {
-                if let Some(a) = self.tgt.sfr.get(&format!("LAT{port}")) {
+        if write
+            && let Some(port) = name.strip_prefix("PORT")
+                && let Some(a) = self.tgt.sfr.get(&format!("LAT{port}")) {
                     return *a;
                 }
-            }
-        }
         addr
     }
 
@@ -296,9 +294,7 @@ impl<'p> G<'p> {
             Base::Ptr(_) => pl.off,
             Base::Var(_) | Base::Abs { .. } => 0,
         };
-        let wb = match &pl.idx {
-            None => None,
-            Some(ix) => Some(match self.reg_of(ix, 2) {
+        let wb = pl.idx.as_ref().map(|ix| match self.reg_of(ix, 2) {
                 Some(r) => r,
                 None if self.light(ix) => {
                     self.ld_light(ix, 5);
@@ -308,8 +304,7 @@ impl<'p> G<'p> {
                     self.ev(ix);
                     0
                 }
-            }),
-        };
+            });
         let even = match &pl.base {
             Base::Var(_) | Base::Abs { .. } => {
                 let a = match &pl.base {
@@ -733,7 +728,7 @@ impl<'p> G<'p> {
             // `a` needs neither `W2` nor, for a 32-bit `b`, `W3`, and which is read first makes no difference: `b` first,
             // and nothing to keep on the stack.
             self.ev(b);
-            self.to_second(s);
+            self.copy_to_second(s);
             if self.simple(a) {
                 self.ld_simple(a, 0);
             } else {
@@ -743,7 +738,7 @@ impl<'p> G<'p> {
             self.ev(a);
             self.push(s);
             self.ev(b);
-            self.to_second(s);
+            self.copy_to_second(s);
             self.pop(0, s);
         }
     }
@@ -855,15 +850,14 @@ impl<'p> G<'p> {
                         self.i(if x.signed { "se W0,W0" } else { "ze W0,W0" });
                     }
                 }
-                if ds > ss {
-                    if ds == 4 {
+                if ds > ss
+                    && ds == 4 {
                         if x.signed {
                             self.i("asr W0,#15,W1");
                         } else {
                             self.i("clr W1");
                         }
                     }
-                }
                 self.norm(e);
             }
             ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(..) => {
@@ -936,14 +930,13 @@ impl<'p> G<'p> {
         let pl = &Self::byte_bit(pl);
         if let Some(b) = pl.bit {
             // A single bit reads as 0 or 1.
-            if let Some(a) = self.direct(pl, false) {
-                if let Some((fa, fb)) = Self::word_bit(a, b) {
+            if let Some(a) = self.direct(pl, false)
+                && let Some((fa, fb)) = Self::word_bit(a, b) {
                     self.i("clr.b W0");
                     self.i(format!("btsc 0x{fa:X},#{fb}"));
                     self.i("inc.b W0,W0");
                     return;
                 }
-            }
             let acc = self.prep(pl, false);
             self.ld_byte(acc, 0, 0);
             self.i(format!("btst.c W0,#{b}"));
@@ -1285,14 +1278,13 @@ impl<'p> G<'p> {
             }
             ExK::Load(pl) if pl.bit.is_some() => {
                 let pl = &Self::byte_bit(pl);
-                if let Some(a) = self.direct(pl, false) {
-                    if let Some((fa, fb)) = Self::word_bit(a, pl.bit.unwrap()) {
+                if let Some(a) = self.direct(pl, false)
+                    && let Some((fa, fb)) = Self::word_bit(a, pl.bit.unwrap()) {
                         // btsc skips the branch when the bit is clear.
                         self.i(format!("{} 0x{fa:X},#{fb}", if when { "btsc" } else { "btss" }));
                         self.bra("", t);
                         return;
                     }
-                }
                 self.ev(c);
                 self.i("cp0.b W0");
                 self.bra(if when { "nz" } else { "z" }, t);
@@ -1382,8 +1374,8 @@ impl<'p> G<'p> {
                 return self.i(format!("sub{bw} #{neg},{}", reg(r)));
             }
         }
-        if let Some(a) = self.direct(pl, true) {
-            if n <= 2 && a < NEAR && (n == 1 || a % 2 == 0) {
+        if let Some(a) = self.direct(pl, true)
+            && n <= 2 && a < NEAR && (n == 1 || a % 2 == 0) {
                 let bw = if n == 1 { ".b" } else { "" };
                 if d == 1 {
                     return self.i(format!("inc{bw} 0x{a:X}"));
@@ -1392,7 +1384,6 @@ impl<'p> G<'p> {
                     return self.i(format!("dec{bw} 0x{a:X}"));
                 }
             }
-        }
         let ld = Ex::new(ExK::Load(rd), w, signed);
         let add = Ex::new(ExK::Bin(BinKind::Add, Box::new(ld), Box::new(Ex::konst(d, w, signed))), w, signed);
         self.store(pl, &add);
@@ -1720,7 +1711,7 @@ impl<'p> G<'p> {
                     } else {
                         self.push(sz_);
                         self.ev(limit);
-                        self.to_second(sz_);
+                        self.copy_to_second(sz_);
                         self.pop(0, sz_);
                     }
                     if sz_ == 4 {

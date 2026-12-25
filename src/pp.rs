@@ -1182,7 +1182,7 @@ impl Pp {
         while i < body.len() {
             let t = &body[i];
             if t.is("#")
-                && let Some(p) = body.get(i + 1).and_then(&find)
+                && let Some(p) = body.get(i + 1).and_then(find)
             {
                 let mut s = stringify(&args[p], at.span);
                 s.ws = t.ws;

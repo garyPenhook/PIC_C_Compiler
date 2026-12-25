@@ -77,6 +77,9 @@ fn no_prototype(f: &Rc<FnTy>) -> Rc<FnTy> {
     })
 }
 
+/// One declaration of a name: its type, its qualifiers and where it is.
+type Declared<'a> = (&'a CTy, Quals, Span);
+
 impl Lower<'_> {
     /// Warns when a declaration spells a type that shares its representation with an earlier one's but is another type, as
     /// `short` after `int`: C does not let the two name one thing (6.2.7, 6.7p4). Nothing else follows from it, and
@@ -306,7 +309,7 @@ impl Lower<'_> {
     /// Every declaration of a name against every other. The checks made as each file is lowered compare with what was
     /// known then; a structure may be completed, or told apart from another of its tag, only by a later file.
     pub(crate) fn check_declarations(&mut self) {
-        let mut seen: HashMap<(Linkage, &str), Vec<(&CTy, Quals, Span)>> = HashMap::new();
+        let mut seen: HashMap<(Linkage, &str), Vec<Declared<'_>>> = HashMap::new();
         let mut clashes = Vec::new();
         for (link, name, ty, q, span) in &self.links.declared {
             // the declarations that differ from one another; a repeat of one of them needs no look

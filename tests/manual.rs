@@ -257,14 +257,17 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
     }
 }
 
+/// An example and the other files it is built with, as (name, text).
+type Case = (Example, Vec<(String, String)>);
+
 #[test]
 fn every_example_of_the_manual_does_what_the_text_says() {
-    let mut all: Vec<(Example, Vec<(String, String)>)> = Vec::new();
+    let mut all: Vec<Case> = Vec::new();
     for d in docs() {
         all.extend(examples(&d));
     }
     assert!(all.len() > 140, "only {} examples found", all.len());
-    let jobs: Vec<(usize, &(Example, Vec<(String, String)>))> = all.iter().filter(|(e, _)| !e.skip).enumerate().collect();
+    let jobs: Vec<(usize, &Case)> = all.iter().filter(|(e, _)| !e.skip).enumerate().collect();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let failures: Vec<String> = std::thread::scope(|s| {
         let chunks: Vec<_> = jobs

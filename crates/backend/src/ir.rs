@@ -323,6 +323,8 @@ pub fn mask(w: u8) -> u32 {
 }
 
 #[derive(Clone, Debug)]
+// Statements are matched and rebuilt by value all through the back end; boxing the large variants is not worth that.
+#[allow(clippy::large_enum_variant)]
 pub enum St {
     Assign(Place, Ex),
     /// `Inc`/`Dec`: add a constant (two's complement) to a place.

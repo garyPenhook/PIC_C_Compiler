@@ -1762,11 +1762,10 @@ impl<'p> G<'p> {
         for (i, v) in self.p.vars.iter().enumerate() {
             // A routine's own variables share overlaid storage and are cleared on entry instead. A `__persistent` object is
             // not cleared at all: it keeps what it held over a reset.
-            if v.owner.is_none() && !v.persistent && let Some(a) = layout.addr[i] {
-                if v.bytes > 0 {
+            if v.owner.is_none() && !v.persistent && let Some(a) = layout.addr[i]
+                && v.bytes > 0 {
                     ranges.push((fsr_addr(a), v.bytes));
                 }
-            }
         }
         ranges.sort();
         let mut merged: Vec<(u32, u32)> = Vec::new();

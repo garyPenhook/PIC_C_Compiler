@@ -2298,7 +2298,8 @@ mod tests {
 
     #[test]
     fn unsupported_constructs_are_named() {
-        for (src, ms) in [("_Thread_local int x;", "_Thread_local")] {
+        {
+            let (src, ms) = ("_Thread_local int x;", "_Thread_local");
             let (_, d) = parse_src(src);
             assert!(d.has_code("E-UNSUPPORTED"), "{src}");
             assert!(d.items[0].msg.contains(ms), "{src}: {}", d.items[0].msg);

@@ -1482,7 +1482,7 @@ fn status_cc(bit_text: &str, branch_when_set: bool) -> Option<Cc> {
 /// `movff X, Y ; movf Y, w` (3 words) is `movf X, w ; movwf Y` (2): `WREG` and `Y` get the same value, and Z and N come
 /// from the same byte. Only for compiler-placed bytes in the Access Bank (no SFR is read back or read an extra time), and
 /// not for a `movff` that a skip guards or that sits in a kept block.
-fn pass_movff_reload(items: &mut Vec<Item>, env: &Env) -> bool {
+fn pass_movff_reload(items: &mut [Item], env: &Env) -> bool {
     let keep = protected(items);
     let mut changed = false;
     for i in 0..items.len().saturating_sub(1) {
@@ -1578,12 +1578,11 @@ fn match_bit_branch(items: &[Item], i: usize, keep: &[bool]) -> Option<(usize, V
     }
     let mut k = i + 1;
     let mut bank = None;
-    if let Some((m, _)) = ins(k) {
-        if m == "movlb" {
+    if let Some((m, _)) = ins(k)
+        && m == "movlb" {
             bank = Some(items[k].clone());
             k += 1;
         }
-    }
     let (skip, bit) = ins(k)?;
     if skip != "btfsc" && skip != "btfss" {
         return None;
@@ -1749,11 +1748,10 @@ fn match_bool_thread(items: &[Item], i: usize, keep: &[bool], env: &Env) -> Opti
     }
     k += 1;
     // The generator's zero test of `WREG`, when it is still there.
-    if let Some(Item::Ins(t)) = items.get(k) {
-        if matches!(parse(t), Some((m, o)) if (m == "iorlw" || m == "xorlw") && o.len() == 1 && parse_lit(o[0]) == Some(0)) && !keep[k] {
+    if let Some(Item::Ins(t)) = items.get(k)
+        && matches!(parse(t), Some((m, o)) if (m == "iorlw" || m == "xorlw") && o.len() == 1 && parse_lit(o[0]) == Some(0)) && !keep[k] {
             k += 1;
         }
-    }
     let Item::Br(cc, target) = items.get(k)? else { return None };
     if keep[k] || !matches!(cc, Cc::Z | Cc::Nz) {
         return None;
@@ -1930,7 +1928,7 @@ fn match_flag_branch(items: &[Item], i: usize, keep: &[bool], env: &Env) -> Opti
 }
 
 /// A branch to a label that is followed by an unconditional branch goes straight to that branch's target.
-fn pass_jump_thread(items: &mut Vec<Item>) -> bool {
+fn pass_jump_thread(items: &mut [Item]) -> bool {
     let mut inside = false;
     let in_keep: Vec<bool> = items
         .iter()
@@ -2390,6 +2388,7 @@ fn pass_incdec_w(items: &mut [Item], env: &Env) -> bool {
 /// * `movf X, w` / `op WREG, w` / `movwf X`, with `op` one of the commutative `addwf`, `andwf`, `iorwf`, `xorwf`, is
 ///   `movf X, w` / `op X, f` under the same condition.
 /// * `movf X, w` / `movwf X` stores what is already there: the store goes.
+///
 /// `X` is compiler-placed RAM, so reading or writing it once more or less has no side effect.
 fn pass_small(items: &mut Vec<Item>, env: &Env) -> bool {
     let keep = protected(items);
@@ -3202,6 +3201,7 @@ fn result_overwritten(items: &[Item], from: usize, source: &str, env: &Env,
         .is_some_and(|&(a, size)| address >= a && address - a < size));
     let labels: HashMap<&str, usize> = items.iter().enumerate().filter_map(|(i, it)|
         if let Item::Label(l) = it { Some((l.as_str(), i)) } else { None }).collect();
+    #[allow(clippy::too_many_arguments)] // a recursion that carries its context
     fn visit(items: &[Item], i: usize, source: &str, env: &Env, indirect: bool,
         labels: &HashMap<&str, usize>, states: &mut [u8], budget: &mut usize) -> bool {
         if i >= items.len() || *budget == 0 { return false; }
@@ -3855,11 +3855,11 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
         } else {
             None
         };
-        for r in 0..2 {
+        for (r, high) in fsrh.iter_mut().enumerate() {
             if set_h == Some(r) {
-                fsrh[r] = w_lit;
+                *high = w_lit;
             } else if fsr_touch(r) {
-                fsrh[r] = None;
+                *high = None;
             }
         }
         match effect(t) {
@@ -4562,11 +4562,10 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
                 }
                 Item::Ins(t) => {
                     let jump = parse(t).filter(|(m, o)| matches!(m.as_str(), "call" | "rcall" | "bra" | "goto") && o.len() == 1).map(|(_, o)| o[0].to_string());
-                    if let Some(j) = &jump {
-                        if let Some((&l, _)) = label_at.get_key_value(j.as_str()) {
+                    if let Some(j) = &jump
+                        && let Some((&l, _)) = label_at.get_key_value(j.as_str()) {
                             entered.insert(l);
                         }
-                    }
                     for tok in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
                         if jump.as_deref() != Some(tok) && let Some((&l, _)) = label_at.get_key_value(tok) {
                             mentioned.insert(l);
@@ -5075,7 +5074,7 @@ fn pass_w_return(items: &mut Vec<Item>, env: &Env) -> bool {
             insert_at.extend(no_z);
         }
         let mut edits: Vec<(usize, bool)> = loads.iter().map(|&d| (d, false)).chain(insert_at.iter().map(|&k| (k, true))).collect();
-        edits.sort_by(|a, b| b.0.cmp(&a.0));
+        edits.sort_by_key(|e| std::cmp::Reverse(e.0));
         for (k, insert) in edits {
             if insert {
                 items.insert(k, Item::Ins(Ins::new(format!("movf {sym}, w, c"))));
@@ -5109,8 +5108,7 @@ fn pass_xor_chain(items: &mut Vec<Item>, env: &Env) -> bool {
         let mut links: Vec<(usize, u8)> = Vec::new(); // (position of the label, xorlw operand to use)
         let mut a = first;
         let mut l: &String = l;
-        loop {
-            let Some(lp) = items.iter().position(|it| matches!(it, Item::Label(x) if x == l)) else { break };
+        while let Some(lp) = items.iter().position(|it| matches!(it, Item::Label(x) if x == l)) {
             if lp + 2 >= items.len() || keep[lp + 1] || keep[lp + 2] || links.iter().any(|(p, _)| *p == lp) {
                 break;
             }
@@ -6431,7 +6429,8 @@ fn pass_rotate3(items: &mut Vec<Item>, env: &Env) -> bool {
         }
         for w in [4u32, 3, 2] {
             let w_us = w as usize;
-            let (mut x, mut y, mut t): (Option<(String, u32)>, Option<(String, u32)>, Option<(String, u32)>) = (None, None, None);
+            type Byte = Option<(String, u32)>;
+            let (mut x, mut y, mut t): (Byte, Byte, Byte) = (None, None, None);
             let mut ok = true;
             for k in 0..w_us {
                 let (Some((m1, o1)), Some((m2, o2)), Some((m3, o3))) = (get(at(3 * k)), get(at(3 * k + 1)), get(at(3 * k + 2))) else {
@@ -6681,9 +6680,7 @@ fn pass_load_reuse(items: &mut Vec<Item>, env: &Env) -> bool {
                 continue;
             }
             // No earlier copy: copy the group through and remember the new one.
-            for k in i..(rd + 1 + usize::from(h.is_some())) {
-                out.push(items[k].clone());
-            }
+            out.extend_from_slice(&items[i..rd + 1 + usize::from(h.is_some())]);
             if let Some(h) = h {
                 held.retain(|e| !same(&e.holder, &h) && !same(&e.idx, &h));
                 held.push(Held { arr, idx, add, holder: h });

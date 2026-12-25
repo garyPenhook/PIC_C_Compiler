@@ -324,9 +324,12 @@ fn bit_compare<'a>(k: CmpKind, l: &'a Ex, r: &'a Ex) -> Option<(&'a Place, bool)
     Some((bit, (k == CmpKind::Eq) == (c == 1)))
 }
 
+/// A test of bits of an object: the place, the mask bytes that are not zero and whether it is `<> 0`.
+type AndTest<'a> = (&'a Place, Vec<(u32, u8)>, bool);
+
 /// `(x And K) = 0` / `<> 0` where `x` is a directly addressed, zero-extended integer: the place,
 /// the bytes of `K` that are not zero as `(byte index, mask)`, and whether the test is `<> 0`.
-pub(crate) fn and_test<'a>(k: CmpKind, l: &'a Ex, r: &'a Ex) -> Option<(&'a Place, Vec<(u32, u8)>, bool)> {
+pub(crate) fn and_test<'a>(k: CmpKind, l: &'a Ex, r: &'a Ex) -> Option<AndTest<'a>> {
     if !matches!(k, CmpKind::Eq | CmpKind::Ne) {
         return None;
     }
@@ -948,6 +951,9 @@ pub(crate) fn byte_math(e: &Ex) -> bool {
     }
 }
 
+/// (table, byte offset, byte index, bytes read, the item count right after it).
+type TableRead = (usize, u32, Option<Box<Ex>>, u32, usize);
+
 struct Gen<'p> {
     p: &'p Program,
     tgt: &'p Target,
@@ -978,7 +984,7 @@ struct Gen<'p> {
     stream: Vec<Stream>,
     /// The last constant-table read: (table, byte offset, byte index, bytes read, the item count right after it).
     /// TBLPTR is left just past those bytes, which the next read uses when it is of the element that follows.
-    tbl_last: Option<(usize, u32, Option<Box<Ex>>, u32, usize)>,
+    tbl_last: Option<TableRead>,
     /// String literals held in program memory, in first-use order (label `__STR<n>`).
     lits: Vec<Vec<u8>>,
     /// Initial values the start-up code copies to RAM (label `__IVALS`).
@@ -1117,11 +1123,13 @@ pub(crate) fn stream_elem(p: &Place, iv: VarId) -> Option<(VarId, u32, i32, u32)
     Some((*arr, p.off, k, esize))
 }
 
+/// Array elements as (array, offset, k, size, times named).
+type Found = Vec<(VarId, u32, i32, u32, u32)>;
+
 /// The elements `arr(iv + k)` of a loop body as (array, offset, k, size, times named), or `None` when the body is not
 /// one a streaming loop can run: statements are plain assignments to variables or to such elements (and counting or
 /// clearing of variables), with no call, no branch and no element in the right-hand side of `AndAlso`/`OrElse`.
-pub(crate) fn stream_scan(body: &[S], iv: VarId) -> Option<(Vec<(VarId, u32, i32, u32, u32)>, bool)> {
-    type Found = Vec<(VarId, u32, i32, u32, u32)>;
+pub(crate) fn stream_scan(body: &[S], iv: VarId) -> Option<(Found, bool)> {
     // The FSRs and the registers that reach through them belong to the walkers for the length of the loop.
     fn fsr_reg(p: &Place) -> bool {
         matches!(&p.base, Base::Abs { name, .. } if crate::ir::indirect_sfr(name) || name.to_ascii_uppercase().starts_with("FSR"))
@@ -8707,7 +8715,7 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             let Some(Item::Data(bytes)) = items.get_mut(at + 1) else { continue };
             p.write_held(t, bytes, &|v| layout.addr[v]);
             for &(off, t, toff) in &f.relocs {
-                let (m, o) = p.flash[t].alias.map_or((t, 0), |(m, o)| (m, o));
+                let (m, o) = p.flash[t].alias.unwrap_or((t, 0));
                 let Some(&w) = labels.get(&p.flash[m].asm) else { continue };
                 let addr = w * 2 + o + toff;
                 for k in 0..3 {

@@ -764,7 +764,7 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             let Some(Item::Data(bytes)) = items.get_mut(at + 1) else { continue };
             p.write_held(t, bytes, &|v| layout.addr[v].map(expr::fsr_addr));
             for &(off, t, toff) in &f.relocs {
-                let (m, o) = p.flash[t].alias.map_or((t, 0), |(m, o)| (m, o));
+                let (m, o) = p.flash[t].alias.unwrap_or((t, 0));
                 let Some(&w) = asmd.labels.get(&p.flash[m].asm) else { continue };
                 let addr = w + o + toff;
                 bytes[off as usize] = addr as u8;

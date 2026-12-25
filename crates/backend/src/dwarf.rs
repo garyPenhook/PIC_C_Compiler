@@ -141,10 +141,12 @@ const A_UNION: u64 = 10;
 const A_TYPEDEF: u64 = 11;
 const A_BITS: u64 = 12;
 
+/// (code, tag, children, [(attribute, form)])
+type Abbrev<'a> = (u64, u64, u8, &'a [(u64, u64)]);
+
 fn abbrevs() -> Vec<u8> {
     let mut o = Vec::new();
-    // (code, tag, children, [(attribute, form)])
-    let table: &[(u64, u64, u8, &[(u64, u64)])] = &[
+    let table: &[Abbrev<'_>] = &[
         (A_CU, 0x11, 1, &[(0x03, 0x08), (0x25, 0x08), (0x13, 0x05), (0x11, 0x01), (0x12, 0x01)]),
         (A_BASE, 0x24, 0, &[(0x03, 0x08), (0x0b, 0x0b), (0x3e, 0x0b)]),
         (A_VAR, 0x34, 0, &[(0x03, 0x08), (0x49, 0x13), (0x3f, 0x0c), (0x02, 0x0a)]),

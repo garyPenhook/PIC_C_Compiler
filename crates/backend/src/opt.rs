@@ -131,8 +131,8 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
         }
         fn find_aliases(&mut self, b: &[S]) {
             for s in b {
-                if let St::Assign(Place { base: Base::Var(t), .. }, e) = &s.st {
-                    if self.vars[*t].kind == VarKind::Hidden {
+                if let St::Assign(Place { base: Base::Var(t), .. }, e) = &s.st
+                    && self.vars[*t].kind == VarKind::Hidden {
                         let to = match &e.k {
                             ExK::Addr(q) if q.idx.is_none() && matches!(q.base, Base::Var(v) if self.automatic(v)) => Some(q.clone()),
                             _ => None,
@@ -142,7 +142,6 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
                             *known = None;
                         }
                     }
-                }
                 for inner in sub_blocks_of(&s.st) {
                     self.find_aliases(inner);
                 }
@@ -151,12 +150,11 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
         /// `p`, as the variable it is when it is reached through such a temporary.
         fn direct(&self, p: &Place) -> Place {
             let mut p = p.clone();
-            if let Base::Ptr(t) = p.base {
-                if let Some(Some(q)) = self.aliases.get(&t) {
+            if let Base::Ptr(t) = p.base
+                && let Some(Some(q)) = self.aliases.get(&t) {
                     p.base = q.base.clone();
                     p.off += q.off;
                 }
-            }
             p
         }
         /// What is held behind a pointer to any of `objects`.
@@ -426,11 +424,10 @@ pub fn address_taken_vars<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> Hash
     struct Taken(HashSet<VarId>);
     impl Visit for Taken {
         fn ex(&mut self, e: &Ex) {
-            if let ExK::Addr(p) = &e.k {
-                if let Base::Var(v) = p.base {
+            if let ExK::Addr(p) = &e.k
+                && let Base::Var(v) = p.base {
                     self.0.insert(v);
                 }
-            }
         }
     }
     let mut r = Taken(HashSet::new());
@@ -494,11 +491,10 @@ pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
     }
     // a routine that cannot run still names its literals: its body goes with them
     for (i, f) in p.funcs.iter_mut().enumerate() {
-        if !reach.contains(&i) {
-            if !tables_of(&f.body).is_disjoint(&dead) {
+        if !reach.contains(&i)
+            && !tables_of(&f.body).is_disjoint(&dead) {
                 f.body = vec![S { st: St::Return, span: f.span }];
             }
-        }
     }
 }
 
@@ -1286,19 +1282,17 @@ fn pointer_spaces(p: &mut Program) -> bool {
     }
     impl Visit for W<'_> {
         fn ex(&mut self, e: &Ex) {
-            if let ExK::Addr(pl) = &e.k {
-                if let Some(v) = base_var(pl) {
+            if let ExK::Addr(pl) = &e.k
+                && let Some(v) = base_var(pl) {
                     self.bad.insert(v);
                 }
-            }
         }
         fn place(&mut self, pl: &Place, a: Acc) {
 
-            if a != Acc::Read {
-                if let Some(v) = base_var(pl) {
+            if a != Acc::Read
+                && let Some(v) = base_var(pl) {
                     *self.writes.entry(v).or_default() += 1;
                 }
-            }
             // a pointer parameter used as the base of a place is a different, 16-bit, use; nothing to record
         }
         fn stmt(&mut self, s: &S) {
@@ -3542,8 +3536,8 @@ fn global_value_sets(p: &mut Program) -> bool {
             t.as_const()
         });
         let first = res.next().unwrap();
-        if first.is_some() && res.all(|r| r == first) {
-            *e = Ex::konst(first.unwrap(), e.w, e.signed);
+        if let Some(k) = first && res.all(|r| r == first) {
+            *e = Ex::konst(k, e.w, e.signed);
             changed = true;
         }
     };
@@ -3705,18 +3699,18 @@ fn global_values_after_init(p: &mut Program) -> bool {
             for (i, st) in p.main.body.iter().enumerate() {
                 note(std::slice::from_ref(st), i > s, &mut ok);
             }
-            for f in 0..p.funcs.len() {
+            for (f, func) in p.funcs.iter().enumerate() {
                 if !reach.contains(&f) {
                     continue;
                 }
                 if Some(f) == init_f {
                     let w = inner.unwrap().1;
-                    for (j, st) in p.funcs[f].body.iter().enumerate() {
+                    for (j, st) in func.body.iter().enumerate() {
                         note(std::slice::from_ref(st), j > w, &mut ok);
                     }
                 } else {
                     let l = late.contains(&f);
-                    note(&p.funcs[f].body, l, &mut ok);
+                    note(&func.body, l, &mut ok);
                 }
             }
             if ok == late {
@@ -3755,8 +3749,8 @@ fn global_values_after_init(p: &mut Program) -> bool {
                 t.as_const()
             });
             let first = res.next().unwrap();
-            if first.is_some() && res.all(|r| r == first) {
-                *e = Ex::konst(first.unwrap(), e.w, e.signed);
+            if let Some(k) = first && res.all(|r| r == first) {
+                *e = Ex::konst(k, e.w, e.signed);
                 hit = true;
             }
         };
@@ -4249,6 +4243,9 @@ pub use result_place::results_in_place;
 pub use unused_data::drop_unused_data;
 pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};
 
+/// Where a routine is called: the caller, the statement and the arguments.
+type CallSite = (FuncId, usize, Vec<(Place, Ex)>);
+
 /// A routine called once, as a statement of its caller, that is handed one of the caller's own variables
 /// (`Digits(n)` inside `FmtDec`, `OledGoto(line)` inside `OledTextGoto`) uses that variable as its parameter when the
 /// caller does not read it again: the copy into the parameter goes, and so does the parameter's RAM. Run as a storage
@@ -4297,12 +4294,12 @@ pub fn coalesce_params(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
                 }
             }
         }
-        let mut found: Option<(FuncId, usize, Vec<(Place, Ex)>)> = None;
-        for fi in 0..q.funcs.len() {
+        let mut found: Option<CallSite> = None;
+        for (fi, func) in q.funcs.iter().enumerate() {
             if fi == g {
                 continue;
             }
-            for (k, st) in q.funcs[fi].body.iter().enumerate() {
+            for (k, st) in func.body.iter().enumerate() {
                 if !sub_blocks_of(&st.st).is_empty() {
                     continue;
                 }
@@ -4614,9 +4611,8 @@ fn reuse_locals(p: &mut Program) -> bool {
         let body = &mut p.funcs[fi].body;
         body.retain(|s| !matches!(&s.st, St::Clear(pl) if matches!(pl.base, Base::Var(v) if rename.contains_key(&v))));
         let mut remap = |pl: &mut Place| {
-            if let Base::Var(v) = &mut pl.base {
-                if let Some(&to) = rename.get(v) { *v = to; }
-            }
+            if let Base::Var(v) = &mut pl.base
+                && let Some(&to) = rename.get(v) { *v = to; }
         };
         stmt_places(body, &mut remap, &mut |_| {});
         m_block(body, &mut |e| {
@@ -4815,11 +4811,10 @@ fn share_results(p: &mut Program) -> bool {
                 }
             }
             fn ex(&mut self, e: &Ex) {
-                if let ExK::Addr(p) = &e.k {
-                    if matches!(p.base, Base::Var(v) | Base::Ptr(v) if v == self.rv) {
+                if let ExK::Addr(p) = &e.k
+                    && matches!(p.base, Base::Var(v) | Base::Ptr(v) if v == self.rv) {
                         self.bad = true;
                     }
-                }
             }
             fn stmt(&mut self, s: &S) {
                 match &s.st {
@@ -4840,11 +4835,10 @@ fn share_results(p: &mut Program) -> bool {
         let body = &p.funcs[fi].body;
         let mut clears = 0;
         for s in &body[..k] {
-            if let St::Clear(c) = &s.st {
-                if matches!(c.base, Base::Var(v) if v == rv) && c.off == 0 && c.idx.is_none() && c.bit.is_none() && c.dbit.is_none() {
+            if let St::Clear(c) = &s.st
+                && matches!(c.base, Base::Var(v) if v == rv) && c.off == 0 && c.idx.is_none() && c.bit.is_none() && c.dbit.is_none() {
                     clears += 1;
                 }
-            }
         }
         // `places` counts the clears, the final target, and nothing else.
         if u.bad || u.ret || u.places != clears + 1 {
@@ -4864,11 +4858,10 @@ fn share_results(p: &mut Program) -> bool {
             }
         }
         let mut rename = |e: &mut Ex| {
-            if let ExK::Load(pl) = &mut e.k {
-                if matches!(pl.base, Base::Var(v) if v == rv) {
+            if let ExK::Load(pl) = &mut e.k
+                && matches!(pl.base, Base::Var(v) if v == rv) {
                     pl.base = Base::Var(gv);
                 }
-            }
         };
         for f in p.funcs.iter_mut() {
             m_block(&mut f.body, &mut rename);
@@ -5067,7 +5060,7 @@ fn share_counters(p: &mut Program) -> bool {
             outside.extend(f.written);
         }
     }
-    fn walk(blk: &mut Vec<S>, vars: &[Var], outside: &HashSet<VarId>, read: &HashSet<VarId>) -> bool {
+    fn walk(blk: &mut [S], vars: &[Var], outside: &HashSet<VarId>, read: &HashSet<VarId>) -> bool {
         let mut changed = false;
         for i in 0..blk.len() {
             for sub in blocks_mut(&mut blk[i].st) {
@@ -5095,12 +5088,11 @@ fn share_counters(p: &mut Program) -> bool {
                 },
                 _ => None,
             };
-            if let Some(vp) = target {
-                if let St::Count { counter, .. } = &mut blk[i].st {
+            if let Some(vp) = target
+                && let St::Count { counter, .. } = &mut blk[i].st {
                     *counter = vp;
                     changed = true;
                 }
-            }
         }
         changed
     }
@@ -5169,7 +5161,7 @@ fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
     fn gotos(b: &[S], lab: crate::ir::LabelId) -> usize {
         b.iter().map(|s| usize::from(matches!(s.st, St::Goto(l) if l == lab)) + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, lab)).sum::<usize>()).sum()
     }
-    fn to_continue(b: &mut Vec<S>, lab: crate::ir::LabelId) {
+    fn to_continue(b: &mut [S], lab: crate::ir::LabelId) {
         for s in b.iter_mut() {
             if matches!(s.st, St::Goto(l) if l == lab) {
                 s.st = St::Continue;
@@ -5712,9 +5704,12 @@ fn stmt_places(b: &mut [S], g: &mut dyn FnMut(&mut Place), lab: &mut dyn FnMut(&
     }
 }
 
+/// What `each_call` is given: the routine called and the arguments.
+type CallVisitor<'a> = dyn FnMut(&mut FuncId, &mut Vec<(Place, Ex)>) + 'a;
+
 /// Applies `g` to every call, in statements and in expressions.
-fn each_call(b: &mut [S], g: &mut dyn FnMut(&mut FuncId, &mut Vec<(Place, Ex)>)) {
-    fn blocks(b: &mut [S], g: &mut dyn FnMut(&mut FuncId, &mut Vec<(Place, Ex)>)) {
+fn each_call(b: &mut [S], g: &mut CallVisitor<'_>) {
+    fn blocks(b: &mut [S], g: &mut CallVisitor<'_>) {
         for s in b {
             match &mut s.st {
                 St::Call(f, args) => g(f, args),
@@ -5771,6 +5766,9 @@ fn spec_ctx(p: &Program) -> SpecCtx {
     SpecCtx { all, other: reachable_otherwise(p), saved: saved_funcs(p) }
 }
 
+/// The constant arguments a copy of a routine is made for: (parameter, value).
+type SiteKey = Vec<(usize, u32)>;
+
 /// Gives every group of calls of `f` that pass the same constants their own copy of `f`, so that
 /// `propagate_params` and the folding passes can use the constants. Only the parameters whose bit is set in `mask`
 /// (by position among the read-only ByVal ones) are fixed. Returns whether any copy was made.
@@ -5805,7 +5803,7 @@ fn specialize_func(p: &mut Program, f: FuncId, mask: u32, tried: Option<&mut Has
         }
     }
     let Some(sites) = all.sites.get(&f) else { return false };
-    let mut groups: Vec<(Vec<(usize, u32)>, Vec<usize>)> = Vec::new();
+    let mut groups: Vec<(SiteKey, Vec<usize>)> = Vec::new();
     for (si, site) in sites.iter().enumerate() {
         let key = site_key(site, &spec, mask);
         if key.is_empty() {
@@ -5843,7 +5841,7 @@ fn specialize_func(p: &mut Program, f: FuncId, mask: u32, tried: Option<&mut Has
     }
     // One copy per group. A bail-out below takes back every routine, variable and label the copies added.
     let (first_copy, first_var, first_label) = (p.funcs.len(), p.vars.len(), p.label_names.len());
-    let mut copies: Vec<(Vec<(usize, u32)>, FuncId, HashMap<VarId, VarId>)> = Vec::new();
+    let mut copies: Vec<(SiteKey, FuncId, HashMap<VarId, VarId>)> = Vec::new();
     for (key, _) in &count {
         let nf = p.funcs.len();
         let old = p.funcs[f].clone();
@@ -6741,7 +6739,7 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
 /// is rewritten, and only when the body neither writes the variable nor takes its address, and no raw assembly is
 /// there. For the 8-bit targets.
 pub fn narrow_scaled_indexes(p: &mut Program) {
-    fn walk(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>) {
+    fn walk(b: &mut [S], vars: &[Var], addr: &HashSet<VarId>) {
         for s in b.iter_mut() {
             for sub in blocks_mut(&mut s.st) {
                 walk(sub, vars, addr);

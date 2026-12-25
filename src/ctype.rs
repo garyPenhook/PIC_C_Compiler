@@ -259,9 +259,12 @@ impl std::fmt::Debug for AggTy {
     }
 }
 
+/// A member found by name: its byte offset, type, qualifiers and, for a bit-field, first bit and width.
+pub type Found = (u32, CTy, Quals, Option<(u8, u8)>);
+
 impl AggTy {
     /// The member called `name`, looking into anonymous members; its offset from the start of this type.
-    pub fn find(&self, name: &str) -> Option<(u32, CTy, Quals, Option<(u8, u8)>)> {
+    pub fn find(&self, name: &str) -> Option<Found> {
         let def = self.def.borrow();
         for m in &def.as_ref()?.members {
             match &m.name {

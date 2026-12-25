@@ -247,6 +247,8 @@ impl Attrs {
 
 /// The operand of `typeof`: a type name or an expression.
 #[derive(Debug)]
+// Held behind an `Rc`, so the size of the larger variants costs little.
+#[allow(clippy::large_enum_variant)]
 pub enum TypeofArg {
     Type(TypeName),
     Expr(Expr),
@@ -431,6 +433,8 @@ pub enum ForInit {
 }
 
 #[derive(Clone, Debug)]
+// The tree of one source file, built once: boxing the large variants is not worth the noise.
+#[allow(clippy::large_enum_variant)]
 pub enum StmtK {
     Expr(Option<Expr>),
     Block(Vec<BlockItem>),

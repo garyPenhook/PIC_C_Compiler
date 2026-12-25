@@ -63,11 +63,10 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>, comments
             let (n, note) = r.split_once(';').map_or((r, ""), |(a, b)| (a, b));
             let bytes = n.trim().parse().unwrap_or(1);
             let name = note.trim().split(" (").next().unwrap_or("").to_string();
-            if let Some(m) = first_global.take() {
-                if !name.is_empty() {
+            if let Some(m) = first_global.take()
+                && !name.is_empty() {
                     aliases.push((m, name.clone()));
                 }
-            }
             vars.push(Var { addr: org, bytes, name });
         } else if let Some((name, rest)) = t.split_once(" equ ") {
             let (a, note) = rest.split_once(';').map_or((rest, ""), |(a, b)| (a, b));

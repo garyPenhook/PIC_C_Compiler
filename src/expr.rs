@@ -1904,7 +1904,7 @@ impl Lower<'_> {
                             loc: Loc::Abs(s.addr, s.name.clone()),
                             off: 0,
                             idx: None,
-                            ty: CTy::Int(s.width as u8, false, Kind::Std),
+                            ty: CTy::Int(s.width, false, Kind::Std),
                             q: Quals {
                                 is_volatile: true,
                                 ..Quals::default()
@@ -4288,8 +4288,8 @@ impl Lower<'_> {
                     self.va_float |= ty.is_float();
                     // an object pointer goes as a generic pointer, which holds any address, so that `va_arg` reads it the
                     // same way whatever the qualifiers on either side (ADR 0006); see `check_va_pointers`
-                    if let CTy::Ptr(p, q) = ty.clone() {
-                        if !ty.is_fnptr() {
+                    if let CTy::Ptr(p, q) = ty.clone()
+                        && !ty.is_fnptr() {
                             if q.is_const {
                                 let literal = self.is_literal_value(&v.ex);
                                 self.va_ptrs.push((id, a.span, VaPtr::Passed { flash: is_flash_address(&v.ex), literal }));
@@ -4297,7 +4297,6 @@ impl Lower<'_> {
                                 ty = CTy::Ptr(p, Quals { is_const: true, ..q });
                             }
                         }
-                    }
                     val = Some(v);
                 }
                 for (p, _) in &mut own {
@@ -4787,7 +4786,7 @@ impl Lower<'_> {
             return None;
         }
         let hz = self.const_expr(freq)?.k?;
-        if hz < 1_000_000 || hz > 100_000_000 {
+        if !(1_000_000..=100_000_000).contains(&hz) {
             self.err(
                 "E-DELAY",
                 freq.span,
@@ -4822,7 +4821,7 @@ impl Lower<'_> {
         }
         // a count known only at run time is a loop of a whole number of instruction cycles (four clocks) per unit
         let per_unit = if ms { 4_000 } else { 4_000_000 };
-        if v.k.is_none() && hz % per_unit != 0 {
+        if v.k.is_none() && !hz.is_multiple_of(per_unit) {
             let unit = if ms { "millisecond" } else { "microsecond" };
             let d = self.diags.error_with(
                 "E-DELAY",
