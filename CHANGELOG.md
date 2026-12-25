@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.32.0
 
 * `char`, `signed char` and `unsigned char` are now three types, as are `short` and `int`, and `float`, `double` and `long double`.
   Their representation and the code generated are unchanged. What changes:
