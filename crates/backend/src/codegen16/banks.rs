@@ -7,7 +7,7 @@
 //! `setjmp`) gets nothing from its calls.
 
 use crate::asm::{Cc, Item};
-use crate::flow::{falls, nothing, over, split, table, tokens, Flow, BRANCHES};
+use crate::flow::{BRANCHES, Flow, falls, nothing, over, split, table, tokens};
 
 /// What is known about BSR at a point of the code.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -55,10 +55,12 @@ pub(super) fn tidy(items: Vec<Item>, outside: bool) -> Vec<Item> {
 fn uses_bank(t: &str) -> bool {
     let (m, rest) = split(t);
     match m.as_str() {
-        "movlw" | "addlw" | "andlw" | "iorlw" | "xorlw" | "sublw" | "nop" | "movlb" | "movlp" | "moviw" | "movwi" | "addfsr" | "clrw" | "clrwdt" | "sleep"
-        | "goto" | "bra" | "return" | "retlw" => tokens(rest).any(|x| x == "BSR"),
-        "addwf" | "addwfc" | "andwf" | "asrf" | "clrf" | "comf" | "decf" | "decfsz" | "incf" | "incfsz" | "iorwf" | "lslf" | "lsrf" | "movf" | "movwf" | "rlf"
-        | "rrf" | "subwf" | "subwfb" | "swapf" | "xorwf" | "btfsc" | "btfss" | "bcf" | "bsf" => !bank_free(rest.split(',').next().unwrap_or("")),
+        "movlw" | "addlw" | "andlw" | "iorlw" | "xorlw" | "sublw" | "nop" | "movlb" | "movlp" | "moviw" | "movwi" | "addfsr" | "clrw"
+        | "clrwdt" | "sleep" | "goto" | "bra" | "return" | "retlw" => tokens(rest).any(|x| x == "BSR"),
+        "addwf" | "addwfc" | "andwf" | "asrf" | "clrf" | "comf" | "decf" | "decfsz" | "incf" | "incfsz" | "iorwf" | "lslf" | "lsrf"
+        | "movf" | "movwf" | "rlf" | "rrf" | "subwf" | "subwfb" | "swapf" | "xorwf" | "btfsc" | "btfss" | "bcf" | "bsf" => {
+            !bank_free(rest.split(',').next().unwrap_or(""))
+        }
         _ => true,
     }
 }
@@ -110,7 +112,9 @@ fn drop_redundant_movlb(items: Vec<Item>, outside: bool) -> Vec<Item> {
                     let (m, _) = split(t);
                     // a computed jump goes to where one of the branches after it goes
                     for &k in table(&items, i).iter().flatten().chain(BRANCHES.contains(&m.as_str()).then_some(&i)) {
-                        if let Item::Ins(t) = &items[k] && let Some(&j) = flow.label_at.get(split(t).1) {
+                        if let Item::Ins(t) = &items[k]
+                            && let Some(&j) = flow.label_at.get(split(t).1)
+                        {
                             join(&mut at_label[j], cur);
                         }
                     }
@@ -237,7 +241,10 @@ mod tests {
     #[test]
     fn a_routine_hands_its_bank_to_the_caller() {
         let f = "F: / movlb 2 / movwf x / return";
-        assert_eq!(tidied(&format!("__reset: / call F / movlb 2 / movwf y / reset / {f}")), format!("__reset: / call F / movwf y / reset / {f}"));
+        assert_eq!(
+            tidied(&format!("__reset: / call F / movlb 2 / movwf y / reset / {f}")),
+            format!("__reset: / call F / movwf y / reset / {f}")
+        );
         // not when it can end with another one
         let f = "F: / movlb 2 / movwf x / btfsc x, 0 / return / movlb 3 / movwf z / return";
         let all = format!("__reset: / call F / movlb 2 / movwf y / reset / {f}");
@@ -255,8 +262,14 @@ mod tests {
 
     #[test]
     fn a_selection_nothing_uses_goes() {
-        assert_eq!(tidied("__reset: / movlb 5 / call F / reset / F: / movlb 1 / movwf x / return"), "__reset: / call F / reset / F: / movlb 1 / movwf x / return");
-        assert_eq!(tidied("__reset: / clrf x / movlb 5 / bz _L1 / movlb 1 / clrf y / _L1: / movlb 2 / clrf z / reset"), "__reset: / clrf x / bz _L1 / movlb 1 / clrf y / _L1: / movlb 2 / clrf z / reset");
+        assert_eq!(
+            tidied("__reset: / movlb 5 / call F / reset / F: / movlb 1 / movwf x / return"),
+            "__reset: / call F / reset / F: / movlb 1 / movwf x / return"
+        );
+        assert_eq!(
+            tidied("__reset: / clrf x / movlb 5 / bz _L1 / movlb 1 / clrf y / _L1: / movlb 2 / clrf z / reset"),
+            "__reset: / clrf x / bz _L1 / movlb 1 / clrf y / _L1: / movlb 2 / clrf z / reset"
+        );
         // assembly may use it, and so may what a skip leads past the next selection to
         for all in ["__reset: / movlb 5 / asm movwf 0x20 / reset", "__reset: / movlb 5 / btfsc __A0, 0 / movlb 1 / clrf y / reset"] {
             assert_eq!(tidied(all), all);
@@ -271,7 +284,10 @@ mod tests {
 
     #[test]
     fn a_skipped_selection_stays() {
-        for all in ["__reset: / movlb 1 / clrf x / btfsc x, 0 / movlb 1 / clrf y / reset", "__reset: / movlb 1 / clrf x / btfsc x, 0 / _L1: / movlb 2 / movlb 2 / clrf y / reset"] {
+        for all in [
+            "__reset: / movlb 1 / clrf x / btfsc x, 0 / movlb 1 / clrf y / reset",
+            "__reset: / movlb 1 / clrf x / btfsc x, 0 / _L1: / movlb 2 / movlb 2 / clrf y / reset",
+        ] {
             assert_eq!(tidied(all), all);
         }
     }

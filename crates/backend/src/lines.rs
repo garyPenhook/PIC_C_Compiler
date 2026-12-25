@@ -70,7 +70,10 @@ pub fn transfer<'a>(plain: &str, marked: &'a str) -> String {
             return plain.to_string();
         }
         let next = (j < theirs.len())
-            .then(|| (1..=FAR).find_map(|d| (0..=d).map(|a| (i + a, j + d - a)).find(|&(a, b)| a < ours.len() && b < theirs.len() && agree(a, b))))
+            .then(|| {
+                (1..=FAR)
+                    .find_map(|d| (0..=d).map(|a| (i + a, j + d - a)).find(|&(a, b)| a < ours.len() && b < theirs.len() && agree(a, b)))
+            })
             .flatten();
         // past the end of `marked`, the rest of `plain` is one stretch
         let (to_i, to_j) = next.unwrap_or(if j < theirs.len() { (i + 1, j) } else { (ours.len(), j) });

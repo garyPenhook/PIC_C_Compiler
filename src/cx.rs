@@ -2,8 +2,8 @@
 //! too: an object of eight bytes, the real part in the low four. It is held, copied and passed as a `long long` is
 //! (`ll.rs`); a constant has the bits of both parts in `Val::k`. The arithmetic is the library `include/__complex.h`.
 
-use crate::ctype::Kind;
 use crate::ast::{BinOp, Expr};
+use crate::ctype::Kind;
 use crate::ctype::*;
 use crate::expr::Val;
 use crate::lower::*;
@@ -28,11 +28,7 @@ impl Lower<'_> {
         let p = self.ll_place_pub(&t);
         self.span = span;
         for (off, ex) in [(0, re), (4, im)] {
-            let part = Place {
-                off,
-                ty: backend::types::Ty::Int(32, false),
-                ..p.clone()
-            };
+            let part = Place { off, ty: backend::types::Ty::Int(32, false), ..p.clone() };
             self.emit(St::Assign(part, ex));
         }
         self.ll_val(&t)
@@ -43,19 +39,11 @@ impl Lower<'_> {
         if let Some(k) = v.k {
             return Ex::konst(u32::from(k as u64 & 0x7FFF_FFFF_7FFF_FFFF != 0), 8, false);
         }
-        let ExK::Addr(p) = &v.ex.k else {
-            unreachable!("a complex value that is not constant is held in a temporary")
-        };
-        let part = |off| {
-            Ex::new(ExK::Load(Place { off: p.off + off, ty: backend::types::Ty::Int(32, false), ..p.clone() }), 32, false)
-        };
+        let ExK::Addr(p) = &v.ex.k else { unreachable!("a complex value that is not constant is held in a temporary") };
+        let part = |off| Ex::new(ExK::Load(Place { off: p.off + off, ty: backend::types::Ty::Int(32, false), ..p.clone() }), 32, false);
         let (re, im) = (part(0), part(4));
         let or = Ex::new(ExK::Bin(BinKind::Or, Box::new(re), Box::new(im)), 32, false);
-        let magnitude = Ex::new(
-            ExK::Bin(BinKind::And, Box::new(or), Box::new(konst(0x7FFF_FFFF, 32, false))),
-            32,
-            false,
-        );
+        let magnitude = Ex::new(ExK::Bin(BinKind::And, Box::new(or), Box::new(konst(0x7FFF_FFFF, 32, false))), 32, false);
         compare(CmpKind::Ne, magnitude, konst(0, 32, false))
     }
 
@@ -67,11 +55,7 @@ impl Lower<'_> {
         }
         let other = if to.is_complex() { &v.ty } else { to };
         if !(other.is_arithmetic() || *to == CTy::Bool) {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()),
-            );
+            self.err("E-TYPE", span, format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()));
             return None;
         }
         if to.is_complex() {
@@ -85,12 +69,7 @@ impl Lower<'_> {
             });
         }
         if *to == CTy::Bool {
-            return Some(Val {
-                ty: CTy::Bool,
-                ex: self.cx_truth(&v),
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: CTy::Bool, ex: self.cx_truth(&v), k: None, boolean: false });
         }
         let real = CTy::Float(v.ty.real_kind());
         let re = match v.k {
@@ -163,11 +142,7 @@ impl Lower<'_> {
     pub(crate) fn cx_arith(&mut self, op: BinOp, a: Val, b: Val, span: Span) -> Option<Val> {
         let cmp = matches!(op, BinOp::Eq | BinOp::Ne);
         if !cmp && !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) {
-            self.err(
-                "E-TYPE",
-                span,
-                "a complex number has '+', '-', '*', '/', '==' and '!=' and no other binary operator",
-            );
+            self.err("E-TYPE", span, "a complex number has '+', '-', '*', '/', '==' and '!=' and no other binary operator");
             return None;
         }
         // which operand is real: it is converted to `float`, the other stays as it is

@@ -1,7 +1,7 @@
 //! Tokens and the lexer (translation phases 1-3 of C99 5.1.1.2: line splicing, comments, tokens).
 
-use crate::ctype::Kind;
 use crate::ast::WKind;
+use crate::ctype::Kind;
 use backend::diag::{Diagnostics, Span};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -44,16 +44,7 @@ pub struct Token {
 
 impl Token {
     pub fn new(k: Tk, text: impl Into<String>, span: Span) -> Token {
-        Token {
-            k,
-            text: text.into(),
-            span,
-            ws: false,
-            bol: false,
-            eol: 0,
-            digraph: false,
-            hide: Rc::default(),
-        }
+        Token { k, text: text.into(), span, ws: false, bol: false, eol: 0, digraph: false, hide: Rc::default() }
     }
     /// The token as it was written.
     pub fn spelling(&self) -> &str {
@@ -76,10 +67,9 @@ impl Token {
 }
 
 const PUNCTS: &[&str] = &[
-    "%:%:", "...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||",
-    "*=", "/=", "%=", "+=", "-=", "&=", "^=", "|=", "##", "<:", ":>", "<%", "%>", "%:", "[", "]",
-    "(", ")", "{", "}", ".", "&", "*", "+", "-", "~", "!", "/", "%", "<", ">", "^", "|", "?", ":",
-    ";", "=", ",", "#",
+    "%:%:", "...", "<<=", ">>=", "->", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "*=", "/=", "%=", "+=", "-=", "&=",
+    "^=", "|=", "##", "<:", ":>", "<%", "%>", "%:", "[", "]", "(", ")", "{", "}", ".", "&", "*", "+", "-", "~", "!", "/", "%", "<", ">",
+    "^", "|", "?", ":", ";", "=", ",", "#",
 ];
 
 /// The canonical spelling of a digraph (C99 6.4.6p3); other punctuators are their own.
@@ -285,9 +275,7 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
                 first = false;
             }
             ident_text = Some(word.clone());
-            let quoted = if matches!(at(i), Some('"') | Some('\''))
-                && matches!(word.as_str(), "L" | "u" | "U" | "u8")
-            {
+            let quoted = if matches!(at(i), Some('"') | Some('\'')) && matches!(word.as_str(), "L" | "u" | "U" | "u8") {
                 scan_quoted(&cs, i, cs[i].0)
             } else {
                 None
@@ -299,20 +287,13 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
                 }
                 None => k = Tk::Ident,
             }
-        } else if c.is_ascii_digit() || (c == '.' && at(i + 1).is_some_and(|d| d.is_ascii_digit()))
-        {
+        } else if c.is_ascii_digit() || (c == '.' && at(i + 1).is_some_and(|d| d.is_ascii_digit())) {
             i += 1;
             while i < cs.len() {
                 let d = cs[i].0;
                 // a digit separator (C23 6.4.4.1): `'` between two digits, kept in the spelling
-                let separator = d == '\''
-                    && cs[i - 1].0.is_ascii_hexdigit()
-                    && at(i + 1).is_some_and(|n| n.is_ascii_hexdigit());
-                if (matches!(d, '+' | '-') && matches!(cs[i - 1].0, 'e' | 'E' | 'p' | 'P'))
-                    || is_id(d)
-                    || d == '.'
-                    || separator
-                {
+                let separator = d == '\'' && cs[i - 1].0.is_ascii_hexdigit() && at(i + 1).is_some_and(|n| n.is_ascii_hexdigit());
+                if (matches!(d, '+' | '-') && matches!(cs[i - 1].0, 'e' | 'E' | 'p' | 'P')) || is_id(d) || d == '.' || separator {
                     i += 1;
                 } else {
                     break;
@@ -351,21 +332,8 @@ pub fn lex(src: &str, file: u32, diags: &mut Diagnostics) -> Vec<Token> {
             raw = ident_text.take().unwrap_or(raw);
         }
         let digraph = k == Tk::Punct && canonical(&raw) != raw;
-        let text = if k == Tk::Punct {
-            canonical(&raw).to_string()
-        } else {
-            raw
-        };
-        out.push(Token {
-            k,
-            text,
-            span,
-            ws,
-            bol,
-            eol: 0,
-            digraph,
-            hide: Rc::default(),
-        });
+        let text = if k == Tk::Punct { canonical(&raw).to_string() } else { raw };
+        out.push(Token { k, text, span, ws, bol, eol: 0, digraph, hide: Rc::default() });
         ws = false;
         bol = false;
     }
@@ -491,19 +459,11 @@ fn decode(body: &str, units: Units, span: Span, diags: &mut Diagnostics) -> Vec<
                 }
             }
             if n < want {
-                diags.error(
-                    "E-LEX",
-                    span,
-                    format!("\\{e} needs {want} hexadecimal digits"),
-                );
+                diags.error("E-LEX", span, format!("\\{e} needs {want} hexadecimal digits"));
             } else if let Some(c) = char::from_u32(v) {
                 push_char(&mut out, c);
             } else {
-                diags.error(
-                    "E-LEX",
-                    span,
-                    format!("\\{e}{v:0want$X} is not a Unicode character", want = want),
-                );
+                diags.error("E-LEX", span, format!("\\{e}{v:0want$X} is not a Unicode character", want = want));
             }
         } else {
             diags.error("E-LEX", span, format!("unknown escape sequence '\\{e}'"));
@@ -514,10 +474,7 @@ fn decode(body: &str, units: Units, span: Span, diags: &mut Diagnostics) -> Vec<
 
 /// Decodes the escapes of a literal body (without the quotes) into bytes.
 pub fn unescape(body: &str, span: Span, diags: &mut Diagnostics) -> Vec<u8> {
-    decode(body, Units::Byte, span, diags)
-        .into_iter()
-        .map(|u| u as u8)
-        .collect()
+    decode(body, Units::Byte, span, diags).into_iter().map(|u| u as u8).collect()
 }
 
 /// The units of a wide (`L`), UTF-16 (`u`) or UTF-32 (`U`) literal body.
@@ -580,9 +537,7 @@ pub fn char_value(text: &str, span: Span, diags: &mut Diagnostics) -> i64 {
         1 => i64::from(bytes[0]),
         _ => {
             diags.warn("W-MULTICHAR", span, "multi-character character constant");
-            bytes
-                .iter()
-                .fold(0i64, |a, &b| ((a << 8) | i64::from(b)) & 0xFFFF_FFFF)
+            bytes.iter().fold(0i64, |a, &b| ((a << 8) | i64::from(b)) & 0xFFFF_FFFF)
         }
     }
 }
@@ -599,17 +554,9 @@ pub fn wide_char_value(text: &str, kind: WKind, span: Span, diags: &mut Diagnost
         [u] => i64::from(*u),
         [.., last] => {
             if kind == WKind::U16 && units.len() == 2 && (0xD800..0xDC00).contains(&units[0]) {
-                diags.error(
-                    "E-LEX",
-                    span,
-                    "this character does not fit one char16_t (it is a surrogate pair in UTF-16)",
-                );
+                diags.error("E-LEX", span, "this character does not fit one char16_t (it is a surrogate pair in UTF-16)");
             } else {
-                diags.warn(
-                    "W-MULTICHAR",
-                    span,
-                    "character constant too long for its type",
-                );
+                diags.warn("W-MULTICHAR", span, "character constant too long for its type");
             }
             i64::from(*last)
         }
@@ -701,11 +648,7 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
     let t = &t.replace('\'', "");
     let lower = t.to_ascii_lowercase();
     let is_hex = lower.starts_with("0x");
-    let is_float = if is_hex {
-        lower.contains('p')
-    } else {
-        lower.contains('.') || lower.contains('e')
-    };
+    let is_float = if is_hex { lower.contains('p') } else { lower.contains('.') || lower.contains('e') };
     if is_float {
         // for a hexadecimal constant the `f` after the binary exponent is the suffix, not a digit
         let (body, kind) = match (lower.strip_suffix('f'), lower.strip_suffix('l')) {
@@ -714,15 +657,10 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
             (None, None) => (lower.as_str(), Kind::Double),
         };
         if is_hex {
-            return hex_float(body)
-                .map(|v| Number::Float(v, kind))
-                .ok_or_else(|| format!("invalid floating constant '{t}'"));
+            return hex_float(body).map(|v| Number::Float(v, kind)).ok_or_else(|| format!("invalid floating constant '{t}'"));
         }
         // straight to binary32: going through binary64 first rounds twice and can be an ulp off near a midpoint
-        return body
-            .parse::<f32>()
-            .map(|v| Number::Float(v, kind))
-            .map_err(|_| format!("invalid floating constant '{t}'"));
+        return body.parse::<f32>().map(|v| Number::Float(v, kind)).map_err(|_| format!("invalid floating constant '{t}'"));
     }
     let (digits, radix, decimal) = if let Some(h) = lower.strip_prefix("0x") {
         (h, 16, false)
@@ -733,9 +671,7 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
     } else {
         (lower.as_str(), 10, true)
     };
-    let end = digits
-        .find(|c: char| !c.is_digit(radix))
-        .unwrap_or(digits.len());
+    let end = digits.find(|c: char| !c.is_digit(radix)).unwrap_or(digits.len());
     let (num, suffix) = digits.split_at(end);
     if num.is_empty() && !(radix == 8 && lower == "0") {
         // `0` alone is parsed with an empty octal body
@@ -765,18 +701,9 @@ pub fn parse_number(t: &str) -> Result<Number, String> {
         }
         k += 1;
     }
-    let value = if num.is_empty() {
-        0
-    } else {
-        u64::from_str_radix(num, radix)
-            .map_err(|_| format!("integer constant '{t}' is too large"))?
-    };
-    Ok(Number::Int(IntLit {
-        value,
-        unsigned,
-        longs,
-        decimal,
-    }))
+    let value =
+        if num.is_empty() { 0 } else { u64::from_str_radix(num, radix).map_err(|_| format!("integer constant '{t}' is too large"))? };
+    Ok(Number::Int(IntLit { value, unsigned, longs, decimal }))
 }
 
 #[cfg(test)]
@@ -797,19 +724,13 @@ mod tests {
 
     #[test]
     fn punctuators_are_longest_match_and_digraphs_map() {
-        assert_eq!(
-            toks("a<<=b>>c->d...e"),
-            ["a", "<<=", "b", ">>", "c", "->", "d", "...", "e"]
-        );
+        assert_eq!(toks("a<<=b>>c->d...e"), ["a", "<<=", "b", ">>", "c", "->", "d", "...", "e"]);
         assert_eq!(toks("<: :> <% %> %: %:%:"), ["[", "]", "{", "}", "#", "##"]);
     }
 
     #[test]
     fn numbers_keep_exponent_signs() {
-        assert_eq!(
-            toks("1e+5 0x1p-3 1.5f 12ul a+b"),
-            ["1e+5", "0x1p-3", "1.5f", "12ul", "a", "+", "b"]
-        );
+        assert_eq!(toks("1e+5 0x1p-3 1.5f 12ul a+b"), ["1e+5", "0x1p-3", "1.5f", "12ul", "a", "+", "b"]);
     }
 
     #[test]
@@ -822,10 +743,7 @@ mod tests {
     #[test]
     fn escapes() {
         let mut d = Diagnostics::default();
-        assert_eq!(
-            unescape(r"a\n\x41\101\0", Span::default(), &mut d),
-            b"a\nAA\0"
-        );
+        assert_eq!(unescape(r"a\n\x41\101\0", Span::default(), &mut d), b"a\nAA\0");
         assert!(!d.has_errors());
         assert_eq!(char_value("'\\n'", Span::default(), &mut d), 10);
         assert_eq!(char_value("'A'", Span::default(), &mut d), 65);
@@ -867,10 +785,7 @@ mod tests {
         let mut d = Diagnostics::default();
         let t = lex("don't \"abc\n'x'", 0, &mut d);
         assert!(!d.has_errors());
-        assert_eq!(
-            t.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(),
-            ["don", "'", "t", "\"", "abc", "'x'"]
-        );
+        assert_eq!(t.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["don", "'", "t", "\"", "abc", "'x'"]);
         assert_eq!(t[1].k, Tk::Other);
         assert_eq!(t[5].k, Tk::Char);
     }

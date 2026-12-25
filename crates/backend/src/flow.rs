@@ -42,7 +42,9 @@ const SKIPS: [&str; 10] = ["btfsc", "btfss", "cpfseq", "cpfsgt", "cpfslt", "tstf
 /// Where control is when the instruction at `i` skips the next one; `None` when it is not a skip.
 pub(crate) fn over(items: &[Item], i: usize) -> Option<usize> {
     let Item::Ins(t) = &items[i] else { return None };
-    SKIPS.contains(&split(t).0.as_str()).then(|| (i + 1..items.len()).find(|&k| !nothing(&items[k]) && !matches!(items[k], Item::Label(_))).map_or(items.len(), |k| k + 1))
+    SKIPS
+        .contains(&split(t).0.as_str())
+        .then(|| (i + 1..items.len()).find(|&k| !nothing(&items[k]) && !matches!(items[k], Item::Label(_))).map_or(items.len(), |k| k + 1))
 }
 
 /// Whether control can go on from this item to the next.
@@ -57,8 +59,25 @@ pub(crate) fn falls(it: &Item) -> bool {
 /// An assembly line that only does its work and goes on to the next.
 fn goes_on(t: &str) -> bool {
     let (m, rest) = split(t);
-    matches!(m.as_str(), "nop" | "clrwdt" | "movlw" | "movlb" | "movwf" | "movf" | "clrf" | "bsf" | "bcf" | "incf" | "decf" | "addwf" | "subwf" | "andwf" | "iorwf" | "xorwf")
-        && !tokens(rest).any(|x| x.to_ascii_uppercase().starts_with("PC") || x.to_ascii_uppercase().starts_with("TOS"))
+    matches!(
+        m.as_str(),
+        "nop"
+            | "clrwdt"
+            | "movlw"
+            | "movlb"
+            | "movwf"
+            | "movf"
+            | "clrf"
+            | "bsf"
+            | "bcf"
+            | "incf"
+            | "decf"
+            | "addwf"
+            | "subwf"
+            | "andwf"
+            | "iorwf"
+            | "xorwf"
+    ) && !tokens(rest).any(|x| x.to_ascii_uppercase().starts_with("PC") || x.to_ascii_uppercase().starts_with("TOS"))
 }
 
 /// The branches a computed jump chooses from (`brw`, or `addwf PCL, f`), when it is one.
@@ -207,7 +226,17 @@ mod tests {
 
     #[test]
     fn a_skipped_return_is_not_the_only_end() {
-        let items = [call("F"), ins("bra _L0"), label("_L0"), ins("reset"), label("F"), ins("btfsc x, 0"), ins("return"), ins("movwf x"), ins("return")];
+        let items = [
+            call("F"),
+            ins("bra _L0"),
+            label("_L0"),
+            ins("reset"),
+            label("F"),
+            ins("btfsc x, 0"),
+            ins("return"),
+            ins("movwf x"),
+            ins("return"),
+        ];
         assert_eq!(ends(&items, "F"), (Some(vec![6, 8]), vec![Some(vec![0]), Some(vec![0])]));
         // a skipped branch, with a label between the skip and it
         let items = [call("F"), label("F"), ins("btfss x, 0"), label("_L1"), Item::Br(Cc::Always, "_L1".into()), ins("return")];
@@ -223,7 +252,16 @@ mod tests {
     #[test]
     fn a_routine_that_goes_on_unknown_makes_the_returns_it_reaches_unknown() {
         // `F` may leave through the assembly, so it is not known where; `G`'s return can be reached from it.
-        let items = [call("F"), call("G"), ins("reset"), label("F"), Item::Raw("rcall away".into()), Item::Br(Cc::Always, "G".into()), label("G"), ins("return")];
+        let items = [
+            call("F"),
+            call("G"),
+            ins("reset"),
+            label("F"),
+            Item::Raw("rcall away".into()),
+            Item::Br(Cc::Always, "G".into()),
+            label("G"),
+            ins("return"),
+        ];
         assert_eq!(ends(&items, "F").0, None);
         assert_eq!(ends(&items, "G"), (Some(vec![7]), vec![None]));
     }
@@ -245,7 +283,18 @@ mod tests {
 
     #[test]
     fn a_jump_table_goes_to_each_of_its_branches() {
-        let items = [call("F"), ins("reset"), label("F"), ins("brw"), ins("bra _L1"), ins("bra _L2"), label("_L1"), ins("return"), label("_L2"), ins("retlw 0x01")];
+        let items = [
+            call("F"),
+            ins("reset"),
+            label("F"),
+            ins("brw"),
+            ins("bra _L1"),
+            ins("bra _L2"),
+            label("_L1"),
+            ins("return"),
+            label("_L2"),
+            ins("retlw 0x01"),
+        ];
         assert_eq!(ends(&items, "F"), (Some(vec![7, 9]), vec![Some(vec![0]), Some(vec![0])]));
     }
 }

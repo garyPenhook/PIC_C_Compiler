@@ -79,7 +79,8 @@ pub(super) fn class(dev: &Device, name: &str) -> Option<Class> {
         }
         _ => {
             let bank: u8 = name.strip_prefix("BANK")?.parse().ok()?;
-            let ranges: Vec<(u32, u32)> = d.gpr.iter().filter(|r| r.bank == bank && !r.system).map(|r| (r.start, r.end)).filter(|r| !shared(r)).collect();
+            let ranges: Vec<(u32, u32)> =
+                d.gpr.iter().filter(|r| r.bank == bank && !r.system).map(|r| (r.start, r.end)).filter(|r| !shared(r)).collect();
             if ranges.is_empty() { None } else { data(ranges) }
         }
     }
@@ -196,11 +197,7 @@ pub(super) fn place(pieces: &[Piece], taken: &mut [Taken; 3]) -> Result<Vec<u32>
             }
             // from the top, except the room left above a section already placed: the higher runs are tried first
             taken.gaps(start, end).iter().rev().find_map(|gap @ &(from, to, above)| {
-                if above {
-                    low(gap)
-                } else {
-                    Some(to.checked_sub(p.size)? / align * align).filter(|&a| a >= from)
-                }
+                if above { low(gap) } else { Some(to.checked_sub(p.size)? / align * align).filter(|&a| a >= from) }
             })
         });
         let Some(a) = found else { return Err(k) };

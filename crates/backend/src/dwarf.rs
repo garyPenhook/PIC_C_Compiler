@@ -16,11 +16,20 @@ use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DType {
     /// `encoding` is DWARF's `DW_ATE_*`.
-    Base { name: String, bytes: u32, encoding: u8 },
+    Base {
+        name: String,
+        bytes: u32,
+        encoding: u8,
+    },
     /// Another name for a type: `int *` for the unsigned integer that holds the address.
     Named(String, Arc<DType>),
     Array(Arc<DType>, u32),
-    Struct { tag: String, union: bool, bytes: u32, fields: Vec<DField> },
+    Struct {
+        tag: String,
+        union: bool,
+        bytes: u32,
+        fields: Vec<DField>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

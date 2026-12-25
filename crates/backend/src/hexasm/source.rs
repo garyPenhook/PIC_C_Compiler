@@ -161,7 +161,10 @@ fn in_decimal(line: &str, radix: u32) -> String {
         if quote.is_none() && is_name(c) {
             let end = rest.find(|c: char| !is_name(c)).unwrap_or(rest.len());
             let (word, after) = rest.split_at(end);
-            let own_base = word.starts_with("0x") || word.starts_with("0X") || word.starts_with("0b") && word.len() > 2 && radix != 16 || word.ends_with(['h', 'H', 'q', 'Q', 'o', 'O', 'B']);
+            let own_base = word.starts_with("0x")
+                || word.starts_with("0X")
+                || word.starts_with("0b") && word.len() > 2 && radix != 16
+                || word.ends_with(['h', 'H', 'q', 'Q', 'o', 'O', 'B']);
             match u32::from_str_radix(word, radix) {
                 Ok(v) if c.is_ascii_digit() && !own_base => out.push_str(&v.to_string()),
                 _ => out.push_str(word),
@@ -189,7 +192,19 @@ fn opens_block(line: &str) -> bool {
 
 impl<'e> Expander<'e> {
     pub(super) fn new(eval: &'e dyn Fn(&str) -> Result<i64, String>, include: &'e dyn Fn(&str) -> Option<Vec<Source>>) -> Self {
-        Expander { eval, macros: HashMap::new(), sets: HashMap::new(), equs: HashMap::new(), locals: 0, out: Vec::new(), errors: Vec::new(), read: 0, halted: false, radix: 10, include }
+        Expander {
+            eval,
+            macros: HashMap::new(),
+            sets: HashMap::new(),
+            equs: HashMap::new(),
+            locals: 0,
+            out: Vec::new(),
+            errors: Vec::new(),
+            read: 0,
+            halted: false,
+            radix: 10,
+            include,
+        }
     }
 
     fn error(&mut self, at: &Source, message: impl Into<String>) {

@@ -4,8 +4,8 @@
 mod common;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Every enhanced mid-range part that has a description (`devices/16*.toml`).
 fn all_devices() -> Vec<String> {
@@ -72,17 +72,87 @@ fn every_part_runs_the_core_programs() {
 
 /// One part from each data sheet runs every program of tests/c that fits the smallest part and has hand-computed results.
 const WIDE: &[&str] = &[
-    "alias", "arg_order", "arrays", "bit_assign", "bitfields", "conf_c11", "conf_constexpr", "conf_decl", "conf_expr", "conf_func",
-    "conf_lex", "conf_pp", "conf_stmt", "di_race", "dialect", "div_pow2", "enums", "extern_complete", "flexible", "fnptr", "fnptr_cast", "fnptr_mismatch", "fnptr_rec",
-    "generic", "globals", "goto_dead", "order", "pointers", "printf_length", "ptr_params", "ptr_recursion", "ptr_table", "result_param", "table_negate", "smoke", "sprintf_only", "stack_overflow",
-    "stdlib_conv", "stdlib_div", "structinit", "structs", "structval", "structval_rec", "tentative_array", "tentative_struct", "wide", "assert",
-    "xcmacros", "flash_ptr_table", "const_agg", "const_copy", "xc8_bits", "xc8_const_at", "xc8_powerup", "ptr_narrow", "flash_reread", "ptr_index", "direct_copy", "div_pair_gap", "post_step", "flash_narrow", "bit_store", "either_space",
+    "alias",
+    "arg_order",
+    "arrays",
+    "bit_assign",
+    "bitfields",
+    "conf_c11",
+    "conf_constexpr",
+    "conf_decl",
+    "conf_expr",
+    "conf_func",
+    "conf_lex",
+    "conf_pp",
+    "conf_stmt",
+    "di_race",
+    "dialect",
+    "div_pow2",
+    "enums",
+    "extern_complete",
+    "flexible",
+    "fnptr",
+    "fnptr_cast",
+    "fnptr_mismatch",
+    "fnptr_rec",
+    "generic",
+    "globals",
+    "goto_dead",
+    "order",
+    "pointers",
+    "printf_length",
+    "ptr_params",
+    "ptr_recursion",
+    "ptr_table",
+    "result_param",
+    "table_negate",
+    "smoke",
+    "sprintf_only",
+    "stack_overflow",
+    "stdlib_conv",
+    "stdlib_div",
+    "structinit",
+    "structs",
+    "structval",
+    "structval_rec",
+    "tentative_array",
+    "tentative_struct",
+    "wide",
+    "assert",
+    "xcmacros",
+    "flash_ptr_table",
+    "const_agg",
+    "const_copy",
+    "xc8_bits",
+    "xc8_const_at",
+    "xc8_powerup",
+    "ptr_narrow",
+    "flash_reread",
+    "ptr_index",
+    "direct_copy",
+    "div_pair_gap",
+    "post_step",
+    "flash_narrow",
+    "bit_store",
+    "either_space",
 ];
 
 /// The part named first in each data sheet's list, and an LF part of a family that has them.
 const ONE_PER_DATA_SHEET: &[&str] = &[
-    "16F13113", "16F13214", "16F15213", "16F15313", "16LF15324", "16F15325", "16F15354", "16F15356", "16F17126", "16F18056",
-    "16F18313", "16LF18324", "16F18325", "16F18326",
+    "16F13113",
+    "16F13214",
+    "16F15213",
+    "16F15313",
+    "16LF15324",
+    "16F15325",
+    "16F15354",
+    "16F15356",
+    "16F17126",
+    "16F18056",
+    "16F18313",
+    "16LF18324",
+    "16F18325",
+    "16F18326",
 ];
 
 #[test]
@@ -94,10 +164,81 @@ fn one_part_of_each_data_sheet_runs_the_wide_set() {
 /// The largest parts (2 KB of RAM, 16K words) run the rest of the C programs too, and their results are compared with
 /// the vendor compiler's where the program has no hand-computed values.
 const LARGE: &[&str] = &[
-    "arith", "control", "shifts", "effects", "funcs", "init", "delay", "eidi", "isr1", "isr_calls", "critical", "snprintf", "vsnprintf_int", "own_vprintf", "regptr", "xchdr", "blink",
-    "complit", "conf_consts", "conf_limits", "conf_types", "float", "float2", "for_loops", "narrow_opts", "float_alias", "float_chain", "ll", "ll2", "ll_const",
-    "ll_float", "printf", "printf_eg", "printf_float", "printf_ll", "recursion", "float_recursion", "review_misc", "stdlib", "stdlib_end", "string",
-    "strings", "printf_long_string", "printf_order", "printf_plain", "printf_direct", "printf_putch", "varargs", "varargs_ptr", "vla", "vla_goto", "vla_pool", "vla_trap", "vla_trap_long", "bitfields2", "memmove16", "lean_runs", "elem_addr", "table_addr", "tight_code", "result_place", "result_local", "result_arg", "shared_byte", "byte_rows", "table_unconst", "image_union", "literal_char_ptr", "func_name", "byte_offset", "signed_const_cmp", "byte_range", "mask_index", "vm_types", "ptr_elem",
+    "arith",
+    "control",
+    "shifts",
+    "effects",
+    "funcs",
+    "init",
+    "delay",
+    "eidi",
+    "isr1",
+    "isr_calls",
+    "critical",
+    "snprintf",
+    "vsnprintf_int",
+    "own_vprintf",
+    "regptr",
+    "xchdr",
+    "blink",
+    "complit",
+    "conf_consts",
+    "conf_limits",
+    "conf_types",
+    "float",
+    "float2",
+    "for_loops",
+    "narrow_opts",
+    "float_alias",
+    "float_chain",
+    "ll",
+    "ll2",
+    "ll_const",
+    "ll_float",
+    "printf",
+    "printf_eg",
+    "printf_float",
+    "printf_ll",
+    "recursion",
+    "float_recursion",
+    "review_misc",
+    "stdlib",
+    "stdlib_end",
+    "string",
+    "strings",
+    "printf_long_string",
+    "printf_order",
+    "printf_plain",
+    "printf_direct",
+    "printf_putch",
+    "varargs",
+    "varargs_ptr",
+    "vla",
+    "vla_goto",
+    "vla_pool",
+    "vla_trap",
+    "vla_trap_long",
+    "bitfields2",
+    "memmove16",
+    "lean_runs",
+    "elem_addr",
+    "table_addr",
+    "tight_code",
+    "result_place",
+    "result_local",
+    "result_arg",
+    "shared_byte",
+    "byte_rows",
+    "table_unconst",
+    "image_union",
+    "literal_char_ptr",
+    "func_name",
+    "byte_offset",
+    "signed_const_cmp",
+    "byte_range",
+    "mask_index",
+    "vm_types",
+    "ptr_elem",
 ];
 
 #[test]
@@ -186,11 +327,18 @@ fn a_volatile_index_is_read_as_often_as_it_is_written_in_the_program() {
     let dir = common::scratch("pic16-volatile-index");
     let src = dir.join("v.c");
     for part in ["16F18076", "18F27Q10"] {
-        for (statement, reads) in [("a[vi] += 3;", 1), ("a[vi]++;", 1), ("w[vi] ^= 0x1234;", 1), ("a[vi] = a[vi] + 3;", 2), ("w[vi] = w[vi] + 1;", 2)] {
+        for (statement, reads) in
+            [("a[vi] += 3;", 1), ("a[vi]++;", 1), ("w[vi] ^= 0x1234;", 1), ("a[vi] = a[vi] + 3;", 2), ("w[vi] = w[vi] + 1;", 2)]
+        {
             std::fs::write(&src, format!("volatile unsigned char vi;\nstatic unsigned char a[8];\nstatic unsigned int w[8];\nvolatile unsigned int out;\nint main(void)\n{{\n    {statement}\n    out = a[2] + w[3];\n    return 0;\n}}\n")).unwrap();
             let hex = common::cpic_build_for(part, &src, &dir, &["-O2"]).unwrap();
             let text = std::fs::read_to_string(hex.with_extension("S")).unwrap();
-            let main: Vec<&str> = text.lines().filter(|l| l.starts_with(char::is_whitespace) && l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "C_vi")).collect();
+            let main: Vec<&str> = text
+                .lines()
+                .filter(|l| {
+                    l.starts_with(char::is_whitespace) && l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == "C_vi")
+                })
+                .collect();
             assert_eq!(main.len(), reads, "{part}: {statement}\n{text}");
         }
     }

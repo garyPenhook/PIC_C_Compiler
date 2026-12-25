@@ -139,7 +139,21 @@ mod tests {
         let mut plain = HashMap::default();
         plain.insert("X".to_string(), (0x10, 2));
         plain.insert("Y".to_string(), (0x12, 2));
-        let env = Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec![], byte_results: vec![], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default(), held: Default::default(), results: Default::default() };
+        let env = Env {
+            plain,
+            access: (0x00, 0x60),
+            access_sfr: (0x60, 0x100),
+            keep_writes: false,
+            reg_calls: vec![],
+            byte_results: vec![],
+            shared: Default::default(),
+            zero_abs: false,
+            speed: false,
+            closed_entries: None,
+            volatile: Default::default(),
+            held: Default::default(),
+            results: Default::default(),
+        };
         let mut items: Vec<Item> = code
             .iter()
             .map(|t| match (t.strip_suffix(':'), t.strip_prefix("bnz ")) {
@@ -190,7 +204,10 @@ mod tests {
 
     #[test]
     fn the_next_case_of_a_switch_is_told_from_the_last() {
-        assert_eq!(run(false, &["movlw 0x05", "xorwf X, w, c", "bnz L", "movlw 0x06", "xorwf X, w, c"]), ["movlw 0x05", "xorwf X, w, c", "bnz L", "xorlw 0x03"]);
+        assert_eq!(
+            run(false, &["movlw 0x05", "xorwf X, w, c", "bnz L", "movlw 0x06", "xorwf X, w, c"]),
+            ["movlw 0x05", "xorwf X, w, c", "bnz L", "xorlw 0x03"]
+        );
         // reached from elsewhere, of another byte, or after WREG or the byte changed
         for mid in ["L:", "incf X, f, c", "movlw 0x01"] {
             let c = ["movlw 0x05", "xorwf X, w, c", mid, "movlw 0x06", "xorwf X, w, c"];

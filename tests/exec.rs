@@ -221,7 +221,9 @@ mod speed {
         ($($name:ident),* $(,)?) => { $( #[test] fn $name() { super::common::check_speed(stringify!($name), "16F18345"); } )* };
     }
 
-    speed_tests!(arith, shifts, shift_over, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr, fnptr_cast, byte_range);
+    speed_tests!(
+        arith, shifts, shift_over, control, arrays, ptr_index, structs, bitfields, strings, wide, funcs, fnptr, fnptr_cast, byte_range
+    );
 
     /// On a PIC18: the recursion and the arrays need more RAM than the PIC16 above has to spare.
     #[test]

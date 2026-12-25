@@ -59,7 +59,11 @@ pub(super) fn pass_runs(items: &mut Vec<Item>, env: &Env) -> bool {
     let mut i = 0;
     while i < items.len() {
         if matches!(&items[i], Item::Ins(t) if starts_run(t)) {
-            let hit = masks(items, &keep, i) || one_bit(items, &keep, i) || step(items, &keep, i, env) || plus(items, &keep, i) || product(items, &keep, i, env);
+            let hit = masks(items, &keep, i)
+                || one_bit(items, &keep, i)
+                || step(items, &keep, i, env)
+                || plus(items, &keep, i)
+                || product(items, &keep, i, env);
             if hit {
                 keep = protected(items);
                 changed = true;
@@ -93,7 +97,13 @@ fn one_bit(items: &mut Vec<Item>, keep: &[bool], i: usize) -> bool {
     let new = {
         let (Some((ma, oa)), Some((mb, ob))) = (parse(text(items, at[0])), parse(text(items, at[1]))) else { return false };
         let Some(k) = oa.first().and_then(|k| parse_lit(k)) else { return false };
-        if ma != "movlw" || ob.len() < 2 || !to_f(&ob) || ob[0].to_ascii_uppercase().starts_with("PLUSW") || ob[0].eq_ignore_ascii_case("WREG") || ob[0].eq_ignore_ascii_case("STATUS") {
+        if ma != "movlw"
+            || ob.len() < 2
+            || !to_f(&ob)
+            || ob[0].to_ascii_uppercase().starts_with("PLUSW")
+            || ob[0].eq_ignore_ascii_case("WREG")
+            || ob[0].eq_ignore_ascii_case("STATUS")
+        {
             return false;
         }
         let (op, bit) = match mb.as_str() {
@@ -170,7 +180,11 @@ fn fsr0_free(items: &[Item], from: usize) -> bool {
                     if low.starts_with("movff") && low.ends_with(", fsr0l") || low.starts_with("movwf fsr0l") {
                         break;
                     }
-                    if ["plusw0", "indf0", "inc0", "dec0", "fsr"].iter().any(|n| low.contains(n)) || low.starts_with("retfie") || is_skip(&*low) || parse(t).is_none() {
+                    if ["plusw0", "indf0", "inc0", "dec0", "fsr"].iter().any(|n| low.contains(n))
+                        || low.starts_with("retfie")
+                        || is_skip(&*low)
+                        || parse(t).is_none()
+                    {
                         return false;
                     }
                 }
@@ -195,8 +209,24 @@ fn plus(items: &mut Vec<Item>, keep: &[bool], i: usize) -> bool {
     let new = {
         let Some((m, o)) = parse(text(items, at[4])) else { return false };
         match m.as_str() {
-            "movff" if o.len() == 2 && o[1] == "INDF0" && !o[0].starts_with("FSR0") && !is_indirect(o[0]) && !o[0].eq_ignore_ascii_case("WREG") => format!("movff {}, PLUSW0", o[0]),
-            "movff" if o.len() == 2 && o[0] == "INDF0" && !o[1].starts_with("FSR0") && !is_indirect(o[1]) && !o[1].eq_ignore_ascii_case("WREG") => format!("movff PLUSW0, {}", o[1]),
+            "movff"
+                if o.len() == 2
+                    && o[1] == "INDF0"
+                    && !o[0].starts_with("FSR0")
+                    && !is_indirect(o[0])
+                    && !o[0].eq_ignore_ascii_case("WREG") =>
+            {
+                format!("movff {}, PLUSW0", o[0])
+            }
+            "movff"
+                if o.len() == 2
+                    && o[0] == "INDF0"
+                    && !o[1].starts_with("FSR0")
+                    && !is_indirect(o[1])
+                    && !o[1].eq_ignore_ascii_case("WREG") =>
+            {
+                format!("movff PLUSW0, {}", o[1])
+            }
             "movf" if o[0] == "INDF0" && o.get(1).is_some_and(|d| matches!(*d, "w" | "0")) => format!("movf PLUSW0, w{}", suffix(&o)),
             _ => return false,
         }
@@ -216,10 +246,21 @@ fn product(items: &mut Vec<Item>, keep: &[bool], i: usize, env: &Env) -> bool {
     let Some(at) = run_at(items, keep, i, 6) else { return false };
     let new = {
         let p = |k: usize| parse(text(items, at[k]));
-        let (Some((m0, o0)), Some((m1, o1)), Some((m2, o2)), Some((m3, o3)), Some((m4, o4)), Some((m5, o5))) = (p(0), p(1), p(2), p(3), p(4), p(5)) else { return false };
+        let (Some((m0, o0)), Some((m1, o1)), Some((m2, o2)), Some((m3, o3)), Some((m4, o4)), Some((m5, o5))) =
+            (p(0), p(1), p(2), p(3), p(4), p(5))
+        else {
+            return false;
+        };
         let copies = m0 == "movff" && m1 == "movff" && o0[0] == "PRODL" && o1[0] == "PRODH";
         // the two bytes added: plain RAM other than the product's copy, or a constant
-        let from = |m: &str, o: &[&str]| (m == "movlw") || m == "movf" && o.get(1).is_some_and(|d| matches!(*d, "w" | "0")) && env.is_plain(o[0]) && !may_alias(env, o[0], o0[1]) && !may_alias(env, o[0], o1[1]);
+        let from = |m: &str, o: &[&str]| {
+            (m == "movlw")
+                || m == "movf"
+                    && o.get(1).is_some_and(|d| matches!(*d, "w" | "0"))
+                    && env.is_plain(o[0])
+                    && !may_alias(env, o[0], o0[1])
+                    && !may_alias(env, o[0], o1[1])
+        };
         if !copies || !from(m2.as_str(), &o2) || !from(m4.as_str(), &o4) || m3 != "addwf" || m5 != "addwfc" || !to_f(&o3) || !to_f(&o5) {
             return false;
         }
@@ -227,7 +268,14 @@ fn product(items: &mut Vec<Item>, keep: &[bool], i: usize, env: &Env) -> bool {
             return false;
         }
         let bare = |k: usize| text(items, at[k]).to_string();
-        vec![bare(2), "addwf PRODL, w, c".to_string(), format!("movwf {}{}", o3[0], suffix(&o3)), bare(4), "addwfc PRODH, w, c".to_string(), format!("movwf {}{}", o5[0], suffix(&o5))]
+        vec![
+            bare(2),
+            "addwf PRODL, w, c".to_string(),
+            format!("movwf {}{}", o3[0], suffix(&o3)),
+            bare(4),
+            "addwfc PRODH, w, c".to_string(),
+            format!("movwf {}{}", o5[0], suffix(&o5)),
+        ]
     };
     if !dead_paths(items, at[5] + 1, true, 0) {
         return false;
@@ -276,7 +324,9 @@ pub(super) fn pass_choice(items: &mut Vec<Item>) -> bool {
             k += 1;
         }
         let lit = |k: usize| matches!(parse(text(items, k)), Some((m, _)) if m == "movlw");
-        let (Item::Br(Cc::Always, end), Item::Label(l2), Item::Label(m2)) = (&items[parts[1]], &items[parts[2]], &items[parts[4]]) else { continue };
+        let (Item::Br(Cc::Always, end), Item::Label(l2), Item::Label(m2)) = (&items[parts[1]], &items[parts[2]], &items[parts[4]]) else {
+            continue;
+        };
         if keep[at] || !lit(parts[0]) || !lit(parts[3]) || *l2 != l || end != m2 || !local_label(l2) || label_referenced(items, &l, at) {
             continue;
         }
@@ -334,7 +384,10 @@ pub(super) fn pass_w_return16(items: &mut Vec<Item>, env: &Env) -> bool {
         let leaves = |k: usize| match &items[k] {
             Item::Raw(_) | Item::Data(_) | Item::Org(_) => true,
             Item::Br(_, l) | Item::SkipBr(_, l) => !local_label(l),
-            Item::Ins(t) => parse(t).is_some_and(|(m, _)| matches!(m.as_str(), "retfie" | "retlw" | "goto" | "reset" | "bra" | "brw" | "callw")) || (t.trim() == "return" && keep[k]),
+            Item::Ins(t) => {
+                parse(t).is_some_and(|(m, _)| matches!(m.as_str(), "retfie" | "retlw" | "goto" | "reset" | "bra" | "brw" | "callw"))
+                    || (t.trim() == "return" && keep[k])
+            }
             _ => false,
         };
         let other = (r + 1..end).any(leaves);
@@ -354,7 +407,9 @@ pub(super) fn pass_w_return16(items: &mut Vec<Item>, env: &Env) -> bool {
                 continue;
             }
             let mut d = c + 1;
-            while matches!(items.get(d), Some(Item::Comment(_))) || matches!(items.get(d), Some(Item::Ins(t)) if t.trim_start().starts_with("movlb")) {
+            while matches!(items.get(d), Some(Item::Comment(_)))
+                || matches!(items.get(d), Some(Item::Ins(t)) if t.trim_start().starts_with("movlb"))
+            {
                 d += 1;
             }
             if let Some(Item::Ins(t)) = items.get(d)
@@ -417,7 +472,21 @@ mod tests {
         for (name, at) in [("X", 0x10), ("Y", 0x12), ("T", 0x14), ("F__RESULT", 0x16)] {
             plain.insert(name.to_string(), (at, 2));
         }
-        let env = Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec![], byte_results: vec![("F".into(), "F__RESULT".into())], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default(), held: Default::default(), results: Default::default() };
+        let env = Env {
+            plain,
+            access: (0x00, 0x60),
+            access_sfr: (0x60, 0x100),
+            keep_writes: false,
+            reg_calls: vec![],
+            byte_results: vec![("F".into(), "F__RESULT".into())],
+            shared: Default::default(),
+            zero_abs: false,
+            speed: false,
+            closed_entries: None,
+            volatile: Default::default(),
+            held: Default::default(),
+            results: Default::default(),
+        };
         let mut code = items(code);
         CORE16.with(|c| c.set(mid_range));
         pass(&mut code, &env);
@@ -434,7 +503,10 @@ mod tests {
         assert_eq!(run(true, &["andlw 0x3C", "andlw 0x0F", "movwf X", "return"]), ["andlw 0x0C", "movwf X", "return"]);
         assert_eq!(run(true, &["movf X, w", "andlw 0xFF", "bz _L1", "movwf Y", "_L1:", "return"])[1], "bz _L1");
         // Z is wanted and does not tell about WREG
-        assert_eq!(run(true, &["moviw 0[FSR0]", "movwf X", "incf Y, f", "andlw 0xFF", "bz _L1", "movwf Y", "_L1:", "return"])[3], "andlw 0xFF");
+        assert_eq!(
+            run(true, &["moviw 0[FSR0]", "movwf X", "incf Y, f", "andlw 0xFF", "bz _L1", "movwf Y", "_L1:", "return"])[3],
+            "andlw 0xFF"
+        );
     }
 
     #[test]
@@ -467,22 +539,63 @@ mod tests {
 
     #[test]
     fn a_member_is_reached_by_plusw() {
-        let code = |k: &'static str| ["movff X, FSR0L", "movff X+1, FSR0H", k, "addwf FSR0L, f, c", "movlw 0x00", "addwfc FSR0H, f, c", "movff Y, INDF0"];
+        let code = |k: &'static str| {
+            ["movff X, FSR0L", "movff X+1, FSR0H", k, "addwf FSR0L, f, c", "movlw 0x00", "addwfc FSR0H, f, c", "movff Y, INDF0"]
+        };
         let end = ["movlw 3", "addwf T, f, c", "return"];
-        assert_eq!(run(false, &[&code("movlw 0x03")[..], &end[..]].concat())[2..], ["movlw 0x03", "movff Y, PLUSW0", "movlw 3", "addwf T, f, c", "return"]);
+        assert_eq!(
+            run(false, &[&code("movlw 0x03")[..], &end[..]].concat())[2..],
+            ["movlw 0x03", "movff Y, PLUSW0", "movlw 3", "addwf T, f, c", "return"]
+        );
         // out of the reach of a signed byte
         assert_eq!(run(false, &[&code("movlw 0x80")[..], &end[..]].concat()).len(), 10);
         // FSR0 is used again, here or where a branch goes
         assert_eq!(run(false, &[&code("movlw 0x03")[..], &["movf INDF0, w, c", "movlw 3", "addwf T, f, c", "return"]].concat()).len(), 11);
-        assert_eq!(run(false, &[&["_L1:"], &code("movlw 0x03")[2..], &["movlw 3", "addwf T, f, c", "bnz _L1", "return"]].concat()).len(), 10);
+        assert_eq!(
+            run(false, &[&["_L1:"], &code("movlw 0x03")[2..], &["movlw 3", "addwf T, f, c", "bnz _L1", "return"]].concat()).len(),
+            10
+        );
     }
 
     #[test]
     fn a_product_is_added_to_in_prod() {
-        let code = ["movff PRODL, X", "movff PRODH, X+1", "movf Y, w, c", "addwf X, f, c", "movlw 0x00", "addwfc X+1, f, c", "movlw 3", "addwf T, f, c", "return"];
-        assert_eq!(run(false, &code), ["movf Y, w, c", "addwf PRODL, w, c", "movwf X, c", "movlw 0x00", "addwfc PRODH, w, c", "movwf X+1, c", "movlw 3", "addwf T, f, c", "return"]);
+        let code = [
+            "movff PRODL, X",
+            "movff PRODH, X+1",
+            "movf Y, w, c",
+            "addwf X, f, c",
+            "movlw 0x00",
+            "addwfc X+1, f, c",
+            "movlw 3",
+            "addwf T, f, c",
+            "return",
+        ];
+        assert_eq!(
+            run(false, &code),
+            [
+                "movf Y, w, c",
+                "addwf PRODL, w, c",
+                "movwf X, c",
+                "movlw 0x00",
+                "addwfc PRODH, w, c",
+                "movwf X+1, c",
+                "movlw 3",
+                "addwf T, f, c",
+                "return"
+            ]
+        );
         // what is added is the product itself
-        let own = ["movff PRODL, X", "movff PRODH, X+1", "movf X+1, w, c", "addwf X, f, c", "movlw 0x00", "addwfc X+1, f, c", "movlw 3", "addwf T, f, c", "return"];
+        let own = [
+            "movff PRODL, X",
+            "movff PRODH, X+1",
+            "movf X+1, w, c",
+            "addwf X, f, c",
+            "movlw 0x00",
+            "addwfc X+1, f, c",
+            "movlw 3",
+            "addwf T, f, c",
+            "return",
+        ];
         assert_eq!(run(false, &own), own);
     }
 
@@ -505,7 +618,9 @@ mod tests {
         let good = ["F:", "movf X, w", "movwf F__RESULT", "return"];
         assert_eq!(with(true, &[&caller[..], &good[..]].concat(), &last)[1..4], ["call F", "movlb 1", "movwf Y"]);
         // WREG is something else at one of the returns, or the routine goes on into the next
-        for bad in [&["F:", "movf X, w", "movwf F__RESULT", "movlw 3", "return"][..], &["F:", "movf X, w", "movwf F__RESULT", "G:", "return"]] {
+        for bad in
+            [&["F:", "movf X, w", "movwf F__RESULT", "movlw 3", "return"][..], &["F:", "movf X, w", "movwf F__RESULT", "G:", "return"]]
+        {
             assert_eq!(with(true, &[&caller[..], bad].concat(), &last)[3], "movf F__RESULT, w", "{bad:?}");
         }
         // the load's Z is read, and the routine's last flags are of something else

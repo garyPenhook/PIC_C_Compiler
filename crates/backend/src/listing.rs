@@ -64,9 +64,10 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>, comments
             let bytes = n.trim().parse().unwrap_or(1);
             let name = note.trim().split(" (").next().unwrap_or("").to_string();
             if let Some(m) = first_global.take()
-                && !name.is_empty() {
-                    aliases.push((m, name.clone()));
-                }
+                && !name.is_empty()
+            {
+                aliases.push((m, name.clone()));
+            }
             vars.push(Var { addr: org, bytes, name });
         } else if let Some((name, rest)) = t.split_once(" equ ") {
             let (a, note) = rest.split_once(';').map_or((rest, ""), |(a, b)| (a, b));
@@ -99,7 +100,12 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>, comments
     let rename: HashMap<&str, &str> = aliases
         .iter()
         // (a temporary's description, `(printf argument)`, is not a name to put in an operand)
-        .filter(|(m, b)| m != b && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && seen[b.as_str()] == 1 && !reserved.contains(b.to_ascii_lowercase().as_str()))
+        .filter(|(m, b)| {
+            m != b
+                && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && seen[b.as_str()] == 1
+                && !reserved.contains(b.to_ascii_lowercase().as_str())
+        })
         .map(|(m, b)| (m.as_str(), b.as_str()))
         .collect();
 
@@ -168,7 +174,10 @@ pub fn listing(asm: &str, lookup: &dyn Fn(&str, u32) -> Option<String>, comments
                 let text = lookup(f, *n).unwrap_or_default();
                 let file = f.rsplit('/').next().unwrap_or(f);
                 let above = comments.take(f, *n, false);
-                rows.push(Row::Src(above, if file == "cpic-runtime.s" { "(start-up and runtime)".into() } else { format!("{file}:{n}  {}", text.trim()) }));
+                rows.push(Row::Src(
+                    above,
+                    if file == "cpic-runtime.s" { "(start-up and runtime)".into() } else { format!("{file}:{n}  {}", text.trim()) },
+                ));
             }
             shown = cur.clone();
         }

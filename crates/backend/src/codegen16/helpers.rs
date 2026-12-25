@@ -115,8 +115,11 @@ impl<'p> G<'p> {
             for i in 0..2 {
                 let (a, b) = (self.a(i), self.b(i));
                 self.fop("movf", &b, "w");
-                if stage == 0 { self.fo("movwf", &a); }
-                else { self.fop(if i == 0 { "addwf" } else { "addwfc" }, &a, "f"); }
+                if stage == 0 {
+                    self.fo("movwf", &a);
+                } else {
+                    self.fop(if i == 0 { "addwf" } else { "addwfc" }, &a, "f");
+                }
             }
         }
         for _ in 0..3 {

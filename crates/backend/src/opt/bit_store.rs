@@ -109,7 +109,13 @@ fn in_part(q: &Place, vars: &[Seen]) -> bool {
 fn bit_of(e: &Ex, k: u32, vars: &[Seen]) -> Option<Ex> {
     match &e.k {
         ExK::Conv(x) if k < u32::from(x.w) => bit_of(x, k, vars),
-        ExK::Load(q) if q.bit.is_none() && direct(q, vars) && in_part(q, vars) && matches!(q.ty, Ty::Int(..) | Ty::Bool) && k < u32::from(q.width()) => {
+        ExK::Load(q)
+            if q.bit.is_none()
+                && direct(q, vars)
+                && in_part(q, vars)
+                && matches!(q.ty, Ty::Int(..) | Ty::Bool)
+                && k < u32::from(q.width()) =>
+        {
             let bit = Place { off: q.off + k / 8, bit: Some((k % 8) as u8), ty: Ty::Int(8, false), ..q.clone() };
             Some(Ex::new(ExK::Load(bit), 8, false))
         }
@@ -123,7 +129,9 @@ mod tests {
 
     #[test]
     fn a_wide_register_or_volatile_is_read_whole() {
-        let load = |base, w: u16| Ex::new(ExK::Load(Place { base, off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w as _, false) }), w as _, false);
+        let load = |base, w: u16| {
+            Ex::new(ExK::Load(Place { base, off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w as _, false) }), w as _, false)
+        };
         let vars = [Seen { by_ref: false, volatile: false }, Seen { by_ref: false, volatile: true }];
         assert!(bit_of(&load(Base::Var(0), 16), 15, &vars).is_some());
         assert!(bit_of(&load(Base::Var(1), 8), 7, &vars).is_some());

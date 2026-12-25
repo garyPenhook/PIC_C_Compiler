@@ -6,8 +6,8 @@
 //! temporary for the result. A constant is a `Val` with `k` set and no code; it is stored into a temporary only when some
 //! routine needs its bytes.
 
-use crate::ctype::Kind;
 use crate::ast::{BinOp, Expr, Quals};
+use crate::ctype::Kind;
 use crate::ctype::*;
 use crate::expr::{LVal, Val};
 use crate::lower::*;
@@ -17,11 +17,7 @@ use backend::types::Ty;
 
 /// The 32-bit word at byte `off` of the temporary at `p`.
 fn word(p: &Place, off: u32) -> Place {
-    Place {
-        off: p.off + off,
-        ty: Ty::Int(32, false),
-        ..p.clone()
-    }
+    Place { off: p.off + off, ty: Ty::Int(32, false), ..p.clone() }
 }
 
 fn load32(p: &Place, off: u32) -> Ex {
@@ -40,15 +36,7 @@ impl Lower<'_> {
     /// A hidden eight-byte variable of the type `ty`.
     pub(crate) fn ll_temp(&mut self, ty: &CTy) -> LVal {
         let t = self.temp_agg(ty);
-        LVal {
-            loc: Loc::Var(t),
-            off: 0,
-            idx: None,
-            ty: ty.clone(),
-            q: Quals::default(),
-            name: "(temporary)".into(),
-            bits: None,
-        }
+        LVal { loc: Loc::Var(t), off: 0, idx: None, ty: ty.clone(), q: Quals::default(), name: "(temporary)".into(), bits: None }
     }
 
     pub(crate) fn ll_place_pub(&self, lv: &LVal) -> Place {
@@ -58,48 +46,27 @@ impl Lower<'_> {
     /// The place of a temporary made by `ll_temp`.
     fn ll_temp_place(&self, lv: &LVal) -> Place {
         let Loc::Var(v) = lv.loc else { unreachable!() };
-        Place {
-            base: Base::Var(v),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: bytes8(),
-        }
+        Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: bytes8() }
     }
 
     /// The value held in the temporary `lv`.
     pub(crate) fn ll_val(&self, lv: &LVal) -> Val {
         let p = self.ll_temp_place(lv);
-        Val {
-            ty: lv.ty.clone(),
-            ex: addr(&p),
-            k: None,
-            boolean: false,
-        }
+        Val { ty: lv.ty.clone(), ex: addr(&p), k: None, boolean: false }
     }
 
     /// Where the bytes of a 64-bit value are: its temporary, or a new one that a constant is stored into.
     pub(crate) fn ll_place(&mut self, v: &Val, span: Span) -> Place {
         if let (None, ExK::Addr(p)) = (v.k, &v.ex.k) {
-            return Place {
-                ty: bytes8(),
-                ..p.clone()
-            };
+            return Place { ty: bytes8(), ..p.clone() };
         }
         let k = v.k.unwrap_or(0);
         let t = self.ll_temp(&v.ty);
         let p = self.ll_temp_place(&t);
         let bits = (k & 0xFFFF_FFFF_FFFF_FFFF) as u64;
         self.span = span;
-        self.emit(St::Assign(
-            word(&p, 0),
-            Ex::konst(bits as u32, 32, false),
-        ));
-        self.emit(St::Assign(
-            word(&p, 4),
-            Ex::konst((bits >> 32) as u32, 32, false),
-        ));
+        self.emit(St::Assign(word(&p, 0), Ex::konst(bits as u32, 32, false)));
+        self.emit(St::Assign(word(&p, 4), Ex::konst((bits >> 32) as u32, 32, false)));
         p
     }
 
@@ -112,42 +79,25 @@ impl Lower<'_> {
         }
         let t = self.ll_temp(&lv.ty);
         let dst = self.ll_temp_place(&t);
-        let src = Place {
-            ty: bytes8(),
-            ..self.place_of(lv)
-        };
+        let src = Place { ty: bytes8(), ..self.place_of(lv) };
         self.span = span;
-        self.emit(St::Copy {
-            dst,
-            src,
-            bytes: 8,
-        });
+        self.emit(St::Copy { dst, src, bytes: 8 });
         Some(self.ll_val(&t))
     }
 
     /// Stores the 64-bit value `v` (already of the type of `lv`) in `lv`.
     pub(crate) fn ll_store(&mut self, lv: &LVal, v: &Val, span: Span) {
         let src = self.ll_place(v, span);
-        let dst = Place {
-            ty: bytes8(),
-            ..self.place_of(lv)
-        };
+        let dst = Place { ty: bytes8(), ..self.place_of(lv) };
         self.span = span;
-        self.emit(St::Copy {
-            dst,
-            src,
-            bytes: 8,
-        });
+        self.emit(St::Copy { dst, src, bytes: 8 });
     }
 
     /// The two words of a value, to pass as the pieces of a by-value argument or to store: a constant gives constants.
     pub(crate) fn ll_words(&mut self, v: &Val, span: Span) -> (Ex, Ex) {
         if let Some(k) = v.k {
             let bits = (k & 0xFFFF_FFFF_FFFF_FFFF) as u64;
-            return (
-                Ex::konst(bits as u32, 32, false),
-                Ex::konst((bits >> 32) as u32, 32, false),
-            );
+            return (Ex::konst(bits as u32, 32, false), Ex::konst((bits >> 32) as u32, 32, false));
         }
         let p = self.ll_place(v, span);
         (load32(&p, 0), load32(&p, 4))
@@ -158,38 +108,21 @@ impl Lower<'_> {
         if let Some(k) = v.k {
             return Ex::konst(u32::from(k != 0), 8, false);
         }
-        let ExK::Addr(p) = &v.ex.k else {
-            unreachable!("a 64-bit value that is not constant is held in a temporary")
-        };
-        let or = Ex::new(
-            ExK::Bin(
-                BinKind::Or,
-                Box::new(load32(p, 0)),
-                Box::new(load32(p, 4)),
-            ),
-            32,
-            false,
-        );
+        let ExK::Addr(p) = &v.ex.k else { unreachable!("a 64-bit value that is not constant is held in a temporary") };
+        let or = Ex::new(ExK::Bin(BinKind::Or, Box::new(load32(p, 0)), Box::new(load32(p, 4))), 32, false);
         compare(CmpKind::Ne, or, konst(0, 32, false))
     }
 
     /// Conversions with a 64-bit type on either side (C99 6.3.1).
     pub(crate) fn ll_convert(&mut self, v: Val, to: &CTy, span: Span, warn: bool) -> Option<Val> {
         let bad = |l: &mut Self, v: &Val| {
-            l.err(
-                "E-TYPE",
-                span,
-                format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()),
-            );
+            l.err("E-TYPE", span, format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()));
             None
         };
         if v.ty.is_ll() && to.is_ll() {
             return Some(match v.k {
                 Some(k) => self.cv(to.clone(), k),
-                None => Val {
-                    ty: to.clone(),
-                    ..v
-                },
+                None => Val { ty: to.clone(), ..v },
             });
         }
         if to.is_ll() {
@@ -197,11 +130,7 @@ impl Lower<'_> {
             if v.ty.is_float() {
                 if let Some(k) = v.k {
                     let f = f32::from_bits(k as u32);
-                    let r = if sg {
-                        i128::from(f as i64)
-                    } else {
-                        i128::from(f as u64)
-                    };
+                    let r = if sg { i128::from(f as i64) } else { i128::from(f as u64) };
                     return Some(self.cv(to.clone(), r));
                 }
                 let t = self.ll_temp(to);
@@ -225,12 +154,7 @@ impl Lower<'_> {
         }
         // from a 64-bit type
         if *to == CTy::Bool {
-            return Some(Val {
-                ty: CTy::Bool,
-                ex: self.truth(&v),
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: CTy::Bool, ex: self.truth(&v), k: None, boolean: false });
         }
         if to.is_float() {
             if let Some(k) = v.k {
@@ -246,14 +170,7 @@ impl Lower<'_> {
         if let Some(k) = v.k {
             let r = wrap(k, to.width(), to.signed());
             if warn && r != k {
-                self.diags.warn(
-                    "W-OVERFLOW",
-                    span,
-                    format!(
-                        "the constant {k} does not fit '{}' and becomes {r}",
-                        to.name()
-                    ),
-                );
+                self.diags.warn("W-OVERFLOW", span, format!("the constant {k} does not fit '{}' and becomes {r}", to.name()));
             }
             return Some(self.cv(to.clone(), r));
         }
@@ -275,10 +192,7 @@ impl Lower<'_> {
         let a = self.convert(a, &ct, span, false)?;
         let b = self.convert(b, &ct, span, false)?;
         let sg = ct.signed();
-        let cmp = matches!(
-            op,
-            BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne
-        );
+        let cmp = matches!(op, BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne);
         if let (Some(x), Some(y)) = (a.k, b.k) {
             if cmp {
                 let r = match op {
@@ -299,11 +213,7 @@ impl Lower<'_> {
                 BinOp::BitOr => Some(x | y),
                 BinOp::BitXor => Some(x ^ y),
                 BinOp::Div | BinOp::Mod if y == 0 => {
-                    self.diags.warn(
-                        "W-DIV0",
-                        span,
-                        "division by zero (the result is all ones, DIALECT.md)",
-                    );
+                    self.diags.warn("W-DIV0", span, "division by zero (the result is all ones, DIALECT.md)");
                     None
                 }
                 BinOp::Div => Some(x / y),
@@ -317,9 +227,7 @@ impl Lower<'_> {
         let (pa, pb) = (self.ll_place(&a, span), self.ll_place(&b, span));
         if cmp {
             let u8t = CTy::Int(8, false, Kind::Std);
-            let call = |l: &mut Self, n: &str, x: &Place, y: &Place| {
-                l.fcall(n, vec![addr(x), addr(y)], u8t.clone(), span)
-            };
+            let call = |l: &mut Self, n: &str, x: &Place, y: &Place| l.fcall(n, vec![addr(x), addr(y)], u8t.clone(), span);
             let lt = if sg { "__ll_lts" } else { "__ll_ltu" };
             let ex = match op {
                 BinOp::Eq => call(self, "__ll_eq", &pa, &pb)?.ex,
@@ -367,11 +275,7 @@ impl Lower<'_> {
         let n = if b.ty.is_ll() || b.ty.is_integer() {
             self.convert(b, &UINT, span, false)?
         } else {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("the count of a shift must be an integer, not '{}'", b.ty.name()),
-            );
+            self.err("E-TYPE", span, format!("the count of a shift must be an integer, not '{}'", b.ty.name()));
             return None;
         };
         let pa = self.ll_place(&a, span);
@@ -403,15 +307,7 @@ impl Lower<'_> {
 
 impl Lower<'_> {
     /// `=` and `op=` on a 64-bit object. The value of the expression, when wanted, is the object read back.
-    pub(crate) fn assign_ll(
-        &mut self,
-        span: Span,
-        op: Option<BinOp>,
-        mut lv: LVal,
-        l: &Expr,
-        r: &Expr,
-        want: bool,
-    ) -> Option<Val> {
+    pub(crate) fn assign_ll(&mut self, span: Span, op: Option<BinOp>, mut lv: LVal, l: &Expr, r: &Expr, want: bool) -> Option<Val> {
         if !self.modifiable(&lv, l.span) {
             return None;
         }
@@ -429,36 +325,16 @@ impl Lower<'_> {
             }
         };
         self.ll_store(&lv, &new, span);
-        if want {
-            self.ll_load(&lv, span)
-        } else {
-            Some(self.void_val())
-        }
+        if want { self.ll_load(&lv, span) } else { Some(self.void_val()) }
     }
 
     /// A 64-bit argument: its two words go into the parameter, as the pieces of a structure do.
-    pub(crate) fn ll_arg(
-        &mut self,
-        e: &Expr,
-        pt: &CTy,
-        param: VarId,
-        out: &mut Vec<(Place, Ex)>,
-    ) -> Option<()> {
+    pub(crate) fn ll_arg(&mut self, e: &Expr, pt: &CTy, param: VarId, out: &mut Vec<(Place, Ex)>) -> Option<()> {
         let v = self.rv(e)?;
         let v = self.assign_conv(v, pt, e.span)?;
         let (lo, hi) = self.ll_words(&v, e.span);
         for (off, ex) in [(0, lo), (4, hi)] {
-            out.push((
-                Place {
-                    base: Base::Var(param),
-                    off,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(32, false),
-                },
-                ex,
-            ));
+            out.push((Place { base: Base::Var(param), off, bit: None, idx: None, dbit: None, ty: Ty::Int(32, false) }, ex));
         }
         Some(())
     }

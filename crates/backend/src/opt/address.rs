@@ -53,7 +53,13 @@ pub fn index_constants(p: &mut Program) {
 /// The one thing `e` reads, when that is a byte widened as an unsigned value and the rest is arithmetic with constants.
 fn only_byte(e: &Ex) -> Option<&Ex> {
     match &e.k {
-        ExK::Conv(x) if x.w == 8 && !x.signed && matches!(&x.k, ExK::Load(pl) if matches!(pl.base, Base::Var(_)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none()) => Some(x),
+        ExK::Conv(x)
+            if x.w == 8
+                && !x.signed
+                && matches!(&x.k, ExK::Load(pl) if matches!(pl.base, Base::Var(_)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none()) =>
+        {
+            Some(x)
+        }
         ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::Mul | BinKind::Shl, a, b) if b.as_const().is_some() => only_byte(a),
         _ => None,
     }
@@ -113,7 +119,16 @@ pub(super) fn narrow_kept_index(p: &mut Program) -> bool {
     }
     let good = |t: VarId| {
         let v = &vars[t];
-        v.name == "(temporary)" && v.kind == VarKind::Hidden && v.bytes == 2 && !v.volatile && !v.by_ref && v.init.is_none() && !addr.contains(&t) && whole.contains(&t) && cnt.reads.get(&t) == Some(&1) && cnt.writes.get(&t) == Some(&1)
+        v.name == "(temporary)"
+            && v.kind == VarKind::Hidden
+            && v.bytes == 2
+            && !v.volatile
+            && !v.by_ref
+            && v.init.is_none()
+            && !addr.contains(&t)
+            && whole.contains(&t)
+            && cnt.reads.get(&t) == Some(&1)
+            && cnt.writes.get(&t) == Some(&1)
     };
     for (_, body) in all_bodies(p) {
         if !scan(body).asm {

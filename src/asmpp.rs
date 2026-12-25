@@ -15,8 +15,10 @@ pub fn preprocess(path: &Path, include_dirs: &[PathBuf], defines: &[(String, Str
     let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {name}: {e}"))?;
     let part = dev.device.name.strip_prefix("PIC").unwrap_or(&dev.device.name);
     let family = if dev.device.family == "pic16e" { "_PIC14E" } else { "_PIC18" };
-    let mut all: Vec<(String, String)> =
-        [format!("_{part}"), format!("__{part}"), family.into(), "__ASSEMBLER__".into(), "__PICAS".into()].into_iter().map(|n| (n, "1".into())).collect();
+    let mut all: Vec<(String, String)> = [format!("_{part}"), format!("__{part}"), family.into(), "__ASSEMBLER__".into(), "__PICAS".into()]
+        .into_iter()
+        .map(|n| (n, "1".into()))
+        .collect();
     all.extend(defines.iter().cloned());
     let mut pp = Pp::new(crate::pp::Std::C11, include_dirs.to_vec(), &all);
     pp.assembly();

@@ -81,9 +81,8 @@ fn writes_pcl(text: &str, mn: &str) -> bool {
     }
     match mn {
         "movwf" => true,
-        "addwf" | "addwfc" | "andwf" | "comf" | "decf" | "incf" | "iorwf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "subfwb" | "subwf" | "subwfb" | "swapf" | "xorwf" => {
-            ops.next().is_some_and(|d| d.eq_ignore_ascii_case("f") || d == "1")
-        }
+        "addwf" | "addwfc" | "andwf" | "comf" | "decf" | "incf" | "iorwf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "subfwb" | "subwf"
+        | "subwfb" | "swapf" | "xorwf" => ops.next().is_some_and(|d| d.eq_ignore_ascii_case("f") || d == "1"),
         "clrf" | "setf" | "negf" => true,
         _ => false,
     }
@@ -103,7 +102,43 @@ fn cost16(mn: &str) -> Option<Cost> {
 fn is_16_one_cycle(mn: &str) -> bool {
     matches!(
         mn,
-        "addwf" | "addwfc" | "andwf" | "asrf" | "clrf" | "clrw" | "comf" | "decf" | "incf" | "iorwf" | "lslf" | "lsrf" | "movf" | "movwf" | "nop" | "rlf" | "rrf" | "subwf" | "subwfb" | "swapf" | "xorwf" | "bcf" | "bsf" | "addlw" | "andlw" | "iorlw" | "movlb" | "movlp" | "movlw" | "sublw" | "xorlw" | "clrwdt" | "reset" | "sleep" | "addfsr" | "moviw" | "movwi"
+        "addwf"
+            | "addwfc"
+            | "andwf"
+            | "asrf"
+            | "clrf"
+            | "clrw"
+            | "comf"
+            | "decf"
+            | "incf"
+            | "iorwf"
+            | "lslf"
+            | "lsrf"
+            | "movf"
+            | "movwf"
+            | "nop"
+            | "rlf"
+            | "rrf"
+            | "subwf"
+            | "subwfb"
+            | "swapf"
+            | "xorwf"
+            | "bcf"
+            | "bsf"
+            | "addlw"
+            | "andlw"
+            | "iorlw"
+            | "movlb"
+            | "movlp"
+            | "movlw"
+            | "sublw"
+            | "xorlw"
+            | "clrwdt"
+            | "reset"
+            | "sleep"
+            | "addfsr"
+            | "moviw"
+            | "movwi"
     )
 }
 
@@ -117,7 +152,9 @@ fn cost18(core: Core, mn: &str, skipped_words: u32) -> Option<Cost> {
         "pushl" if core == Core::Pic18Q41 => Cost::flat(1),
         "bc" | "bn" | "bnc" | "bnn" | "bnov" | "bnz" | "bov" | "bz" => Cost { fall: 1, taken: 2 },
         // A skip fetches the word after it and throws it away; a two-word (three-word) instruction takes one (two) more.
-        "btfsc" | "btfss" | "cpfseq" | "cpfsgt" | "cpfslt" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz" | "tstfsz" => Cost { fall: 1, taken: 1 + skipped_words.clamp(1, 3) },
+        "btfsc" | "btfss" | "cpfseq" | "cpfsgt" | "cpfslt" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz" | "tstfsz" => {
+            Cost { fall: 1, taken: 1 + skipped_words.clamp(1, 3) }
+        }
         _ if is_18_one_cycle(mn) => Cost::flat(1),
         _ => return None,
     })
@@ -126,7 +163,48 @@ fn cost18(core: Core, mn: &str, skipped_words: u32) -> Option<Cost> {
 fn is_18_one_cycle(mn: &str) -> bool {
     matches!(
         mn,
-        "addwf" | "addwfc" | "andwf" | "clrf" | "comf" | "decf" | "incf" | "iorwf" | "movf" | "movwf" | "mulwf" | "negf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "setf" | "subfwb" | "subwf" | "subwfb" | "swapf" | "xorwf" | "bcf" | "bsf" | "btg" | "clrwdt" | "daw" | "nop" | "pop" | "push" | "reset" | "sleep" | "addfsr" | "addlw" | "andlw" | "iorlw" | "movlb" | "movlw" | "mullw" | "sublw" | "subfsr" | "xorlw"
+        "addwf"
+            | "addwfc"
+            | "andwf"
+            | "clrf"
+            | "comf"
+            | "decf"
+            | "incf"
+            | "iorwf"
+            | "movf"
+            | "movwf"
+            | "mulwf"
+            | "negf"
+            | "rlcf"
+            | "rlncf"
+            | "rrcf"
+            | "rrncf"
+            | "setf"
+            | "subfwb"
+            | "subwf"
+            | "subwfb"
+            | "swapf"
+            | "xorwf"
+            | "bcf"
+            | "bsf"
+            | "btg"
+            | "clrwdt"
+            | "daw"
+            | "nop"
+            | "pop"
+            | "push"
+            | "reset"
+            | "sleep"
+            | "addfsr"
+            | "addlw"
+            | "andlw"
+            | "iorlw"
+            | "movlb"
+            | "movlw"
+            | "mullw"
+            | "sublw"
+            | "subfsr"
+            | "xorlw"
     )
 }
 
@@ -400,7 +478,15 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
         {
             let single_f = r.own.straight + k.taken - lab.straight;
             let single_t = r.own.taken + k.taken - lab.taken;
-            let mut lp = RawLoop { label: operand(ins).to_string(), straight: single_f, taken: single_t, calls: r.calls[lab.calls..].to_vec(), passes: None, total_straight: single_f, total_taken: single_t };
+            let mut lp = RawLoop {
+                label: operand(ins).to_string(),
+                straight: single_f,
+                taken: single_t,
+                calls: r.calls[lab.calls..].to_vec(),
+                passes: None,
+                total_straight: single_f,
+                total_taken: single_t,
+            };
             // The branch is the last instruction pushed; the `decfsz` before it is the one before that.
             let body = &r.text[..r.text.len() - 1];
             let has_call = r.calls.len() > lab.calls;
@@ -412,7 +498,10 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
                 lp.total_straight = tf;
                 lp.total_taken = tt;
                 // The totals so far hold this loop once, branch included after this instruction is added.
-                delta = Some((i64::from(lab.straight) + i64::from(tf) - i64::from(before.0 + k.fall), i64::from(lab.taken) + i64::from(tt) - i64::from(before.1 + k.fall)));
+                delta = Some((
+                    i64::from(lab.straight) + i64::from(tf) - i64::from(before.0 + k.fall),
+                    i64::from(lab.taken) + i64::from(tt) - i64::from(before.1 + k.fall),
+                ));
                 for c in &mut r.calls[lab.calls..] {
                     c.1 = c.1.saturating_mul(n);
                 }
@@ -440,7 +529,8 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
                 raws[i].outs.push((at, operand(t).to_string(), !matches!(mnemonic(t).as_str(), "bra" | "goto" | "ljmp")));
             }
         }
-        raws[i].runs_on = raws[i].name.starts_with(crate::outline::rows::LABEL) && i + 1 < raws.len() && !(from..to).any(|at| code.ends(at));
+        raws[i].runs_on =
+            raws[i].name.starts_with(crate::outline::rows::LABEL) && i + 1 < raws.len() && !(from..to).any(|at| code.ends(at));
     }
     let index: std::collections::HashMap<&str, usize> = {
         let mut m = std::collections::HashMap::new();
@@ -484,7 +574,14 @@ pub fn analyse(core: Core, asm: &str, words: &dyn Fn(&str) -> u32) -> Vec<Routin
         .collect()
 }
 
-fn callee_cost(name: &str, raws: &[Raw], code: &Code, index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
+fn callee_cost(
+    name: &str,
+    raws: &[Raw],
+    code: &Code,
+    index: &std::collections::HashMap<&str, usize>,
+    state: &mut [u8],
+    memo: &mut [Cycles],
+) -> Cycles {
     match index.get(name) {
         Some(&j) if state[j] == 1 => Cycles { recursive: true, ..Cycles::default() },
         Some(&j) => inclusive(j, raws, code, index, state, memo),
@@ -494,7 +591,15 @@ fn callee_cost(name: &str, raws: &[Raw], code: &Code, index: &std::collections::
 
 /// The code that the jump at line `from` to `label`, in another routine, goes to: that whole routine, or what runs from the
 /// label up to where control ends. Of a branch on the way only the way past it is followed.
-fn tail_cost(from: usize, label: &str, raws: &[Raw], code: &Code, index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
+fn tail_cost(
+    from: usize,
+    label: &str,
+    raws: &[Raw],
+    code: &Code,
+    index: &std::collections::HashMap<&str, usize>,
+    state: &mut [u8],
+    memo: &mut [Cycles],
+) -> Cycles {
     let routine = |at: usize| raws.partition_point(|r| r.from <= at).saturating_sub(1);
     let start = routine(from);
     let mut c = Cycles::default();
@@ -538,7 +643,14 @@ fn tail_cost(from: usize, label: &str, raws: &[Raw], code: &Code, index: &std::c
     }
 }
 
-fn inclusive(i: usize, raws: &[Raw], code: &Code, index: &std::collections::HashMap<&str, usize>, state: &mut [u8], memo: &mut [Cycles]) -> Cycles {
+fn inclusive(
+    i: usize,
+    raws: &[Raw],
+    code: &Code,
+    index: &std::collections::HashMap<&str, usize>,
+    state: &mut [u8],
+    memo: &mut [Cycles],
+) -> Cycles {
     if state[i] == 2 {
         return memo[i];
     }
@@ -739,7 +851,10 @@ mod tests {
         assert_eq!(r[0].with_calls, Cycles { straight: 4 + 3, taken: 4 + 3, loops_once: 1, ..Cycles::default() });
         // on to a place further down, whose code is counted there: no loop
         let asm = "PSECT code,class=CODE\nF:\n    bra _Le0\n_L1:\n    return\nG:\n    nop\n_Le0:\n    nop\n    bra _L1\n";
-        assert_eq!(analyse(Core::Pic18, asm, &crate::asm::words_of)[0].with_calls, Cycles { straight: 4 + 3, taken: 4 + 3, ..Cycles::default() });
+        assert_eq!(
+            analyse(Core::Pic18, asm, &crate::asm::words_of)[0].with_calls,
+            Cycles { straight: 4 + 3, taken: 4 + 3, ..Cycles::default() }
+        );
     }
 
     #[test]

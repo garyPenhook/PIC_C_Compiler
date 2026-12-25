@@ -44,7 +44,9 @@ fn declared(text: &str) -> BTreeMap<String, String> {
                 };
                 out.insert(name.to_string(), format!("{ty} at {address:#X}"));
             }
-            ["#define", name, rest @ ..] if name.starts_with('_') && ["_POSN", "_POSITION", "_SIZE", "_LENGTH", "_MASK"].iter().any(|s| name.ends_with(s)) => {
+            ["#define", name, rest @ ..]
+                if name.starts_with('_') && ["_POSN", "_POSITION", "_SIZE", "_LENGTH", "_MASK"].iter().any(|s| name.ends_with(s)) =>
+            {
                 let v = u32::from_str_radix(rest.concat().trim_start_matches("0x"), 16).expect("a value");
                 out.insert(name.to_string(), format!("{v:#X}"));
             }
@@ -79,10 +81,18 @@ fn the_generated_headers_have_what_the_pack_headers_have() {
         };
         let ours = declared(&cpic::devheader::header(&dev));
         let theirs = declared(&pack);
-        let wrong: Vec<String> = theirs.iter().filter(|(k, v)| ours.get(*k) != Some(v)).map(|(k, v)| format!("{k}: pack {v}, ours {:?}", ours.get(k))).collect();
+        let wrong: Vec<String> =
+            theirs.iter().filter(|(k, v)| ours.get(*k) != Some(v)).map(|(k, v)| format!("{k}: pack {v}, ours {:?}", ours.get(k))).collect();
         let extra: Vec<&String> = ours.keys().filter(|k| !theirs.contains_key(*k)).collect();
         if !wrong.is_empty() || !extra.is_empty() {
-            report += &format!("{part}: {} missing or different of {}, {} extra\n  {}\n  extra: {:?}\n", wrong.len(), theirs.len(), extra.len(), wrong[..wrong.len().min(25)].join("\n  "), &extra[..extra.len().min(25)]);
+            report += &format!(
+                "{part}: {} missing or different of {}, {} extra\n  {}\n  extra: {:?}\n",
+                wrong.len(),
+                theirs.len(),
+                extra.len(),
+                wrong[..wrong.len().min(25)].join("\n  "),
+                &extra[..extra.len().min(25)]
+            );
         }
     }
     assert!(report.is_empty(), "{report}");

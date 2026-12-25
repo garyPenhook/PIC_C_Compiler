@@ -8,7 +8,7 @@
 //! The bounds come from the conditions of `if`, `while`, `&&` and `||`, and from the limits of a `For` loop, on the
 //! routine's own unsigned bytes whose address is never taken. A bound holds until the variable is written.
 
-use super::{all_bodies, as_i64, collect_asm, scan, w_block, w_ex, whole_var, Acc, Visit};
+use super::{Acc, Visit, all_bodies, as_i64, collect_asm, scan, w_block, w_ex, whole_var};
 use crate::codegen16::low8;
 use crate::ir::*;
 use crate::types::Ty;
@@ -52,11 +52,7 @@ struct Sum {
 }
 
 fn limits(w: u8, signed: bool) -> (i64, i64) {
-    if signed {
-        (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1)
-    } else {
-        (0, (1i64 << w) - 1)
-    }
+    if signed { (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1) } else { (0, (1i64 << w) - 1) }
 }
 
 /// Whether `Conv(x)` to `w`/`signed` has the value of `x`, whatever that value is.
@@ -98,7 +94,10 @@ impl Pass<'_> {
             ExK::Cmp(k, a, b) => {
                 let k = if truth { *k } else { k.negate() };
                 // `(x < y) != 0`, as a test of a test
-                if matches!(a.k, ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(..)) && b.as_const() == Some(0) && matches!(k, CmpKind::Eq | CmpKind::Ne) {
+                if matches!(a.k, ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(..))
+                    && b.as_const() == Some(0)
+                    && matches!(k, CmpKind::Eq | CmpKind::Ne)
+                {
                     self.assume(env, a, k == CmpKind::Ne);
                     return;
                 }
@@ -166,7 +165,8 @@ impl Pass<'_> {
         for y in s.plus {
             let (yl, yh) = env.get(y);
             // `y - x` with `x < y`: at least 1, however the two ranges overlap
-            let paired = env.below.iter().find_map(|&(x, b, d)| if b == y { minus.iter().position(|&m| m == x).map(|i| (i, d)) } else { None });
+            let paired =
+                env.below.iter().find_map(|&(x, b, d)| if b == y { minus.iter().position(|&m| m == x).map(|i| (i, d)) } else { None });
             if let Some((i, d)) = paired {
                 let x = minus.swap_remove(i);
                 let (xl, xh) = env.get(x);
@@ -286,7 +286,12 @@ impl Pass<'_> {
             }
         }
         // a constant side is worked by the code generators already
-        if a.as_const().is_some() || b.as_const().is_some() || !(zext8(a) || zext8(b)) || !self.low_byte_suffices(a) || !self.low_byte_suffices(b) {
+        if a.as_const().is_some()
+            || b.as_const().is_some()
+            || !(zext8(a) || zext8(b))
+            || !self.low_byte_suffices(a)
+            || !self.low_byte_suffices(b)
+        {
             return;
         }
         let new = Ex::new(ExK::Bin(BinKind::And, Box::new(low8(a, self.vars)), Box::new(low8(b, self.vars))), 8, false);
@@ -567,7 +572,9 @@ fn jumps_stay(body: &[S]) -> bool {
             St::Goto(l) => open.contains(l),
             St::GoSub(_) | St::SubRet => false,
             St::If(arms, other) => arms.iter().all(|(_, b)| walk(b, open)) && walk(other, open),
-            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => walk(b, open),
+            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => {
+                walk(b, open)
+            }
             _ => true,
         });
         open.truncate(depth);
@@ -626,7 +633,9 @@ fn split_joins(vars: &[Var], b: &mut Vec<S>) {
                 }
                 split_joins(vars, other);
             }
-            St::While(_, body) | St::Repeat(body, _) | St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => split_joins(vars, body),
+            St::While(_, body) | St::Repeat(body, _) | St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => {
+                split_joins(vars, body)
+            }
             _ => {}
         }
         if let St::Assign(p, e) = &s.st
@@ -675,14 +684,24 @@ fn split_joins(vars: &[Var], b: &mut Vec<S>) {
                     for (k, t) in terms.iter().filter(|(_, t)| t.as_const().is_none()) {
                         let mut value = t.clone();
                         if konst[*k as usize] != 0 {
-                            value = Ex::new(ExK::Bin(BinKind::Or, Box::new(value), Box::new(Ex::konst(konst[*k as usize], 8, false))), 8, false);
+                            value = Ex::new(
+                                ExK::Bin(BinKind::Or, Box::new(value), Box::new(Ex::konst(konst[*k as usize], 8, false))),
+                                8,
+                                false,
+                            );
                             konst[*k as usize] = 0;
                         }
                         out.push(S { st: St::Assign(Place { off: p.off + k, ty: Ty::Int(8, false), ..p.clone() }, value), span: s.span });
                     }
                     for k in 0..n {
                         if !seen[k as usize] {
-                            out.push(S { st: St::Assign(Place { off: p.off + k, ty: Ty::Int(8, false), ..p.clone() }, Ex::konst(konst[k as usize], 8, false)), span: s.span });
+                            out.push(S {
+                                st: St::Assign(
+                                    Place { off: p.off + k, ty: Ty::Int(8, false), ..p.clone() },
+                                    Ex::konst(konst[k as usize], 8, false),
+                                ),
+                                span: s.span,
+                            });
                         }
                     }
                     continue;
@@ -767,7 +786,16 @@ fn narrow_temps(p: &mut Program) {
         .enumerate()
         .map(|(v, var)| {
             let u = &f.u[v];
-            var.kind == VarKind::Hidden && var.bytes > 1 && matches!(var.ty, Ty::Int(..)) && !var.volatile && !var.by_ref && !var.persistent && var.init.is_none() && !u.bad && u.writes > 0 && u.writes == u.whole
+            var.kind == VarKind::Hidden
+                && var.bytes > 1
+                && matches!(var.ty, Ty::Int(..))
+                && !var.volatile
+                && !var.by_ref
+                && !var.persistent
+                && var.init.is_none()
+                && !u.bad
+                && u.writes > 0
+                && u.writes == u.whole
         })
         .collect();
     if !narrow.contains(&true) {
@@ -786,7 +814,9 @@ fn narrow_temps(p: &mut Program) {
                     }
                     go(narrow, vars, other);
                 }
-                St::While(_, body) | St::Repeat(body, _) | St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => go(narrow, vars, body),
+                St::While(_, body) | St::Repeat(body, _) | St::For { body, .. } | St::Count { body, .. } | St::Save { body, .. } => {
+                    go(narrow, vars, body)
+                }
                 _ => {}
             }
         }

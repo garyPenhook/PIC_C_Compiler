@@ -1,13 +1,13 @@
 //! C types and the pure integer rules: promotions, the usual arithmetic conversions, constant wrapping,
 //! and the helpers that keep byte-sized arithmetic byte-sized in the IR (C99 6.3.1).
 
-use backend::dwarf::{self, DField, DType};
-use std::collections::HashMap;
-use std::sync::Arc;
 use crate::ast::Quals;
+use backend::dwarf::{self, DField, DType};
 use backend::ir::{BinKind, CmpKind, Ex, ExK, Place, VarId, mask};
 use backend::types::Ty;
+use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// Which of the C types that share a representation a type is: plain `char` or `signed char`/`unsigned char`, `short` or
 /// `int`, `float`, `double` or `long double` (or the `_Complex` of one of those). `==` never looks at it, so the code
@@ -250,12 +250,7 @@ impl PartialEq for AggTy {
 
 impl std::fmt::Debug for AggTy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} {}",
-            if self.is_union { "union" } else { "struct" },
-            self.tag.as_deref().unwrap_or("<anonymous>")
-        )
+        write!(f, "{} {}", if self.is_union { "union" } else { "struct" }, self.tag.as_deref().unwrap_or("<anonymous>"))
     }
 }
 
@@ -316,9 +311,7 @@ pub fn redeclares(a: &CTy, b: &CTy) -> bool {
 
 /// Whether calls through pointers of types `a` and `b` can share one dispatcher.
 pub fn equivalent_signature(a: &FnTy, b: &FnTy) -> bool {
-    equivalent(&a.ret, &b.ret)
-        && a.params.len() == b.params.len()
-        && a.params.iter().zip(&b.params).all(|(p, q)| equivalent(p, q))
+    equivalent(&a.ret, &b.ret) && a.params.len() == b.params.len() && a.params.iter().zip(&b.params).all(|(p, q)| equivalent(p, q))
 }
 
 /// Whether a function of type `a` can be the one a call through a pointer to `b` reaches.
@@ -340,7 +333,9 @@ pub fn same_quals(a: Quals, b: Quals) -> bool {
 fn compat(a: &CTy, b: &CTy, strict: bool, seen: &mut Vec<(usize, usize)>) -> bool {
     match (a, b) {
         (CTy::Array(x, n), CTy::Array(y, m)) => {
-            (n == m || (!strict || matches!(n, Len::Runtime(_)) || matches!(m, Len::Runtime(_))) && (*n == Len::Unknown || *m == Len::Unknown)) && compat(x, y, strict, seen)
+            (n == m
+                || (!strict || matches!(n, Len::Runtime(_)) || matches!(m, Len::Runtime(_))) && (*n == Len::Unknown || *m == Len::Unknown))
+                && compat(x, y, strict, seen)
         }
         (CTy::Ptr(x, p), CTy::Ptr(y, q)) => same_quals(*p, *q) && compat(x, y, strict, seen),
         (CTy::Func(x), CTy::Func(y)) => {
@@ -370,11 +365,7 @@ fn compat(a: &CTy, b: &CTy, strict: bool, seen: &mut Vec<(usize, usize)>) -> boo
             dx.size == dy.size
                 && dx.members.len() == dy.members.len()
                 && dx.members.iter().zip(&dy.members).all(|(m, n)| {
-                    m.name == n.name
-                        && m.off == n.off
-                        && m.bits == n.bits
-                        && same_quals(m.q, n.q)
-                        && compat(&m.ty, &n.ty, strict, seen)
+                    m.name == n.name && m.off == n.off && m.bits == n.bits && same_quals(m.q, n.q) && compat(&m.ty, &n.ty, strict, seen)
                 })
         }
         _ => a == b,
@@ -413,13 +404,7 @@ fn eight_bytes(id: usize, ll: Option<bool>, complex: Option<Kind>) -> CTy {
         id,
         is_union: false,
         tag: None,
-        def: std::cell::RefCell::new(Some(AggDef {
-            size: 8,
-            members: vec![],
-            has_union: false,
-            flexible: false,
-            align: 1,
-        })),
+        def: std::cell::RefCell::new(Some(AggDef { size: 8, members: vec![], has_union: false, flexible: false, align: 1 })),
         ll,
         complex,
         nullptr: false,
@@ -633,7 +618,13 @@ impl CTy {
             CTy::Array(e, _) => e.align(word),
             CTy::Agg(a) if a.ll.is_some() => 2,
             CTy::Agg(a) => a.def.borrow().as_ref().map_or(1, |d| d.align),
-            t => if t.size().is_some_and(|n| n >= 2) { 2 } else { 1 },
+            t => {
+                if t.size().is_some_and(|n| n >= 2) {
+                    2
+                } else {
+                    1
+                }
+            }
         }
     }
     /// The backend's type for a scalar or an array of scalars.
@@ -679,18 +670,11 @@ impl CTy {
             CTy::Agg(a) if a.ll == Some(true) => "long long".into(),
             CTy::Agg(a) if a.ll == Some(false) => "unsigned long long".into(),
             CTy::Agg(a) if a.complex.is_some() => format!("{} _Complex", CTy::Float(self.real_kind()).name()),
-            CTy::Agg(a) => format!(
-                "{} {}",
-                if a.is_union { "union" } else { "struct" },
-                a.tag.as_deref().unwrap_or("<anonymous>")
-            ),
+            CTy::Agg(a) => format!("{} {}", if a.is_union { "union" } else { "struct" }, a.tag.as_deref().unwrap_or("<anonymous>")),
             CTy::Ptr(..) if self.is_nullptr() => "nullptr_t".into(),
-            CTy::Ptr(t, q) => format!(
-                "{}{}{} *",
-                if q.is_const { "const " } else { "" },
-                if q.is_volatile { "volatile " } else { "" },
-                t.name()
-            ),
+            CTy::Ptr(t, q) => {
+                format!("{}{}{} *", if q.is_const { "const " } else { "" }, if q.is_volatile { "volatile " } else { "" }, t.name())
+            }
         }
     }
     /// Number of scalar elements an object of this type holds (a scalar is 1).
@@ -780,11 +764,7 @@ pub fn fits_field(k: i128, width: u8, signed: bool) -> bool {
 }
 
 pub fn range_of(w: u8, signed: bool) -> (i128, i128) {
-    if signed {
-        (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1)
-    } else {
-        (0, (1i128 << w) - 1)
-    }
+    if signed { (-(1i128 << (w - 1)), (1i128 << (w - 1)) - 1) } else { (0, (1i128 << w) - 1) }
 }
 
 pub fn konst(k: i128, w: u8, signed: bool) -> Ex {
@@ -794,11 +774,7 @@ pub fn konst(k: i128, w: u8, signed: bool) -> Ex {
 /// The value of a constant expression as an integer.
 pub fn const_value(ex: &Ex) -> Option<i128> {
     match ex.k {
-        ExK::Const(v) => Some(if ex.signed {
-            wrap(i128::from(v), ex.w, true)
-        } else {
-            i128::from(v & mask(ex.w))
-        }),
+        ExK::Const(v) => Some(if ex.signed { wrap(i128::from(v), ex.w, true) } else { i128::from(v & mask(ex.w)) }),
         _ => None,
     }
 }
@@ -815,15 +791,7 @@ pub fn conv(ex: Ex, w: u8, signed: bool) -> Ex {
         // the same bits read the other way: nodes whose result does not depend on the flag take the new one
         let free = match &ex.k {
             ExK::Load(_) | ExK::Conv(_) | ExK::Neg(_) | ExK::Com(_) => true,
-            ExK::Bin(op, ..) => matches!(
-                op,
-                BinKind::Add
-                    | BinKind::Sub
-                    | BinKind::Mul
-                    | BinKind::And
-                    | BinKind::Or
-                    | BinKind::Xor
-            ),
+            ExK::Bin(op, ..) => matches!(op, BinKind::Add | BinKind::Sub | BinKind::Mul | BinKind::And | BinKind::Or | BinKind::Xor),
             _ => false,
         };
         if free {
@@ -844,27 +812,13 @@ pub fn narrow(ex: Ex, w: u8, signed: bool) -> Ex {
     match ex.k {
         ExK::Const(v) => Ex::konst(v, w, signed),
         ExK::Load(p) if p.bit.is_none() && p.dbit.is_none() && matches!(p.ty, Ty::Int(..)) => {
-            Ex::new(
-                ExK::Load(Place {
-                    ty: Ty::Int(w, signed),
-                    ..p
-                }),
-                w,
-                signed,
-            )
+            Ex::new(ExK::Load(Place { ty: Ty::Int(w, signed), ..p }), w, signed)
         }
         ExK::Neg(x) => Ex::new(ExK::Neg(shrink(x)), w, signed),
         ExK::Com(x) => Ex::new(ExK::Com(shrink(x)), w, signed),
-        ExK::Bin(
-            op @ (BinKind::Add
-            | BinKind::Sub
-            | BinKind::Mul
-            | BinKind::And
-            | BinKind::Or
-            | BinKind::Xor),
-            a,
-            b,
-        ) => Ex::new(ExK::Bin(op, shrink(a), shrink(b)), w, signed),
+        ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::Mul | BinKind::And | BinKind::Or | BinKind::Xor), a, b) => {
+            Ex::new(ExK::Bin(op, shrink(a), shrink(b)), w, signed)
+        }
         ExK::Bin(BinKind::Shl, a, b) => Ex::new(ExK::Bin(BinKind::Shl, shrink(a), b), w, signed),
         ExK::Conv(x) => conv(*x, w, signed),
         k => Ex::new(ExK::Conv(Box::new(Ex { k, ..ex })), w, signed),
@@ -880,11 +834,7 @@ pub fn value_range(ex: &Ex) -> (i128, i128) {
         ExK::Conv(x) if x.w < ex.w => {
             let (lo, hi) = value_range(x);
             // a sign extension keeps the value; a zero extension of a signed value that may be negative does not
-            if ex.signed || lo >= 0 {
-                (lo, hi)
-            } else {
-                range_of(ex.w, ex.signed)
-            }
+            if ex.signed || lo >= 0 { (lo, hi) } else { range_of(ex.w, ex.signed) }
         }
         ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(_) => (0, 1),
         // Two operands that are never negative: the result is no wider than the wider of them. (Not the narrower one,
@@ -893,11 +843,7 @@ pub fn value_range(ex: &Ex) -> (i128, i128) {
         ExK::Bin(BinKind::And, a, b) => {
             let (_, max) = range_of(ex.w, ex.signed);
             let (ra, rb) = (value_range(a), value_range(b));
-            if ra.0 >= 0 && rb.0 >= 0 && ra.1.max(rb.1) <= max {
-                (0, ra.1.max(rb.1))
-            } else {
-                range_of(ex.w, ex.signed)
-            }
+            if ra.0 >= 0 && rb.0 >= 0 && ra.1.max(rb.1) <= max { (0, ra.1.max(rb.1)) } else { range_of(ex.w, ex.signed) }
         }
         _ => range_of(ex.w, ex.signed),
     }
@@ -928,18 +874,7 @@ mod tests {
     use backend::ir::Base;
 
     fn var8() -> Ex {
-        Ex::new(
-            ExK::Load(Place {
-                base: Base::Var(0),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(8, false),
-            }),
-            8,
-            false,
-        )
+        Ex::new(ExK::Load(Place { base: Base::Var(0), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }), 8, false)
     }
 
     #[test]
@@ -969,27 +904,17 @@ mod tests {
     fn narrowing_pushes_through_addition() {
         // (unsigned char)((int)a + (int)a) is an 8-bit addition of the loads
         let a16 = conv(var8(), 16, true);
-        let sum = Ex::new(
-            ExK::Bin(BinKind::Add, Box::new(a16.clone()), Box::new(a16)),
-            16,
-            true,
-        );
+        let sum = Ex::new(ExK::Bin(BinKind::Add, Box::new(a16.clone()), Box::new(a16)), 16, true);
         let n = conv(sum, 8, false);
         assert_eq!(n.w, 8);
-        let ExK::Bin(BinKind::Add, x, y) = &n.k else {
-            panic!("{n:?}")
-        };
+        let ExK::Bin(BinKind::Add, x, y) = &n.k else { panic!("{n:?}") };
         assert!(matches!(x.k, ExK::Load(_)) && matches!(y.k, ExK::Load(_)));
     }
 
     #[test]
     fn and_of_two_narrow_operands_is_narrow() {
         let wide = |x: Ex| Ex::new(ExK::Conv(Box::new(x)), 16, true);
-        let and = Ex::new(
-            ExK::Bin(BinKind::And, Box::new(wide(var8())), Box::new(wide(var8()))),
-            16,
-            true,
-        );
+        let and = Ex::new(ExK::Bin(BinKind::And, Box::new(wide(var8())), Box::new(wide(var8()))), 16, true);
         let (_, hi) = value_range(&and);
         assert!(hi <= 255, "{hi}");
         let test = compare(CmpKind::Ne, and, konst(0, 16, true));
@@ -997,16 +922,9 @@ mod tests {
         assert_eq!(a.w, 8);
 
         // a wide operand keeps its width, so that all of it is read
-        let word = Ex::new(
-            ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) }),
-            16,
-            false,
-        );
-        let and = Ex::new(
-            ExK::Bin(BinKind::And, Box::new(word), Box::new(konst(15, 16, false))),
-            16,
-            false,
-        );
+        let word =
+            Ex::new(ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) }), 16, false);
+        let and = Ex::new(ExK::Bin(BinKind::And, Box::new(word), Box::new(konst(15, 16, false))), 16, false);
         let ExK::Cmp(_, a, _) = compare(CmpKind::Ne, and, konst(0, 16, false)).k else { panic!("no comparison") };
         assert_eq!(a.w, 16);
     }
@@ -1014,11 +932,7 @@ mod tests {
     #[test]
     fn narrowing_keeps_division_wide() {
         let a16 = conv(var8(), 16, true);
-        let q = Ex::new(
-            ExK::Bin(BinKind::Div, Box::new(a16.clone()), Box::new(a16)),
-            16,
-            true,
-        );
+        let q = Ex::new(ExK::Bin(BinKind::Div, Box::new(a16.clone()), Box::new(a16)), 16, true);
         let n = conv(q, 8, false);
         assert!(matches!(n.k, ExK::Conv(_)));
     }
@@ -1042,13 +956,7 @@ mod tests {
     #[test]
     fn constants_fold_through_conv() {
         assert_eq!(const_value(&conv(konst(-1, 16, true), 8, false)), Some(255));
-        assert_eq!(
-            const_value(&conv(konst(255, 8, false), 16, true)),
-            Some(255)
-        );
-        assert_eq!(
-            const_value(&conv(konst(-1, 8, true), 16, false)),
-            Some(65535)
-        );
+        assert_eq!(const_value(&conv(konst(255, 8, false), 16, true)), Some(255));
+        assert_eq!(const_value(&conv(konst(-1, 8, true), 16, false)), Some(65535));
     }
 }

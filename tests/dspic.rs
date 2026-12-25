@@ -39,11 +39,17 @@ fn run(names: Vec<String>, device: &str) -> Vec<String> {
                 loop {
                     let i = next.fetch_add(1, Ordering::Relaxed);
                     let Some(name) = names.get(i) else { break };
-                    let r = std::panic::catch_unwind(|| common::compare_on_with(name, &program(name), device, !WITHOUT_ORACLE.contains(&name.as_str())));
+                    let r = std::panic::catch_unwind(|| {
+                        common::compare_on_with(name, &program(name), device, !WITHOUT_ORACLE.contains(&name.as_str()))
+                    });
                     let msg = match r {
                         Ok(Ok(())) => continue,
                         Ok(Err(e)) => e,
-                        Err(e) => e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default(),
+                        Err(e) => e
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
+                            .unwrap_or_default(),
                     };
                     failures.lock().unwrap().push(format!("{name}: {}", msg.lines().take(4).collect::<Vec<_>>().join(" | ")));
                 }
@@ -58,8 +64,24 @@ fn run(names: Vec<String>, device: &str) -> Vec<String> {
 /// Programs that name PIC18 or PIC16 registers, vectors or configuration bits, which this part does not have. Where the
 /// feature matters here it has a program of its own in `tests/cdspic`.
 const NOT_FOR_THIS_PART: &[&str] = &[
-    "at_ram_q41", "at_rom", "config", "ivt", "regptr", "stack_overflow", "xcmacros", "di_race", "byte_rows", "eidi", "isr1",
-    "isr_calls", "isr_shared", "isr_shared2", "priorities", "snprintf_isr", "complex_use", "setjmp_isr",
+    "at_ram_q41",
+    "at_rom",
+    "config",
+    "ivt",
+    "regptr",
+    "stack_overflow",
+    "xcmacros",
+    "di_race",
+    "byte_rows",
+    "eidi",
+    "isr1",
+    "isr_calls",
+    "isr_shared",
+    "isr_shared2",
+    "priorities",
+    "snprintf_isr",
+    "complex_use",
+    "setjmp_isr",
     // XC8's `powerup` in PIC18 assembly
     "xc8_powerup",
     // initialised `__at` tables, which the dsPIC33 refuses
@@ -73,9 +95,45 @@ const NOT_FOR_THIS_PART: &[&str] = &[
 /// syntax (`__at`, `__bit`, `__persistent`, `__uint24`) or its library (`printf` to `putch`). Their hand-computed values
 /// are checked.
 const WITHOUT_ORACLE: &[&str] = &[
-    "at", "bit_assign", "odd_elements", "strtod", "malloc", "inttypes", "locale_tg", "place_qualifiers", "div_pow2", "blink", "bitfields", "bitfields2", "conf_consts", "conf_limits", "conf_pp",
-    "enums", "printf", "printf_eg", "printf_float", "printf_length", "printf_ll", "printf_order", "printf_plain", "printf_direct", "printf_putch", "sprintf_only", "conf_c11", "conf_constexpr",
-    "conf_decl", "flexible", "structs", "init", "shift_counts", "isr_trap", "isr", "isr_irq", "alignas", "at_ram", "asm_module",
+    "at",
+    "bit_assign",
+    "odd_elements",
+    "strtod",
+    "malloc",
+    "inttypes",
+    "locale_tg",
+    "place_qualifiers",
+    "div_pow2",
+    "blink",
+    "bitfields",
+    "bitfields2",
+    "conf_consts",
+    "conf_limits",
+    "conf_pp",
+    "enums",
+    "printf",
+    "printf_eg",
+    "printf_float",
+    "printf_length",
+    "printf_ll",
+    "printf_order",
+    "printf_plain",
+    "printf_direct",
+    "printf_putch",
+    "sprintf_only",
+    "conf_c11",
+    "conf_constexpr",
+    "conf_decl",
+    "flexible",
+    "structs",
+    "init",
+    "shift_counts",
+    "isr_trap",
+    "isr",
+    "isr_irq",
+    "alignas",
+    "at_ram",
+    "asm_module",
     // XC-DSC (-O1) answers `(int8_t)(x / 2 + 1) < 0`, `<= 0`, `> 0` and `>= 0` inconsistently (for x = -128 the first and
     // the last two all hold); the values a host compiler gives are checked
     "signed_const_cmp",
@@ -107,7 +165,23 @@ fn every_part_of_the_family_runs_the_core_programs() {
     if !common::require_sim("the dsPIC33 parts") {
         return;
     }
-    let core: Vec<String> = ["smoke", "structs", "fnptr", "fnptr_cast", "fnptr_mismatch", "pointers", "isr", "isr_irq", "alignas", "at_ram", "asm_module", "flexible"].iter().map(|s| s.to_string()).collect();
+    let core: Vec<String> = [
+        "smoke",
+        "structs",
+        "fnptr",
+        "fnptr_cast",
+        "fnptr_mismatch",
+        "pointers",
+        "isr",
+        "isr_irq",
+        "alignas",
+        "at_ram",
+        "asm_module",
+        "flexible",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     for part in ["DSPIC33CK32MC102", "DSPIC33CK32MC103", "DSPIC33CK32MC105", "DSPIC33CK64MC102", "DSPIC33CK64MC103"] {
         run_set_on(core.clone(), part);
     }
@@ -128,7 +202,9 @@ fn operands_through_pointers_are_read_left_first() {
         line.split_whitespace().next().unwrap().to_string()
     };
     let code: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("C_mixed:")).take_while(|l| l.trim() != "return").collect();
-    let load = |name: &str| code.iter().position(|l| l.trim() == format!("mov {},W3", address(name))).unwrap_or_else(|| panic!("no load of {name}: {code:?}"));
+    let load = |name: &str| {
+        code.iter().position(|l| l.trim() == format!("mov {},W3", address(name))).unwrap_or_else(|| panic!("no load of {name}: {code:?}"))
+    };
     assert!(load("l") < load("r"), "{code:?}");
 }
 

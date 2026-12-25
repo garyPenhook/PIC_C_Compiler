@@ -92,7 +92,9 @@ impl<'p> G<'p> {
             Base::Var(v) => Some(self.var_mem(*v, p.off)),
             // The pack defines a symbol for each single register but not for the 16-bit pairs (ADACQ, TMR1 ...): a
             // place wider than a byte is written with its address.
-            Base::Abs { addr, .. } if p.width() > 8 => Some(Mem { sym: format!("0x{:03X}", addr + p.off), base: Some(addr + p.off), off: 0, lin: false }),
+            Base::Abs { addr, .. } if p.width() > 8 => {
+                Some(Mem { sym: format!("0x{:03X}", addr + p.off), base: Some(addr + p.off), off: 0, lin: false })
+            }
             Base::Abs { addr, name } => Some(self.reg_mem(name, *addr, p.off)),
             _ => None,
         }
@@ -125,9 +127,7 @@ impl<'p> G<'p> {
 
     /// An element of the two-array loop: its pointer stays at the low byte until the loop tail.
     pub fn pair_walk_fsr(&self, p: &Place) -> Option<usize> {
-        self.pair_walk.iter().position(|&(arr, iv, off, stride)| {
-            crate::codegen::stream_elem(p, iv) == Some((arr, off, 0, stride))
-        })
+        self.pair_walk.iter().position(|&(arr, iv, off, stride)| crate::codegen::stream_elem(p, iv) == Some((arr, off, 0, stride)))
     }
 
     /// Points FSR`n` at the first byte of an indirect place. Uses A when the place has a run-time index.
@@ -152,11 +152,14 @@ impl<'p> G<'p> {
         }
         // Scale a widened unsigned Byte directly in the destination pointer. Keep the ninth
         // offset bit: indices 128..255 must not wrap as they would in byte arithmetic.
-        if self.tgt.opt && let Some(idx) = &p.idx
+        if self.tgt.opt
+            && let Some(idx) = &p.idx
             && let ExK::Bin(BinKind::Shl, x, k) = &idx.k
-            && idx.w == 16 && k.as_const() == Some(1)
+            && idx.w == 16
+            && k.as_const() == Some(1)
             && let ExK::Conv(x) = &x.k
-            && x.w == 8 && !x.signed
+            && x.w == 8
+            && !x.signed
             && let Base::Var(v) = p.base
         {
             self.ev(x);
@@ -765,7 +768,10 @@ impl<'p> G<'p> {
         } else {
             let fsr = match self.pair_walk_fsr(p) {
                 Some(fsr) => fsr,
-                None => { self.set_fsr(0, p); 0 }
+                None => {
+                    self.set_fsr(0, p);
+                    0
+                }
             };
             for k in 0..pn {
                 self.ins(format!("moviw {k}[FSR{fsr}]"));
@@ -790,7 +796,8 @@ impl<'p> G<'p> {
             && let ExK::Load(pl) = &x.k
             && pl.bit.is_none()
             && pl.dbit.is_none()
-            && matches!(pl.base, Base::Flash(_) | Base::Var(_)) && !matches!(pl.base, Base::Var(v) if self.p.vars[v].volatile)
+            && matches!(pl.base, Base::Flash(_) | Base::Var(_))
+            && !matches!(pl.base, Base::Var(v) if self.p.vars[v].volatile)
         {
             self.ev(&Ex { k: x.k.clone(), w: e.w, signed: x.signed });
             return;
@@ -1114,7 +1121,13 @@ impl<'p> G<'p> {
                         }
                         c -= 4;
                     }
-                    let op = if left { "addwf" } else if e.signed { "asrf" } else { "lsrf" };
+                    let op = if left {
+                        "addwf"
+                    } else if e.signed {
+                        "asrf"
+                    } else {
+                        "lsrf"
+                    };
                     for _ in 0..c {
                         self.ins(format!("{op} WREG, w"));
                     }
@@ -1216,7 +1229,16 @@ impl<'p> G<'p> {
                 self.ev(&a);
                 self.br(Cc::Always, &test);
                 self.label(&top);
-                self.ins(format!("{} WREG, w", if left { "lslf" } else if e.signed { "asrf" } else { "lsrf" }));
+                self.ins(format!(
+                    "{} WREG, w",
+                    if left {
+                        "lslf"
+                    } else if e.signed {
+                        "asrf"
+                    } else {
+                        "lsrf"
+                    }
+                ));
                 self.label(&test);
                 self.items.push(Item::SkipBr(format!("decfsz {}, f", d0.text()), top));
                 return;
@@ -1384,9 +1406,12 @@ impl<'p> G<'p> {
         }
         // An unsigned division by a constant power of two is a logical shift right, and the remainder a mask of the low
         // bits, as in `gen_div` of the PIC18.
-        if self.tgt.opt && matches!(k, BinKind::Div | BinKind::Mod) && !e.signed
+        if self.tgt.opt
+            && matches!(k, BinKind::Div | BinKind::Mod)
+            && !e.signed
             && let Some(c) = b.as_const()
-            && c.is_power_of_two() && c >= 2
+            && c.is_power_of_two()
+            && c >= 2
         {
             if k == BinKind::Div {
                 let sh = Ex::konst(c.trailing_zeros(), 8, false);
@@ -1398,16 +1423,22 @@ impl<'p> G<'p> {
             return;
         }
         // Multiplication by a power of two is a shift.
-        if k == BinKind::Mul && let Some(c) = b.as_const() && c.is_power_of_two() {
+        if k == BinKind::Mul
+            && let Some(c) = b.as_const()
+            && c.is_power_of_two()
+        {
             let sh = Ex::konst(c.trailing_zeros(), 8, false);
             self.shift(BinKind::Shl, &a, &sh, e);
             return;
         }
         // A multiplication by a constant of two set bits (3, 5, 6, 9, 10, 12) is two shifts and an add when the other operand
         // is a variable, read twice: with no multiplication left the helper and the setup of its call are not needed.
-        if self.tgt.opt && k == BinKind::Mul && n <= 2
+        if self.tgt.opt
+            && k == BinKind::Mul
+            && n <= 2
             && let Some(c) = b.as_const()
-            && c.count_ones() == 2 && c <= 12
+            && c.count_ones() == 2
+            && c <= 12
             && fn_cheap(&a, &self.p.vars)
         {
             let (lo, hi) = (c.trailing_zeros(), 31 - c.leading_zeros());
@@ -1423,9 +1454,12 @@ impl<'p> G<'p> {
             return;
         }
         // The same for an operand that is not read twice: it is evaluated once and copied, `((x << d) + x) << lo`.
-        if self.tgt.opt && k == BinKind::Mul && n <= 2
+        if self.tgt.opt
+            && k == BinKind::Mul
+            && n <= 2
             && let Some(c) = b.as_const()
-            && c.count_ones() == 2 && c <= 12
+            && c.count_ones() == 2
+            && c <= 12
         {
             let (lo, hi) = (c.trailing_zeros(), 31 - c.leading_zeros());
             self.ev(&a);
@@ -1469,7 +1503,8 @@ impl<'p> G<'p> {
         // Both operands are already addressed by the read-only paired walk. Load B directly:
         // evaluating these loads into A cannot overwrite B or either pointer. Keep the
         // ordinary evaluation path for every other expression (especially helper calls).
-        if self.tgt.opt && k == BinKind::Mul
+        if self.tgt.opt
+            && k == BinKind::Mul
             && let (Some(_), Some((p, sn, signed))) = (self.walk_operand(&a), self.walk_operand(&b))
         {
             let fsr = self.pair_walk_fsr(p).expect("paired operand");
@@ -1486,7 +1521,11 @@ impl<'p> G<'p> {
             }
             for i in sn..n {
                 let m = self.b(i);
-                if signed { self.fo("movwf", &m); } else { self.fo("clrf", &m); }
+                if signed {
+                    self.fo("movwf", &m);
+                } else {
+                    self.fo("clrf", &m);
+                }
             }
             self.ev(&a);
             if n == 1 {
@@ -1544,7 +1583,9 @@ impl<'p> G<'p> {
             _ => e,
         };
         let ExK::Load(p) = &x.k else { return None };
-        if p.is_bit() || p.bytes() != (x.w / 8) as u32 { return None; }
+        if p.is_bit() || p.bytes() != (x.w / 8) as u32 {
+            return None;
+        }
         self.pair_walk_fsr(p)?;
         Some((p, (x.w / 8) as u32, x.signed))
     }
@@ -1697,10 +1738,7 @@ impl<'p> G<'p> {
         }
         // An unsigned 16-bit variable against a multiple of 256 (`x >= 256`, `x < 512`, and so `x > 255`, `x <= 511`) only
         // needs its high byte: `movf hi, f` and a branch for 256, `movlw`/`subwf hi, w` and a branch for the others.
-        if !signed
-            && w == 16
-            && matches!(kind, CmpKind::Lt | CmpKind::Ge | CmpKind::Gt | CmpKind::Le)
-        {
+        if !signed && w == 16 && matches!(kind, CmpKind::Lt | CmpKind::Ge | CmpKind::Gt | CmpKind::Le) {
             let (kind, x, c) = match (&a.k, &b.k) {
                 (ExK::Load(_), ExK::Const(c)) if self.simple(&a) => (kind, &a, *c & 0xFFFF),
                 (ExK::Const(c), ExK::Load(_)) if self.simple(&b) => (
@@ -1738,7 +1776,11 @@ impl<'p> G<'p> {
         }
         // An unsigned value of more than a byte against a constant, with the constant subtracted from the value where it is: `x > K` as
         // `x >= K + 1` (and `x <= K` as `x < K + 1`), so that the constant is never built in RAM.
-        let (kind, a, b) = if !signed && w > 8 && self.tgt.opt && a.as_const().is_some() && b.as_const().is_none() { (kind.swap(), b, a) } else { (kind, a, b) };
+        let (kind, a, b) = if !signed && w > 8 && self.tgt.opt && a.as_const().is_some() && b.as_const().is_none() {
+            (kind.swap(), b, a)
+        } else {
+            (kind, a, b)
+        };
         let (kind, b) = match (kind, b.as_const().map(|k| k & mask(w))) {
             (CmpKind::Gt | CmpKind::Le, Some(k)) if !signed && w > 8 && self.tgt.opt && k != mask(w) => {
                 (if kind == CmpKind::Gt { CmpKind::Ge } else { CmpKind::Lt }, Ex::konst(k + 1, w, false))

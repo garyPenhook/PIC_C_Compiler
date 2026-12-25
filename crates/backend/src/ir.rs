@@ -66,7 +66,10 @@ pub enum Base {
     /// The object a `ByRef` parameter points to (the variable holds its address).
     Ptr(VarId),
     /// A device register or other fixed data address. The name is the symbol pic-as knows.
-    Abs { addr: u32, name: String },
+    Abs {
+        addr: u32,
+        name: String,
+    },
     /// A constant table in program memory (`Program::flash[i]`), read-only.
     Flash(usize),
     /// A byte of `Program::flash[i]` read through TBLPTR as it stands, advancing it (`TBLRD*+`).
@@ -335,12 +338,24 @@ pub enum St {
     /// Zero `n` bytes (1 to 255) of a structure or array.
     ClearMem(Place, u32),
     /// Copy `bytes` bytes (1 to 255) from `src` to `dst`, two places of one structure or array type.
-    Copy { dst: Place, src: Place, bytes: u32 },
+    Copy {
+        dst: Place,
+        src: Place,
+        bytes: u32,
+    },
     /// `dst = parts[0] + parts[1] + …`, cut off after `cap` characters and Null-terminated. When
     /// `keep` is set `parts[0]` is `dst` itself and is not copied. Only `parts[0]` may be `dst`.
-    StrSet { dst: Place, cap: u32, parts: Vec<StrSrc>, keep: bool },
+    StrSet {
+        dst: Place,
+        cap: u32,
+        parts: Vec<StrSrc>,
+        keep: bool,
+    },
     /// `Input`/`Output` on a port bit or a whole port: sets the matching TRIS bits.
-    Direction { place: Place, output: bool },
+    Direction {
+        place: Place,
+        output: bool,
+    },
     Call(FuncId, Vec<(Place, Ex)>),
     /// Points TBLPTR at byte `n` of `Program::flash[i]`, for the `Base::FlashNext` loads that follow.
     /// With an expression (16 bits, unsigned) its value is added to the offset at run time.
@@ -358,11 +373,23 @@ pub enum St {
     /// variable evaluated once) in steps of the constant `step`.
     /// `free`: nothing reads the variable after the loop before writing it (`opt::free_loop_ends`), so it need not
     /// keep the last value it took and the loop may step before it tests.
-    For { var: Place, from: Ex, limit: Ex, step: i64, body: Vec<S>, free: bool },
+    For {
+        var: Place,
+        from: Ex,
+        limit: Ex,
+        step: i64,
+        body: Vec<S>,
+        free: bool,
+    },
     /// A loop that runs `count` (1 to 255) times, counted down in the hidden Byte `counter` with
     /// `DECFSZ`. With `step` the loop variable is kept up to date (added to between passes); the
     /// body never writes it. Without, the body does not mention the variable at all.
-    Count { counter: Place, count: u8, body: Vec<S>, step: Option<(Place, u32)> },
+    Count {
+        counter: Place,
+        count: u8,
+        body: Vec<S>,
+        step: Option<(Place, u32)>,
+    },
     Break,
     Continue,
     Return,
@@ -384,10 +411,17 @@ pub enum St {
     /// `Terminate`: stop forever.
     Halt,
     /// `Enable`/`Disable` of the interrupt handler that serves `level`.
-    Int { level: Level, on: bool },
+    Int {
+        level: Level,
+        on: bool,
+    },
     /// `Save … Restore`: `items` are copied to a private save area before `body` and back after
     /// it, including on `Return`, `Break` and `Continue`. `id` names the area.
-    Save { id: usize, items: Vec<SaveIt>, body: Vec<S> },
+    Save {
+        id: usize,
+        items: Vec<SaveIt>,
+        body: Vec<S>,
+    },
 }
 
 /// Which vector a handler serves. `Single` is the compatibility mode (IPEN = 0): one handler
@@ -498,7 +532,6 @@ impl Program {
         }
         t
     }
-
 }
 
 /// A structure's layout, for the debug information (`-g`).
@@ -584,7 +617,9 @@ pub struct Program {
 /// `PCLATH` (offsets 0, 1, 2 and 10 of every bank) or in the last bank, which has the shadow registers and the stack: bank 31
 /// of the parts with 32 banks (`PCLATH_SHAD` at 0xFE7 on the PIC16F183xx), bank 63 of the others. Above the banks there are only the linear view of the general-purpose RAM and program memory.
 pub fn core_register(addr: u32, bytes: u32) -> bool {
-    (addr..addr.saturating_add(bytes.max(1))).take(0x2000).any(|a| a < 0x2000 && (matches!(a & 0x7F, 0 | 1 | 2 | 10) || matches!(a >> 7, 31 | 63)))
+    (addr..addr.saturating_add(bytes.max(1)))
+        .take(0x2000)
+        .any(|a| a < 0x2000 && (matches!(a & 0x7F, 0 | 1 | 2 | 10) || matches!(a >> 7, 31 | 63)))
 }
 
 #[cfg(test)]
@@ -647,14 +682,18 @@ pub fn blocks_count_loop(body: &[S], var: VarId, calls: bool, reads: bool) -> bo
     let sub = |b: &[S]| blocks_count_loop(b, var, calls, reads);
     body.iter().any(|s| match &s.st {
         St::Assign(p, e) => p.touches(var, true) || ex(e),
-        St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => p.touches(var, true),
+        St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => {
+            p.touches(var, true)
+        }
         St::Copy { dst, src, .. } => dst.touches(var, true) || src.touches(var, reads),
         St::StrSet { dst, parts, .. } => dst.touches(var, true) || parts.iter().any(|p| p.touches(var, reads) || (calls && p.has_call())),
         St::Call(_, args) => calls || args.iter().any(|(p, e)| p.touches(var, true) || ex(e)),
         St::If(arms, other) => arms.iter().any(|(c, b)| ex(c) || sub(b)) || sub(other),
         St::While(c, b) | St::Repeat(b, c) => ex(c) || sub(b),
         St::For { var: p, from, limit, body, .. } => p.touches(var, true) || ex(from) || ex(limit) || sub(body),
-        St::Count { counter, body, step, .. } => counter.touches(var, true) || step.as_ref().is_some_and(|(p, _)| p.touches(var, true)) || sub(body),
+        St::Count { counter, body, step, .. } => {
+            counter.touches(var, true) || step.as_ref().is_some_and(|(p, _)| p.touches(var, true)) || sub(body)
+        }
         St::Asm(_) => true,
         St::Save { items, body, .. } => items.contains(&SaveIt::Var(var)) || sub(body),
         // A jump out leaves `var` unset when it is only assigned after the loop.
@@ -672,7 +711,9 @@ pub fn blocks_count_loop(body: &[S], var: VarId, calls: bool, reads: bool) -> bo
 pub fn sub_blocks(st: &St) -> Vec<&[S]> {
     match st {
         St::If(arms, other) => arms.iter().map(|(_, b)| b.as_slice()).chain(std::iter::once(other.as_slice())).collect(),
-        St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => vec![b.as_slice()],
+        St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => {
+            vec![b.as_slice()]
+        }
         _ => Vec::new(),
     }
 }
@@ -707,18 +748,32 @@ pub fn mentions(body: &[S], var: VarId) -> bool {
     let ex = |e: &Ex| e.touches(var, true);
     body.iter().any(|s| match &s.st {
         St::Assign(p, e) => p.touches(var, true) || ex(e),
-        St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => p.touches(var, true),
+        St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => {
+            p.touches(var, true)
+        }
         St::Copy { dst, src, .. } => dst.touches(var, true) || src.touches(var, true),
         St::StrSet { dst, parts, .. } => dst.touches(var, true) || parts.iter().any(|p| p.touches(var, true)),
         St::Call(_, args) => args.iter().any(|(p, e)| p.touches(var, true) || ex(e)),
         St::If(arms, other) => arms.iter().any(|(c, b)| ex(c) || mentions(b, var)) || mentions(other, var),
         St::While(c, b) | St::Repeat(b, c) => ex(c) || mentions(b, var),
         St::For { var: p, from, limit, body, .. } => p.touches(var, true) || ex(from) || ex(limit) || mentions(body, var),
-        St::Count { counter, body, step, .. } => counter.touches(var, true) || step.as_ref().is_some_and(|(p, _)| p.touches(var, true)) || mentions(body, var),
+        St::Count { counter, body, step, .. } => {
+            counter.touches(var, true) || step.as_ref().is_some_and(|(p, _)| p.touches(var, true)) || mentions(body, var)
+        }
         St::Asm(_) => true,
         St::Save { items, body, .. } => items.contains(&SaveIt::Var(var)) || mentions(body, var),
         St::DelayUs(e) | St::DelayMs(e) => ex(e),
-        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Inert(_) | St::Halt | St::Int { .. } => false,
+        St::Break
+        | St::Continue
+        | St::Return
+        | St::Goto(_)
+        | St::GoSub(_)
+        | St::SubRet
+        | St::Label(_)
+        | St::DelayCycles(_)
+        | St::Inert(_)
+        | St::Halt
+        | St::Int { .. } => false,
         St::FlashSeek(_, _, e) => e.as_ref().is_some_and(ex),
         St::FlashSeekAt(e) => ex(e),
         St::Held(_, at) => at.iter().any(|(_, e)| ex(e)),
@@ -743,7 +798,9 @@ pub fn jmp_marker(lines: &[String]) -> Option<bool> {
 }
 
 pub fn has_jump_target(body: &[S]) -> bool {
-    body.iter().any(|s| matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet) || sub_blocks(&s.st).into_iter().any(has_jump_target))
+    body.iter().any(|s| {
+        matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet) || sub_blocks(&s.st).into_iter().any(has_jump_target)
+    })
 }
 
 /// Whether a `Goto` outside `inside` enters it: code that a constant condition skips must still be there then. A label
@@ -759,7 +816,10 @@ pub fn entered_from_outside(p: &Program, inside: &[&[S]]) -> bool {
     }
     fn jumps(body: &[S], to: LabelId) -> usize {
         body.iter()
-            .map(|s| usize::from(matches!(s.st, St::Goto(l) | St::GoSub(l) if l == to)) + sub_blocks(&s.st).into_iter().map(|b| jumps(b, to)).sum::<usize>())
+            .map(|s| {
+                usize::from(matches!(s.st, St::Goto(l) | St::GoSub(l) if l == to))
+                    + sub_blocks(&s.st).into_iter().map(|b| jumps(b, to)).sum::<usize>()
+            })
             .sum()
     }
     let mut here = Vec::new();
@@ -790,12 +850,25 @@ pub fn written_first(body: &[S], var: VarId, after_exit: bool) -> bool {
     match &first.st {
         // A loop that always runs its body once: the write may come first inside it, provided
         // nothing before it can leave the loop.
-        St::While(c, inner) if c.as_const().is_some_and(|v| v != 0) => !inner.iter().take_while(|s| !mentions(std::slice::from_ref(s), var)).any(has_break) && written_first(inner, var, after_exit),
-        St::Assign(p, e) => matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && !e.touches(var, true),
+        St::While(c, inner) if c.as_const().is_some_and(|v| v != 0) => {
+            !inner.iter().take_while(|s| !mentions(std::slice::from_ref(s), var)).any(has_break) && written_first(inner, var, after_exit)
+        }
+        St::Assign(p, e) => {
+            matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && !e.touches(var, true)
+        }
         // A `Count` stores its count before the first pass.
-        St::Count { counter: p, step: None, .. } => matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none(),
+        St::Count { counter: p, step: None, .. } => {
+            matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none()
+        }
         // A `For` sets its variable to `from` before the first test.
-        St::For { var: p, from, limit, .. } => matches!(p.base, Base::Var(v) if v == var) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && !from.touches(var, true) && !limit.touches(var, true),
+        St::For { var: p, from, limit, .. } => {
+            matches!(p.base, Base::Var(v) if v == var)
+                && p.off == 0
+                && p.bit.is_none()
+                && p.idx.is_none()
+                && !from.touches(var, true)
+                && !limit.touches(var, true)
+        }
         _ => false,
     }
 }
@@ -885,7 +958,12 @@ impl Effects {
                     // A part of a variable (a byte, a bit) keeps the rest of it.
                     self.place(p, false)?;
                 }
-                St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => self.rmw(p)?,
+                St::Add(p, _)
+                | St::SetBit(p, _)
+                | St::ToggleBit(p)
+                | St::Clear(p)
+                | St::ClearMem(p, _)
+                | St::Direction { place: p, .. } => self.rmw(p)?,
                 St::Copy { dst, src, .. } => {
                     self.place(src, false)?;
                     self.rmw(dst)?;
@@ -941,7 +1019,17 @@ impl Effects {
                     self.block(body)?;
                 }
                 St::DelayUs(e) | St::DelayMs(e) => self.ex(e)?,
-                St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::DelayCycles(_) | St::Inert(_) | St::Halt | St::Int { .. } => {}
+                St::Break
+                | St::Continue
+                | St::Return
+                | St::Goto(_)
+                | St::GoSub(_)
+                | St::SubRet
+                | St::Label(_)
+                | St::DelayCycles(_)
+                | St::Inert(_)
+                | St::Halt
+                | St::Int { .. } => {}
             }
         }
         Some(())
@@ -952,18 +1040,26 @@ impl Effects {
 /// points at.
 pub fn indirect_sfr(name: &str) -> bool {
     let n = name.to_ascii_uppercase();
-    ["INDF", "POSTINC", "POSTDEC", "PREINC", "PLUSW"].iter().any(|p| n.strip_prefix(p).is_some_and(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit()))
+    ["INDF", "POSTINC", "POSTDEC", "PREINC", "PLUSW"]
+        .iter()
+        .any(|p| n.strip_prefix(p).is_some_and(|d| d.len() == 1 && d.as_bytes()[0].is_ascii_digit()))
 }
 
 /// Whether evaluating `e` reads memory through a pointer: a `ByRef` parameter or an indirect-access register (an
 /// array element is a known object and does not count).
 pub fn reads_through_pointer(e: &Ex) -> bool {
-    let place = |p: &Place| matches!(&p.base, Base::Ptr(_)) || matches!(&p.base, Base::Abs { name, .. } if indirect_sfr(name)) || p.sel().any(reads_through_pointer);
+    let place = |p: &Place| {
+        matches!(&p.base, Base::Ptr(_))
+            || matches!(&p.base, Base::Abs { name, .. } if indirect_sfr(name))
+            || p.sel().any(reads_through_pointer)
+    };
     match &e.k {
         ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => false,
         ExK::Load(p) | ExK::Addr(p) => place(p),
         ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => reads_through_pointer(x),
-        ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => reads_through_pointer(a) || reads_through_pointer(b),
+        ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => {
+            reads_through_pointer(a) || reads_through_pointer(b)
+        }
         ExK::Call(_, args) => args.iter().any(|(p, a)| place(p) || reads_through_pointer(a)),
         ExK::StrEq(..) => true,
     }

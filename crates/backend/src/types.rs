@@ -26,7 +26,10 @@ pub enum Ty {
     /// A `Bits(n)` structure field seen by the lowering pass: `n` bits of a byte, starting at
     /// bit `shift`. It reads as an unsigned byte; only the read and write paths know how to
     /// reach it, so every other use stops at "not supported" rather than touching the whole byte.
-    BitField { shift: u8, width: u8 },
+    BitField {
+        shift: u8,
+        width: u8,
+    },
 }
 
 pub const BYTE: Ty = Ty::Int(8, false);

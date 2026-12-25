@@ -6,8 +6,8 @@
 //! 80 bytes stays inside one block (one `movlb` reaches all of it); a larger one may cross blocks.
 //! Common RAM (visible from every bank) is a separate region, filled with the hottest objects first.
 
-use crate::codegen::{Layout, Obj, Pic16Mem};
 use crate::asm::Item;
+use crate::codegen::{Layout, Obj, Pic16Mem};
 use crate::fxhash::HashMap;
 use std::collections::BTreeMap;
 
@@ -77,7 +77,15 @@ struct Region {
 }
 
 impl Region {
-    fn find(&self, n: u32, owner: Option<usize>, indep: &[Vec<bool>], fits: &dyn Fn(u32, u32) -> bool, cands: &[u32], score: &dyn Fn(u32) -> u64) -> Option<u32> {
+    fn find(
+        &self,
+        n: u32,
+        owner: Option<usize>,
+        indep: &[Vec<bool>],
+        fits: &dyn Fn(u32, u32) -> bool,
+        cands: &[u32],
+        score: &dyn Fn(u32) -> u64,
+    ) -> Option<u32> {
         let mut c: Vec<u32> = cands.to_vec();
         for &(s, l, _) in &self.placed {
             c.push(s);
@@ -85,7 +93,14 @@ impl Region {
         }
         c.sort_unstable();
         c.dedup();
-        c.into_iter().filter(|&a| fits(a, n) && self.placed.iter().all(|&(s, l, o)| a + n <= s || s + l <= a || matches!((owner, o), (Some(x), Some(y)) if indep[x][y])))
+        c.into_iter()
+            .filter(|&a| {
+                fits(a, n)
+                    && self
+                        .placed
+                        .iter()
+                        .all(|&(s, l, o)| a + n <= s || s + l <= a || matches!((owner, o), (Some(x), Some(y)) if indep[x][y]))
+            })
             .max_by_key(|&a| (score(a), std::cmp::Reverse(a)))
     }
 }
@@ -104,13 +119,25 @@ pub fn plan_layout16(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>]) -> Resul
 
 /// A placement trial using transitions between directly accessed objects, and between them and the special function
 /// registers (`sfr`: their addresses), in the symbolic instruction stream.
-pub(crate) fn plan_affinity(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], items: &[Item], sfr: &HashMap<String, u32>) -> Result<Layout, String> {
+pub(crate) fn plan_affinity(
+    objs: &[Obj],
+    mem: &Pic16Mem,
+    indep: &[Vec<bool>],
+    items: &[Item],
+    sfr: &HashMap<String, u32>,
+) -> Result<Layout, String> {
     plan(objs, mem, indep, &affinities(objs, items, sfr), u32::MAX)
 }
 
 /// The same for a program whose software stack (the object before the last) takes the RAM that is left free
 /// (`grow_soft_stack`): the others stay in the part of RAM that `plan_layout16` gives them, so that the stack is not cut short.
-pub(crate) fn plan_affinity_below_stack(objs: &mut [Obj], mem: &Pic16Mem, indep: &[Vec<bool>], items: &[Item], sfr: &HashMap<String, u32>) -> Result<Layout, String> {
+pub(crate) fn plan_affinity_below_stack(
+    objs: &mut [Obj],
+    mem: &Pic16Mem,
+    indep: &[Vec<bool>],
+    items: &[Item],
+    sfr: &HashMap<String, u32>,
+) -> Result<Layout, String> {
     let k = objs.len() - 2;
     let least = std::mem::take(&mut objs[k].bytes);
     let layout = plan_layout16(objs, mem, indep).and_then(|plain| {
@@ -199,18 +226,29 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], near: &Affinity, end:
     let trial = !near.pairs.is_empty() || !near.banks.is_empty();
     // What object `i` gains by standing at linear coordinate `l`, the others being where `addr` says.
     let gain = |i: usize, l: u32, addr: &[Option<u32>]| -> u64 {
-        if objs[i].bytes > BLOCK { return 0; }
-        let near: u64 = links[i].iter().filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some() && a >> 7 == l / BLOCK) && objs[j].bytes <= BLOCK).map(|&(_, w)| w).sum();
+        if objs[i].bytes > BLOCK {
+            return 0;
+        }
+        let near: u64 = links[i]
+            .iter()
+            .filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some() && a >> 7 == l / BLOCK) && objs[j].bytes <= BLOCK)
+            .map(|&(_, w)| w)
+            .sum();
         near + pull[i].get(&(l / BLOCK)).copied().unwrap_or(0)
     };
     while !remaining.is_empty() {
         // Grow a cluster from the hottest unplaced object, preferring its strongest neighbours.
-        let next = if !trial { 0 } else {
-            (0..remaining.len()).max_by_key(|&k| {
-                let i = remaining[k];
-                let connected: u64 = links[i].iter().filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some())).map(|&(_, w)| w).sum();
-                (connected, objs[i].weight, std::cmp::Reverse(i))
-            }).unwrap()
+        let next = if !trial {
+            0
+        } else {
+            (0..remaining.len())
+                .max_by_key(|&k| {
+                    let i = remaining[k];
+                    let connected: u64 =
+                        links[i].iter().filter(|&&(j, _)| addr[j].is_some_and(|a| lin(a).is_some())).map(|&(_, w)| w).sum();
+                    (connected, objs[i].weight, std::cmp::Reverse(i))
+                })
+                .unwrap()
         };
         let i = remaining.remove(next);
         let o = &objs[i];
@@ -226,11 +264,16 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], near: &Affinity, end:
         let mut moved = false;
         for &i in &order {
             let o = &objs[i];
-            let Some(l) = addr[i].and_then(lin).filter(|_| o.bytes <= BLOCK && !(links[i].is_empty() && pull[i].is_empty())) else { continue };
+            let Some(l) = addr[i].and_then(lin).filter(|_| o.bytes <= BLOCK && !(links[i].is_empty() && pull[i].is_empty())) else {
+                continue;
+            };
             let k = banked.placed.iter().position(|&p| p == (l, o.bytes, o.owner)).expect("a banked object is placed");
             banked.placed.swap_remove(k);
             let here = gain(i, l, &addr);
-            let to = banked.find(o.bytes, o.owner, indep, &fits_banked, &starts, &|l| gain(i, l, &addr)).filter(|&to| gain(i, to, &addr) > here).unwrap_or(l);
+            let to = banked
+                .find(o.bytes, o.owner, indep, &fits_banked, &starts, &|l| gain(i, l, &addr))
+                .filter(|&to| gain(i, to, &addr) > here)
+                .unwrap_or(l);
             moved |= to != l;
             addr[i] = Some(phys(to));
             banked.placed.push((to, o.bytes, o.owner));
@@ -246,7 +289,12 @@ fn plan(objs: &[Obj], mem: &Pic16Mem, indep: &[Vec<bool>], near: &Affinity, end:
 /// calls, jumps and raw assembly end a run, and across a label or a branch that may be taken a pair counts half. This is a
 /// heuristic, never an alias proof.
 fn affinities(objs: &[Obj], items: &[Item], sfr: &HashMap<String, u32>) -> Affinity {
-    let ids: HashMap<&str, usize> = objs.iter().enumerate().filter(|(_, o)| !o.force_access && o.bytes > 0 && o.bytes <= BLOCK).map(|(i, o)| (o.name.as_str(), i)).collect();
+    let ids: HashMap<&str, usize> = objs
+        .iter()
+        .enumerate()
+        .filter(|(_, o)| !o.force_access && o.bytes > 0 && o.bytes <= BLOCK)
+        .map(|(i, o)| (o.name.as_str(), i))
+        .collect();
     let mut pairs = BTreeMap::new();
     let mut banks = BTreeMap::new();
     #[derive(Clone, Copy, PartialEq)]
@@ -261,7 +309,9 @@ fn affinities(objs: &[Obj], items: &[Item], sfr: &HashMap<String, u32>) -> Affin
             Item::Ins(t) => (t.as_str(), false),
             Item::SkipBr(t, _) => (t.as_str(), true),
             Item::Label(_) | Item::Br(_, _) => {
-                if matches!(item, Item::Br(crate::asm::Cc::Always, _)) { previous = None; }
+                if matches!(item, Item::Br(crate::asm::Cc::Always, _)) {
+                    previous = None;
+                }
                 weight = 1;
                 continue;
             }
@@ -272,7 +322,34 @@ fn affinities(objs: &[Obj], items: &[Item], sfr: &HashMap<String, u32>) -> Affin
             }
         };
         if let Some((op, rest)) = t.split_once(' ')
-            && matches!(op, "movf" | "movwf" | "clrf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf" | "decf" | "incfsz" | "decfsz" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf" | "swapf" | "btfsc" | "btfss" | "bsf" | "bcf")
+            && matches!(
+                op,
+                "movf"
+                    | "movwf"
+                    | "clrf"
+                    | "addwf"
+                    | "addwfc"
+                    | "subwf"
+                    | "subwfb"
+                    | "andwf"
+                    | "iorwf"
+                    | "xorwf"
+                    | "comf"
+                    | "incf"
+                    | "decf"
+                    | "incfsz"
+                    | "decfsz"
+                    | "rlf"
+                    | "rrf"
+                    | "lslf"
+                    | "lsrf"
+                    | "asrf"
+                    | "swapf"
+                    | "btfsc"
+                    | "btfss"
+                    | "bsf"
+                    | "bcf"
+            )
         {
             let name = rest.split([',', '+', ' ']).next().unwrap_or("");
             let now = match ids.get(name) {
@@ -296,7 +373,10 @@ fn affinities(objs: &[Obj], items: &[Item], sfr: &HashMap<String, u32>) -> Affin
             weight = 1;
         }
     }
-    Affinity { pairs: pairs.into_iter().map(|((a, b), w)| (a, b, w)).collect(), banks: banks.into_iter().map(|((a, b), w)| (a, b, w)).collect() }
+    Affinity {
+        pairs: pairs.into_iter().map(|((a, b), w)| (a, b, w)).collect(),
+        banks: banks.into_iter().map(|((a, b), w)| (a, b, w)).collect(),
+    }
 }
 
 /// Moves the software stack (`__SWSTK`, the object before `__SSP`, which is last) to the longest run of banked RAM no
@@ -403,7 +483,14 @@ mod tests {
     #[test]
     fn a_stack_that_grows_is_not_cut_short() {
         // two bytes that would go to the middle of free RAM, next to a register there
-        let stack = || vec![obj("A", 2, 9, None), obj("B", 20, 5, None), obj("__SWSTK", 6, 0, None), Obj { force_access: true, ..obj("__SSP", 2, u64::MAX, None) }];
+        let stack = || {
+            vec![
+                obj("A", 2, 9, None),
+                obj("B", 20, 5, None),
+                obj("__SWSTK", 6, 0, None),
+                Obj { force_access: true, ..obj("__SSP", 2, u64::MAX, None) },
+            ]
+        };
         let mem = Pic16Mem { gpr: (0..8).map(|b| (b * 0x80 + 0x20, b * 0x80 + 0x70)).collect(), common: (0x70, 0x72), ..memory() };
         let items = ["movf A, w", "movwf R", "movf A+1, w", "movwf R"].map(|s| Item::Ins(s.into()));
         let sfr: HashMap<String, u32> = [("R".to_string(), 0x211)].into_iter().collect();
@@ -420,7 +507,8 @@ mod tests {
     #[test]
     fn an_object_goes_to_the_bank_of_the_register_it_is_used_with() {
         let objs = vec![obj("A", 20, 2, None), obj("B", 20, 1, None)];
-        let sfr: HashMap<String, u32> = [("SSP1BUF".to_string(), 0x11), ("ADRESL".to_string(), 0x9b), ("STATUS".to_string(), 0x03)].into_iter().collect();
+        let sfr: HashMap<String, u32> =
+            [("SSP1BUF".to_string(), 0x11), ("ADRESL".to_string(), 0x9b), ("STATUS".to_string(), 0x03)].into_iter().collect();
         let items = ["movf ADRESL, w", "movwf A", "movf STATUS, w", "movwf B", "movf SSP1BUF, w", "movwf B"].map(|s| Item::Ins(s.into()));
         let near = affinities(&objs, &items, &sfr);
         assert_eq!((near.pairs, near.banks), (vec![(0, 1, 2)], vec![(0, 1, 2), (1, 0, 4)]));

@@ -42,7 +42,9 @@ pub(super) fn quiet(e: &Ex, vars: &[Var]) -> bool {
         ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => true,
         ExK::Load(p) => quiet_place(p, vars),
         // an address reads nothing but the pointer it is worked out from, if any
-        ExK::Addr(p) => !matches!(p.base, Base::Ptr(v) if vars[v].volatile) && p.idx.as_deref().is_none_or(|i| quiet(i, vars)) && p.dbit.is_none(),
+        ExK::Addr(p) => {
+            !matches!(p.base, Base::Ptr(v) if vars[v].volatile) && p.idx.as_deref().is_none_or(|i| quiet(i, vars)) && p.dbit.is_none()
+        }
         ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => quiet(x, vars),
         ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => quiet(a, vars) && quiet(b, vars),
         ExK::Call(..) | ExK::StrEq(..) => false,
@@ -218,7 +220,13 @@ fn drop_write_only(p: &mut Program, keep: &HashSet<String>, temps: &mut HashMap<
     changed
 }
 
-fn rewrite(b: &mut Vec<S>, dead: &HashSet<VarId>, vars: &mut Vec<Var>, at: (Option<FuncId>, &str), temps: &mut HashMap<(Option<FuncId>, u8, bool), VarId>) -> bool {
+fn rewrite(
+    b: &mut Vec<S>,
+    dead: &HashSet<VarId>,
+    vars: &mut Vec<Var>,
+    at: (Option<FuncId>, &str),
+    temps: &mut HashMap<(Option<FuncId>, u8, bool), VarId>,
+) -> bool {
     let mut changed = false;
     for mut s in std::mem::take(b) {
         if stored(&s, vars).is_some_and(|v| dead.contains(&v)) {

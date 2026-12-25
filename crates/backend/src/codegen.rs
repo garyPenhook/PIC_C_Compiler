@@ -13,10 +13,10 @@
 
 use crate::asm::{Assembled, Cc, Ins, Item, assemble, words_of, words_of16};
 use crate::diag::Span;
-use crate::ir::*;
 use crate::fxhash::{HashMap, HashSet};
-use std::collections::{BTreeMap, BTreeSet};
+use crate::ir::*;
 use crate::types::Ty;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most words a constant shift is written out to when speed is asked for, before it becomes a loop.
 const UNROLL: u32 = 21;
@@ -253,11 +253,21 @@ pub(crate) fn largest_words(it: &Item, pic16: bool) -> u32 {
 /// `bra` entries; the code from the table to a target is measured at its largest (`words`), with room for the stubs,
 /// and a target that may be out of reach is entered through a stub: a `Br` (which the assembler sizes) right after
 /// the table (after the `Keep(false)` that closes it). `fresh` makes the stubs' labels.
-pub(crate) fn add_table_stubs(items: &mut Vec<Item>, table: usize, table_end: usize, targets: &[String], reach: u32, words: &dyn Fn(&Item) -> u32, fresh: &mut dyn FnMut() -> String) {
+pub(crate) fn add_table_stubs(
+    items: &mut Vec<Item>,
+    table: usize,
+    table_end: usize,
+    targets: &[String],
+    reach: u32,
+    words: &dyn Fn(&Item) -> u32,
+    fresh: &mut dyn FnMut() -> String,
+) {
     let mut stubs: Vec<(String, String)> = Vec::new();
     for target in targets {
         let suffix = format!(" {target}");
-        if stubs.iter().any(|s| s.1 == *target) || !items[table..table_end].iter().any(|it| matches!(it, Item::Ins(t) if t.ends_with(&suffix))) {
+        if stubs.iter().any(|s| s.1 == *target)
+            || !items[table..table_end].iter().any(|it| matches!(it, Item::Ins(t) if t.ends_with(&suffix)))
+        {
             continue;
         }
         let Some(at) = (table_end..items.len()).find(|&k| matches!(&items[k], Item::Label(l) if l == target)) else { continue };
@@ -276,7 +286,8 @@ pub(crate) fn add_table_stubs(items: &mut Vec<Item>, table: usize, table_end: us
             *t = Ins::new(format!("bra {}", s.0));
         }
     }
-    let code: Vec<Item> = stubs.iter().flat_map(|(stub, target)| [Item::Label(stub.clone()), Item::Br(Cc::Always, target.clone())]).collect();
+    let code: Vec<Item> =
+        stubs.iter().flat_map(|(stub, target)| [Item::Label(stub.clone()), Item::Br(Cc::Always, target.clone())]).collect();
     let after = items[table_end..].iter().position(|it| matches!(it, Item::Keep(false))).map_or(table_end, |k| table_end + k + 1);
     items.splice(after..after, code);
 }
@@ -486,7 +497,8 @@ impl Regs {
 
     /// Notes the registers one assembly line mentions.
     fn scan(&mut self, text: &str) {
-        let toks: Vec<String> = text.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| t.to_ascii_uppercase()).collect();
+        let toks: Vec<String> =
+            text.split(|c: char| c.is_whitespace() || c == ',').filter(|t| !t.is_empty()).map(|t| t.to_ascii_uppercase()).collect();
         for (i, t) in toks.iter().enumerate() {
             let t = t.as_str();
             if let Some(rest) = t.strip_prefix("__")
@@ -558,8 +570,7 @@ impl Regs {
 }
 
 /// What the first pass learned about the whole program, for the passes that emit final code.
-#[derive(Default)]
-#[derive(Clone)]
+#[derive(Default, Clone)]
 struct Facts {
     /// Registers each routine's code uses, including the shared helpers it calls (but not the
     /// routines it calls).
@@ -604,7 +615,9 @@ pub(crate) fn shared_with_isr(name: &str, two_isrs: bool) -> String {
         None
     };
     match kind {
-        Some(k) => format!("{k} is done in {who}: the routines that do it keep their values in storage both would use at once; keep it in one of them"),
+        Some(k) => format!(
+            "{k} is done in {who}: the routines that do it keep their values in storage both would use at once; keep it in one of them"
+        ),
         None => format!("'{name}' is called from {who}: its storage would be used by both at once; keep it in one of them"),
     }
 }
@@ -755,7 +768,9 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
                 place_calls(p, out);
                 ex_calls(e, out);
             }
-            St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => place_calls(p, out),
+            St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => {
+                place_calls(p, out)
+            }
             St::Copy { dst, src, .. } => {
                 place_calls(dst, out);
                 place_calls(src, out);
@@ -797,7 +812,18 @@ pub(crate) fn stmt_calls(ss: &[S], out: &mut BTreeSet<FuncId>) {
             }
             St::DelayUs(e) | St::DelayMs(e) => ex_calls(e, out),
             St::Save { body, .. } => stmt_calls(body, out),
-            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Inert(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+            St::Break
+            | St::Continue
+            | St::Return
+            | St::Goto(_)
+            | St::GoSub(_)
+            | St::SubRet
+            | St::Label(_)
+            | St::Asm(_)
+            | St::Inert(_)
+            | St::DelayCycles(_)
+            | St::Halt
+            | St::Int { .. } => {}
             St::FlashSeek(_, _, e) => {
                 if let Some(e) = e {
                     ex_calls(e, out);
@@ -823,7 +849,12 @@ struct Mem {
 
 impl Mem {
     fn at(&self, i: u32) -> Mem {
-        Mem { sym: if i == 0 { self.sym.clone() } else { format!("{}+{}", self.sym, i) }, addr: self.addr.map(|a| a + i), obj: self.obj, reg: self.reg }
+        Mem {
+            sym: if i == 0 { self.sym.clone() } else { format!("{}+{}", self.sym, i) },
+            addr: self.addr.map(|a| a + i),
+            obj: self.obj,
+            reg: self.reg,
+        }
     }
 }
 
@@ -946,7 +977,9 @@ pub(crate) fn byte_math(e: &Ex) -> bool {
         ExK::Const(_) => true,
         ExK::Load(p) => !p.indirect() && p.bit.is_none() && !matches!(&p.base, Base::Abs { name, .. } if crate::ir::indirect_sfr(name)),
         ExK::Conv(x) | ExK::Neg(x) | ExK::Com(x) => byte_math(x),
-        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor | BinKind::Shl | BinKind::Shr, a, b) => byte_math(a) && byte_math(b),
+        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor | BinKind::Shl | BinKind::Shr, a, b) => {
+            byte_math(a) && byte_math(b)
+        }
         _ => false,
     }
 }
@@ -1061,7 +1094,12 @@ pub(crate) fn shift_out_shape<'a>(arms: &'a [(Ex, Vec<S>)], otherwise: &'a [S]) 
     let n = p.bytes();
     let is_shift = |e: &Ex| -> Option<bool> {
         let ExK::Bin(op @ (BinKind::Shl | BinKind::Shr), x, one) = &e.k else { return None };
-        (one.as_const() == Some(1) && e.w as u32 == 8 * n && !(e.signed && *op == BinKind::Shr) && matches!(&x.k, ExK::Load(q) if q == p) && x.w == e.w).then_some(*op == BinKind::Shl)
+        (one.as_const() == Some(1)
+            && e.w as u32 == 8 * n
+            && !(e.signed && *op == BinKind::Shr)
+            && matches!(&x.k, ExK::Load(q) if q == p)
+            && x.w == e.w)
+            .then_some(*op == BinKind::Shl)
     };
     let left = is_shift(eb)?;
     let ExK::Bin(BinKind::Xor, a, b) = &ea.k else { return None };
@@ -1169,7 +1207,9 @@ pub(crate) fn stream_scan(body: &[S], iv: VarId) -> Option<(Found, bool)> {
     for s in body {
         let ok = match &s.st {
             St::Assign(p, e) => (p.indirect() || p.base != Base::Var(iv)) && place(p, iv, false, &mut out) && ex(e, iv, false, &mut out),
-            St::Add(p, _) | St::Clear(p) | St::SetBit(p, _) | St::ToggleBit(p) => !p.indirect() && p.dbit.is_none() && !fsr_reg(p) && p.base != Base::Var(iv),
+            St::Add(p, _) | St::Clear(p) | St::SetBit(p, _) | St::ToggleBit(p) => {
+                !p.indirect() && p.dbit.is_none() && !fsr_reg(p) && p.base != Base::Var(iv)
+            }
             _ => false,
         };
         if !ok {
@@ -1192,18 +1232,24 @@ pub(crate) fn walk_elem(p: &Place, iv: VarId) -> Option<(VarId, u32)> {
         _ => &**ix,
     };
     let ExK::Load(q) = &x.k else { return None };
-    (x.w == 8 && !x.signed && q.base == Base::Var(iv) && q.off == 0 && q.idx.is_none() && q.bit.is_none() && q.dbit.is_none()).then_some((*arr, p.off))
+    (x.w == 8 && !x.signed && q.base == Base::Var(iv) && q.off == 0 && q.idx.is_none() && q.bit.is_none() && q.dbit.is_none())
+        .then_some((*arr, p.off))
 }
 
 /// Word element indexed by an unsigned Byte widened before its byte scaling.
 pub(crate) fn walk_word_elem(p: &Place, iv: VarId) -> Option<(VarId, u32)> {
     let (Base::Var(arr), Some(ix)) = (&p.base, &p.idx) else { return None };
-    if p.bit.is_some() || p.dbit.is_some() || p.bytes() != 2 { return None; }
+    if p.bit.is_some() || p.dbit.is_some() || p.bytes() != 2 {
+        return None;
+    }
     let ExK::Bin(BinKind::Shl, x, k) = &ix.k else { return None };
-    if ix.w != 16 || k.as_const() != Some(1) { return None; }
+    if ix.w != 16 || k.as_const() != Some(1) {
+        return None;
+    }
     let ExK::Conv(x) = &x.k else { return None };
     let ExK::Load(q) = &x.k else { return None };
-    (x.w == 8 && !x.signed && q.base == Base::Var(iv) && q.off == 0 && q.idx.is_none() && q.bit.is_none() && q.dbit.is_none()).then_some((*arr, p.off))
+    (x.w == 8 && !x.signed && q.base == Base::Var(iv) && q.off == 0 && q.idx.is_none() && q.bit.is_none() && q.dbit.is_none())
+        .then_some((*arr, p.off))
 }
 
 /// What `walk_block` finds: the element every indirect place names, and whether the body reads the loop variable
@@ -1259,10 +1305,15 @@ pub(crate) fn walk_block(body: &[S], iv: VarId, st: &mut WalkScan) -> bool {
         St::Add(p, _) | St::Clear(p) | St::SetBit(p, _) | St::ToggleBit(p) => !p.indirect() && p.dbit.is_none() && p.base != Base::Var(iv),
         St::If(arms, other) => arms.iter().all(|(c, b)| walk_ex(c, iv, st) && walk_block(b, iv, st)) && walk_block(other, iv, st),
         St::Count { counter, body, step, .. } => {
-            !counter.indirect() && counter.base != Base::Var(iv) && step.as_ref().is_none_or(|(p, _)| !p.indirect() && p.base != Base::Var(iv)) && walk_block(body, iv, st)
+            !counter.indirect()
+                && counter.base != Base::Var(iv)
+                && step.as_ref().is_none_or(|(p, _)| !p.indirect() && p.base != Base::Var(iv))
+                && walk_block(body, iv, st)
         }
         St::While(c, b) | St::Repeat(b, c) => walk_ex(c, iv, st) && walk_block(b, iv, st),
-        St::For { var, from, limit, body, .. } => !var.indirect() && var.base != Base::Var(iv) && walk_ex(from, iv, st) && walk_ex(limit, iv, st) && walk_block(body, iv, st),
+        St::For { var, from, limit, body, .. } => {
+            !var.indirect() && var.base != Base::Var(iv) && walk_ex(from, iv, st) && walk_ex(limit, iv, st) && walk_block(body, iv, st)
+        }
         St::Break | St::Continue => true,
         _ => false,
     })
@@ -1377,9 +1428,9 @@ impl<'p> Gen<'p> {
         }
         let mut calls = BTreeSet::new();
         ex_calls(e, &mut calls);
-        calls.iter().all(|&f| {
-            self.fx.get(f).and_then(|x| x.as_ref()).is_some_and(|x| !x.writes.contains(&v) && !(no_read && x.reads.contains(&v)))
-        })
+        calls
+            .iter()
+            .all(|&f| self.fx.get(f).and_then(|x| x.as_ref()).is_some_and(|x| !x.writes.contains(&v) && !(no_read && x.reads.contains(&v))))
     }
 
     /// Optimising, and `v` is neither `Volatile` nor used by an interrupt handler (an unknown handler counts as using
@@ -1618,7 +1669,14 @@ impl<'p> Gen<'p> {
     fn bool_var(&self, e: &Ex) -> Option<Mem> {
         let ExK::Load(p) = &e.k else { return None };
         let Base::Var(v) = p.base else { return None };
-        if p.bit.is_some() || p.indirect() || p.ty != crate::types::Ty::Bool || p.bytes() != 1 || v >= self.p.vars.len() || self.p.vars[v].volatile || self.p.vars[v].by_ref {
+        if p.bit.is_some()
+            || p.indirect()
+            || p.ty != crate::types::Ty::Bool
+            || p.bytes() != 1
+            || v >= self.p.vars.len()
+            || self.p.vars[v].volatile
+            || self.p.vars[v].by_ref
+        {
             return None;
         }
         Some(self.place_mem(p, false))
@@ -1865,7 +1923,8 @@ impl<'p> Gen<'p> {
                     _ => None,
                 };
                 // A bit test ends in a skip instruction and `bra`: `movlw 0` / the opposite skip / `movlw 1`.
-                let bit_skip = match (self.items.len() >= 2).then(|| (&self.items[self.items.len() - 2], &self.items[self.items.len() - 1])) {
+                let bit_skip = match (self.items.len() >= 2).then(|| (&self.items[self.items.len() - 2], &self.items[self.items.len() - 1]))
+                {
                     Some((Item::Ins(i), Item::Br(Cc::Always, t))) if *t == lf && refs == 1 && self.tgt.opt => {
                         if let Some(rest) = i.strip_prefix("btfsc ") {
                             Some(format!("btfss {rest}"))
@@ -1941,7 +2000,15 @@ impl<'p> Gen<'p> {
             },
             _ => return None,
         };
-        if !self.tgt.opt || p.bit.is_some() || p.dbit.is_some() || p.bytes() > 4 || x.w != 8 || x.signed || self.p.vars[*v].by_ref || self.p.vars[*v].bytes > 128 {
+        if !self.tgt.opt
+            || p.bit.is_some()
+            || p.dbit.is_some()
+            || p.bytes() > 4
+            || x.w != 8
+            || x.signed
+            || self.p.vars[*v].by_ref
+            || self.p.vars[*v].bytes > 128
+        {
             return None;
         }
         self.tgt.sfr.get("PLUSW0")?;
@@ -2121,7 +2188,13 @@ impl<'p> Gen<'p> {
                     if made { self.sfr_mem("PRODL") } else { self.a(0) }
                 }
             };
-            let next = if from.sym == "PRODL" { self.sfr_mem("PRODH") } else if from.sym == self.a(0).sym { self.a(1) } else { from.at(1) };
+            let next = if from.sym == "PRODL" {
+                self.sfr_mem("PRODH")
+            } else if from.sym == self.a(0).sym {
+                self.a(1)
+            } else {
+                from.at(1)
+            };
             let (fl, fh) = (self.sfr_mem(&format!("FSR{n}L")), self.sfr_mem(&format!("FSR{n}H")));
             self.ins(format!("lfsr {n}, {at}"));
             self.fop("movf", &from, "w");
@@ -2425,7 +2498,11 @@ impl<'p> Gen<'p> {
             && (self.p.flash[f].bytes.len() as u32).saturating_sub(p.off) <= 256
             && !idx.has_call()
         {
-            let low = if idx.w == 8 { (**idx).clone() } else { narrow_expr(idx, 8, false).unwrap_or_else(|| Ex::new(ExK::Conv(Box::new((**idx).clone())), 8, false)) };
+            let low = if idx.w == 8 {
+                (**idx).clone()
+            } else {
+                narrow_expr(idx, 8, false).unwrap_or_else(|| Ex::new(ExK::Conv(Box::new((**idx).clone())), 8, false))
+            };
             self.gen_val(&low);
             self.ins(format!("addlw low({at})"));
             self.fo("movwf", &tl);
@@ -2501,7 +2578,13 @@ impl<'p> Gen<'p> {
             Item::Comment(_) | Item::Fence => true,
             Item::Ins(t) => {
                 let u = t.to_ascii_uppercase();
-                !u.contains("TBL") && !u.contains(&sym.to_ascii_uppercase()) && !u.contains("INDF") && !u.contains("POSTINC") && !u.contains("POSTDEC") && !u.contains("PREINC") && !u.contains("PLUSW")
+                !u.contains("TBL")
+                    && !u.contains(&sym.to_ascii_uppercase())
+                    && !u.contains("INDF")
+                    && !u.contains("POSTINC")
+                    && !u.contains("POSTDEC")
+                    && !u.contains("PREINC")
+                    && !u.contains("PLUSW")
             }
             _ => false,
         })
@@ -2602,7 +2685,9 @@ impl<'p> Gen<'p> {
         }
         // Only the low bytes of a negate, complement, add, subtract or bitwise result depend on the low bytes of the
         // operands, so `Byte = -a` (evaluated as Integer) is computed in the narrow width.
-        if n < ni && let Some(e) = narrow_expr(inner, w, signed) {
+        if n < ni
+            && let Some(e) = narrow_expr(inner, w, signed)
+        {
             self.gen_val(&e);
             return;
         }
@@ -2882,7 +2967,9 @@ impl<'p> Gen<'p> {
     /// `dst op= src` over `n` bytes, with carry between bytes for add and subtract.
     fn chain(&mut self, op: BinKind, dst: &dyn Fn(&mut Self, u32) -> Mem, s: &Src, n: u32) {
         // One byte plus or minus one is a single increment or decrement.
-        if n == 1 && let Src::Imm(k) = s {
+        if n == 1
+            && let Src::Imm(k) = s
+        {
             let step = match (op, *k & 0xFF) {
                 (BinKind::Add, 1) | (BinKind::Sub, 0xFF) => Some("incf"),
                 (BinKind::Add, 0xFF) | (BinKind::Sub, 1) => Some("decf"),
@@ -2948,7 +3035,10 @@ impl<'p> Gen<'p> {
         // instead of being staged in a temporary first.
         if n == 2 && op == BinKind::Add && self.tgt.opt {
             for (a, o) in [(l, r), (r, l)] {
-                if self.simple(o).is_none() && matches!(&a.k, ExK::Addr(_)) && let Some(at) = self.static_addr(a) {
+                if self.simple(o).is_none()
+                    && matches!(&a.k, ExK::Addr(_))
+                    && let Some(at) = self.static_addr(a)
+                {
                     self.gen_to_acc(o);
                     let (a0, a1) = (self.a(0), self.a(1));
                     self.ins(format!("movlw low({at})"));
@@ -3152,7 +3242,8 @@ impl<'p> Gen<'p> {
         let n = Self::nb(e);
         if n == 1 {
             // `(x And 3) * 16`: the high nibble is clear, so `swapf` alone is the product (`mullw` and `movf PRODL`).
-            let nib = |x: &Ex| matches!(&x.k, ExK::Bin(BinKind::And, a, b) if [a, b].iter().any(|v| v.as_const().is_some_and(|m| m & 0xF0 == 0)));
+            let nib =
+                |x: &Ex| matches!(&x.k, ExK::Bin(BinKind::And, a, b) if [a, b].iter().any(|v| v.as_const().is_some_and(|m| m & 0xF0 == 0)));
             for (x, k) in [(l, r), (r, l)] {
                 if k.as_const() == Some(16) && nib(x) && self.tgt.opt {
                     self.gen_val(x);
@@ -3302,7 +3393,8 @@ impl<'p> Gen<'p> {
         // 16 bits by a constant, read from a variable: the high byte's products first, the low byte's last. Each
         // byte of the variable is then read before the result byte of the same weight is written, so
         // `x = x * k` (and `x * k + c`) is built in `x` itself by `pass_retarget_build`, with no copy back.
-        if n == 2 && self.tgt.opt
+        if n == 2
+            && self.tgt.opt
             && let Some(m) = src
             && pairs.iter().all(|p| matches!(p.2, Fac::Lit(_)))
             && let Some(k0) = pairs.iter().find_map(|p| if let (0, 0, Fac::Lit(k)) = p { Some(*k) } else { None })
@@ -3530,11 +3622,7 @@ impl<'p> Gen<'p> {
                 self.gen_shift(BinKind::Shr, l, &Ex::konst(k.trailing_zeros(), 8, false), e);
             } else {
                 let mask = Ex::konst(k - 1, e.w, false);
-                if n == 1 {
-                    self.bin_byte(BinKind::And, l, &mask)
-                } else {
-                    self.bin_multi(BinKind::And, l, &mask, n)
-                }
+                if n == 1 { self.bin_byte(BinKind::And, l, &mask) } else { self.bin_multi(BinKind::And, l, &mask, n) }
             }
             return;
         }
@@ -3735,7 +3823,10 @@ impl<'p> Gen<'p> {
 
     fn shift_byte(&mut self, left: bool, signed: bool, k: u32, l: &Ex) {
         // Unsigned `x >> 1` of a variable: clear carry and rotate it through, 2 words (the `rrncf` form needs a mask).
-        if !left && !signed && k == 1 && self.tgt.opt
+        if !left
+            && !signed
+            && k == 1
+            && self.tgt.opt
             && let Some(s) = self.simple(l)
             && let Bs::Mem(m) = s.byte(0)
         {
@@ -3754,7 +3845,9 @@ impl<'p> Gen<'p> {
                 for _ in 0..k {
                     self.ins("addwf WREG, w, c");
                 }
-            } else if k == 4 && matches!(&l.k, ExK::Bin(BinKind::And, x, y) if [x, y].iter().any(|v| v.as_const().is_some_and(|m| m & 0xF0 == 0))) {
+            } else if k == 4
+                && matches!(&l.k, ExK::Bin(BinKind::And, x, y) if [x, y].iter().any(|v| v.as_const().is_some_and(|m| m & 0xF0 == 0)))
+            {
                 // `(x And 3) << 4`: the high nibble is clear, so `swapf` alone gives the result (`mullw` and `movf PRODL`: 2 words).
                 self.ins("swapf WREG, w, c");
             } else {
@@ -3997,7 +4090,9 @@ impl<'p> Gen<'p> {
                     return;
                 }
                 // `(x And K) <> 0` tests only the bytes K touches: `btfsc` for a single bit.
-                if self.tgt.opt && let Some((p, bytes, ne)) = and_test(*k, l, r) {
+                if self.tgt.opt
+                    && let Some((p, bytes, ne)) = and_test(*k, l, r)
+                {
                     let m = self.place_mem(p, false);
                     // Jump on "some masked bit set" when `ne == when`, else on "all masked bits clear".
                     let on_set = ne == when;
@@ -4350,7 +4445,11 @@ impl<'p> Gen<'p> {
         let (xe, ye, mut xs, ys) = if swapped { (r, l, rs.take(), ls.take()) } else { (l, r, ls.take(), rs.take()) };
         // One unsigned byte, X needing code and Y in memory: X is left in W and compared where it is. `cpfsgt Y`
         // skips when Y > W, so the instruction after it runs exactly when X >= Y; no temporary, two words fewer.
-        if xs.is_none() && n == 1 && !signed && self.tgt.opt && held == 0
+        if xs.is_none()
+            && n == 1
+            && !signed
+            && self.tgt.opt
+            && held == 0
             && let Some(Src::Mem(ym, 1)) = &ys
             && !ym.reg
         {
@@ -4390,7 +4489,13 @@ impl<'p> Gen<'p> {
     #[allow(clippy::too_many_arguments)]
     fn ord_core(&mut self, lt: bool, signed: bool, n: u32, xs: Src, mut ys: Option<Src>, ye: Option<&Ex>, target: &str) {
         // A signed `X < 0` / `X >= 0` is X's sign bit (X computed into __A; a variable is caught in `ord_jump`).
-        if signed && n >= 2 && self.tgt.opt && matches!(ys, Some(Src::Imm(0))) && let Src::Mem(m, real) = &xs && *real == n {
+        if signed
+            && n >= 2
+            && self.tgt.opt
+            && matches!(ys, Some(Src::Imm(0)))
+            && let Src::Mem(m, real) = &xs
+            && *real == n
+        {
             self.fbit(if lt { "btfsc" } else { "btfss" }, &m.at(n - 1), 7);
             self.br(Cc::Always, target);
             return;
@@ -4521,7 +4626,14 @@ impl<'p> Gen<'p> {
         let mut r = Reads(false);
         crate::opt::w_ex(&mut r, e);
         let Some(addr) = self.sfr_mem("TBLPTRL").addr.filter(|_| self.tgt.opt && !r.0) else { return false };
-        let to = Place { base: Base::Abs { name: "TBLPTRL".into(), addr }, off: 0, bit: None, idx: None, dbit: None, ty: crate::types::Ty::Int(e.w, false) };
+        let to = Place {
+            base: Base::Abs { name: "TBLPTRL".into(), addr },
+            off: 0,
+            bit: None,
+            idx: None,
+            dbit: None,
+            ty: crate::types::Ty::Int(e.w, false),
+        };
         self.store(&to, e);
         true
     }
@@ -4538,7 +4650,8 @@ impl<'p> Gen<'p> {
                 ExK::Const(0) => Some("clrf"),
                 ExK::Const(k) if *k & 0xFF == 0xFF && e.w == 8 => Some("setf"),
                 ExK::Bin(op @ (BinKind::Add | BinKind::Sub), l, r) if e.w == 8 => {
-                    let same = |x: &Ex| matches!(&x.k, ExK::Load(q) if q == p) && !x.has_call() && crate::ir::steady_address(&self.p.vars, p);
+                    let same =
+                        |x: &Ex| matches!(&x.k, ExK::Load(q) if q == p) && !x.has_call() && crate::ir::steady_address(&self.p.vars, p);
                     match (op, r.as_const(), l.as_const()) {
                         (BinKind::Add, Some(1), _) if same(l) => Some("incf"),
                         (BinKind::Add, _, Some(1)) if same(r) => Some("incf"),
@@ -4562,7 +4675,11 @@ impl<'p> Gen<'p> {
         }
         // `arr(i) = arr(i) op operand` with an operand that needs no code: point FSR0 once, then work on the element
         // in place (the operand goes through W after the pointer is set, which uses W for the index).
-        if p.indirect() && self.tgt.opt && p.bit.is_none() && p.bytes() <= 4 && !p.idx.as_ref().is_some_and(|i| i.has_call())
+        if p.indirect()
+            && self.tgt.opt
+            && p.bit.is_none()
+            && p.bytes() <= 4
+            && !p.idx.as_ref().is_some_and(|i| i.has_call())
             && crate::ir::steady_address(&self.p.vars, p)
             && let ExK::Bin(op @ (BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor), l, r) = &e.k
             && e.w as u32 == 8 * p.bytes()
@@ -4699,7 +4816,14 @@ impl<'p> Gen<'p> {
                 self.point_fsr0(p);
                 let ind = self.sfr_mem("INDF0");
                 self.fo("movwf", &ind);
-            } else if n == 1 && e.w == 8 && self.tgt.opt && byte_math(e) && self.simple(e).is_none() && self.plusw_shape(p).is_none() && !p.sel().any(|x| x.has_call()) {
+            } else if n == 1
+                && e.w == 8
+                && self.tgt.opt
+                && byte_math(e)
+                && self.simple(e).is_none()
+                && self.plusw_shape(p).is_none()
+                && !p.sel().any(|x| x.has_call())
+            {
                 // A value that leaves FSR0 alone is worked out once the pointer is set, as a simple one is.
                 self.point_fsr0(p);
                 self.gen_val(e);
@@ -4806,7 +4930,12 @@ impl<'p> Gen<'p> {
         }
         // `w = @x` (the address of a variable or SFR, a Word): the two address bytes are written straight into the
         // destination, not built in `__A` and copied out.
-        if n == 2 && e.w == 16 && self.tgt.opt && let ExK::Addr(q) = &e.k && !q.indirect() {
+        if n == 2
+            && e.w == 16
+            && self.tgt.opt
+            && let ExK::Addr(q) = &e.k
+            && !q.indirect()
+        {
             let sym = match &q.base {
                 Base::Var(v) => {
                     self.uses[*v] += weight(self.depth);
@@ -4827,7 +4956,8 @@ impl<'p> Gen<'p> {
         // `x = ((x op a) op b) …` and `x = (x >> k) op a`: each step is applied to `x` in place, in order, when no
         // later step reads `x` (it has changed by then) and no call in a step can change it or, after the first
         // change, read it.
-        if self.tgt.opt && !dst.reg
+        if self.tgt.opt
+            && !dst.reg
             && let Some(steps) = self.spine(p, &dst, e)
             && steps.len() >= 2
         {
@@ -4857,14 +4987,18 @@ impl<'p> Gen<'p> {
             // is read after it.
             if let Some(x) = operand
                 && (self.simple(x).is_some()
-                    || (self.tgt.opt && Self::nb(x) == n && (!x.has_call() || matches!(p.base, Base::Var(v) if self.calls_spare(x, v, false)))))
+                    || (self.tgt.opt
+                        && Self::nb(x) == n
+                        && (!x.has_call() || matches!(p.base, Base::Var(v) if self.calls_spare(x, v, false)))))
             {
                 self.fold_into(*op, &dst, x, n);
                 return;
             }
         }
         // `w = hi * 256 + lo`, `(hi << 8) Or lo` with Byte `hi` and `lo`: one move per byte.
-        if n == 2 && self.tgt.opt && let ExK::Bin(op, l, r) = &e.k
+        if n == 2
+            && self.tgt.opt
+            && let ExK::Bin(op, l, r) = &e.k
             && matches!(op, BinKind::Add | BinKind::Or | BinKind::Xor)
         {
             for (h, o) in [(l, r), (r, l)] {
@@ -4897,7 +5031,9 @@ impl<'p> Gen<'p> {
                 }
             }
         }
-        if n > 1 && self.tgt.opt && let ExK::Bin(op, l, r) = &e.k
+        if n > 1
+            && self.tgt.opt
+            && let ExK::Bin(op, l, r) = &e.k
             && matches!(op, BinKind::Add | BinKind::Sub | BinKind::And | BinKind::Or | BinKind::Xor)
             && let (Some(ls), Some(rs)) = (self.simple(l), self.simple(r))
             && self.bin_direct(*op, &dst, &ls, &rs, n)
@@ -4906,7 +5042,9 @@ impl<'p> Gen<'p> {
         }
         // `y = (x >> k) Xor K` (also Or, And, `<<`, either operand order): shift into the destination, then fold the
         // constant into it byte by byte, instead of building the value in `__A` and copying it out.
-        if n > 1 && self.tgt.opt && let ExK::Bin(op, l, r) = &e.k
+        if n > 1
+            && self.tgt.opt
+            && let ExK::Bin(op, l, r) = &e.k
             && matches!(op, BinKind::And | BinKind::Or | BinKind::Xor)
         {
             for (sh, k) in [(l, r), (r, l)] {
@@ -4926,7 +5064,10 @@ impl<'p> Gen<'p> {
                 }
             }
         }
-        if n > 1 && self.tgt.opt && let ExK::Bin(op, l, r) = &e.k {
+        if n > 1
+            && self.tgt.opt
+            && let ExK::Bin(op, l, r) = &e.k
+        {
             // `x << k`, `x >> k` and `x * 2^k` (either way round) on a variable.
             let shift = match op {
                 BinKind::Shl | BinKind::Shr => r.as_const().map(|k| (&**l, k, *op == BinKind::Shl)),
@@ -4952,7 +5093,9 @@ impl<'p> Gen<'p> {
         }
         // `x = Abs(x)` and `y = Abs(x)`: negate the destination itself when its sign bit is set (no round trip through
         // `__A`). A destination that only partly overlaps the source takes the general path.
-        if self.tgt.opt && !dst.reg && let ExK::Abs(x) = &e.k
+        if self.tgt.opt
+            && !dst.reg
+            && let ExK::Abs(x) = &e.k
             && x.w == e.w
             && !x.has_call()
             && let Some(Src::Mem(sm, real)) = self.simple(x)
@@ -4991,7 +5134,10 @@ impl<'p> Gen<'p> {
         }
         // A zero-extended value (`sink = Crc16(48)`, `t = data(i)`): its own bytes are stored, the rest cleared, not
         // built in `__A` with cleared upper bytes and copied out.
-        if self.tgt.opt && n > 1 && !dst.reg && let ExK::Conv(inner) = &e.k
+        if self.tgt.opt
+            && n > 1
+            && !dst.reg
+            && let ExK::Conv(inner) = &e.k
             && !inner.signed
             && inner.w < e.w
         {
@@ -5112,7 +5258,11 @@ impl<'p> Gen<'p> {
         let d2 = dst.clone();
         if let Some(xs) = self.simple(x) {
             // `x = x + 1` and `x = x - 1` on 16 bits are the same code as `Inc(x)` and `Dec(x)`.
-            if n == 2 && self.tgt.opt && let Src::Imm(c) = xs && matches!(op, BinKind::Add | BinKind::Sub) {
+            if n == 2
+                && self.tgt.opt
+                && let Src::Imm(c) = xs
+                && matches!(op, BinKind::Add | BinKind::Sub)
+            {
                 let c = c & 0xFFFF;
                 let delta = if op == BinKind::Add { c } else { c.wrapping_neg() };
                 if delta & 0xFFFF == 1 || delta & 0xFFFF == 0xFFFF {
@@ -5125,7 +5275,8 @@ impl<'p> Gen<'p> {
         }
         // A sign-extended variable: its own bytes go in through W, then the sign fill (0 or 0xFF, chosen without
         // touching the carry) for the upper bytes of `dst`, instead of extending it in `__A` first.
-        if self.tgt.opt && n > 1
+        if self.tgt.opt
+            && n > 1
             && let ExK::Conv(inner) = &x.k
             && inner.signed
             && inner.w < x.w
@@ -5257,7 +5408,11 @@ impl<'p> Gen<'p> {
         let bytes: Vec<(Bs, Bs)> = (0..n).map(|i| (ls.byte(i), rs.byte(i))).collect();
         for (i, (lb, rb)) in bytes.iter().enumerate() {
             let both_imm = matches!((lb, rb), (Bs::Imm(_), Bs::Imm(_)));
-            if carry && (both_imm || (i == 0 && matches!((lb, rb), (Bs::Imm(0), _) | (_, Bs::Imm(0)))) || (op == BinKind::Sub && i > 0 && matches!(lb, Bs::Imm(_)))) {
+            if carry
+                && (both_imm
+                    || (i == 0 && matches!((lb, rb), (Bs::Imm(0), _) | (_, Bs::Imm(0))))
+                    || (op == BinKind::Sub && i > 0 && matches!(lb, Bs::Imm(_))))
+            {
                 return false;
             }
         }
@@ -5276,7 +5431,8 @@ impl<'p> Gen<'p> {
         }
         // Only worth it when no bank switches creep in: everything in the Access Bank, or all in one bank.
         let acc = mems.iter().all(|m| is_access(self.tgt, m.addr));
-        let one_bank = mems.iter().all(|m| !is_access(self.tgt, m.addr)) && mems.iter().all(|m| m.addr.map(|a| a >> 8) == mems[0].addr.map(|a| a >> 8));
+        let one_bank = mems.iter().all(|m| !is_access(self.tgt, m.addr))
+            && mems.iter().all(|m| m.addr.map(|a| a >> 8) == mems[0].addr.map(|a| a >> 8));
         if !acc && !one_bank {
             return false;
         }
@@ -5299,7 +5455,13 @@ impl<'p> Gen<'p> {
                         };
                         match (plain, w, f) {
                             (true, Bs::Mem(_), Bs::Imm(k)) | (true, Bs::Imm(k), Bs::Mem(_)) => {
-                                let m = if let Bs::Mem(m) = w { m } else if let Bs::Mem(m) = f { m } else { unreachable!() };
+                                let m = if let Bs::Mem(m) = w {
+                                    m
+                                } else if let Bs::Mem(m) = f {
+                                    m
+                                } else {
+                                    unreachable!()
+                                };
                                 self.fop("movf", m, "w");
                                 self.w_op(BinKind::Add, &Bs::Imm(*k));
                             }
@@ -5333,7 +5495,9 @@ impl<'p> Gen<'p> {
                             (BinKind::And, 0) => self.fo("clrf", &d),
                             (BinKind::Or, 0xFF) => self.fo("setf", &d),
                             (BinKind::And, 0xFF) | (BinKind::Or, 0) | (BinKind::Xor, 0) => {
-                                if let Bs::Mem(m) = &lb && m.sym != d.sym {
+                                if let Bs::Mem(m) = &lb
+                                    && m.sym != d.sym
+                                {
                                     self.put_byte(&d, &lb);
                                 }
                             }
@@ -5402,7 +5566,8 @@ impl<'p> Gen<'p> {
         } else if !in_place && n == 2 && r == 4 && !signed && {
             let mems: Vec<Mem> = (0..n).flat_map(|i| [d(i), s(i)]).collect();
             mems.iter().all(|x| is_access(self.tgt, x.addr))
-                || (mems.iter().all(|x| !is_access(self.tgt, x.addr)) && mems.iter().all(|x| x.addr.map(|a| a >> 8) == mems[0].addr.map(|a| a >> 8)))
+                || (mems.iter().all(|x| !is_access(self.tgt, x.addr))
+                    && mems.iter().all(|x| x.addr.map(|a| a >> 8) == mems[0].addr.map(|a| a >> 8)))
         } {
             // A 16-bit shift by 4 into another variable: swap the nibbles (9 words, the bit loop is 12).
             let (hi_mask, lo_mask) = ("0xF0", "0x0F");
@@ -5431,7 +5596,8 @@ impl<'p> Gen<'p> {
         } else if !in_place {
             let mems: Vec<Mem> = (0..n).flat_map(|i| [d(i), s(i)]).collect();
             let acc = mems.iter().all(|x| is_access(self.tgt, x.addr));
-            let one_bank = mems.iter().all(|x| !is_access(self.tgt, x.addr)) && mems.iter().all(|x| x.addr.map(|a| a >> 8) == mems[0].addr.map(|a| a >> 8));
+            let one_bank = mems.iter().all(|x| !is_access(self.tgt, x.addr))
+                && mems.iter().all(|x| x.addr.map(|a| a >> 8) == mems[0].addr.map(|a| a >> 8));
             if acc || one_bank {
                 // The first bit goes straight from `src` to `dst` through W.
                 if !left && signed {
@@ -5604,7 +5770,9 @@ impl<'p> Gen<'p> {
             match args {
                 [(_, a)] => self.gen_to_acc(a),
                 // A second parameter narrower than four bytes (`FScale`'s exponent step) goes in the low bytes of `__B`.
-                [(_, a), (_, b)] if self.p.vars[self.p.funcs[f].params[1]].bytes < 4 => self.prep_ab(a, b, self.p.vars[self.p.funcs[f].params[1]].bytes),
+                [(_, a), (_, b)] if self.p.vars[self.p.funcs[f].params[1]].bytes < 4 => {
+                    self.prep_ab(a, b, self.p.vars[self.p.funcs[f].params[1]].bytes)
+                }
                 [(_, a), (_, b)] => match b.sign_flipped() {
                     Some(x) => {
                         self.prep_ab(a, x, 4);
@@ -5791,7 +5959,13 @@ impl<'p> Gen<'p> {
                 match core.w {
                     // a pointer kept in one byte: the table page is the same for all of them (`Program::flash_pool`)
                     8 if self.p.flash_pool => {
-                        let page = self.p.flash.iter().find(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.asm.clone()).unwrap_or_default();
+                        let page = self
+                            .p
+                            .flash
+                            .iter()
+                            .find(|f| f.alias.is_none() && !f.bytes.is_empty())
+                            .map(|f| f.asm.clone())
+                            .unwrap_or_default();
                         if !self.sum_to_tblptr(core) {
                             self.gen_to_acc(core);
                             let a0 = self.a(0);
@@ -5822,7 +5996,14 @@ impl<'p> Gen<'p> {
                 self.tbl_last = None;
             }
             St::FlashSeek(f, off, idx) => {
-                let at = Place { base: Base::Flash(*f), off: *off, bit: None, idx: idx.clone().map(Box::new), dbit: None, ty: crate::types::Ty::Int(8, false) };
+                let at = Place {
+                    base: Base::Flash(*f),
+                    off: *off,
+                    bit: None,
+                    idx: idx.clone().map(Box::new),
+                    dbit: None,
+                    ty: crate::types::Ty::Int(8, false),
+                };
                 self.point_tblptr(&at);
             }
             St::If(arms, otherwise) if self.tgt.opt && self.shift_out_if(arms, otherwise) => {}
@@ -5958,7 +6139,11 @@ impl<'p> Gen<'p> {
                         } else if let Some(f) = self.p.funcs.iter().position(|f| f.asm == tok) {
                             self.called.insert(f);
                             self.calls[self.cur].insert(f);
-                        } else if let Some(r) = SCRATCH.iter().position(|s| tok.strip_prefix("__").and_then(|t| t.strip_prefix(*s)).is_some_and(|d| d.len() == 1 && (b'0'..=b'3').contains(&d.as_bytes()[0]))) {
+                        } else if let Some(r) = SCRATCH.iter().position(|s| {
+                            tok.strip_prefix("__")
+                                .and_then(|t| t.strip_prefix(*s))
+                                .is_some_and(|d| d.len() == 1 && (b'0'..=b'3').contains(&d.as_bytes()[0]))
+                        }) {
                             self.scr(r, u32::from(tok.as_bytes()[3] - b'0'));
                         }
                     }
@@ -6165,7 +6350,10 @@ impl<'p> Gen<'p> {
                     Some(a) if l.size[o] >= need => a + l.size[o] - need,
                     _ => {
                         let name = self.p.funcs[self.cur].name.clone();
-                        self.err(format!("the software stack ({} bytes) has no room for one level of the recursive routine `{name}`, which needs {need}", l.size[o]));
+                        self.err(format!(
+                            "the software stack ({} bytes) has no room for one level of the recursive routine `{name}`, which needs {need}",
+                            l.size[o]
+                        ));
                         0
                     }
                 }
@@ -6468,7 +6656,11 @@ impl<'p> Gen<'p> {
         let v = |x: u32| if sg { sign_ext(x, w) } else { x as i64 };
         let runs = match (from.as_const(), limit.as_const()) {
             (Some(f), Some(l)) => {
-                if step > 0 { v(f) <= v(l) } else { v(f) >= v(l) }
+                if step > 0 {
+                    v(f) <= v(l)
+                } else {
+                    v(f) >= v(l)
+                }
             }
             (Some(f), None) if self.tgt.opt && limit.w == w && limit.signed == sg => {
                 let (lo, hi) = if sg { (-(1i64 << (w - 1)), (1i64 << (w - 1)) - 1) } else { (0, mask(w) as i64) };
@@ -6645,7 +6837,14 @@ impl<'p> Gen<'p> {
             return None;
         }
         let Base::Var(iv) = var.base else { return None };
-        if var.off != 0 || var.idx.is_some() || var.bit.is_some() || var.dbit.is_some() || self.p.vars[iv].bytes != 1 || self.p.vars[iv].by_ref || !self.var_private(iv) {
+        if var.off != 0
+            || var.idx.is_some()
+            || var.bit.is_some()
+            || var.dbit.is_some()
+            || self.p.vars[iv].bytes != 1
+            || self.p.vars[iv].by_ref
+            || !self.var_private(iv)
+        {
             return None;
         }
         let start = from.as_const()?;
@@ -6669,11 +6868,19 @@ impl<'p> Gen<'p> {
     /// first), which leaves the FSR on the same element of the next pass: no index is worked out, no pointer is
     /// reloaded and nothing is stepped separately. FSR2 is the software stack, so two elements is the most.
     fn stream_plan(&self, var: &Place, from: &Ex, limit: &Ex, step: i64, body: &[S]) -> Option<(Vec<Stream>, bool)> {
-        if !self.tgt.opt || self.walk.is_some() || !self.stream.is_empty() || !(step == 1 || step == -1) || var.width() != 8 || var.signed() {
+        if !self.tgt.opt || self.walk.is_some() || !self.stream.is_empty() || !(step == 1 || step == -1) || var.width() != 8 || var.signed()
+        {
             return None;
         }
         let Base::Var(iv) = var.base else { return None };
-        if var.off != 0 || var.idx.is_some() || var.bit.is_some() || var.dbit.is_some() || self.p.vars[iv].bytes != 1 || self.p.vars[iv].by_ref || !self.var_private(iv) {
+        if var.off != 0
+            || var.idx.is_some()
+            || var.bit.is_some()
+            || var.dbit.is_some()
+            || self.p.vars[iv].bytes != 1
+            || self.p.vars[iv].by_ref
+            || !self.var_private(iv)
+        {
             return None;
         }
         let (start, last) = (from.as_const()? as i64, limit.as_const()? as i64);
@@ -6702,7 +6909,9 @@ impl<'p> Gen<'p> {
         for st in plan {
             self.uses[st.arr] += 1;
             let sym = self.p.vars[st.arr].asm.clone();
-            let first = i64::from(st.off) + (i64::from(start) + i64::from(st.k)) * i64::from(st.esize) + if st.down { i64::from(st.esize) - 1 } else { 0 };
+            let first = i64::from(st.off)
+                + (i64::from(start) + i64::from(st.k)) * i64::from(st.esize)
+                + if st.down { i64::from(st.esize) - 1 } else { 0 };
             self.ins(format!("lfsr {}, {sym}+{first}", st.fsr));
         }
         self.stream = plan.to_vec();
@@ -6887,7 +7096,11 @@ impl<'p> Gen<'p> {
         }
         let exact = if ms { self.fcy_per_us() * 1000.0 } else { self.fcy_per_us() };
         if (exact - exact.round()).abs() > 1e-9 {
-            self.err(format!("at {} MHz one {} is {exact} instruction cycles; a delay by a variable count needs a whole number (use a constant)", self.p.clock_mhz, if ms { "millisecond" } else { "microsecond" }));
+            self.err(format!(
+                "at {} MHz one {} is {exact} instruction cycles; a delay by a variable count needs a whole number (use a constant)",
+                self.p.clock_mhz,
+                if ms { "millisecond" } else { "microsecond" }
+            ));
             return;
         }
         let per = exact.round() as i64;
@@ -6900,7 +7113,11 @@ impl<'p> Gen<'p> {
         if body < 0 {
             // `overhead` cycles per unit at four clocks a cycle.
             let mhz = 4.0 * overhead as f64 / if ms { 1000.0 } else { 1.0 };
-            self.err(format!("a variable {} of a {} needs a Clock of at least {mhz} MHz; use a constant", if ms { "DelayMS" } else { "DelayUS" }, if byte { "Byte" } else { "Word" }));
+            self.err(format!(
+                "a variable {} of a {} needs a Clock of at least {mhz} MHz; use a constant",
+                if ms { "DelayMS" } else { "DelayUS" },
+                if byte { "Byte" } else { "Word" }
+            ));
             return;
         }
         let (a0, a1) = (self.a(0), self.a(1));
@@ -7437,7 +7654,8 @@ pub const SOFT_LEVELS: u32 = 32;
 /// leaves free. FSR2 addresses data memory linearly, so the block may span banks; it stays within one RAM range.
 fn grow_soft_stack(layout: &mut Layout, objs: &mut [Obj], tgt: &Target, reserved: &[(u32, u32)]) {
     let k = objs.len() - 1;
-    let mut used: Vec<(u32, u32)> = (0..k).filter_map(|i| layout.addr[i].filter(|_| layout.size[i] > 0).map(|a| (a, a + layout.size[i]))).collect();
+    let mut used: Vec<(u32, u32)> =
+        (0..k).filter_map(|i| layout.addr[i].filter(|_| layout.size[i] > 0).map(|a| (a, a + layout.size[i]))).collect();
     used.extend_from_slice(reserved);
     used.sort();
     let mut best = (0u32, 0u32);
@@ -7519,7 +7737,13 @@ fn stack_depth(g: &Gen, items: &[Item]) -> u32 {
         }
         hit.len() as u32
     }
-    fn depth(name: &str, items: &[Item], bodies: &HashMap<String, (usize, usize)>, memo: &mut HashMap<String, u32>, active: &mut Vec<String>) -> u32 {
+    fn depth(
+        name: &str,
+        items: &[Item],
+        bodies: &HashMap<String, (usize, usize)>,
+        memo: &mut HashMap<String, u32>,
+        active: &mut Vec<String>,
+    ) -> u32 {
         if let Some(&d) = memo.get(name) {
             return d;
         }
@@ -7528,7 +7752,8 @@ fn stack_depth(g: &Gen, items: &[Item]) -> u32 {
             return 0;
         }
         active.push(name.to_string());
-        let d = callees(items, s, e).iter().map(|c| 1 + depth(c, items, bodies, memo, active)).max().unwrap_or(0) + gosub_levels(items, s, e, bodies);
+        let d = callees(items, s, e).iter().map(|c| 1 + depth(c, items, bodies, memo, active)).max().unwrap_or(0)
+            + gosub_levels(items, s, e, bodies);
         active.pop();
         memo.insert(name.to_string(), d);
         d
@@ -7536,7 +7761,10 @@ fn stack_depth(g: &Gen, items: &[Item]) -> u32 {
     let mut memo = HashMap::default();
     let pos = |l: &str| items.iter().position(|i| matches!(i, Item::Label(x) if x == l));
     let main = match (pos("__reset"), pos("__halt")) {
-        (Some(s), Some(e)) if s < e => callees(items, s, e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0) + gosub_levels(items, s, e, &bodies),
+        (Some(s), Some(e)) if s < e => {
+            callees(items, s, e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0)
+                + gosub_levels(items, s, e, &bodies)
+        }
         _ => 0,
     };
     // One entry level per priority (a high handler can interrupt a low one, which can interrupt
@@ -7545,7 +7773,9 @@ fn stack_depth(g: &Gen, items: &[Item]) -> u32 {
     let mut low = None;
     for (f, s, e) in &g.ranges {
         if let Some(&(_, level)) = g.p.isrs.iter().find(|x| x.0 == *f) {
-            let d = 1 + callees(items, *s, *e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0) + gosub_levels(items, *s, *e, &bodies);
+            let d = 1
+                + callees(items, *s, *e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0)
+                + gosub_levels(items, *s, *e, &bodies);
             let slot = if level == Level::Low { &mut low } else { &mut high };
             *slot = Some(slot.map_or(d, |x: u32| x.max(d)));
         }
@@ -7556,7 +7786,11 @@ fn stack_depth(g: &Gen, items: &[Item]) -> u32 {
 /// The data RAM ranges (start, end exclusive) the program places its own objects in. A build that
 /// calls C hands them to the linker as reserved so that C data goes elsewhere.
 pub fn ram_ranges(objs: &[Obj], layout: &Layout) -> Vec<(u32, u32)> {
-    let mut r: Vec<(u32, u32)> = objs.iter().enumerate().filter_map(|(i, o)| layout.addr.get(i).copied().flatten().filter(|_| o.bytes > 0).map(|a| (a, a + o.bytes))).collect();
+    let mut r: Vec<(u32, u32)> = objs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| layout.addr.get(i).copied().flatten().filter(|_| o.bytes > 0).map(|a| (a, a + o.bytes)))
+        .collect();
     r.sort();
     let mut out: Vec<(u32, u32)> = Vec::new();
     for (s, e) in r {
@@ -7867,7 +8101,10 @@ impl<'p> Gen<'p> {
         let mut ranges: Vec<(u32, u32)> = Vec::new();
         for (i, v) in self.p.vars.iter().enumerate() {
             // A routine's own variables share overlaid storage and are cleared on entry instead.
-            if v.owner.is_none() && !v.persistent && let Some(a) = layout.addr[i] {
+            if v.owner.is_none()
+                && !v.persistent
+                && let Some(a) = layout.addr[i]
+            {
                 ranges.push((a, a + v.bytes));
             }
         }
@@ -7880,7 +8117,14 @@ impl<'p> Gen<'p> {
             }
         }
         // Variables that are about to be given a value need no clearing.
-        let inits: Vec<(usize, u32)> = self.p.vars.iter().enumerate().filter(|(i, v)| v.init.is_some() && layout.addr[*i].is_some() && v.kind == VarKind::Global).map(|(i, v)| (i, v.init.unwrap())).collect();
+        let inits: Vec<(usize, u32)> = self
+            .p
+            .vars
+            .iter()
+            .enumerate()
+            .filter(|(i, v)| v.init.is_some() && layout.addr[*i].is_some() && v.kind == VarKind::Global)
+            .map(|(i, v)| (i, v.init.unwrap()))
+            .collect();
         let mut covered: BTreeSet<u32> = BTreeSet::new();
         for (i, _) in &inits {
             let a = layout.addr[*i].unwrap();
@@ -7890,9 +8134,11 @@ impl<'p> Gen<'p> {
         }
         // Two spans with only this program's own storage between them (overlaid locals, scratch,
         // temporaries: all free to hold zero at reset) are cleared as one when that is no longer.
-        let mut own: Vec<(u32, u32)> = layout.addr.iter().zip(&layout.size).filter_map(|(a, &n)| a.filter(|_| n > 0).map(|a| (a, a + n))).collect();
+        let mut own: Vec<(u32, u32)> =
+            layout.addr.iter().zip(&layout.size).filter_map(|(a, &n)| a.filter(|_| n > 0).map(|a| (a, a + n))).collect();
         // `__persistent` objects keep what they hold: no span may run over one
-        let kept: Vec<(u32, u32)> = self.p.vars.iter().zip(&layout.addr).filter_map(|(v, a)| a.filter(|_| v.persistent).map(|a| (a, a + v.bytes))).collect();
+        let kept: Vec<(u32, u32)> =
+            self.p.vars.iter().zip(&layout.addr).filter_map(|(v, a)| a.filter(|_| v.persistent).map(|a| (a, a + v.bytes))).collect();
         own.retain(|r| !kept.contains(r));
         own.sort();
         let mut joined: Vec<(u32, u32)> = Vec::new();
@@ -7904,7 +8150,15 @@ impl<'p> Gen<'p> {
         }
         let own = joined;
         // Words of `zero_range`: one `clrf` a byte, `lfsr` and one counted loop, or `lfsr` and the loop to an end address.
-        let cost = |len: u32| if len <= 4 { len } else if len <= 255 { 6 } else { 9 };
+        let cost = |len: u32| {
+            if len <= 4 {
+                len
+            } else if len <= 255 {
+                6
+            } else {
+                9
+            }
+        };
         // The blocks of data RAM: the Access Bank's RAM half and the banked RAM, joined where they touch.
         let mut blocks: Vec<(u32, u32)> = vec![self.tgt.access];
         for &(s, e) in &self.tgt.ram {
@@ -8010,10 +8264,19 @@ impl<'p> Gen<'p> {
             if flash_address(ex) && kept.keep(pl, layout) {
                 continue;
             }
-            let (Base::Var(v), None, None, None, Ty::Int(w, _), Some(c)) = (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, placed_value(ex, &|v| layout.addr[v])) else { break };
+            let (Base::Var(v), None, None, None, Ty::Int(w, _), Some(c)) =
+                (&pl.base, &pl.bit, &pl.idx, &pl.dbit, &pl.ty, placed_value(ex, &|v| layout.addr[v]))
+            else {
+                break;
+            };
             let var = &self.p.vars[*v];
             let Some(a) = layout.addr[*v] else { break };
-            if var.kind != VarKind::Global || var.owner.is_some() || var.persistent || !matches!(*w, 8 | 16 | 24 | 32) || pl.off + u32::from(*w) / 8 > var.bytes {
+            if var.kind != VarKind::Global
+                || var.owner.is_some()
+                || var.persistent
+                || !matches!(*w, 8 | 16 | 24 | 32)
+                || pl.off + u32::from(*w) / 8 > var.bytes
+            {
                 break;
             }
             if kept.hit(a + pl.off, u32::from(*w) / 8) {
@@ -8178,7 +8441,10 @@ fn names_of(it: &Item, label_no: &HashMap<String, usize>) -> Names {
     match it {
         Item::Call(t) => Names { call: label_no.get(t.as_str()).copied(), other: Vec::new() },
         Item::Br(_, t) | Item::SkipBr(_, t) => Names { call: None, other: label_no.get(t.as_str()).copied().into_iter().collect() },
-        Item::Ins(t) | Item::Raw(t) => Names { call: None, other: t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter_map(|tok| label_no.get(tok).copied()).collect() },
+        Item::Ins(t) | Item::Raw(t) => Names {
+            call: None,
+            other: t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter_map(|tok| label_no.get(tok).copied()).collect(),
+        },
         _ => Names::default(),
     }
 }
@@ -8233,10 +8499,14 @@ pub(crate) fn inline_single_calls(mut items: Vec<Item>, mut ranges: Vec<(String,
                 Item::Ins(t) => t.split_whitespace().next().map(str::to_string),
                 _ => None,
             };
-            let skips = |m: &str| matches!(m, "btfsc" | "btfss" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz" | "tstfsz" | "cpfseq" | "cpfsgt" | "cpfslt");
+            let skips = |m: &str| {
+                matches!(m, "btfsc" | "btfss" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz" | "tstfsz" | "cpfseq" | "cpfsgt" | "cpfslt")
+            };
             let tail = body.iter().rposition(|it| !matches!(it, Item::Comment(_) | Item::Fence));
             let skipped_retlw = body.iter().enumerate().any(|(k, it)| {
-                op(it).as_deref() == Some("retlw") && Some(k) != tail && body[..k].iter().rev().find(|b| !matches!(b, Item::Comment(_) | Item::Fence)).and_then(op).is_some_and(|m| skips(&m))
+                op(it).as_deref() == Some("retlw")
+                    && Some(k) != tail
+                    && body[..k].iter().rev().find(|b| !matches!(b, Item::Comment(_) | Item::Fence)).and_then(op).is_some_and(|m| skips(&m))
             });
             if skipped_retlw || body.iter().any(|it| op(it).as_deref() == Some("retfie")) {
                 continue;
@@ -8276,7 +8546,11 @@ pub(crate) fn inline_single_calls(mut items: Vec<Item>, mut ranges: Vec<(String,
                 inl.push(Item::Label(end));
             }
             // Drop the routine (and its heading comment), put the body at the call.
-            let from = if s > 0 && matches!(&items[s - 1], Item::Comment(t) if t.starts_with("Sub/Function ") || t.starts_with("helper ")) { s - 1 } else { s };
+            let from = if s > 0 && matches!(&items[s - 1], Item::Comment(t) if t.starts_with("Sub/Function ") || t.starts_with("helper ")) {
+                s - 1
+            } else {
+                s
+            };
             let c = calls[0];
             // The caller's line, put back once the routine's own lines end.
             let resume = items[..c].iter().rev().find_map(|it| match it {
@@ -8330,13 +8604,23 @@ pub fn generate(p: &Program, tgt: &Target) -> Generated {
         return crate::codegen16::generate(p, tgt);
     }
     let mut g = generate_base(p, tgt);
-    if !g.errors.is_empty() || !tgt.opt || tgt.keep_vars { return g; }
+    if !g.errors.is_empty() || !tgt.opt || tgt.keep_vars {
+        return g;
+    }
     let mut storage = None;
-    for pass in [crate::opt::without_dead_updates as fn(&Program, &Target) -> Option<Program>, crate::opt::compact_storage, crate::opt::without_array_clears, crate::opt::coalesce_copies, crate::opt::coalesce_params] {
+    for pass in [
+        crate::opt::without_dead_updates as fn(&Program, &Target) -> Option<Program>,
+        crate::opt::compact_storage,
+        crate::opt::without_array_clears,
+        crate::opt::coalesce_copies,
+        crate::opt::coalesce_params,
+    ] {
         if let Some(q) = pass(storage.as_ref().unwrap_or(p), tgt) {
             let candidate = generate_base(&q, tgt);
-            if candidate.errors.is_empty() && candidate.out.words <= g.out.words
-                && occupied_ram(&candidate, false) <= occupied_ram(&g, false) {
+            if candidate.errors.is_empty()
+                && candidate.out.words <= g.out.words
+                && occupied_ram(&candidate, false) <= occupied_ram(&g, false)
+            {
                 g = candidate;
                 storage = Some(q);
             }
@@ -8363,7 +8647,10 @@ fn generate_base(p: &Program, tgt: &Target) -> Generated {
 /// The image must fit the part's program memory, as `codegen16` checks for the enhanced mid-range (E-ROM).
 fn fits_flash(mut g: Generated, tgt: &Target) -> Generated {
     if g.errors.is_empty() && tgt.prog_bytes > 0 && g.out.words * 2 > tgt.prog_bytes {
-        g.errors.push((Span::default(), format!("the program needs {} bytes of program memory but the device has {}", g.out.words * 2, tgt.prog_bytes)));
+        g.errors.push((
+            Span::default(),
+            format!("the program needs {} bytes of program memory but the device has {}", g.out.words * 2, tgt.prog_bytes),
+        ));
     }
     g
 }
@@ -8377,9 +8664,18 @@ pub(crate) fn drop_idle(p: &Program, items: &[Item], objs: &[Obj], layout: &mut 
     // An array or structure may be reached by its address as a number, so only single values are dropped.
     let single = |i: usize| {
         let v = &p.vars[i];
-        matches!(v.kind, VarKind::Hidden | VarKind::Local) && matches!(v.ty, Ty::Int(..)) && v.bytes <= 4 && !v.volatile && !v.by_ref && !taken.contains(&i)
+        matches!(v.kind, VarKind::Hidden | VarKind::Local)
+            && matches!(v.ty, Ty::Int(..))
+            && v.bytes <= 4
+            && !v.volatile
+            && !v.by_ref
+            && !taken.contains(&i)
     };
-    let cand: Vec<usize> = (0..p.vars.len()).filter(|&i| single(i)).chain(first..first + routines).filter(|&i| layout.addr[i].is_some() && objs[i].bytes > 0).collect();
+    let cand: Vec<usize> = (0..p.vars.len())
+        .filter(|&i| single(i))
+        .chain(first..first + routines)
+        .filter(|&i| layout.addr[i].is_some() && objs[i].bytes > 0)
+        .collect();
     let names: HashSet<&str> = cand.iter().map(|&i| objs[i].name.as_str()).collect();
     let mut seen: HashSet<&str> = HashSet::default();
     note_symbols(items, &names, &mut seen);
@@ -8480,14 +8776,38 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
         let mut objs: Vec<Obj> = Vec::new();
         for (i, v) in p.vars.iter().enumerate() {
             let addressed = taken.contains(&i);
-            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: if idle.contains(&i) { 0 } else { uses[i] }, force_access: false, zero: true, owner: v.owner, addressed });
+            objs.push(Obj {
+                name: v.asm.clone(),
+                bytes: if uses[i] > 0 { v.bytes } else { 0 },
+                weight: if idle.contains(&i) { 0 } else { uses[i] },
+                force_access: false,
+                zero: true,
+                owner: v.owner,
+                addressed,
+            });
         }
         for r in 0..4 {
-            objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
+            objs.push(Obj {
+                name: format!("__{}", SCRATCH[r]),
+                bytes: scratch[r],
+                weight: u64::MAX,
+                force_access: true,
+                zero: false,
+                owner: None,
+                addressed: false,
+            });
         }
         for f in 0..=p.funcs.len() {
             let asm = if f < p.funcs.len() { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&(nvars + 4 + f)) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < p.funcs.len() { Some(f) } else { None }, addressed: false });
+            objs.push(Obj {
+                name: format!("{asm}__TMP"),
+                bytes: temps[f],
+                weight: if idle.contains(&(nvars + 4 + f)) { 0 } else { uses[nvars + 4 + f] },
+                force_access: false,
+                zero: false,
+                owner: if f < p.funcs.len() { Some(f) } else { None },
+                addressed: false,
+            });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
@@ -8503,7 +8823,15 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             (true, None) if grow => soft + 3,
             (true, None) => SOFT_LEVELS * (soft + 3),
         };
-        objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
+        objs.push(Obj {
+            name: "__SWSTK".into(),
+            bytes: sw_bytes,
+            weight: 0,
+            force_access: false,
+            zero: false,
+            owner: None,
+            addressed: false,
+        });
         let layout = match plan_layout(&objs, tgt, &indep, &p.reserved) {
             Ok(mut l) => {
                 if swret && grow {
@@ -8517,7 +8845,12 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             }
         };
         let (g2, items) = run_pass(p, tgt, Some(&layout), Some(&facts));
-        let grew = (0..4).any(|r| g2.scratch_max[r] > scratch[r]) || (0..temps.len()).any(|f| g2.temp_max[f] > temps[f]) || (0..nvars).any(|i| g2.uses[i] > 0 && uses[i] == 0) || (0..save_bytes.len()).any(|k| g2.save_max[k] > save_bytes[k]) || g2.soft_max > soft || (g2.swret_used && !swret);
+        let grew = (0..4).any(|r| g2.scratch_max[r] > scratch[r])
+            || (0..temps.len()).any(|f| g2.temp_max[f] > temps[f])
+            || (0..nvars).any(|i| g2.uses[i] > 0 && uses[i] == 0)
+            || (0..save_bytes.len()).any(|k| g2.save_max[k] > save_bytes[k])
+            || g2.soft_max > soft
+            || (g2.swret_used && !swret);
         if grew {
             for k in 0..save_bytes.len() {
                 save_bytes[k] = save_bytes[k].max(g2.save_max[k]);
@@ -8558,20 +8891,36 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     }
     let Some((objs, mut layout, items, helpers, stack_levels, ranges)) = result else {
         errors.push((Span::default(), "internal: data layout did not settle".into()));
-        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors, debug: Default::default() }, Vec::new(), HashSet::default());
+        return (
+            Generated {
+                out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] },
+                stack_levels: 0,
+                objs: vec![],
+                layout: Layout::default(),
+                errors,
+                debug: Default::default(),
+            },
+            Vec::new(),
+            HashSet::default(),
+        );
     };
     let items = if tgt.opt {
         let items = inline_single_calls(items, ranges);
         let mut plain: HashMap<String, (u32, u32)> = HashMap::default();
         for (i, o) in objs.iter().enumerate() {
-            if let Some(a) = layout.addr[i] && !(i < nvars && p.vars[i].volatile) {
+            if let Some(a) = layout.addr[i]
+                && !(i < nvars && p.vars[i].volatile)
+            {
                 let name = if i >= nvars && i < nvars + 4 { format!("__{}0", SCRATCH[i - nvars]) } else { o.name.clone() };
                 plain.insert(name, (a, o.bytes));
             }
         }
         let mut volatile: HashMap<String, (u32, u32)> = HashMap::default();
         for (i, o) in objs.iter().enumerate() {
-            if let Some(a) = layout.addr[i] && i < nvars && p.vars[i].volatile {
+            if let Some(a) = layout.addr[i]
+                && i < nvars
+                && p.vars[i].volatile
+            {
                 volatile.insert(o.name.clone(), (a, o.bytes));
             }
         }
@@ -8596,7 +8945,33 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
             }
             v
         });
-        crate::peephole::optimise(items, &crate::peephole::Env { plain, access: tgt.access, access_sfr: tgt.access_sfr, keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: p.isrs.is_empty(), speed: p.speed, closed_entries, volatile, held, results })
+        crate::peephole::optimise(
+            items,
+            &crate::peephole::Env {
+                plain,
+                access: tgt.access,
+                access_sfr: tgt.access_sfr,
+                keep_writes: tgt.keep_vars,
+                reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(),
+                byte_results: p
+                    .funcs
+                    .iter()
+                    .filter(|f| !f.reg)
+                    .filter_map(|f| {
+                        f.result
+                            .filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref)
+                            .map(|v| (f.asm.clone(), p.vars[v].asm.clone()))
+                    })
+                    .collect(),
+                shared,
+                zero_abs: p.isrs.is_empty(),
+                speed: p.speed,
+                closed_entries,
+                volatile,
+                held,
+                results,
+            },
+        )
     } else {
         items
     };
@@ -8624,14 +8999,26 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     let items = if below_64k && !(tgt.linked_modules && items.iter().any(|it| matches!(it, Item::Org(_)))) {
         let items = crate::peephole::narrow_highword(items);
         // (a table that ends at 0xFFFF would step the pointer to 0x10000)
-        if !tgt.linked_modules && !p.powerup && assemble(&items, 0).words * 2 < 0x10000 { crate::tables::clear_upper_once(items) } else { items }
+        if !tgt.linked_modules && !p.powerup && assemble(&items, 0).words * 2 < 0x10000 {
+            crate::tables::clear_upper_once(items)
+        } else {
+            items
+        }
     } else {
         items
     };
     // Variables with storage that no instruction mentions any more. (A shared row is given addresses, not names.)
     let mut unreferenced: Vec<String> = Vec::new();
     if tgt.opt {
-        let cand: Vec<usize> = (0..nvars).filter(|&i| layout.addr[i].is_some() && objs[i].bytes > 0 && p.vars[i].kind == VarKind::Global && !p.vars[i].volatile && !p.vars[i].by_ref).collect();
+        let cand: Vec<usize> = (0..nvars)
+            .filter(|&i| {
+                layout.addr[i].is_some()
+                    && objs[i].bytes > 0
+                    && p.vars[i].kind == VarKind::Global
+                    && !p.vars[i].volatile
+                    && !p.vars[i].by_ref
+            })
+            .collect();
         let names: HashSet<&str> = cand.iter().map(|&i| p.vars[i].asm.as_str()).collect();
         let mut seen: HashSet<&str> = HashSet::default();
         note_symbols(&items, &names, &mut seen);
@@ -8643,10 +9030,21 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
         .iter()
         .enumerate()
         .filter_map(|(i, o)| Some((i, o, layout.addr[i]?)))
-        .flat_map(|(i, o, a)| if i >= nvars && i < nvars + 4 { (0..o.bytes).map(|k| (format!("__{}{k}", SCRATCH[i - nvars]), a + k)).collect() } else { vec![(o.name.clone(), a)] })
+        .flat_map(|(i, o, a)| {
+            if i >= nvars && i < nvars + 4 {
+                (0..o.bytes).map(|k| (format!("__{}{k}", SCRATCH[i - nvars]), a + k)).collect()
+            } else {
+                vec![(o.name.clone(), a)]
+            }
+        })
         .collect();
     let ram_addr = |o: &str| operand_addr(o, &ram_at).filter(|_| !o.starts_with(|c: char| c.is_ascii_digit()));
-    let ram = crate::outline::rows::Ram { core: crate::outline::Core::Pic18, addr: &ram_addr, copy: if tgt.sfr.get("POSTINC0").is_some_and(|&a| a >= MOVFF_REACH) { "movffl" } else { "movff" }, outside: tgt.linked_modules };
+    let ram = crate::outline::rows::Ram {
+        core: crate::outline::Core::Pic18,
+        addr: &ram_addr,
+        copy: if tgt.sfr.get("POSTINC0").is_some_and(|&a| a >= MOVFF_REACH) { "movffl" } else { "movff" },
+        outside: tgt.linked_modules,
+    };
     let share = |items: &[Item]| {
         if !tgt.opt || p.speed {
             return items.to_vec();
@@ -8687,7 +9085,12 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     // Pointers of one byte (`Program::flash_pool`): the tables are one block that must not cross a 256-byte page.
     let items = if p.flash_pool {
         let first = p.flash.iter().find(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.asm.clone());
-        let size: u32 = p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.bytes.len() as u32 + (f.bytes.len() as u32 & 1)).sum();
+        let size: u32 = p
+            .flash
+            .iter()
+            .filter(|f| f.alias.is_none() && !f.bytes.is_empty())
+            .map(|f| f.bytes.len() as u32 + (f.bytes.len() as u32 & 1))
+            .sum();
         let at = first.as_ref().and_then(|l| items.iter().position(|it| matches!(it, Item::Label(n) if n == l)));
         match (first, at) {
             (Some(l), Some(i)) => {
@@ -8752,7 +9155,11 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
                 }
                 continue;
             }
-            let note = if i < nvars { format!("  ; {} ({} byte{})", p.vars[i].name, o.bytes, if o.bytes == 1 { "" } else { "s" }) } else { String::new() };
+            let note = if i < nvars {
+                format!("  ; {} ({} byte{})", p.vars[i].name, o.bytes, if o.bytes == 1 { "" } else { "s" })
+            } else {
+                String::new()
+            };
             text.push_str(&format!("{} equ 0x{:03X}{}\n", o.name, a, note));
         }
     }
@@ -8801,7 +9208,12 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
     }
     // String literals and constant tables (fonts, `Const` arrays, the string-literal image) follow the code:
     // one entry, so their bytes are not counted in the routine placed just before them.
-    let data_at = ["__STR0", INIT_TABLE].map(String::from).into_iter().chain(p.flash.iter().map(|f| f.asm.clone())).filter_map(|l| asmd.labels.get(&l).copied()).min();
+    let data_at = ["__STR0", INIT_TABLE]
+        .map(String::from)
+        .into_iter()
+        .chain(p.flash.iter().map(|f| f.asm.clone()))
+        .filter_map(|l| asmd.labels.get(&l).copied())
+        .min();
     if let Some(a) = data_at {
         starts.push(("(string literals and constant tables)".into(), a));
     }
@@ -8846,7 +9258,8 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
         }
         // `main` is called once, so it is usually inlined into the start-up code: it is then what runs from `__reset` to
         // `__halt`, and its locals are its own there.
-        if let (Some(m), Some(&low), Some(&halt)) = (p.funcs.iter().position(|f| f.name == "main"), asmd.labels.get("__reset"), asmd.labels.get("__halt"))
+        if let (Some(m), Some(&low), Some(&halt)) =
+            (p.funcs.iter().position(|f| f.name == "main"), asmd.labels.get("__reset"), asmd.labels.get("__halt"))
             && scope_of[m].is_none()
         {
             scope_of[m] = Some(debug.funcs.len());
@@ -8874,10 +9287,22 @@ fn generate_laid(p: &Program, tgt: &Target, idle: &HashSet<usize>) -> (Generated
                     }
                 },
             };
-            debug.vars.push(crate::dwarf::DVar { name, ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
+            debug.vars.push(crate::dwarf::DVar {
+                name,
+                ctype: v.ctype.clone(),
+                ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() },
+                bytes: v.bytes,
+                addr,
+                scope,
+                param: matches!(v.kind, VarKind::Param),
+            });
         }
     }
-    (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, unreferenced, idle_found)
+    (
+        Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug },
+        unreferenced,
+        idle_found,
+    )
 }
 
 #[cfg(test)]
@@ -8904,7 +9329,8 @@ mod tests {
 
     #[test]
     fn movff_becomes_movffl_only_beyond_4096() {
-        let at: HashMap<String, u32> = [("NEAR".to_string(), 0x0FFF), ("FAR".to_string(), 0x1000), ("WIDE".to_string(), 0x14FF)].into_iter().collect();
+        let at: HashMap<String, u32> =
+            [("NEAR".to_string(), 0x0FFF), ("FAR".to_string(), 0x1000), ("WIDE".to_string(), 0x14FF)].into_iter().collect();
         let run = |t: &str| match widen_movff(vec![Item::Ins(t.into())], &at).remove(0) {
             Item::Ins(s) => s,
             _ => unreachable!(),
@@ -8926,9 +9352,21 @@ mod tests {
     /// element 0 (`place_mem` has no index, so they go through `store`).
     #[test]
     fn indexed_add_and_clear_use_the_index() {
-        use crate::types::{Ty, BYTE, WORD};
+        use crate::types::{BYTE, Ty, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false, static_in: None, ctype: None,
+            asm: name.into(),
+            name: name.into(),
+            ty,
+            bytes,
+            kind: VarKind::Global,
+            owner: None,
+            init: None,
+            by_ref: false,
+            volatile: i == 2,
+            persistent: false,
+            even: false,
+            static_in: None,
+            ctype: None,
         };
         let idx = Ex::new(ExK::Load(Place { base: Base::Var(1), off: 0, bit: None, idx: None, dbit: None, ty: BYTE }), 16, false);
         let elem = |ty: Ty| Place { base: Base::Var(0), off: 0, bit: None, idx: Some(Box::new(idx.clone())), dbit: None, ty };
@@ -8940,23 +9378,82 @@ mod tests {
             s(St::Clear(elem(BYTE))),
             s(St::Assign(sink, Ex::new(ExK::Load(elem(WORD)), 16, false))),
         ];
-        let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { exported: Default::default(), reserved: Vec::new(), has_int24: false, odd_elems: false, core_pointers: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
+        let main = Func {
+            asm: "main".into(),
+            name: "main".into(),
+            params: vec![],
+            result: None,
+            body,
+            span: Default::default(),
+            reg: false,
+            no_inline: true,
+        };
+        let p = Program {
+            exported: Default::default(),
+            reserved: Vec::new(),
+            has_int24: false,
+            odd_elems: false,
+            core_pointers: false,
+            flash_small: false,
+            narrowed: Vec::new(),
+            flash_pool: false,
+            seek_sum: false,
+            structs: Default::default(),
             vars: vec![var(0, "ARR", Ty::Array(Box::new(BYTE), 8), 8), var(1, "I", BYTE, 1), var(2, "SINK", WORD, 2)],
-            funcs: vec![], flash: vec![], fixed: vec![], powerup: false, main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
-            isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
+            funcs: vec![],
+            flash: vec![],
+            fixed: vec![],
+            powerup: false,
+            main,
+            label_names: vec![],
+            device: String::new(),
+            clock_mhz: 64.0,
+            config: vec![],
+            edata: vec![],
+            isrs: vec![],
+            ivt: vec![],
+            n_saves: 0,
+            isr_shadow: true,
+            isr_callees: false,
+            fetch_nop: true,
+            speed: false,
+        };
         for opt in [false, true] {
-            let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,
-                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt, keep_vars: true, debug_files: vec![], pic16: None, dspic: None };
+            let tgt = Target {
+                ram: vec![(0x100, 0x400)],
+                access: (0, 0x60),
+                access_sfr: (0xf60, 0x1000),
+                sfr: Default::default(),
+                hw_context: false,
+                ipen: None,
+                prog_bytes: 0x8000,
+                data_top: 0x1000,
+                hw_stack: 31,
+                soft_stack: None,
+                linked_modules: false,
+                stkovf: None,
+                opt,
+                keep_vars: true,
+                debug_files: vec![],
+                pic16: None,
+                dspic: None,
+            };
             let g = generate(&p, &tgt);
             assert!(g.errors.is_empty(), "opt={opt}: {:?}", g.errors);
             let text = &g.out.text;
             // The element is reached through FSR0; a direct `ARR` operand would be element 0.
-            let direct: Vec<&str> = text.lines().filter(|l| {
-                let t = l.split(';').next().unwrap_or("").trim();
-                (t.starts_with("incf") || t.starts_with("addwf") || t.starts_with("addwfc") || t.starts_with("clrf") || t.starts_with("infsnz"))
-                    && t.contains("ARR")
-            }).collect();
+            let direct: Vec<&str> = text
+                .lines()
+                .filter(|l| {
+                    let t = l.split(';').next().unwrap_or("").trim();
+                    (t.starts_with("incf")
+                        || t.starts_with("addwf")
+                        || t.starts_with("addwfc")
+                        || t.starts_with("clrf")
+                        || t.starts_with("infsnz"))
+                        && t.contains("ARR")
+                })
+                .collect();
             assert!(direct.is_empty(), "opt={opt}: element 0 updated directly: {direct:?}\n{text}");
         }
     }
@@ -8967,7 +9464,19 @@ mod tests {
     fn every_ram_object_is_global_with_or_without_debug_files() {
         use crate::types::{Ty, WORD};
         let var = |i: usize, name: &str, ty: Ty, bytes: u32| Var {
-            asm: name.into(), name: name.into(), ty, bytes, kind: VarKind::Global, owner: None, init: None, by_ref: false, volatile: i == 2, persistent: false, even: false, static_in: None, ctype: None,
+            asm: name.into(),
+            name: name.into(),
+            ty,
+            bytes,
+            kind: VarKind::Global,
+            owner: None,
+            init: None,
+            by_ref: false,
+            volatile: i == 2,
+            persistent: false,
+            even: false,
+            static_in: None,
+            ctype: None,
         };
         let s = |st: St| S { st, span: Default::default() };
         let one = |v: usize, ty: Ty| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty };
@@ -8976,21 +9485,79 @@ mod tests {
         // (A * B) + (B * A) * A: the first product is kept in a temporary while the second is made
         let sum = bin(BinKind::Add, bin(BinKind::Mul, ld(0), ld(1)), bin(BinKind::Mul, bin(BinKind::Mul, ld(1), ld(0)), ld(0)));
         let body = vec![s(St::Assign(one(2, WORD), sum))];
-        let main = Func { asm: "main".into(), name: "main".into(), params: vec![], result: None, body, span: Default::default(), reg: false, no_inline: true };
-        let p = Program { exported: Default::default(), reserved: Vec::new(), has_int24: false, odd_elems: false, core_pointers: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
+        let main = Func {
+            asm: "main".into(),
+            name: "main".into(),
+            params: vec![],
+            result: None,
+            body,
+            span: Default::default(),
+            reg: false,
+            no_inline: true,
+        };
+        let p = Program {
+            exported: Default::default(),
+            reserved: Vec::new(),
+            has_int24: false,
+            odd_elems: false,
+            core_pointers: false,
+            flash_small: false,
+            narrowed: Vec::new(),
+            flash_pool: false,
+            seek_sum: false,
+            structs: Default::default(),
             vars: vec![var(0, "A", WORD, 2), var(1, "B", WORD, 2), var(2, "SINK", WORD, 2)],
-            funcs: vec![], flash: vec![], fixed: vec![], powerup: false, main, label_names: vec![], device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![],
-            isrs: vec![], ivt: vec![], n_saves: 0, isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false };
+            funcs: vec![],
+            flash: vec![],
+            fixed: vec![],
+            powerup: false,
+            main,
+            label_names: vec![],
+            device: String::new(),
+            clock_mhz: 64.0,
+            config: vec![],
+            edata: vec![],
+            isrs: vec![],
+            ivt: vec![],
+            n_saves: 0,
+            isr_shadow: true,
+            isr_callees: false,
+            fetch_nop: true,
+            speed: false,
+        };
         for debug in [false, true] {
-            let tgt = Target { ram: vec![(0x100, 0x400)], access: (0, 0x60), access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false,
-                ipen: None, prog_bytes: 0x8000, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt: false, keep_vars: true,
-                debug_files: if debug { vec!["t.c".into()] } else { vec![] }, pic16: None, dspic: None };
+            let tgt = Target {
+                ram: vec![(0x100, 0x400)],
+                access: (0, 0x60),
+                access_sfr: (0xf60, 0x1000),
+                sfr: Default::default(),
+                hw_context: false,
+                ipen: None,
+                prog_bytes: 0x8000,
+                data_top: 0x1000,
+                hw_stack: 31,
+                soft_stack: None,
+                linked_modules: false,
+                stkovf: None,
+                opt: false,
+                keep_vars: true,
+                debug_files: if debug { vec!["t.c".into()] } else { vec![] },
+                pic16: None,
+                dspic: None,
+            };
             let g = generate(&p, &tgt);
             assert!(g.errors.is_empty(), "debug={debug}: {:?}", g.errors);
             let text = &g.out.text;
             let globals: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("GLOBAL ")).flat_map(|l| l.split(", ")).collect();
-            let defined: Vec<&str> = text.lines().filter_map(|l| l.split_once(" equ ").map(|(n, _)| n)).filter(|n| !n.starts_with("__A") && !n.starts_with("__B") && !n.starts_with("__C") && !n.starts_with("__D")).collect();
-            assert!(defined.iter().any(|n| !["A", "B", "SINK"].contains(n)), "debug={debug}: no object of the compiler's own: {defined:?}\n{text}");
+            let defined: Vec<&str> = text
+                .lines()
+                .filter_map(|l| l.split_once(" equ ").map(|(n, _)| n))
+                .filter(|n| !n.starts_with("__A") && !n.starts_with("__B") && !n.starts_with("__C") && !n.starts_with("__D"))
+                .collect();
+            assert!(
+                defined.iter().any(|n| !["A", "B", "SINK"].contains(n)),
+                "debug={debug}: no object of the compiler's own: {defined:?}\n{text}"
+            );
             for n in defined {
                 assert!(globals.contains(&n), "debug={debug}: {n} is not global\n{text}");
             }

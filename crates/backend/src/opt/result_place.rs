@@ -95,7 +95,8 @@ pub fn results_in_place(p: &mut Program) {
     for i in 0..=main {
         collect_asm(if i == main { &p.main.body } else { &p.funcs[i].body }, &mut lines);
     }
-    let words: HashSet<String> = lines.iter().flat_map(|l| l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).map(str::to_string).collect();
+    let words: HashSet<String> =
+        lines.iter().flat_map(|l| l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))).map(str::to_string).collect();
     for f in 0..main {
         let Some(rv) = p.funcs[f].result else { continue };
         let Some(into) = sites.into.get(&f) else { continue };

@@ -95,7 +95,10 @@ pub fn drop_index_carry(items: &[Item]) -> Option<(Vec<Item>, Vec<String>)> {
     let mut gone = vec![false; items.len()];
     for i in 0..items.len() {
         let Some(sym) = text(items.get(i)).and_then(|t| t.strip_prefix("movlw high(")).and_then(|t| t.strip_suffix(')')) else { continue };
-        if text(items.get(i + 1)) != Some("movwf TBLPTRH, c") || text(items.get(i + 2)) != Some("movlw 0") || text(items.get(i + 3)) != Some("addwfc TBLPTRH, f, c") {
+        if text(items.get(i + 1)) != Some("movwf TBLPTRH, c")
+            || text(items.get(i + 2)) != Some("movlw 0")
+            || text(items.get(i + 3)) != Some("addwfc TBLPTRH, f, c")
+        {
             continue;
         }
         // The upper byte takes no carry either, and the zero left in W is not used.
@@ -130,7 +133,12 @@ pub fn drop_index_carry16(items: &[Item]) -> Option<(Vec<Item>, Vec<String>)> {
         let bare = |t: &str| t.chars().filter(|c| !matches!(c, '(' | ')' | ' ')).collect::<String>();
         let Some(low) = text(items.get(i)).map(bare).and_then(|t| t.strip_prefix("addlwlow").map(str::to_string)) else { continue };
         let is = |k: usize, want: &str| text(items.get(i + k)).is_some_and(|t| bare(t) == want);
-        if !is(1, "movwfFSR0L") || !is(2, &format!("movlwhigh{low}|0x80")) || !is(3, "btfscSTATUS,0") || !is(4, &format!("movlwhigh{low}+1|0x80")) || !is(5, "movwfFSR0H") {
+        if !is(1, "movwfFSR0L")
+            || !is(2, &format!("movlwhigh{low}|0x80"))
+            || !is(3, "btfscSTATUS,0")
+            || !is(4, &format!("movlwhigh{low}+1|0x80"))
+            || !is(5, "movwfFSR0H")
+        {
             continue;
         }
         let (label, off) = low.split_once('+').unwrap_or((&low, "0"));
@@ -151,7 +159,11 @@ pub fn drop_index_carry16(items: &[Item]) -> Option<(Vec<Item>, Vec<String>)> {
 }
 
 /// [`in_page`] for the enhanced mid-range core; `labels` gives the word addresses of an image as it is really built (with its paging).
-pub fn in_page16(mut items: Vec<Item>, need: &[String], labels: &dyn Fn(&[Item]) -> crate::fxhash::HashMap<String, u32>) -> Option<Vec<Item>> {
+pub fn in_page16(
+    mut items: Vec<Item>,
+    need: &[String],
+    labels: &dyn Fn(&[Item]) -> crate::fxhash::HashMap<String, u32>,
+) -> Option<Vec<Item>> {
     for _ in 0..=need.len() {
         let at = labels(&items);
         let mut crossing: Option<(usize, usize)> = None;
@@ -193,7 +205,20 @@ mod tests {
         Item::Ins(Ins::new(t.into()))
     }
     fn seek(sym: &str) -> Vec<Item> {
-        [format!("addlw low({sym})"), "movwf TBLPTRL, c".into(), format!("movlw high({sym})"), "movwf TBLPTRH, c".into(), "movlw 0".into(), "addwfc TBLPTRH, f, c".into(), "clrf TBLPTRU, c".into(), "tblrd*+".into(), "movf TABLAT, w, c".into()].iter().map(|t| ins(t)).collect()
+        [
+            format!("addlw low({sym})"),
+            "movwf TBLPTRL, c".into(),
+            format!("movlw high({sym})"),
+            "movwf TBLPTRH, c".into(),
+            "movlw 0".into(),
+            "addwfc TBLPTRH, f, c".into(),
+            "clrf TBLPTRU, c".into(),
+            "tblrd*+".into(),
+            "movf TABLAT, w, c".into(),
+        ]
+        .iter()
+        .map(|t| ins(t))
+        .collect()
     }
     fn count(v: &[Item], what: &str) -> usize {
         v.iter().filter(|it| text(Some(it)).is_some_and(|t| t.contains(what))).count()
@@ -231,7 +256,14 @@ mod tests {
         v.push(ins("movff __ISV0+1, TBLPTRH"));
         v.push(Item::Raw("nop".into()));
         assert_eq!(count(&clear_upper_once(v.clone()), "TBLPTRU"), 1);
-        for other in [ins("movwf TBLPTRU, c"), ins("movff C_x, TBLPTRU"), Item::Raw("movwf TBLPTRU, c".into()), Item::Raw("movwf 0xF8, c".into()), Item::Raw("tblrd*+".into()), ins("movff C_p+1, TBLPTRH")] {
+        for other in [
+            ins("movwf TBLPTRU, c"),
+            ins("movff C_x, TBLPTRU"),
+            Item::Raw("movwf TBLPTRU, c".into()),
+            Item::Raw("movwf 0xF8, c".into()),
+            Item::Raw("tblrd*+".into()),
+            ins("movff C_p+1, TBLPTRH"),
+        ] {
             let mut w = v.clone();
             w.push(other);
             assert_eq!(count(&clear_upper_once(w), "clrf TBLPTRU"), 2);

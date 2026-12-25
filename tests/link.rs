@@ -45,12 +45,7 @@ fn rejects(files: &[&str], code: &str) -> String {
     let mut report = String::new();
     for order in [files.to_vec(), reversed] {
         let o = build(&order);
-        assert!(
-            o.program.is_none() && o.codes.contains(&code),
-            "expected {code} for:\n{order:#?}\ngot {:?}\n{}",
-            o.codes,
-            o.report
-        );
+        assert!(o.program.is_none() && o.codes.contains(&code), "expected {code} for:\n{order:#?}\ngot {:?}\n{}", o.codes, o.report);
         report = o.report;
     }
     report
@@ -69,10 +64,7 @@ fn a_block_extern_behind_a_file_scope_name() {
 
 #[test]
 fn what_the_files_share() {
-    accepts(&[
-        "int f(void); extern int x; int main(void) { return f() + x; }",
-        "int x = 1; int f(void) { return x; }",
-    ]);
+    accepts(&["int f(void); extern int x; int main(void) { return f() + x; }", "int x = 1; int f(void) { return x; }"]);
     // each file has its own `static` names, tags and typedefs
     accepts(&[
         "typedef int t; struct s { t a; }; static int v = 1; static int f(void) { return v; } int g(void); int main(void) { return f() + g(); }",
@@ -86,19 +78,10 @@ fn what_the_files_share() {
     // declared and not defined is fine while nothing uses it; `sizeof` is not a use
     accepts(&["extern int a; extern const int b[4]; void c(void); int main(void) { return sizeof a + sizeof b; }"]);
     // a tentative definition and `extern` declarations of an array of unknown size
-    accepts(&[
-        "extern int a[]; int main(void) { return a[1]; }",
-        "extern int a[]; int a[4];",
-    ]);
+    accepts(&["extern int a[]; int main(void) { return a[1]; }", "extern int a[]; int a[4];"]);
     // an old-style declaration beside the prototype of another file
-    accepts(&[
-        "void f(); int main(void) { f(); return 0; }",
-        "void f(void) { }",
-    ]);
-    accepts(&[
-        "void f(int); int main(void) { f(1); return 0; }",
-        "void f(); void f(int x) { (void)x; }",
-    ]);
+    accepts(&["void f(); int main(void) { f(); return 0; }", "void f(void) { }"]);
+    accepts(&["void f(int); int main(void) { f(1); return 0; }", "void f(); void f(int x) { (void)x; }"]);
     // the headers' own routines and data are the program's, once
     let o = accepts(&[
         "#include <stdlib.h>\nint g(void); int main(void) { srand(1); return rand() + g(); }",
@@ -108,10 +91,7 @@ fn what_the_files_share() {
     assert_eq!(p.funcs.iter().filter(|f| f.name == "rand").count(), 1);
     assert_eq!(p.vars.iter().filter(|v| v.name == "__rand_state").count(), 1);
     // a `const` table is in program memory also when a file that only declares it comes first
-    let o = accepts(&[
-        "extern const char t[]; int main(void) { return t[1]; }",
-        "const char t[] = { 1, 2, 3 };",
-    ]);
+    let o = accepts(&["extern const char t[]; int main(void) { return t[1]; }", "const char t[] = { 1, 2, 3 };"]);
     let p = o.program.unwrap();
     assert!(p.flash.iter().any(|f| f.asm == "C_t" && f.bytes == [1, 2, 3]));
     assert!(p.vars.iter().all(|v| v.name != "t"));
@@ -235,10 +215,7 @@ fn declarations_that_disagree() {
         let main = format!("{a} int main(void) {{ return 0; }}");
         rejects(&[&main, b], "E-REDECL");
     }
-    rejects(
-        &["void f(int); int main(void) { return 0; }", "void f(); void f(long x) { }"],
-        "E-REDECL",
-    );
+    rejects(&["void f(int); int main(void) { return 0; }", "void f(); void f(long x) { }"], "E-REDECL");
 }
 
 #[test]

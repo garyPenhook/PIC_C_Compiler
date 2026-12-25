@@ -147,7 +147,13 @@ fn device_symbols(dev: &Device) -> HashMap<String, u32> {
         let fields = s.fields.iter().chain(s.legacy.iter()).chain(s.views.iter().flat_map(|v| v.fields.iter()));
         for f in fields {
             let mask = ((1u32 << f.width) - 1) << f.pos;
-            for (suffix, value) in [("POSN", u32::from(f.pos)), ("POSITION", u32::from(f.pos)), ("SIZE", u32::from(f.width)), ("LENGTH", u32::from(f.width)), ("MASK", mask)] {
+            for (suffix, value) in [
+                ("POSN", u32::from(f.pos)),
+                ("POSITION", u32::from(f.pos)),
+                ("SIZE", u32::from(f.width)),
+                ("LENGTH", u32::from(f.width)),
+                ("MASK", mask),
+            ] {
                 m.entry(format!("{}_{}_{suffix}", s.name, f.name)).or_insert(value);
             }
         }
@@ -256,8 +262,10 @@ struct Expr<'a, 'b> {
 }
 
 const PRODUCT: &[&str] = &["*", "/", "mod"];
-const OPERATORS: &[&str] =
-    &["+", "-", "*", "/", "mod", "<<", ">>", "<=", ">=", "<>", "=", "<", ">", "eq", "ne", "le", "ge", "lt", "gt", "shl", "shr", "and", "&", "|", "^"];
+const OPERATORS: &[&str] = &[
+    "+", "-", "*", "/", "mod", "<<", ">>", "<=", ">=", "<>", "=", "<", ">", "eq", "ne", "le", "ge", "lt", "gt", "shl", "shr", "and", "&",
+    "|", "^",
+];
 
 impl<'a, 'b> Expr<'a, 'b> {
     /// Takes `op` when it comes next; a word operator or keyword in either case.
@@ -760,7 +768,10 @@ impl<'a> Asm<'a> {
             Some(t) => {
                 let a = self.flag(t, here, &[("a", 0), ("c", 0), ("b", 1)])?;
                 if a == 0 && !self.reaches(addr, file) {
-                    let what = format!("'{file}' is at {addr:#05x}, which is not in the access bank: the instruction uses {:#05x}", self.access_address(addr));
+                    let what = format!(
+                        "'{file}' is at {addr:#05x}, which is not in the access bank: the instruction uses {:#05x}",
+                        self.access_address(addr)
+                    );
                     self.warnings.borrow_mut().push((self.unit.get(), self.origin.get(), what));
                 }
                 Ok(a)
@@ -792,14 +803,26 @@ impl<'a> Asm<'a> {
     fn instruction(&self, l: &Line, m: &str, base: u32) -> Result<Vec<u16>, String> {
         let pic16 = self.part.pic16();
         // `bsf LATA0` is `bsf BANKMASK(LATA), 0, a`
-        let bit = matches!(if pic16 { mid(m) } else { None }, Some(Mid::Fb(_))) || matches!(if pic16 { None } else { kind(m) }, Some(Kind::Fba(_)));
-        if bit && l.operands.len() == 1 && let Some(&(addr, pos)) = self.part.bits.get(l.operands[0]) {
+        let bit = matches!(if pic16 { mid(m) } else { None }, Some(Mid::Fb(_)))
+            || matches!(if pic16 { None } else { kind(m) }, Some(Kind::Fba(_)));
+        if bit
+            && l.operands.len() == 1
+            && let Some(&(addr, pos)) = self.part.bits.get(l.operands[0])
+        {
             let (file, pos) = (addr.to_string(), pos.to_string());
             let mut operands = vec![file.as_str(), pos.as_str()];
             if !pic16 {
                 operands.push(if self.part.in_access(addr) { "a" } else { "b" });
             }
-            let full = Line { origin: l.origin, unit: l.unit, section: l.section, addr: l.addr, statement: l.statement, mnemonic: m.to_string(), operands };
+            let full = Line {
+                origin: l.origin,
+                unit: l.unit,
+                section: l.section,
+                addr: l.addr,
+                statement: l.statement,
+                mnemonic: m.to_string(),
+                operands,
+            };
             return self.instruction(&full, m, base);
         }
         if pseudo(m, pic16, self.part.paged).is_none() {
@@ -1144,7 +1167,8 @@ impl Section<'_> {
 /// The sections `<xc.inc>` declares, in its order, as `(name, class, data, reloc, delta)`.
 fn predefined<'a>(dev: &Device, names: &'a [String], pic16: bool) -> Vec<(&'a str, &'a str, bool, u32, u32)> {
     let delta = if pic16 { 2 } else { 1 };
-    let mut out: Vec<(&str, &str, bool, u32, u32)> = vec![if pic16 { ("udata_shr", "COMMON", true, 1, 1) } else { ("udata_acs", "COMRAM", true, 1, 1) }];
+    let mut out: Vec<(&str, &str, bool, u32, u32)> =
+        vec![if pic16 { ("udata_shr", "COMMON", true, 1, 1) } else { ("udata_acs", "COMRAM", true, 1, 1) }];
     let banks: Vec<(&str, &str, bool, u32, u32)> = names
         .iter()
         .enumerate()
@@ -1220,7 +1244,17 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
     let mut files: Vec<String> = vec![String::new()];
     let mut expanded: Vec<Vec<Source>> = Vec::new();
     {
-        let constants = Asm { part: Part::of(dev), units: vec![], exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device: device.clone(), origin: Cell::new(Origin { file: 0, line: 0, at: 0 }), warnings: RefCell::default() };
+        let constants = Asm {
+            part: Part::of(dev),
+            units: vec![],
+            exports: HashMap::new(),
+            unit: Cell::new(0),
+            statement: Cell::new(0),
+            floating: Cell::new(false),
+            device: device.clone(),
+            origin: Cell::new(Origin { file: 0, line: 0, at: 0 }),
+            warnings: RefCell::default(),
+        };
         let eval = |text: &str| {
             constants.floating.set(false);
             let v = constants.eval(text, 0)?;
@@ -1253,7 +1287,17 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
         }
     }
 
-    let mut asm = Asm { part, units: expanded.iter().map(|_| Unit::default()).collect(), exports: HashMap::new(), unit: Cell::new(0), statement: Cell::new(0), floating: Cell::new(false), device, origin: Cell::new(Origin { file: 0, line: 0, at: 0 }), warnings: RefCell::default() };
+    let mut asm = Asm {
+        part,
+        units: expanded.iter().map(|_| Unit::default()).collect(),
+        exports: HashMap::new(),
+        unit: Cell::new(0),
+        statement: Cell::new(0),
+        floating: Cell::new(false),
+        device,
+        origin: Cell::new(Origin { file: 0, line: 0, at: 0 }),
+        warnings: RefCell::default(),
+    };
     let banks = bank_sections(dev);
     let predefined = predefined(dev, &banks, pic16);
     let mut sections: Vec<Section> = Vec::new();
@@ -1269,7 +1313,19 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
         asm.unit.set(unit);
         let first = sections.len();
         sections.extend(predefined.iter().map(|&(name, class, data, reloc, delta)| Section {
-            name, unit, class, absolute: false, data, reloc, delta, here: 0, end: 0, used: vec![], base: 0, pads: vec![], overlaid: false,
+            name,
+            unit,
+            class,
+            absolute: false,
+            data,
+            reloc,
+            delta,
+            here: 0,
+            end: 0,
+            used: vec![],
+            base: 0,
+            pads: vec![],
+            overlaid: false,
         }));
         let mut current: Option<usize> = None;
         let mut defined: HashSet<&str> = HashSet::new();
@@ -1344,12 +1400,15 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                                 }
                             }
                         }
-                        _ => error!("the built-in assembler takes 'DABS space, address, bytes [, name]' for data memory (space 1){}", if pic16 { "" } else { " and program memory (space 0)" }),
+                        _ => error!(
+                            "the built-in assembler takes 'DABS space, address, bytes [, name]' for data memory (space 1){}",
+                            if pic16 { "" } else { " and program memory (space 0)" }
+                        ),
                     }
                 }
                 // `line` and `file` change only what `pic-as` says in its debug information
-                "line" | "file" | "end" | "signat" | "callstack" | "list" | "nolist" | "title" | "subtitle" | "page" | "pagelen" | "pagewidth" | "asmopt" | "opt"
-                | "expand" | "noexpand" | "cond" | "nocond" | "processor" | "errorlevel" => {}
+                "line" | "file" | "end" | "signat" | "callstack" | "list" | "nolist" | "title" | "subtitle" | "page" | "pagelen"
+                | "pagewidth" | "asmopt" | "opt" | "expand" | "noexpand" | "cond" | "nocond" | "processor" | "errorlevel" => {}
                 "error" => error!("{rest}"),
                 "global" | "extrn" | "public" => asm.units[unit].globals.extend(name_list(rest)),
                 "config" => match rest.split_once('=') {
@@ -1361,7 +1420,21 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                     let name = flags.next().unwrap_or("");
                     let s = sections[first..].iter().position(|s| s.name == name).map_or_else(
                         || {
-                            sections.push(Section { name, unit, class: "", absolute: false, data: false, reloc: 1, delta: 1, here: 0, end: 0, used: vec![], base: 0, pads: vec![], overlaid: false });
+                            sections.push(Section {
+                                name,
+                                unit,
+                                class: "",
+                                absolute: false,
+                                data: false,
+                                reloc: 1,
+                                delta: 1,
+                                here: 0,
+                                end: 0,
+                                used: vec![],
+                                base: 0,
+                                pads: vec![],
+                                overlaid: false,
+                            });
                             sections.len() - 1
                         },
                         |k| first + k,
@@ -1378,9 +1451,12 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                             "delta" => sections[s].delta = number().unwrap_or(1),
                             // the order `pic-as` then places in is not one rule that has been worked out, and on the PIC16
                             // it decides the page
-                            "with" => error!("the built-in assembler does not have the PSECT flag 'with': --pic-as PATH assembles with pic-as, which does"),
+                            "with" => error!(
+                                "the built-in assembler does not have the PSECT flag 'with': --pic-as PATH assembles with pic-as, which does"
+                            ),
                             "ovrld" => sections[s].overlaid = true,
-                            "global" | "local" | "noexec" | "merge" | "keep" | "pure" | "note" | "optim" | "inline" | "split" | "lowdata" | "size" => {}
+                            "global" | "local" | "noexec" | "merge" | "keep" | "pure" | "note" | "optim" | "inline" | "split"
+                            | "lowdata" | "size" => {}
                             _ => error!("the built-in assembler does not have the PSECT flag '{flag}'"),
                         }
                     }
@@ -1430,7 +1506,13 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                             // a word is two bytes on the PIC18, one address on the PIC16; a double word is four bytes
                             let size = count as u32
                                 * match lower.as_str() {
-                                    "ddw" => if pic16 { 2 } else { 4 },
+                                    "ddw" => {
+                                        if pic16 {
+                                            2
+                                        } else {
+                                            4
+                                        }
+                                    }
                                     "dw" if !pic16 => 2,
                                     _ => 1,
                                 };
@@ -1439,8 +1521,10 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                         }
                         _ => {
                             // `tblrd *+` is one mnemonic
-                            let (mnemonic, rest) = if lower == "tblrd" || lower == "tblwt" { (lower + &rest.replace(' ', ""), "") } else { (lower, rest) };
-                            let size = pseudo(&mnemonic, pic16, asm.part.paged).or_else(|| if pic16 { mid(&mnemonic).map(|_| 1) } else { kind(&mnemonic).map(size_of) });
+                            let (mnemonic, rest) =
+                                if lower == "tblrd" || lower == "tblwt" { (lower + &rest.replace(' ', ""), "") } else { (lower, rest) };
+                            let size = pseudo(&mnemonic, pic16, asm.part.paged)
+                                .or_else(|| if pic16 { mid(&mnemonic).map(|_| 1) } else { kind(&mnemonic).map(size_of) });
                             match size {
                                 Some(size) => push(&mut sections, mnemonic, split_operands(rest), size),
                                 None => error!("the built-in assembler does not know '{line}'"),
@@ -1527,17 +1611,32 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
         if !s.absolute && !pinned[k] && (s.end > 0 || moving.iter().any(|m| m.1 == k)) {
             let at = lines.iter().find(|l| l.section == k).map_or(Origin { file: 0, line: 0, at: 0 }, |l| l.origin);
             match class {
-                None if s.class.is_empty() => errors.push((s.unit, at, format!("the section '{}' has no class to place it by: it is not one `<xc.inc>` declares for this part", s.name))),
+                None if s.class.is_empty() => errors.push((
+                    s.unit,
+                    at,
+                    format!("the section '{}' has no class to place it by: it is not one `<xc.inc>` declares for this part", s.name),
+                )),
                 None => errors.push((s.unit, at, format!("the built-in assembler does not have the class '{}' of '{}'", s.class, s.name))),
                 Some(class) if class.space == Space::Program && pic16 && s.delta != 2 => {
                     errors.push((s.unit, at, format!("the section '{}' is in program memory: it needs 'delta=2'", s.name)));
                 }
                 Some(class) => {
-                    let first = if s.overlaid { placed_sections.iter().position(|&j: &usize| sections[j].overlaid && sections[j].name == s.name) } else { None };
+                    let first = if s.overlaid {
+                        placed_sections.iter().position(|&j: &usize| sections[j].overlaid && sections[j].name == s.name)
+                    } else {
+                        None
+                    };
                     match first {
                         Some(p) => {
                             if sections[placed_sections[p]].class != s.class {
-                                errors.push((s.unit, at, format!("the overlaid section '{}' has two classes, '{}' and '{}'", s.name, sections[placed_sections[p]].class, s.class)));
+                                errors.push((
+                                    s.unit,
+                                    at,
+                                    format!(
+                                        "the overlaid section '{}' has two classes, '{}' and '{}'",
+                                        s.name, sections[placed_sections[p]].class, s.class
+                                    ),
+                                ));
                             }
                             // data only: two files cannot both put bytes in one place
                             if class.space != Space::Data && s.end > 0 && pieces[p].size > 0 {
@@ -1546,7 +1645,10 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
                             let p: &mut Piece = &mut pieces[p];
                             p.size = p.size.max(s.end);
                             p.align = p.align.max(s.reloc);
-                            laid_over.push((k, placed_sections.iter().position(|&j| sections[j].overlaid && sections[j].name == s.name).unwrap_or(0)));
+                            laid_over.push((
+                                k,
+                                placed_sections.iter().position(|&j| sections[j].overlaid && sections[j].name == s.name).unwrap_or(0),
+                            ));
                         }
                         None => {
                             placed_sections.push(k);
@@ -1570,7 +1672,11 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
         }
         Err(k) => {
             let s = &sections[placed_sections[k]];
-            errors.push((s.unit, Origin { file: 0, line: 0, at: 0 }, format!("no room for the section '{}' ({} of class {})", s.name, s.end, s.class)));
+            errors.push((
+                s.unit,
+                Origin { file: 0, line: 0, at: 0 },
+                format!("no room for the section '{}' ({} of class {})", s.name, s.end, s.class),
+            ));
         }
     }
     // without addresses for the sections, nothing further would mean anything
@@ -1723,11 +1829,18 @@ pub fn link(text: &str, modules: &[Module], reserved: &[(u32, u32)], pins: &[Pin
         // a program that is all assembly has every label of its files
         // (but not the names a macro's `LOCAL` makes)
         let shown = |n: &str| if k == 0 { !temporary(n) } else { (text.is_empty() && !n.starts_with("??")) || u.globals.contains(n) };
-        symbols.extend(u.labels.iter().filter(|(n, _)| shown(n)).map(|(&n, &value)| Symbol { name: n.into(), value, code: !u.data.contains(n) }));
-        // (a `$` in an `equ` is the place it is used, so such a name has no one value)
-        symbols.extend(u.equs.iter().filter(|(n, e)| (k == 0 || u.globals.contains(*n)) && !e.contains('$')).filter_map(|(&n, e)| {
-            Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })
+        symbols.extend(u.labels.iter().filter(|(n, _)| shown(n)).map(|(&n, &value)| Symbol {
+            name: n.into(),
+            value,
+            code: !u.data.contains(n),
         }));
+        // (a `$` in an `equ` is the place it is used, so such a name has no one value)
+        symbols.extend(
+            u.equs
+                .iter()
+                .filter(|(n, e)| (k == 0 || u.globals.contains(*n)) && !e.contains('$'))
+                .filter_map(|(&n, e)| Some(Symbol { name: n.into(), value: asm.eval(e, 0).ok()? as u32, code: false })),
+        );
     }
     symbols.sort_by(|a, b| (a.value, &a.name).cmp(&(b.value, &b.name)));
     placed.append(&mut tables);
@@ -1790,9 +1903,25 @@ mod tests {
     fn expressions_rank_as_in_pic_as() {
         // each line's literal, as pic-as gives it: C would rank several of them differently
         let cases = [
-            ("6^3&1", 1), ("6|1^3", 4), ("1|6&3", 3), ("1 shl 2 + 1", 5), ("12>>1+1", 7), ("1+2<<1", 6), ("6 and 3 + 1", 3),
-            ("2+3*4", 20), ("1 shl 2*2", 8), ("1|1 shl 2", 4), ("high 0x12FF*2", 0x24), ("not 5+1", 0xFB), ("300", 44),
-            ("17q", 15), ("17O", 15), ("1111B", 15), ("LOW 0x1234", 0x34), ("5 MOD 3", 2), ("-1 shr 4", 0xFF),
+            ("6^3&1", 1),
+            ("6|1^3", 4),
+            ("1|6&3", 3),
+            ("1 shl 2 + 1", 5),
+            ("12>>1+1", 7),
+            ("1+2<<1", 6),
+            ("6 and 3 + 1", 3),
+            ("2+3*4", 20),
+            ("1 shl 2*2", 8),
+            ("1|1 shl 2", 4),
+            ("high 0x12FF*2", 0x24),
+            ("not 5+1", 0xFB),
+            ("300", 44),
+            ("17q", 15),
+            ("17O", 15),
+            ("1111B", 15),
+            ("LOW 0x1234", 0x34),
+            ("5 MOD 3", 2),
+            ("-1 shr 4", 0xFF),
         ];
         let body: String = cases.iter().map(|(e, _)| format!(" movlw {e} // c\n /* d\n */\n")).collect();
         let hex = run("18F27Q10", &body).unwrap();
@@ -1807,12 +1936,35 @@ mod tests {
 
     #[test]
     fn what_it_cannot_assemble_is_an_error() {
-        for body in ["banksel", "movlw nowhere", "PSECT udata\n nop", "bz 0x400", "movlw f", "nop\n ORG 0\n nop", "movlw 1010b",
-            "1:\n bra 1b", "movlw 1 or 2", "PSECT s\n nop", "PSECT s,class=NOWHERE\n nop", "IF 1\n nop", "ENDIF", "REPT 2\n nop",
-            "m MACRO\n m\n ENDM\n m", "IF here\n ENDIF\n here: nop", "global x\n call x",
-            "CONFIG nothing = OFF", "CONFIG WDTE = NOPE", "CONFIG wdte = OFF", "CONFIG WDTE = 9",
-            "CONFIG WDTE = OFF\n CONFIG WDTE = ON", "CONFIG CONFIG3L = 0xFF\n CONFIG WDTE = OFF",
-            "IF $ > 0\n ENDIF", "REPT 8-($ and 7)\n ENDM", "ORG -2\n nop", "m MACRO\n m\n m\n ENDM\n m"] {
+        for body in [
+            "banksel",
+            "movlw nowhere",
+            "PSECT udata\n nop",
+            "bz 0x400",
+            "movlw f",
+            "nop\n ORG 0\n nop",
+            "movlw 1010b",
+            "1:\n bra 1b",
+            "movlw 1 or 2",
+            "PSECT s\n nop",
+            "PSECT s,class=NOWHERE\n nop",
+            "IF 1\n nop",
+            "ENDIF",
+            "REPT 2\n nop",
+            "m MACRO\n m\n ENDM\n m",
+            "IF here\n ENDIF\n here: nop",
+            "global x\n call x",
+            "CONFIG nothing = OFF",
+            "CONFIG WDTE = NOPE",
+            "CONFIG wdte = OFF",
+            "CONFIG WDTE = 9",
+            "CONFIG WDTE = OFF\n CONFIG WDTE = ON",
+            "CONFIG CONFIG3L = 0xFF\n CONFIG WDTE = OFF",
+            "IF $ > 0\n ENDIF",
+            "REPT 8-($ and 7)\n ENDM",
+            "ORG -2\n nop",
+            "m MACRO\n m\n m\n ENDM\n m",
+        ] {
             assert!(run("18F27Q10", body).is_err(), "{body}");
         }
     }

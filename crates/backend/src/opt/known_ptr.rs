@@ -66,7 +66,13 @@ pub(super) fn known_locals(p: &mut Program) -> bool {
             .into_iter()
             .filter(|(v, (n, _))| {
                 let var = &vars[*v];
-                var.kind == VarKind::Local && var.owner == Some(owner) && !var.volatile && !var.by_ref && var.init.is_none() && !addr.contains(v) && w.all.get(v) == Some(n)
+                var.kind == VarKind::Local
+                    && var.owner == Some(owner)
+                    && !var.volatile
+                    && !var.by_ref
+                    && var.init.is_none()
+                    && !addr.contains(v)
+                    && w.all.get(v) == Some(n)
             })
             .map(|(v, (_, e))| (v, e))
             .collect();
@@ -130,7 +136,11 @@ pub(super) fn main_locals(p: &mut Program) -> bool {
     let once: Vec<FuncId> = start
         .sites
         .iter()
-        .filter(|(f, s)| s.len() == 1 && all.sites.get(f).is_some_and(|a| a.len() == 1) && p.main.body.iter().any(|x| matches!(&x.st, St::Call(g, _) if g == *f)))
+        .filter(|(f, s)| {
+            s.len() == 1
+                && all.sites.get(f).is_some_and(|a| a.len() == 1)
+                && p.main.body.iter().any(|x| matches!(&x.st, St::Call(g, _) if g == *f))
+        })
         .map(|(f, _)| *f)
         .filter(|f| !all.faddr.contains(f) && !other.contains(f) && !p.isrs.iter().any(|(i, _)| i == f))
         .collect();
@@ -143,7 +153,10 @@ pub(super) fn main_locals(p: &mut Program) -> bool {
                 let (_, e) = args.iter().find(|(pl, _)| whole_var(pl, &p.vars) == Some(pv))?;
                 address_of(e).filter(|a| a.off == 0).and_then(|a| if let Base::Var(v) = a.base { Some(v) } else { None })
             });
-            if !all.written.contains(&pv) && let Some(Some(v)) = given.next() && given.all(|g| g == Some(v)) {
+            if !all.written.contains(&pv)
+                && let Some(Some(v)) = given.next()
+                && given.all(|g| g == Some(v))
+            {
                 passed.push(v);
             }
         }

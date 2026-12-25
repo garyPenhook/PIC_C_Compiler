@@ -4,7 +4,7 @@
 //! address taken, and is only ever read or written whole, through plain loads, stores, `+=`-style adds and loop counters.
 //! The routine's own code then reaches it as a register, so every instruction that named its memory names the register.
 
-use super::{w_block, Acc, Visit};
+use super::{Acc, Visit, w_block};
 use crate::ir::*;
 use crate::types::Ty;
 use std::collections::{HashMap, HashSet};
@@ -33,7 +33,12 @@ impl F<'_> {
         let u = &mut self.u[v];
         u.bodies.insert(self.body);
         u.weight += self.weight;
-        let ok = matches!(p.base, Base::Var(_)) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() && p.bytes() == self.vars[v].bytes;
+        let ok = matches!(p.base, Base::Var(_))
+            && p.off == 0
+            && p.bit.is_none()
+            && p.idx.is_none()
+            && p.dbit.is_none()
+            && p.bytes() == self.vars[v].bytes;
         if !ok || self.risky || whole_only {
             u.bad = true;
         }
@@ -44,7 +49,13 @@ impl Visit for F<'_> {
     fn stmt(&mut self, s: &S) {
         self.weight = 1 + 8 * self.depth.get(&(s as *const S)).copied().unwrap_or(0).min(3);
         self.risky = match &s.st {
-            St::SetBit(..) | St::ToggleBit(_) | St::Clear(_) | St::ClearMem(..) | St::Copy { .. } | St::StrSet { .. } | St::Direction { .. } => true,
+            St::SetBit(..)
+            | St::ToggleBit(_)
+            | St::Clear(_)
+            | St::ClearMem(..)
+            | St::Copy { .. }
+            | St::StrSet { .. }
+            | St::Direction { .. } => true,
             // a step other than one goes through a store that must keep the flags
             St::For { step, .. } => step.unsigned_abs() != 1,
             St::Count { step, .. } => step.is_some(),
@@ -130,7 +141,16 @@ pub fn register_vars(p: &Program, max: usize, min_weight: u32) -> Vec<Vec<VarId>
     let mut out = vec![Vec::new(); n];
     for (v, u) in f.u.iter().enumerate() {
         let var = &p.vars[v];
-        if u.bad || u.bodies.len() != 1 || !matches!(var.kind, VarKind::Local | VarKind::Hidden | VarKind::Param) || var.volatile || var.by_ref || var.persistent || !matches!(var.ty, Ty::Int(8 | 16, _)) || !(1..=2).contains(&var.bytes) || u.weight < min_weight {
+        if u.bad
+            || u.bodies.len() != 1
+            || !matches!(var.kind, VarKind::Local | VarKind::Hidden | VarKind::Param)
+            || var.volatile
+            || var.by_ref
+            || var.persistent
+            || !matches!(var.ty, Ty::Int(8 | 16, _))
+            || !(1..=2).contains(&var.bytes)
+            || u.weight < min_weight
+        {
             continue;
         }
         let b = *u.bodies.iter().next().expect("one body");

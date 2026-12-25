@@ -6,9 +6,7 @@ mod common;
 use std::path::PathBuf;
 
 fn lesson(name: &str) -> PathBuf {
-    common::root()
-        .join("examples/tutorial")
-        .join(format!("{name}.c"))
+    common::root().join("examples/tutorial").join(format!("{name}.c"))
 }
 
 /// Lessons that only have to build (they drive pins, which the simulator is not asked to judge).

@@ -131,7 +131,13 @@ impl<'p> G<'p> {
         match o {
             Opd::K(v) => Sb::K(((*v >> (8 * k)) & 0xFF) as u8),
             Opd::M(m) => Sb::M(m.at(k)),
-            Opd::Z(m, n) => if k < *n { Sb::M(m.at(k)) } else { Sb::K(0) },
+            Opd::Z(m, n) => {
+                if k < *n {
+                    Sb::M(m.at(k))
+                } else {
+                    Sb::K(0)
+                }
+            }
         }
     }
 

@@ -123,24 +123,17 @@ fn translation_time(epoch: Option<String>) -> Result<(String, String), String> {
         Some(v) => match v.trim().parse::<i64>() {
             Ok(s) if (0..=LAST_DATE).contains(&s) => s,
             _ => {
-                return Err(format!(
-                    "SOURCE_DATE_EPOCH is '{v}', which is not a number of seconds from 0 to {LAST_DATE}"
-                ));
+                return Err(format!("SOURCE_DATE_EPOCH is '{v}', which is not a number of seconds from 0 to {LAST_DATE}"));
             }
         },
-        None => std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs() as i64)
-            .min(LAST_DATE),
+        None => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64).min(LAST_DATE),
     };
     Ok(date_time(secs))
 }
 
 /// The two strings for `secs` seconds after 1970-01-01 00:00:00 UTC (the civil calendar, proleptic Gregorian).
 fn date_time(secs: i64) -> (String, String) {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     let (days, s) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     // days to year, month, day, counting years from March so that the leap day ends one
     let z = days + 719_468;
@@ -152,10 +145,7 @@ fn date_time(secs: i64) -> (String, String) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let y = yoe + era * 400 + i64::from(m <= 2);
-    (
-        format!("\"{} {d:2} {y}\"", MONTHS[(m - 1) as usize]),
-        format!("\"{:02}:{:02}:{:02}\"", s / 3600, s / 60 % 60, s % 60),
-    )
+    (format!("\"{} {d:2} {y}\"", MONTHS[(m - 1) as usize]), format!("\"{:02}:{:02}:{:02}\"", s / 3600, s / 60 % 60, s % 60))
 }
 
 pub struct Pp {
@@ -194,12 +184,7 @@ impl Pp {
     }
 
     /// A preprocessor that adds its files to `sm`, so that places in several source files can be told apart.
-    pub fn with_sources(
-        sm: SourceMap,
-        std: Std,
-        include_dirs: Vec<PathBuf>,
-        defines: &[(String, String)],
-    ) -> Pp {
+    pub fn with_sources(sm: SourceMap, std: Std, include_dirs: Vec<PathBuf>, defines: &[(String, String)]) -> Pp {
         let mut pp = Pp {
             sm,
             diags: Diagnostics::default(),
@@ -245,13 +230,7 @@ impl Pp {
         pp.define_text("__SIZEOF_LONG__", "4");
         pp.define_text("__SIZEOF_SHORT__", "2");
         if std != Std::C99 {
-            for m in [
-                "__STDC_NO_ATOMICS__",
-                "__STDC_NO_THREADS__",
-                "__STDC_NO_VLA__",
-                "__STDC_UTF_16__",
-                "__STDC_UTF_32__",
-            ] {
+            for m in ["__STDC_NO_ATOMICS__", "__STDC_NO_THREADS__", "__STDC_NO_VLA__", "__STDC_UTF_16__", "__STDC_UTF_32__"] {
                 pp.define_text(m, "1");
             }
         }
@@ -260,20 +239,8 @@ impl Pp {
             pp.define_text("__STDC_EMBED_FOUND__", "1");
             pp.define_text("__STDC_EMBED_EMPTY__", "2");
         }
-        for (name, builtin) in [
-            ("__LINE__", Builtin::Line),
-            ("__FILE__", Builtin::File),
-            ("__COUNTER__", Builtin::Counter),
-        ] {
-            pp.macros.insert(
-                name.into(),
-                Macro {
-                    params: None,
-                    variadic: false,
-                    body: vec![],
-                    builtin: Some(builtin),
-                },
-            );
+        for (name, builtin) in [("__LINE__", Builtin::Line), ("__FILE__", Builtin::File), ("__COUNTER__", Builtin::Counter)] {
+            pp.macros.insert(name.into(), Macro { params: None, variadic: false, body: vec![], builtin: Some(builtin) });
         }
         for (n, v) in defines {
             pp.define_text(n, v);
@@ -300,31 +267,15 @@ impl Pp {
         if let Some(f) = body.first_mut() {
             f.ws = false;
         }
-        self.macros.insert(
-            name.into(),
-            Macro {
-                params: None,
-                variadic: false,
-                body,
-                builtin: None,
-            },
-        );
+        self.macros.insert(name.into(), Macro { params: None, variadic: false, body, builtin: None });
     }
 
     /// Reads and preprocesses `path`; the returned tokens end with one `Eof`.
     pub fn run_file(&mut self, path: &Path) -> Vec<Token> {
         match std::fs::read_to_string(path) {
-            Ok(text) => self.run_text(
-                &path.display().to_string(),
-                &text,
-                path.parent().unwrap_or(Path::new("")).to_path_buf(),
-            ),
+            Ok(text) => self.run_text(&path.display().to_string(), &text, path.parent().unwrap_or(Path::new("")).to_path_buf()),
             Err(e) => {
-                self.diags.error(
-                    "E-PP",
-                    Span::default(),
-                    format!("cannot read {}: {e}", path.display()),
-                );
+                self.diags.error("E-PP", Span::default(), format!("cannot read {}: {e}", path.display()));
                 vec![Token::new(Tk::Eof, "", Span::default())]
             }
         }
@@ -333,12 +284,7 @@ impl Pp {
     pub fn run_text(&mut self, name: &str, text: &str, dir: PathBuf) -> Vec<Token> {
         let file = self.sm.add(name.into(), text.to_string());
         let toks = lex(text, file, &mut self.diags);
-        self.files.push(FileState {
-            toks,
-            pos: 0,
-            cond_base: 0,
-            dir,
-        });
+        self.files.push(FileState { toks, pos: 0, cond_base: 0, dir });
         let mut out = Vec::new();
         loop {
             let t = self.next_expanded();
@@ -364,12 +310,7 @@ impl Pp {
     }
 
     fn eof(&self) -> Token {
-        let span = self
-            .files
-            .last()
-            .and_then(|f| f.toks.last())
-            .map(|t| t.span)
-            .unwrap_or_default();
+        let span = self.files.last().and_then(|f| f.toks.last()).map(|t| t.span).unwrap_or_default();
         Token::new(Tk::Eof, "", span)
     }
 
@@ -386,8 +327,7 @@ impl Pp {
                 let span = f.toks.last().map(|t| t.span).unwrap_or_default();
                 self.files.pop();
                 if self.conds.len() > base {
-                    self.diags
-                        .error("E-PP", span, "unterminated conditional directive");
+                    self.diags.error("E-PP", span, "unterminated conditional directive");
                     self.conds.truncate(base);
                 }
                 if self.files.is_empty() {
@@ -413,11 +353,7 @@ impl Pp {
                 self.diags.error(
                     "E-LEX",
                     t.span,
-                    if t.text == "\"" {
-                        "missing terminating \" character"
-                    } else {
-                        "missing terminating ' character"
-                    },
+                    if t.text == "\"" { "missing terminating \" character" } else { "missing terminating ' character" },
                 );
             }
             return t;
@@ -439,8 +375,7 @@ impl Pp {
         let Some(name) = line.first() else { return };
         if name.k != Tk::Ident {
             if !self.skipping() {
-                self.diags
-                    .error("E-PP", name.span, "invalid preprocessing directive");
+                self.diags.error("E-PP", name.span, "invalid preprocessing directive");
             }
             return;
         }
@@ -450,34 +385,18 @@ impl Pp {
             "if" => {
                 let parent = !self.skipping();
                 let v = parent && self.eval_if(rest, span);
-                self.conds.push(Cond {
-                    active: parent && v,
-                    taken: parent && v,
-                    parent,
-                    seen_else: false,
-                });
+                self.conds.push(Cond { active: parent && v, taken: parent && v, parent, seen_else: false });
             }
             "ifdef" | "ifndef" => {
                 let parent = !self.skipping();
                 let mut v = false;
                 if parent {
                     match rest.first() {
-                        Some(t) if t.k == Tk::Ident => {
-                            v = self.is_defined(&t.text) == (name.text == "ifdef")
-                        }
-                        _ => self.diags.error(
-                            "E-PP",
-                            span,
-                            format!("#{} needs a macro name", name.text),
-                        ),
+                        Some(t) if t.k == Tk::Ident => v = self.is_defined(&t.text) == (name.text == "ifdef"),
+                        _ => self.diags.error("E-PP", span, format!("#{} needs a macro name", name.text)),
                     }
                 }
-                self.conds.push(Cond {
-                    active: parent && v,
-                    taken: parent && v,
-                    parent,
-                    seen_else: false,
-                });
+                self.conds.push(Cond { active: parent && v, taken: parent && v, parent, seen_else: false });
             }
             // `#elifdef` and `#elifndef` are C23's, honoured under C99 and C11 too: ignored in a skipped group, one would
             // leave the wrong group compiled without a word
@@ -533,24 +452,18 @@ impl Pp {
             "embed" if self.c23 => self.do_embed(rest, span),
             "error" => {
                 let text = join(rest);
-                self.diags
-                    .error("E-PP-ERROR", hash.span, format!("#error {text}"));
+                self.diags.error("E-PP-ERROR", hash.span, format!("#error {text}"));
             }
             "warning" => {
                 let text = join(rest);
-                self.diags
-                    .warn("W-PP-WARNING", hash.span, format!("#warning {text}"));
+                self.diags.warn("W-PP-WARNING", hash.span, format!("#warning {text}"));
             }
             "pragma" => {
                 self.pragma(hash.span, join(rest));
             }
             "line" => self.do_line(rest, span),
             "ident" | "sccs" => {}
-            other => self.diags.error(
-                "E-PP",
-                span,
-                format!("invalid preprocessing directive #{other}"),
-            ),
+            other => self.diags.error("E-PP", span, format!("invalid preprocessing directive #{other}")),
         }
     }
 
@@ -580,9 +493,7 @@ impl Pp {
     fn presumed_place(&self, span: Span) -> (i64, String) {
         let set = self.presumed.get(&span.file).and_then(|l| l.iter().rev().find(|l| l.0 <= span.line));
         let line = i64::from(span.line) + set.map_or(0, |l| l.1);
-        let name = set.and_then(|l| l.2.clone()).unwrap_or_else(|| {
-            self.sm.name(span.file).replace('\\', "\\\\").replace('"', "\\\"")
-        });
+        let name = set.and_then(|l| l.2.clone()).unwrap_or_else(|| self.sm.name(span.file).replace('\\', "\\\\").replace('"', "\\\""));
         (line, name)
     }
 
@@ -600,11 +511,7 @@ impl Pp {
             || name.text == "__VA_ARGS__"
             || (self.c23 && matches!(name.text.as_str(), "__VA_OPT__" | "__has_include" | "__has_c_attribute" | "__has_embed"))
         {
-            return self.diags.error(
-                "E-PP",
-                name.span,
-                format!("'{}' cannot be used as a macro name", name.text),
-            );
+            return self.diags.error("E-PP", name.span, format!("'{}' cannot be used as a macro name", name.text));
         }
         let mut i = 1;
         let mut params = None;
@@ -614,9 +521,7 @@ impl Pp {
             let mut ps: Vec<String> = Vec::new();
             loop {
                 let Some(t) = rest.get(i) else {
-                    return self
-                        .diags
-                        .error("E-PP", span, "missing ) in the macro parameter list");
+                    return self.diags.error("E-PP", span, "missing ) in the macro parameter list");
                 };
                 i += 1;
                 if t.is(")") && ps.is_empty() {
@@ -626,24 +531,16 @@ impl Pp {
                     variadic = true;
                     ps.push("__VA_ARGS__".into());
                     if !rest.get(i).is_some_and(|t| t.is(")")) {
-                        return self
-                            .diags
-                            .error("E-PP", t.span, "... must end the parameter list");
+                        return self.diags.error("E-PP", t.span, "... must end the parameter list");
                     }
                     i += 1;
                     break;
                 }
                 if t.k != Tk::Ident {
-                    return self
-                        .diags
-                        .error("E-PP", t.span, "expected a parameter name");
+                    return self.diags.error("E-PP", t.span, "expected a parameter name");
                 }
                 if ps.contains(&t.text) {
-                    return self.diags.error(
-                        "E-PP",
-                        t.span,
-                        format!("duplicate macro parameter '{}'", t.text),
-                    );
+                    return self.diags.error("E-PP", t.span, format!("duplicate macro parameter '{}'", t.text));
                 }
                 ps.push(t.text.clone());
                 match rest.get(i) {
@@ -657,21 +554,13 @@ impl Pp {
                         variadic = true;
                         i += 1;
                         if !rest.get(i).is_some_and(|t| t.is(")")) {
-                            return self.diags.error(
-                                "E-PP",
-                                t.span,
-                                "... must end the parameter list",
-                            );
+                            return self.diags.error("E-PP", t.span, "... must end the parameter list");
                         }
                         i += 1;
                         break;
                     }
                     _ => {
-                        return self.diags.error(
-                            "E-PP",
-                            t.span,
-                            "expected , or ) in the macro parameter list",
-                        );
+                        return self.diags.error("E-PP", t.span, "expected , or ) in the macro parameter list");
                     }
                 }
             }
@@ -687,11 +576,7 @@ impl Pp {
             return self.diags.error("E-PP", span, m);
         }
         if body.first().is_some_and(|t| t.is("##")) || body.last().is_some_and(|t| t.is("##")) {
-            return self.diags.error(
-                "E-PP",
-                span,
-                "'##' cannot appear at either end of a macro expansion",
-            );
+            return self.diags.error("E-PP", span, "'##' cannot appear at either end of a macro expansion");
         }
         if let Some(ps) = &params {
             for (k, t) in body.iter().enumerate() {
@@ -700,28 +585,15 @@ impl Pp {
                         .get(k + 1)
                         .is_some_and(|n| n.k == Tk::Ident && (ps.contains(&n.text) || (self.c23 && variadic && n.text == "__VA_OPT__")))
                 {
-                    return self.diags.error(
-                        "E-PP",
-                        t.span,
-                        "'#' is not followed by a macro parameter",
-                    );
+                    return self.diags.error("E-PP", t.span, "'#' is not followed by a macro parameter");
                 }
             }
         }
-        let new = Macro {
-            params,
-            variadic,
-            body,
-            builtin: None,
-        };
+        let new = Macro { params, variadic, body, builtin: None };
         if let Some(old) = self.macros.get(&name.text)
             && (old.builtin.is_some() || !same_macro(old, &new))
         {
-            self.diags.warn(
-                "W-PP-REDEF",
-                name.span,
-                format!("'{}' redefined", name.text),
-            );
+            self.diags.warn("W-PP-REDEF", name.span, format!("'{}' redefined", name.text));
         }
         self.macros.insert(name.text.clone(), new);
     }
@@ -743,11 +615,8 @@ impl Pp {
     /// The operand of `#embed` or `__has_embed`: the resource name and the parameters `limit`, `prefix`, `suffix` and
     /// `if_empty`, each at most once, also spelled `__limit__` and so on (6.10.3).
     fn parse_embed(&mut self, rest: &[Token], span: Span) -> Result<Embed, String> {
-        let toks = if rest.first().is_some_and(|t| t.k == Tk::Str || t.is("<")) {
-            rest.to_vec()
-        } else {
-            self.expand_tokens(rest.to_vec())
-        };
+        let toks =
+            if rest.first().is_some_and(|t| t.k == Tk::Str || t.is("<")) { rest.to_vec() } else { self.expand_tokens(rest.to_vec()) };
         let (name, angle, mut i) = match toks.first() {
             Some(t) if t.k == Tk::Str => (body_of(&t.text).to_string(), false, 1),
             Some(t) if t.is("<") => {
@@ -865,9 +734,7 @@ impl Pp {
     /// The name in an `#include` (or `__has_include`) operand, and whether it was given as `<name>`.
     fn include_name(&mut self, rest: &[Token]) -> Result<(String, bool), &'static str> {
         let mut toks = rest.to_vec();
-        if !(toks.first().is_some_and(|t| t.k == Tk::Str)
-            || toks.first().is_some_and(|t| t.is("<")))
-        {
+        if !(toks.first().is_some_and(|t| t.k == Tk::Str) || toks.first().is_some_and(|t| t.is("<"))) {
             toks = self.expand_tokens(toks);
         }
         match toks.first() {
@@ -895,7 +762,8 @@ impl Pp {
 
     fn find_include(&self, name: &str, angle: bool) -> Option<(PathBuf, String)> {
         let mut candidates = self.include_candidates(name, angle);
-        let mut found = self.given_headers.iter().find(|(n, _)| *n == name).map(|(_, text)| (PathBuf::from(format!("<{name}>")), text.clone()));
+        let mut found =
+            self.given_headers.iter().find(|(n, _)| *n == name).map(|(_, text)| (PathBuf::from(format!("<{name}>")), text.clone()));
         if found.is_some() {
             candidates.clear();
         }
@@ -926,11 +794,7 @@ impl Pp {
         }
         let found = self.find_include(&name, angle);
         let Some((path, text)) = found else {
-            let d = self.diags.error_with(
-                "E-PP-INCLUDE",
-                span,
-                format!("cannot find the include file '{name}'"),
-            );
+            let d = self.diags.error_with("E-PP-INCLUDE", span, format!("cannot find the include file '{name}'"));
             d.help("add the folder that holds it with -I");
             return;
         };
@@ -944,12 +808,7 @@ impl Pp {
         let toks = lex(&text, file, &mut self.diags);
         let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
         let cond_base = self.conds.len();
-        self.files.push(FileState {
-            toks,
-            pos: 0,
-            cond_base,
-            dir,
-        });
+        self.files.push(FileState { toks, pos: 0, cond_base, dir });
     }
 
     // ---- macro expansion --------------------------------------------------------------------
@@ -988,11 +847,7 @@ impl Pp {
     fn do_pragma_op(&mut self, at: &Token) {
         let (open, s, close) = (self.pull(), self.pull(), self.pull());
         if !open.is("(") || s.k != Tk::Str || !close.is(")") {
-            return self.diags.error(
-                "E-PP",
-                at.span,
-                "_Pragma needs a parenthesised string literal",
-            );
+            return self.diags.error("E-PP", at.span, "_Pragma needs a parenthesised string literal");
         }
         let bytes = unescape(body_of(&s.text), s.span, &mut self.diags);
         self.pragma(at.span, String::from_utf8_lossy(&bytes).trim().to_string());
@@ -1016,9 +871,7 @@ impl Pp {
             .and_then(|t| t.strip_suffix(')'))
             .and_then(|t| t.trim().strip_prefix('"'))
             .and_then(|t| t.strip_suffix('"'))
-            .filter(|n| {
-                n.starts_with(crate::lex::is_id_start) && n.chars().all(crate::lex::is_id)
-            });
+            .filter(|n| n.starts_with(crate::lex::is_id_start) && n.chars().all(crate::lex::is_id));
         let Some(name) = name else {
             return self.diags.error("E-PP", span, format!("#pragma {word} needs (\"name\")"));
         };
@@ -1093,23 +946,14 @@ impl Pp {
             .collect()
     }
 
-    fn collect_args(
-        &mut self,
-        name: &Token,
-        nparams: usize,
-        variadic: bool,
-    ) -> Option<(Vec<Vec<Token>>, Token)> {
+    fn collect_args(&mut self, name: &Token, nparams: usize, variadic: bool) -> Option<(Vec<Vec<Token>>, Token)> {
         let mut args: Vec<Vec<Token>> = vec![Vec::new()];
         let mut depth = 0;
         let close;
         loop {
             let t = self.pull();
             if t.k == Tk::Eof {
-                self.diags.error(
-                    "E-PP",
-                    name.span,
-                    format!("unterminated argument list invoking macro '{}'", name.text),
-                );
+                self.diags.error("E-PP", name.span, format!("unterminated argument list invoking macro '{}'", name.text));
                 self.pending.push_front(t);
                 return None;
             }
@@ -1153,19 +997,9 @@ impl Pp {
         Some((args, close))
     }
 
-    fn substitute(
-        &mut self,
-        m: &Macro,
-        params: &[String],
-        args: &[Vec<Token>],
-        at: &Token,
-    ) -> Vec<Token> {
+    fn substitute(&mut self, m: &Macro, params: &[String], args: &[Vec<Token>], at: &Token) -> Vec<Token> {
         let find = |t: &Token| {
-            if t.k == Tk::Ident {
-                params.iter().position(|p| *p == t.text)
-            } else {
-                None
-            }
+            if t.k == Tk::Ident { params.iter().position(|p| *p == t.text) } else { None }
         };
         let placemarker = |at: &Token| Token::new(Tk::Other, "", at.span);
         let mut out: Vec<Token> = Vec::new();
@@ -1195,10 +1029,7 @@ impl Pp {
                 let rhs: Vec<Token> = match find(&body[i + 1]) {
                     Some(p) => {
                         // `, ## __VA_ARGS__` with no variable arguments drops the comma (GNU)
-                        if m.variadic
-                            && p == params.len() - 1
-                            && out.last().is_some_and(|l| l.is(","))
-                        {
+                        if m.variadic && p == params.len() - 1 && out.last().is_some_and(|l| l.is(",")) {
                             if args[p].is_empty() {
                                 out.pop();
                                 i += 2;
@@ -1327,10 +1158,7 @@ impl Pp {
             self.diags.error(
                 "E-PP",
                 a.span,
-                format!(
-                    "pasting \"{}\" and \"{}\" does not give a valid preprocessing token",
-                    a.text, b.text
-                ),
+                format!("pasting \"{}\" and \"{}\" does not give a valid preprocessing token", a.text, b.text),
             );
             return a.clone();
         }
@@ -1448,15 +1276,12 @@ impl Pp {
                 i = end + 1;
             } else if t.is_ident("defined") {
                 let (name, used) = match (line.get(i + 1), line.get(i + 2), line.get(i + 3)) {
-                    (Some(p), Some(n), Some(c)) if p.is("(") && n.k == Tk::Ident && c.is(")") => {
-                        (Some(n), 4)
-                    }
+                    (Some(p), Some(n), Some(c)) if p.is("(") && n.k == Tk::Ident && c.is(")") => (Some(n), 4),
                     (Some(n), _, _) if n.k == Tk::Ident => (Some(n), 2),
                     _ => (None, 1),
                 };
                 let Some(n) = name else {
-                    self.diags
-                        .error("E-PP", t.span, "'defined' needs a macro name");
+                    self.diags.error("E-PP", t.span, "'defined' needs a macro name");
                     return None;
                 };
                 let v = self.is_defined(&n.text);
@@ -1493,18 +1318,10 @@ impl Pp {
                 *t = Token::new(Tk::Num, "1", t.span);
             }
         }
-        let mut ev = IfEval {
-            toks: &toks,
-            pos: 0,
-            errors: Vec::new(),
-            span,
-            live: true,
-            depth: 0,
-        };
+        let mut ev = IfEval { toks: &toks, pos: 0, errors: Vec::new(), span, live: true, depth: 0 };
         let v = ev.expr();
         if ev.pos < toks.len() && ev.errors.is_empty() {
-            ev.errors
-                .push(format!("unexpected '{}' in #if", toks[ev.pos].text));
+            ev.errors.push(format!("unexpected '{}' in #if", toks[ev.pos].text));
         }
         let errors = ev.errors;
         let mut scratch = Diagnostics::default();
@@ -1630,21 +1447,10 @@ impl IfEval<'_> {
             ">" => bool_(if u { (x as u64) > (y as u64) } else { x > y }),
             "<=" => bool_(if u { (x as u64) <= (y as u64) } else { x <= y }),
             ">=" => bool_(if u { (x as u64) >= (y as u64) } else { x >= y }),
-            "<<" => (
-                if (0..64).contains(&y) {
-                    x.wrapping_shl(y as u32)
-                } else {
-                    0
-                },
-                a.1,
-            ),
+            "<<" => (if (0..64).contains(&y) { x.wrapping_shl(y as u32) } else { 0 }, a.1),
             ">>" => (
                 if (0..64).contains(&y) {
-                    if a.1 {
-                        ((x as u64) >> y) as i64
-                    } else {
-                        x >> y
-                    }
+                    if a.1 { ((x as u64) >> y) as i64 } else { x >> y }
                 } else if x < 0 && !a.1 {
                     -1
                 } else {
@@ -1664,23 +1470,9 @@ impl IfEval<'_> {
                 }
                 if u {
                     let (p, q) = (x as u64, y as u64);
-                    (
-                        if op == "/" {
-                            (p / q) as i64
-                        } else {
-                            (p % q) as i64
-                        },
-                        true,
-                    )
+                    (if op == "/" { (p / q) as i64 } else { (p % q) as i64 }, true)
                 } else {
-                    (
-                        if op == "/" {
-                            x.wrapping_div(y)
-                        } else {
-                            x.wrapping_rem(y)
-                        },
-                        false,
-                    )
+                    (if op == "/" { x.wrapping_div(y) } else { x.wrapping_rem(y) }, false)
                 }
             }
             _ => (0, false),
@@ -1706,9 +1498,7 @@ impl IfEval<'_> {
         self.pos += 1;
         match t.k {
             Tk::Num => match crate::lex::parse_number(&t.text) {
-                Ok(crate::lex::Number::Int(i)) => {
-                    (i.value as i64, i.unsigned || i.value > i64::MAX as u64)
-                }
+                Ok(crate::lex::Number::Int(i)) => (i.value as i64, i.unsigned || i.value > i64::MAX as u64),
                 Ok(crate::lex::Number::Float(..)) => {
                     self.err("floating constant in #if");
                     (0, false)
@@ -1841,10 +1631,7 @@ fn same_macro(a: &Macro, b: &Macro) -> bool {
     a.params == b.params
         && a.variadic == b.variadic
         && a.body.len() == b.body.len()
-        && a.body
-            .iter()
-            .zip(&b.body)
-            .all(|(x, y)| x.text == y.text && (x.ws == y.ws))
+        && a.body.iter().zip(&b.body).all(|(x, y)| x.text == y.text && (x.ws == y.ws))
 }
 
 #[cfg(test)]
@@ -1854,42 +1641,23 @@ mod tests {
     fn run(src: &str) -> (String, Pp) {
         let mut pp = Pp::new(Std::C11, vec![], &[]);
         let toks = pp.run_text("t.c", src, PathBuf::new());
-        let s = toks
-            .iter()
-            .filter(|t| t.k != Tk::Eof)
-            .map(|t| t.text.clone())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let s = toks.iter().filter(|t| t.k != Tk::Eof).map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
         (s, pp)
     }
     fn ok(src: &str) -> String {
         let (s, pp) = run(src);
-        assert!(
-            !pp.diags.has_errors(),
-            "{:?}",
-            pp.diags
-                .items
-                .iter()
-                .map(|d| d.msg.clone())
-                .collect::<Vec<_>>()
-        );
+        assert!(!pp.diags.has_errors(), "{:?}", pp.diags.items.iter().map(|d| d.msg.clone()).collect::<Vec<_>>());
         s
     }
 
     #[test]
     fn object_and_function_macros() {
-        assert_eq!(
-            ok("#define N 3\n#define ADD(a,b) ((a)+(b))\nint x = ADD(N, 4);"),
-            "int x = ( ( 3 ) + ( 4 ) ) ;"
-        );
+        assert_eq!(ok("#define N 3\n#define ADD(a,b) ((a)+(b))\nint x = ADD(N, 4);"), "int x = ( ( 3 ) + ( 4 ) ) ;");
     }
 
     #[test]
     fn stringify_and_paste() {
-        assert_eq!(
-            ok("#define S(x) #x\n#define C(a,b) a##b\nS(a  +  \"q\") C(foo, 12) C(,x) C(y,)"),
-            "\"a + \\\"q\\\"\" foo12 x y"
-        );
+        assert_eq!(ok("#define S(x) #x\n#define C(a,b) a##b\nS(a  +  \"q\") C(foo, 12) C(,x) C(y,)"), "\"a + \\\"q\\\"\" foo12 x y");
     }
 
     #[test]
@@ -1901,31 +1669,16 @@ mod tests {
 
     #[test]
     fn args_are_expanded_before_substitution_except_for_hash_and_paste() {
-        assert_eq!(
-            ok("#define X 7\n#define S(a) #a\n#define T(a) S(a)\nS(X) T(X)"),
-            "\"X\" \"7\""
-        );
-        assert_eq!(
-            ok("#define X 7\n#define C(a,b) a##b\n#define D(a,b) C(a,b)\nC(X,1) D(X,1)"),
-            "X1 71"
-        );
+        assert_eq!(ok("#define X 7\n#define S(a) #a\n#define T(a) S(a)\nS(X) T(X)"), "\"X\" \"7\"");
+        assert_eq!(ok("#define X 7\n#define C(a,b) a##b\n#define D(a,b) C(a,b)\nC(X,1) D(X,1)"), "X1 71");
     }
 
     #[test]
     fn variadic_macros() {
-        assert_eq!(
-            ok("#define F(a, ...) g(a, __VA_ARGS__)\nF(1,2,3)"),
-            "g ( 1 , 2 , 3 )"
-        );
+        assert_eq!(ok("#define F(a, ...) g(a, __VA_ARGS__)\nF(1,2,3)"), "g ( 1 , 2 , 3 )");
         assert_eq!(ok("#define F(...) g(__VA_ARGS__)\nF()"), "g ( )");
-        assert_eq!(
-            ok("#define F(a, ...) g(a, ## __VA_ARGS__)\nF(1) F(1,2)"),
-            "g ( 1 ) g ( 1 , 2 )"
-        );
-        assert_eq!(
-            ok("#define E(fmt, args...) p(fmt, args)\nE(1,2,3)"),
-            "p ( 1 , 2 , 3 )"
-        );
+        assert_eq!(ok("#define F(a, ...) g(a, ## __VA_ARGS__)\nF(1) F(1,2)"), "g ( 1 ) g ( 1 , 2 )");
+        assert_eq!(ok("#define E(fmt, args...) p(fmt, args)\nE(1,2,3)"), "p ( 1 , 2 , 3 )");
     }
 
     #[test]
@@ -1940,10 +1693,7 @@ mod tests {
 
     #[test]
     fn conditionals() {
-        assert_eq!(
-            ok("#define A 2\n#if A > 1 && defined(A) && !defined B\nyes\n#else\nno\n#endif"),
-            "yes"
-        );
+        assert_eq!(ok("#define A 2\n#if A > 1 && defined(A) && !defined B\nyes\n#else\nno\n#endif"), "yes");
         assert_eq!(ok("#if 0\na\n#elif 1\nb\n#else\nc\n#endif"), "b");
         let q = "#define Q 1\n";
         assert_eq!(ok(&format!("{q}#if 0\na\n#elifdef Q\nb\n#else\nc\n#endif")), "b");
@@ -1951,20 +1701,11 @@ mod tests {
         assert_eq!(ok("#if 0\na\n#elifndef Q\nb\n#else\nc\n#endif"), "b");
         assert_eq!(ok(&format!("{q}#ifdef Q\na\n#elifdef Q\nb\n#endif")), "a");
         assert_eq!(ok("#if 0\n#if 1\n#elifdef\n#endif\n#endif\nz"), "z");
-        assert_eq!(
-            ok("#ifdef Q\na\n#else\nb\n#endif\n#ifndef Q\nc\n#endif"),
-            "b c"
-        );
-        assert_eq!(
-            ok("#if 0\n#if garbage (\nx\n#endif\n#else\nok\n#endif"),
-            "ok"
-        );
+        assert_eq!(ok("#ifdef Q\na\n#else\nb\n#endif\n#ifndef Q\nc\n#endif"), "b c");
+        assert_eq!(ok("#if 0\n#if garbage (\nx\n#endif\n#else\nok\n#endif"), "ok");
         assert_eq!(ok("#if (2 || 1/0)\nok\n#endif"), "ok");
         assert_eq!(ok("#if -1 < 0u\nbad\n#else\nok\n#endif"), "ok");
-        assert_eq!(
-            ok("#if 'a' == 97 && 0x10 == 16 && (1 ? 2 : 3) == 2\nok\n#endif"),
-            "ok"
-        );
+        assert_eq!(ok("#if 'a' == 97 && 0x10 == 16 && (1 ? 2 : 3) == 2\nok\n#endif"), "ok");
     }
 
     #[test]
@@ -1989,12 +1730,7 @@ mod tests {
         assert!(run("#error stop here\n").1.diags.has_code("E-PP-ERROR"));
         assert!(run("#define f(a) a\nf(1,2)").1.diags.has_errors());
         assert!(run("#if 1/0\n#endif").1.diags.has_errors());
-        assert!(
-            run("#include <nonexistent.h>\n")
-                .1
-                .diags
-                .has_code("E-PP-INCLUDE")
-        );
+        assert!(run("#include <nonexistent.h>\n").1.diags.has_code("E-PP-INCLUDE"));
         assert!(run("#define C(a,b) a##b\nC(+,-)").1.diags.has_errors());
         assert!(run("#bogus\n").1.diags.has_errors());
         assert!(run("#if 1\n#else\n#else\n#endif").1.diags.has_errors());
@@ -2002,19 +1738,13 @@ mod tests {
 
     #[test]
     fn line_and_file_and_counter() {
-        assert_eq!(
-            ok("__LINE__\n__LINE__ __FILE__ __COUNTER__ __COUNTER__"),
-            "1 2 \"t.c\" 0 1"
-        );
+        assert_eq!(ok("__LINE__\n__LINE__ __FILE__ __COUNTER__ __COUNTER__"), "1 2 \"t.c\" 0 1");
         assert_eq!(ok("#define L __LINE__\nL"), "2");
     }
 
     #[test]
     fn predefined() {
-        assert_eq!(
-            ok("__STDC_VERSION__ __STDC_HOSTED__ __STDC__"),
-            "201112L 0 1"
-        );
+        assert_eq!(ok("__STDC_VERSION__ __STDC_HOSTED__ __STDC__"), "201112L 0 1");
         let mut pp = Pp::new(Std::C99, vec![], &[]);
         let t = pp.run_text("t.c", "__STDC_VERSION__ __STDC_NO_VLA__", PathBuf::new());
         assert_eq!(t[0].text, "199901L");
@@ -2025,10 +1755,7 @@ mod tests {
     fn pragmas_are_collected() {
         let (s, pp) = run("#pragma config WDT = OFF\n_Pragma(\"intrinsic(x)\") a");
         assert_eq!(s, "a");
-        assert_eq!(
-            pp.pragmas.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(),
-            ["config WDT = OFF", "intrinsic(x)"]
-        );
+        assert_eq!(pp.pragmas.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), ["config WDT = OFF", "intrinsic(x)"]);
     }
 
     #[test]
@@ -2037,7 +1764,9 @@ mod tests {
         assert_eq!(ok("#define X 1\n#pragma push_macro(\"X\")\n#undef X\n#define X 2\nX\n#pragma pop_macro(\"X\")\nX"), "2 1");
         // function-like, and nested pushes come back in reverse order
         assert_eq!(
-            ok("#define f(a) a+1\n#pragma push_macro(\"f\")\n#undef f\n#define f 2\n#pragma push_macro(\"f\")\n#undef f\nf\n#pragma pop_macro(\"f\")\nf\n#pragma pop_macro(\"f\")\nf(3)"),
+            ok(
+                "#define f(a) a+1\n#pragma push_macro(\"f\")\n#undef f\n#define f 2\n#pragma push_macro(\"f\")\n#undef f\nf\n#pragma pop_macro(\"f\")\nf\n#pragma pop_macro(\"f\")\nf(3)"
+            ),
             "f 2 3 + 1"
         );
         // a name that was no macro at the push is none after the pop
@@ -2045,7 +1774,9 @@ mod tests {
         // a pop without a push changes nothing
         assert_eq!(ok("#define Z 1\n#pragma pop_macro(\"Z\")\nZ"), "1");
         // the operator form; neither form is kept as a pragma, and skipped text does nothing
-        let (s, pp) = run("#define X 1\n_Pragma(\"push_macro(\\\"X\\\")\")\n#undef X\n#if 0\n#pragma pop_macro(\"X\")\n#endif\nX\n_Pragma(\"pop_macro(\\\"X\\\")\") X");
+        let (s, pp) = run(
+            "#define X 1\n_Pragma(\"push_macro(\\\"X\\\")\")\n#undef X\n#if 0\n#pragma pop_macro(\"X\")\n#endif\nX\n_Pragma(\"pop_macro(\\\"X\\\")\") X",
+        );
         assert_eq!(s, "X 1");
         assert!(pp.pragmas.is_empty() && !pp.diags.has_errors());
         for bad in ["push_macro", "push_macro(X)", "pop_macro(\"\")", "push_macro(\"1x\")", "pop_macro(\"X\") y"] {
@@ -2055,7 +1786,9 @@ mod tests {
         assert_eq!(ok("#define A$B 1\n#pragma push_macro(\"A$B\")\n#undef A$B\n#pragma pop_macro(\"A$B\")\nA$B"), "1");
         // in an argument used twice the operator acts once: one pop undoes one push
         assert_eq!(
-            ok("#define TWICE(a) a a\n#define X 1\n#pragma push_macro(\"X\")\n#undef X\n#define X 2\nTWICE(_Pragma(\"push_macro(\\\"X\\\")\"))\n#undef X\n#pragma pop_macro(\"X\")\nX\n#pragma pop_macro(\"X\")\nX"),
+            ok(
+                "#define TWICE(a) a a\n#define X 1\n#pragma push_macro(\"X\")\n#undef X\n#define X 2\nTWICE(_Pragma(\"push_macro(\\\"X\\\")\"))\n#undef X\n#pragma pop_macro(\"X\")\nX\n#pragma pop_macro(\"X\")\nX"
+            ),
             "2 1"
         );
         assert_eq!(ok("#define TWICE(a) a a\nTWICE(__COUNTER__) __COUNTER__"), "0 0 1");

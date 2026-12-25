@@ -68,7 +68,8 @@ pub fn target_of(dev: &Device) -> Target {
         prog_bytes: if dev.device.family == "pic16e" { 0 } else { dev.memory.program.size },
         data_top,
         hw_stack: if dev.memory.hw_stack > 0 { dev.memory.hw_stack } else { crate::codegen::HW_STACK_LEVELS },
-        soft_stack: None, linked_modules: false,
+        soft_stack: None,
+        linked_modules: false,
         stkovf: stkovf_of(dev),
         opt: true,
         keep_vars: false,
@@ -187,7 +188,15 @@ pub struct Modules {
     pub reserved: Vec<(u32, u32)>,
 }
 
-pub fn run_pic_as_with(pic_as: &Path, dev: &Device, asm: &Path, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
+pub fn run_pic_as_with(
+    pic_as: &Path,
+    dev: &Device,
+    asm: &Path,
+    modules: &Modules,
+    dfp: &Path,
+    hex: &Path,
+    map: &Path,
+) -> Result<AsmRun, String> {
     pic_as_run(pic_as, dev, Some(asm), modules, dfp, hex, map)
 }
 
@@ -196,7 +205,15 @@ pub fn run_pic_as_alone(pic_as: &Path, dev: &Device, modules: &Modules, dfp: &Pa
     pic_as_run(pic_as, dev, None, modules, dfp, hex, map)
 }
 
-fn pic_as_run(pic_as: &Path, dev: &Device, asm: Option<&Path>, modules: &Modules, dfp: &Path, hex: &Path, map: &Path) -> Result<AsmRun, String> {
+fn pic_as_run(
+    pic_as: &Path,
+    dev: &Device,
+    asm: Option<&Path>,
+    modules: &Modules,
+    dfp: &Path,
+    hex: &Path,
+    map: &Path,
+) -> Result<AsmRun, String> {
     let cpu = dev.device.name.strip_prefix("PIC").unwrap_or(&dev.device.name).to_string();
     let mut cmd = Command::new(pic_as);
     cmd.arg(format!("-mcpu={cpu}"))
@@ -222,7 +239,12 @@ fn pic_as_run(pic_as: &Path, dev: &Device, asm: Option<&Path>, modules: &Modules
 pub fn run_objdump(gcc: &Path, dfp: &Path, elf: &Path, lst: &Path) -> Result<(), String> {
     let tool = gcc.with_file_name(format!("xc-dsc-objdump{}", std::env::consts::EXE_SUFFIX));
     // `.text` only: the rest is the vector table, one unused entry after another
-    let out = Command::new(&tool).arg(format!("-mdfp={}", dfp.display())).args(["-d", "-S", "-j", ".text"]).arg(elf).output().map_err(|e| format!("cannot run {}: {e}", tool.display()))?;
+    let out = Command::new(&tool)
+        .arg(format!("-mdfp={}", dfp.display()))
+        .args(["-d", "-S", "-j", ".text"])
+        .arg(elf)
+        .output()
+        .map_err(|e| format!("cannot run {}: {e}", tool.display()))?;
     if !out.status.success() {
         return Err(format!("{} failed: {}", tool.display(), String::from_utf8_lossy(&out.stderr).trim()));
     }
@@ -302,7 +324,11 @@ pub fn usage_summary(dev: &Device, g: &Generated, color: bool) -> String {
     // The enhanced mid-range description counts program memory in 14-bit words, the PIC18 ones in bytes.
     let (flash_used, flash_size, unit) = if dev.device.family == "dspic33" {
         (g.out.words, dev.memory.program.size / 2, "words")
-    } else if dev.device.family == "pic16e" { (g.out.words, dev.memory.program.size, "words") } else { (g.out.words * 2, dev.memory.program.size, "bytes") };
+    } else if dev.device.family == "pic16e" {
+        (g.out.words, dev.memory.program.size, "words")
+    } else {
+        (g.out.words * 2, dev.memory.program.size, "bytes")
+    };
     let mut s = format!("{}:\n", dev.device.name);
     s.push_str(&usage_line("Flash", flash_used, flash_size, unit, color));
     s.push_str(&usage_line("RAM", ram_used(dev, g), dev.memory.data.usable_gpr, "bytes", color));
@@ -314,7 +340,8 @@ pub fn report(dev: &Device, p: &Program, g: &Generated) -> String {
     s.push_str(&format!("Program: {} words ({} bytes); cycles are static: each instruction once, a call or a jump adds the code it goes to, a counter loop with a constant count counts every pass, any other loop one pass; not a run time\n", g.out.words, g.out.words * 2));
     // Static cycles per routine (see `cycles::analyse`): every instruction once, so a loop counts as one pass; a call adds the callee, and a jump into another routine what it goes to.
     let pic16 = dev.device.family == "pic16e";
-    let cy = crate::cycles::Core::of_device(&dev.device.name).map(|c| crate::cycles::analyse(c, &g.out.text, &|t| if pic16 { crate::asm::words_of16(t) } else { crate::asm::words_of(t) }));
+    let cy = crate::cycles::Core::of_device(&dev.device.name)
+        .map(|c| crate::cycles::analyse(c, &g.out.text, &|t| if pic16 { crate::asm::words_of16(t) } else { crate::asm::words_of(t) }));
     let range = |a: u32, b: u32| if a != b { format!("{a}..{b}") } else { a.to_string() };
     for (n, w) in &g.out.func_words {
         let label = if n == "(start-up and program body)" { "__reset" } else { n.as_str() };
@@ -339,8 +366,16 @@ pub fn report(dev: &Device, p: &Program, g: &Generated) -> String {
         s.push_str(&format!("  {:6} words  {n}{}\n", w, note.unwrap_or_default()));
         for l in rc.map(|r| r.loops.as_slice()).unwrap_or_default() {
             match l.passes {
-                Some(n) => s.push_str(&format!("                 loop {}: {n} passes, {} cycles in all\n", l.label, range(l.total.straight, l.total.taken))),
-                None => s.push_str(&format!("                 loop {}: {} cycles a pass, count unknown\n", l.label, range(l.pass.straight, l.pass.taken))),
+                Some(n) => s.push_str(&format!(
+                    "                 loop {}: {n} passes, {} cycles in all\n",
+                    l.label,
+                    range(l.total.straight, l.total.taken)
+                )),
+                None => s.push_str(&format!(
+                    "                 loop {}: {} cycles a pass, count unknown\n",
+                    l.label,
+                    range(l.pass.straight, l.pass.taken)
+                )),
             }
         }
     }
@@ -382,10 +417,22 @@ mod tests {
         Generated {
             out: Output { text: String::new(), words: 0, labels: Default::default(), func_words: vec![] },
             stack_levels: 0,
-            objs: ranges.iter().enumerate().map(|(i, &(_, bytes))| Obj { name: format!("OBJ{i}"), bytes, weight: 0,
-                force_access: false, zero: false, owner: if i < 2 { Some(i) } else { None }, addressed: false }).collect(),
+            objs: ranges
+                .iter()
+                .enumerate()
+                .map(|(i, &(_, bytes))| Obj {
+                    name: format!("OBJ{i}"),
+                    bytes,
+                    weight: 0,
+                    force_access: false,
+                    zero: false,
+                    owner: if i < 2 { Some(i) } else { None },
+                    addressed: false,
+                })
+                .collect(),
             layout: Layout { addr: ranges.iter().map(|r| r.0).collect(), size: ranges.iter().map(|r| r.1).collect() },
-            errors: vec![], debug: Default::default(),
+            errors: vec![],
+            debug: Default::default(),
         }
     }
     #[test]

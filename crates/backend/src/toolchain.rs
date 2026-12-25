@@ -119,7 +119,11 @@ pub struct PicAsSearch<'a> {
 /// An explicit path that is not a file is an error, not a reason to fall through to another pic-as.
 pub fn search_pic_as(s: &PicAsSearch) -> Result<PathBuf, Searched> {
     let mut searched = Vec::new();
-    for (what, p) in [("--pic-as", s.cli.map(Path::to_path_buf)), ("CPIC_PICAS", s.env.as_ref().filter(|v| !v.is_empty()).map(PathBuf::from)), ("pic-as in the settings file", s.config.clone())] {
+    for (what, p) in [
+        ("--pic-as", s.cli.map(Path::to_path_buf)),
+        ("CPIC_PICAS", s.env.as_ref().filter(|v| !v.is_empty()).map(PathBuf::from)),
+        ("pic-as in the settings file", s.config.clone()),
+    ] {
         if let Some(p) = p {
             if p.is_file() {
                 return Ok(p);
@@ -140,7 +144,14 @@ pub fn search_pic_as(s: &PicAsSearch) -> Result<PathBuf, Searched> {
         if let Some((_, dir)) = versions_in(root, |d| d.join("pic-as").join("bin").join(&name).is_file()).into_iter().next() {
             return Ok(dir.join("pic-as").join("bin").join(&name));
         }
-        searched.push(format!("{}{}*{}pic-as{}bin{}{name}", root.display(), std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR, std::path::MAIN_SEPARATOR));
+        searched.push(format!(
+            "{}{}*{}pic-as{}bin{}{name}",
+            root.display(),
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR,
+            std::path::MAIN_SEPARATOR
+        ));
     }
     Err(searched)
 }
@@ -168,7 +179,11 @@ pub struct DfpSearch<'a> {
 /// otherwise the newest installed version of the same pack, which the caller warns about.
 pub fn search_dfp(s: &DfpSearch) -> Result<Dfp, Searched> {
     if let Some(p) = &s.explicit {
-        return if p.is_dir() { Ok(Dfp { dir: p.clone(), version: s.version.to_string(), exact: true }) } else { Err(vec![format!("--dfp / CPIC_DFP / settings file dfp = {} (no such folder)", p.display())]) };
+        return if p.is_dir() {
+            Ok(Dfp { dir: p.clone(), version: s.version.to_string(), exact: true })
+        } else {
+            Err(vec![format!("--dfp / CPIC_DFP / settings file dfp = {} (no such folder)", p.display())])
+        };
     }
     let mut searched = Vec::new();
     for root in &s.roots {
@@ -210,7 +225,11 @@ pub fn packs_needed(dir: &Path) -> Vec<PackNeed> {
         let Ok(d) = devdesc::Device::load(&f) else { continue };
         match found.iter_mut().find(|n| n.pack == d.device.pack && n.version == d.device.pack_version) {
             Some(n) => n.devices.push(stem.to_string()),
-            None => found.push(PackNeed { pack: d.device.pack.clone(), version: d.device.pack_version.clone(), devices: vec![stem.to_string()] }),
+            None => found.push(PackNeed {
+                pack: d.device.pack.clone(),
+                version: d.device.pack_version.clone(),
+                devices: vec![stem.to_string()],
+            }),
         }
     }
     found.sort_by(|a, b| (&a.pack, &a.version).cmp(&(&b.pack, &b.version)));
@@ -224,7 +243,9 @@ pub fn pack_roots(extra: &[PathBuf]) -> Vec<PathBuf> {
     roots.extend(config_values("packs").into_iter().map(PathBuf::from));
     roots.extend(home_dir().map(|h| h.join(".mchp_packs").join("Microchip")));
     for x in mplabx_roots() {
-        roots.extend(versions_in(&x, |d| d.join("packs").join("Microchip").is_dir()).into_iter().map(|(_, d)| d.join("packs").join("Microchip")));
+        roots.extend(
+            versions_in(&x, |d| d.join("packs").join("Microchip").is_dir()).into_iter().map(|(_, d)| d.join("packs").join("Microchip")),
+        );
     }
     roots
 }
@@ -270,7 +291,10 @@ pub fn xc_dsc_roots() -> Vec<PathBuf> {
 /// `PATH`, then the newest MPLAB XC-DSC install.
 pub fn resolve_xc_dsc(cli: Option<&Path>) -> Result<PathBuf, String> {
     let name = exe("xc-dsc-gcc");
-    let explicit = cli.map(Path::to_path_buf).or_else(|| env_var("CPIC_XCDSC").filter(|v| !v.is_empty()).map(PathBuf::from)).or_else(|| config_value("xc-dsc"));
+    let explicit = cli
+        .map(Path::to_path_buf)
+        .or_else(|| env_var("CPIC_XCDSC").filter(|v| !v.is_empty()).map(PathBuf::from))
+        .or_else(|| config_value("xc-dsc"));
     if let Some(p) = explicit {
         return if p.is_file() { Ok(p) } else { Err(format!("xc-dsc-gcc = {} (no such file)", p.display())) };
     }
@@ -290,9 +314,16 @@ pub fn resolve_xc_dsc(cli: Option<&Path>) -> Result<PathBuf, String> {
 
 /// The pack's `xc16` folder (linker scripts, device files) for a dsPIC33 part: the exact version, else the newest installed.
 pub fn resolve_dspic_dfp(cli: Option<&Path>, extra_roots: &[PathBuf], pack: &str, version: &str) -> Result<Dfp, String> {
-    let explicit = cli.map(Path::to_path_buf).or_else(|| env_var("CPIC_DFP").filter(|v| !v.is_empty()).map(PathBuf::from)).or_else(|| config_value("dfp"));
+    let explicit = cli
+        .map(Path::to_path_buf)
+        .or_else(|| env_var("CPIC_DFP").filter(|v| !v.is_empty()).map(PathBuf::from))
+        .or_else(|| config_value("dfp"));
     if let Some(p) = explicit {
-        return if p.is_dir() { Ok(Dfp { dir: p, version: version.to_string(), exact: true }) } else { Err(format!("--dfp = {} (no such folder)", p.display())) };
+        return if p.is_dir() {
+            Ok(Dfp { dir: p, version: version.to_string(), exact: true })
+        } else {
+            Err(format!("--dfp = {} (no such folder)", p.display()))
+        };
     }
     let roots = pack_roots(extra_roots);
     for root in &roots {
@@ -306,12 +337,18 @@ pub fn resolve_dspic_dfp(cli: Option<&Path>, extra_roots: &[PathBuf], pack: &str
             return Ok(Dfp { dir: dir.join("xc16"), version: v, exact: false });
         }
     }
-    Err(format!("device pack {pack} {version} not found (looked for <pack folder>/{pack}/{version}/xc16 in {}). Install it with MPLAB X (Tools > Packs), or pass --dfp DIR (the pack's xc16 folder).", roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ")))
+    Err(format!(
+        "device pack {pack} {version} not found (looked for <pack folder>/{pack}/{version}/xc16 in {}). Install it with MPLAB X (Tools > Packs), or pass --dfp DIR (the pack's xc16 folder).",
+        roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(", ")
+    ))
 }
 
 /// The device pack for this machine, or the message to print when there is none.
 pub fn resolve_dfp(cli: Option<&Path>, extra_roots: &[PathBuf], pack: &str, version: &str) -> Result<Dfp, String> {
-    let explicit = cli.map(Path::to_path_buf).or_else(|| env_var("CPIC_DFP").filter(|v| !v.is_empty()).map(PathBuf::from)).or_else(|| config_value("dfp"));
+    let explicit = cli
+        .map(Path::to_path_buf)
+        .or_else(|| env_var("CPIC_DFP").filter(|v| !v.is_empty()).map(PathBuf::from))
+        .or_else(|| config_value("dfp"));
     let roots = pack_roots(extra_roots);
     search_dfp(&DfpSearch { explicit, roots: roots.clone(), pack, version }).map_err(|searched| {
         let mut m = format!("device pack {pack} {version} not found. Looked for:\n");
@@ -363,7 +400,10 @@ mod tests {
     #[test]
     fn config_lines() {
         let c = parse_config("# note\npic-as = \"/opt/x/pic-as\"\n\npacks=/a\npacks = /b\nempty =\n");
-        assert_eq!(c, vec![("pic-as".to_string(), "/opt/x/pic-as".to_string()), ("packs".into(), "/a".into()), ("packs".into(), "/b".into())]);
+        assert_eq!(
+            c,
+            vec![("pic-as".to_string(), "/opt/x/pic-as".to_string()), ("packs".into(), "/a".into()), ("packs".into(), "/b".into())]
+        );
     }
 
     #[test]

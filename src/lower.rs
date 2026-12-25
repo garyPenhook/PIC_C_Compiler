@@ -4,15 +4,15 @@
 //! statements in sequence-point order; `Ex` stays free of them. What the compiler
 //! does not support stops here with a diagnostic.
 
-use crate::ctype::distinct;
+use crate::ast::*;
 use crate::ctype::Kind;
 use crate::ctype::debug_type;
-use crate::ast::*;
+use crate::ctype::distinct;
 use crate::ctype::*;
-use crate::vla::Count;
 use crate::expr::{LVal, Val, wide_ty};
 use crate::link::{Linkage, Linked, Links};
 use crate::pp::Std;
+use crate::vla::Count;
 use backend::diag::{Diagnostic, Diagnostics, Severity, Span};
 use backend::ir::*;
 use backend::types::Ty;
@@ -372,11 +372,7 @@ type Part = (CTy, u32, Option<(u8, u8)>, String);
 type TableUse = (Vec<Option<usize>>, Option<usize>, Span);
 
 impl<'a> Lower<'a> {
-    pub fn new(
-        dev: &'a devdesc::Device,
-        opts: &'a Options,
-        diags: &'a mut Diagnostics,
-    ) -> Lower<'a> {
+    pub fn new(dev: &'a devdesc::Device, opts: &'a Options, diags: &'a mut Diagnostics) -> Lower<'a> {
         Lower {
             dev,
             opts,
@@ -519,17 +515,10 @@ impl<'a> Lower<'a> {
 
     pub(crate) fn unsupported(&mut self, span: Span, what: &str) {
         self.failed = true;
-        self.diags.error_with(
-            "E-UNSUPPORTED",
-            span,
-            format!("{what} is not supported"),
-        );
+        self.diags.error_with("E-UNSUPPORTED", span, format!("{what} is not supported"));
     }
     pub(crate) fn emit(&mut self, st: St) {
-        self.cur.push(S {
-            st,
-            span: self.span,
-        });
+        self.cur.push(S { st, span: self.span });
     }
     pub(crate) fn unique(&mut self, base: String) -> String {
         if self.names.insert(base.clone()) {
@@ -560,15 +549,7 @@ impl<'a> Lower<'a> {
     pub(crate) fn fasm(&self) -> String {
         self.fid.map_or("C_".into(), |f| self.fsyms[f].asm.clone())
     }
-    pub(crate) fn new_var(
-        &mut self,
-        asm: String,
-        name: &str,
-        ty: &CTy,
-        kind: VarKind,
-        owner: Option<FuncId>,
-        volatile: bool,
-    ) -> VarId {
+    pub(crate) fn new_var(&mut self, asm: String, name: &str, ty: &CTy, kind: VarKind, owner: Option<FuncId>, volatile: bool) -> VarId {
         let asm = self.unique(asm);
         let bytes = ty.size().unwrap_or(0);
         let volatile = volatile || ty.has_volatile_member();
@@ -582,7 +563,8 @@ impl<'a> Lower<'a> {
             init: None,
             by_ref: false,
             volatile,
-            persistent: false, even: false,
+            persistent: false,
+            even: false,
             static_in: None,
             ctype: debug_type(ty, &mut self.debug_types),
         });
@@ -629,17 +611,13 @@ impl<'a> Lower<'a> {
             Some(Sym::Typedef(..) | Sym::EnumConst(..)) => true,
             Some(Sym::Obj(o)) => {
                 let same = |g: &Obj| g.loc == o.loc && g.bits == o.bits;
-                !matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if same(g))
-                    && !matches!(&program, Some(Linked::Obj(g, _)) if same(g))
+                !matches!(self.scopes[0].get(name), Some(Sym::Obj(g)) if same(g)) && !matches!(&program, Some(Linked::Obj(g, _)) if same(g))
             }
             _ => false,
         }
     }
     pub(crate) fn define(&mut self, name: &str, sym: Sym) {
-        self.scopes
-            .last_mut()
-            .unwrap()
-            .insert(name.to_string(), sym);
+        self.scopes.last_mut().unwrap().insert(name.to_string(), sym);
     }
 
     // ---- types ----------------------------------------------------------------------------------
@@ -666,20 +644,23 @@ impl<'a> Lower<'a> {
                     };
                     let n = v.k.unwrap_or(0);
                     if n < 0 || n > 1 && n & (n - 1) != 0 {
-                        self.err(
-                            "E-ALIGN",
-                            e.span,
-                            format!("{n} is not a valid alignment: it must be zero or a power of two"),
-                        );
+                        self.err("E-ALIGN", e.span, format!("{n} is not a valid alignment: it must be zero or a power of two"));
                     } else if n == 2 && word {
                         self.even_specs.insert(spec.span);
                     } else if n > 1 {
                         let d = self.diags.error_with(
                             "E-UNSUPPORTED",
                             *sp,
-                            format!("_Alignas({n}) is not supported: this target aligns {}, and data is placed at the next free address", if word { "to 2 bytes at most" } else { "nothing" }),
+                            format!(
+                                "_Alignas({n}) is not supported: this target aligns {}, and data is placed at the next free address",
+                                if word { "to 2 bytes at most" } else { "nothing" }
+                            ),
                         );
-                        d.help(if word { "an alignment of 0, 1 or 2 is accepted; so is the alignment of a type" } else { "an alignment of 0 or 1 is accepted; so is the alignment of a type, which is always 1" });
+                        d.help(if word {
+                            "an alignment of 0, 1 or 2 is accepted; so is the alignment of a type"
+                        } else {
+                            "an alignment of 0 or 1 is accepted; so is the alignment of a type, which is always 1"
+                        });
                         self.failed = true;
                     }
                 }
@@ -815,19 +796,11 @@ impl<'a> Lower<'a> {
         let tag = a.tag.as_deref().unwrap_or("");
         let found = match &key {
             Some(k) => {
-                let sym = if a.body.is_some() {
-                    self.scopes.last().and_then(|s| s.get(k)).cloned()
-                } else {
-                    self.lookup(k).cloned()
-                };
+                let sym = if a.body.is_some() { self.scopes.last().and_then(|s| s.get(k)).cloned() } else { self.lookup(k).cloned() };
                 match sym {
                     Some(Sym::Tag(CTy::Agg(t))) => Some(t),
                     Some(Sym::Tag(_)) => {
-                        self.err(
-                            "E-TYPE",
-                            a.span,
-                            format!("'{tag}' is already used as a different kind of tag"),
-                        );
+                        self.err("E-TYPE", a.span, format!("'{tag}' is already used as a different kind of tag"));
                         return None;
                     }
                     _ => None,
@@ -838,14 +811,7 @@ impl<'a> Lower<'a> {
         if let Some(t) = &found
             && t.is_union != a.is_union
         {
-            self.err(
-                "E-TYPE",
-                a.span,
-                format!(
-                    "'{tag}' is a {}, not a {kind}",
-                    if t.is_union { "union" } else { "struct" }
-                ),
-            );
+            self.err("E-TYPE", a.span, format!("'{tag}' is a {}, not a {kind}", if t.is_union { "union" } else { "struct" }));
             return None;
         }
         let rc = match found {
@@ -890,11 +856,7 @@ impl<'a> Lower<'a> {
             (rc, ty)
         };
         if redef.is_none() && (rc.def.borrow().is_some() || self.defining.contains(&rc.id)) {
-            self.err(
-                "E-DECL",
-                a.span,
-                format!("the {kind} '{tag}' is already defined"),
-            );
+            self.err("E-DECL", a.span, format!("the {kind} '{tag}' is already defined"));
             return None;
         }
         let mut members: Vec<Member> = Vec::new();
@@ -920,17 +882,7 @@ impl<'a> Lower<'a> {
                         }
                     }
                     unit = None;
-                    self.add_member(
-                        &mut members,
-                        &mut off,
-                        &mut size,
-                        &mut has_union,
-                        a.is_union,
-                        None,
-                        mty,
-                        mq,
-                        md.span,
-                    )
+                    self.add_member(&mut members, &mut off, &mut size, &mut has_union, a.is_union, None, mty, mq, md.span)
                 })();
                 if added.is_none() {
                     self.member_refused(&rc, md.span);
@@ -941,26 +893,14 @@ impl<'a> Lower<'a> {
                 let is_last = Some(mi) == last && ii + 1 == md.items.len();
                 let added = (|| {
                     if let Some(bits) = &item.bits {
-                        return self.add_bitfield(
-                            &mut members,
-                            &mut off,
-                            &mut size,
-                            &mut unit,
-                            a.is_union,
-                            md,
-                            item,
-                            bits,
-                        );
+                        return self.add_bitfield(&mut members, &mut off, &mut size, &mut unit, a.is_union, md, item, bits);
                     }
                     let Some((name, nspan)) = item.decl.name.clone() else {
                         self.err("E-DECL", md.span, "a member needs a name");
                         return None;
                     };
                     let (mty, mq) = self.resolve(&md.spec, &item.decl)?;
-                    if members
-                        .iter()
-                        .any(|m| m.name.as_deref() == Some(name.as_str()))
-                    {
+                    if members.iter().any(|m| m.name.as_deref() == Some(name.as_str())) {
                         self.err("E-DECL", nspan, format!("duplicate member '{name}'"));
                         return None;
                     }
@@ -977,26 +917,10 @@ impl<'a> Lower<'a> {
                             return None;
                         }
                         let off = off.next_multiple_of(mty.align(self.dev.device.family == "dspic33"));
-                        members.push(Member {
-                            name: Some(name),
-                            ty: mty,
-                            q: mq,
-                            off,
-                            bits: None,
-                        });
+                        members.push(Member { name: Some(name), ty: mty, q: mq, off, bits: None });
                         return Some(());
                     }
-                    self.add_member(
-                        &mut members,
-                        &mut off,
-                        &mut size,
-                        &mut has_union,
-                        a.is_union,
-                        Some(name),
-                        mty,
-                        mq,
-                        nspan,
-                    )
+                    self.add_member(&mut members, &mut off, &mut size, &mut has_union, a.is_union, Some(name), mty, mq, nspan)
                 })();
                 if added.is_none() {
                     self.member_refused(&rc, md.span);
@@ -1012,11 +936,7 @@ impl<'a> Lower<'a> {
             self.broken_aggs.insert(rc.id);
         }
         if size > 0xFFFF {
-            self.err(
-                "E-TYPE",
-                a.span,
-                format!("the {kind} '{tag}' is larger than 65535 bytes"),
-            );
+            self.err("E-TYPE", a.span, format!("the {kind} '{tag}' is larger than 65535 bytes"));
             return None;
         }
         let flexible = members.iter().any(|m| matches!(m.ty, CTy::Array(_, Len::Unknown)))
@@ -1028,13 +948,7 @@ impl<'a> Lower<'a> {
         let word = self.dev.device.family == "dspic33";
         let align = members.iter().filter(|m| m.bits.is_none()).map(|m| m.ty.align(word)).max().unwrap_or(1);
         let size = size.next_multiple_of(align);
-        *rc.def.borrow_mut() = Some(AggDef {
-            size,
-            members,
-            has_union,
-            flexible,
-            align,
-        });
+        *rc.def.borrow_mut() = Some(AggDef { size, members, has_union, flexible, align });
         if let Some(first) = redef {
             if !compatible(&first, &ty) {
                 self.err("E-DECL", a.span, format!("the {kind} '{tag}' is already defined, and with other members"));
@@ -1100,11 +1014,7 @@ impl<'a> Lower<'a> {
         // a `_BitInt(N)` field (C23 6.7.3.2) is at most N bits wide, and a read of it is a `_BitInt` of its own width
         let bit_int = matches!(mty, CTy::BitInt(..));
         if !mty.is_integer() && !bit_int {
-            self.err(
-                "E-TYPE",
-                md.span,
-                format!("a bit-field has an integer type, not '{}'", mty.name()),
-            );
+            self.err("E-TYPE", md.span, format!("a bit-field has an integer type, not '{}'", mty.name()));
             return None;
         }
         let k = self.const_expr(bits)?.k?;
@@ -1114,10 +1024,7 @@ impl<'a> Lower<'a> {
             self.err(
                 "E-TYPE",
                 bits.span,
-                format!(
-                    "a bit-field of {k} bits does not fit its type '{}': at most {most}, and not negative",
-                    mty.name()
-                ),
+                format!("a bit-field of {k} bits does not fit its type '{}': at most {most}, and not negative", mty.name()),
             );
             return None;
         }
@@ -1129,11 +1036,7 @@ impl<'a> Lower<'a> {
         }
         if k == 0 {
             if let Some((_, nspan)) = &name {
-                self.err(
-                    "E-TYPE",
-                    *nspan,
-                    "a bit-field with a name has at least one bit",
-                );
+                self.err("E-TYPE", *nspan, "a bit-field with a name has at least one bit");
                 return None;
             }
             *unit = None;
@@ -1160,10 +1063,7 @@ impl<'a> Lower<'a> {
             }
         };
         if let Some((n, nspan)) = name {
-            if members
-                .iter()
-                .any(|m| m.name.as_deref() == Some(n.as_str()))
-            {
+            if members.iter().any(|m| m.name.as_deref() == Some(n.as_str())) {
                 self.err("E-DECL", nspan, format!("duplicate member '{n}'"));
                 return None;
             }
@@ -1176,13 +1076,7 @@ impl<'a> Lower<'a> {
             } else {
                 CTy::Int(most, signed, Kind::Std)
             };
-            members.push(Member {
-                name: Some(n),
-                ty,
-                q: mq,
-                off: at,
-                bits: Some((shift, w)),
-            });
+            members.push(Member { name: Some(n), ty, q: mq, off: at, bits: Some((shift, w)) });
         }
         Some(())
     }
@@ -1201,11 +1095,7 @@ impl<'a> Lower<'a> {
         span: Span,
     ) -> Option<()> {
         if matches!(ty, CTy::Func(_) | CTy::Void) {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("a member cannot have type '{}'", ty.name()),
-            );
+            self.err("E-TYPE", span, format!("a member cannot have type '{}'", ty.name()));
             return None;
         }
         if ty.is_vm() {
@@ -1213,19 +1103,11 @@ impl<'a> Lower<'a> {
             return None;
         }
         let Some(sz) = ty.size() else {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("the member has incomplete type '{}'", ty.name()),
-            );
+            self.err("E-TYPE", span, format!("the member has incomplete type '{}'", ty.name()));
             return None;
         };
         if !union && ty.has_flexible() {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("'{}' ends in a flexible array member, so it cannot be a member of a structure", ty.name()),
-            );
+            self.err("E-TYPE", span, format!("'{}' ends in a flexible array member, so it cannot be a member of a structure", ty.name()));
             return None;
         }
         *has_union |= ty.has_union();
@@ -1233,13 +1115,7 @@ impl<'a> Lower<'a> {
             *off = (*off).next_multiple_of(ty.align(self.dev.device.family == "dspic33"));
         }
         let at = if union { 0 } else { *off };
-        members.push(Member {
-            name,
-            ty,
-            q,
-            off: at,
-            bits: None,
-        });
+        members.push(Member { name, ty, q, off: at, bits: None });
         if union {
             *size = (*size).max(sz);
         } else {
@@ -1299,22 +1175,11 @@ impl<'a> Lower<'a> {
             return match self.lookup(&key) {
                 Some(Sym::Tag(t @ CTy::Int(..))) => Some(t.clone()),
                 Some(Sym::Tag(_)) => {
-                    self.err(
-                        "E-TYPE",
-                        e.span,
-                        format!("'{}' is not an enumeration", e.tag.as_deref().unwrap_or("")),
-                    );
+                    self.err("E-TYPE", e.span, format!("'{}' is not an enumeration", e.tag.as_deref().unwrap_or("")));
                     None
                 }
                 _ => {
-                    self.err(
-                        "E-TYPE",
-                        e.span,
-                        format!(
-                            "the enumeration '{}' is not defined",
-                            e.tag.as_deref().unwrap_or("")
-                        ),
-                    );
+                    self.err("E-TYPE", e.span, format!("the enumeration '{}' is not defined", e.tag.as_deref().unwrap_or("")));
                     None
                 }
             };
@@ -1324,17 +1189,9 @@ impl<'a> Lower<'a> {
         {
             // a tag declared with its type may be defined once, with the same type
             let was_opaque = opaque_key.as_ref().is_some_and(|o| self.opaque_enums.remove(o));
-            let same = was_opaque
-                && matches!((self.scopes.last().and_then(|s| s.get(k)), &fixed), (Some(Sym::Tag(t)), Some(f)) if t == f);
+            let same = was_opaque && matches!((self.scopes.last().and_then(|s| s.get(k)), &fixed), (Some(Sym::Tag(t)), Some(f)) if t == f);
             if !same {
-                self.err(
-                    "E-DECL",
-                    e.span,
-                    format!(
-                        "the tag '{}' is already defined in this scope",
-                        e.tag.as_deref().unwrap_or("")
-                    ),
-                );
+                self.err("E-DECL", e.span, format!("the tag '{}' is already defined in this scope", e.tag.as_deref().unwrap_or("")));
                 return None;
             }
         }
@@ -1371,16 +1228,8 @@ impl<'a> Lower<'a> {
                 );
                 next = 0;
             }
-            if self
-                .scopes
-                .last()
-                .is_some_and(|s| s.contains_key(&item.name))
-            {
-                self.err(
-                    "E-DECL",
-                    item.span,
-                    format!("'{}' is already declared in this scope", item.name),
-                );
+            if self.scopes.last().is_some_and(|s| s.contains_key(&item.name)) {
+                self.err("E-DECL", item.span, format!("'{}' is already declared in this scope", item.name));
                 continue;
             }
             // later enumerators may use this one
@@ -1404,11 +1253,7 @@ impl<'a> Lower<'a> {
             ty
         } else {
             if wide {
-                self.diags.warn(
-                    "W-OVERFLOW",
-                    e.span,
-                    "an enumeration value does not fit 16 bits and is truncated",
-                );
+                self.diags.warn("W-OVERFLOW", e.span, "an enumeration value does not fit 16 bits and is truncated");
             }
             CTy::Int(16, signed, Kind::Std)
         };
@@ -1420,27 +1265,15 @@ impl<'a> Lower<'a> {
     }
 
     /// The type a declarator gives to `base`.
-    pub(crate) fn derive_type(
-        &mut self,
-        base: CTy,
-        bq: Quals,
-        d: &Declarator,
-        span: Span,
-    ) -> Option<CTy> {
+    pub(crate) fn derive_type(&mut self, base: CTy, bq: Quals, d: &Declarator, span: Span) -> Option<CTy> {
         let mut ty = base;
         // the qualifiers of what the next `*` will point to
-        let mut cq = Quals {
-            is_restrict: false,
-            ..bq
-        };
+        let mut cq = Quals { is_restrict: false, ..bq };
         for (i, dv) in d.derive.iter().enumerate().rev() {
             match dv {
                 Derive::Ptr(pq) => {
                     ty = CTy::Ptr(Box::new(ty), cq);
-                    cq = Quals {
-                        is_restrict: false,
-                        ..*pq
-                    };
+                    cq = Quals { is_restrict: false, ..*pq };
                 }
                 // the qualifiers of an array are those of its elements, so a `*` before the brackets points to them too
                 Derive::Array(n, ap) => {
@@ -1456,21 +1289,11 @@ impl<'a> Lower<'a> {
                         return None;
                     }
                     if ty.has_flexible() {
-                        self.err(
-                            "E-TYPE",
-                            span,
-                            format!("'{}' ends in a flexible array member, so there are no arrays of it", ty.name()),
-                        );
+                        self.err("E-TYPE", span, format!("'{}' ends in a flexible array member, so there are no arrays of it", ty.name()));
                         return None;
                     }
-                    if matches!(ty, CTy::Void | CTy::Func(_))
-                        || ty.size().is_none() && !ty.is_array()
-                    {
-                        self.err(
-                            "E-TYPE",
-                            span,
-                            format!("an array of '{}' is not allowed", ty.name()),
-                        );
+                    if matches!(ty, CTy::Void | CTy::Func(_)) || ty.size().is_none() && !ty.is_array() {
+                        self.err("E-TYPE", span, format!("an array of '{}' is not allowed", ty.name()));
                         return None;
                     }
                     let count = match n {
@@ -1485,13 +1308,7 @@ impl<'a> Lower<'a> {
                             Some(v) => {
                                 let k = v.k.unwrap();
                                 if k <= 0 || k > 0xFFFF {
-                                    self.err(
-                                        "E-TYPE",
-                                        e.span,
-                                        format!(
-                                            "the size of an array must be between 1 and 65535, not {k}"
-                                        ),
-                                    );
+                                    self.err("E-TYPE", e.span, format!("the size of an array must be between 1 and 65535, not {k}"));
                                     return None;
                                 }
                                 Len::Known(k as u32)
@@ -1509,11 +1326,7 @@ impl<'a> Lower<'a> {
                             }
                             None if self.fid.is_some() && self.is_runtime_dim(e) => {
                                 if !self.vla_allowed {
-                                    let d = self.diags.error_with(
-                                        "E-VLA",
-                                        e.span,
-                                        "a variable length array is not allowed here",
-                                    );
+                                    let d = self.diags.error_with("E-VLA", e.span, "a variable length array is not allowed here");
                                     d.help("only a declaration in a function body, a parameter, a cast or 'sizeof' may have one");
                                     self.failed = true;
                                     return None;
@@ -1535,18 +1348,10 @@ impl<'a> Lower<'a> {
                     self.odd_elems |= ty.align(true) > 1 && ty.base_elem().size().is_some_and(|n| n % 2 == 1);
                     ty = CTy::Array(Box::new(ty), count);
                 }
-                Derive::Func {
-                    params,
-                    variadic,
-                    unspecified,
-                } => {
+                Derive::Func { params, variadic, unspecified } => {
                     cq = Quals::default();
                     if ty.is_array() || matches!(ty, CTy::Func(_)) {
-                        self.err(
-                            "E-TYPE",
-                            span,
-                            "a function cannot return an array or a function",
-                        );
+                        self.err("E-TYPE", span, "a function cannot return an array or a function");
                         return None;
                     }
                     let mut names = std::collections::HashSet::new();
@@ -1587,30 +1392,18 @@ impl<'a> Lower<'a> {
                         let pt = pt?;
                         match pt {
                             CTy::Void => {
-                                self.err(
-                                    "E-TYPE",
-                                    p.spec.span,
-                                    "a parameter cannot have type void",
-                                );
+                                self.err("E-TYPE", p.spec.span, "a parameter cannot have type void");
                                 return None;
                             }
                             // C99 6.7.5.3p7: a parameter of array type is adjusted to a pointer to the element (the
                             // qualifiers inside its brackets are the pointer's own, which the parameter's type does not show)
-                            CTy::Array(e, _) => ps.push(CTy::Ptr(
-                                e,
-                                obj_quals(p.decl.derive.get(1..).unwrap_or(&[]), bq),
-                            )),
+                            CTy::Array(e, _) => ps.push(CTy::Ptr(e, obj_quals(p.decl.derive.get(1..).unwrap_or(&[]), bq))),
                             // C99 6.7.5.3p8: a parameter of function type is adjusted to a pointer to that function
                             t @ CTy::Func(_) => ps.push(CTy::Ptr(Box::new(t), Quals::default())),
                             t => ps.push(t),
                         }
                     }
-                    ty = CTy::Func(Rc::new(FnTy {
-                        ret: ty,
-                        unspecified: *unspecified && ps.is_empty(),
-                        params: ps,
-                        variadic: *variadic,
-                    }));
+                    ty = CTy::Func(Rc::new(FnTy { ret: ty, unspecified: *unspecified && ps.is_empty(), params: ps, variadic: *variadic }));
                 }
             }
         }
@@ -1656,14 +1449,7 @@ impl<'a> Lower<'a> {
 
     // ---- functions ------------------------------------------------------------------------------
 
-    fn declare_func(
-        &mut self,
-        name: &str,
-        fty: &Rc<FnTy>,
-        span: Span,
-        pnames: &[Option<String>],
-        link: Linkage,
-    ) -> Option<FuncId> {
+    fn declare_func(&mut self, name: &str, fty: &Rc<FnTy>, span: Span, pnames: &[Option<String>], link: Linkage) -> Option<FuncId> {
         if !self.import_func(name, fty, span, link) {
             return None;
         }
@@ -1671,8 +1457,7 @@ impl<'a> Lower<'a> {
         if link == Linkage::Internal {
             self.internal_funcs.insert(name.to_string());
         }
-        self.links
-            .declared(link, name, CTy::Func(fty.clone()), Quals::default(), span);
+        self.links.declared(link, name, CTy::Func(fty.clone()), Quals::default(), span);
         if let Some(sym) = self.scopes[0].get(name).cloned() {
             return match sym {
                 Sym::Func(id) => {
@@ -1685,11 +1470,7 @@ impl<'a> Lower<'a> {
                             || old.params == fty.params && old.variadic == fty.variadic);
                     if !agrees {
                         let prev = self.fsyms[id].span;
-                        let d = self.diags.error_with(
-                            "E-REDECL",
-                            span,
-                            format!("conflicting types for function '{name}'"),
-                        );
+                        let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for function '{name}'"));
                         d.note(prev, "previous declaration is here");
                         self.failed = true;
                         None
@@ -1699,11 +1480,7 @@ impl<'a> Lower<'a> {
                             && !compatible(&CTy::Func(p.clone()), &CTy::Func(fty.clone()))
                         {
                             let prev = self.fsyms[id].span;
-                            let d = self.diags.error_with(
-                                "E-REDECL",
-                                span,
-                                format!("conflicting types for function '{name}'"),
-                            );
+                            let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for function '{name}'"));
                             d.note(prev, "previous declaration is here");
                             self.failed = true;
                             return None;
@@ -1716,19 +1493,8 @@ impl<'a> Lower<'a> {
                             let asm = self.fsyms[id].asm.clone();
                             let mut params = Vec::new();
                             for (i, pt) in fty.params.iter().enumerate() {
-                                let pn = pnames
-                                    .get(i)
-                                    .cloned()
-                                    .flatten()
-                                    .unwrap_or_else(|| format!("p{i}"));
-                                params.push(self.new_var(
-                                    format!("{asm}__{pn}"),
-                                    &pn,
-                                    pt,
-                                    VarKind::Param,
-                                    Some(id),
-                                    false,
-                                ));
+                                let pn = pnames.get(i).cloned().flatten().unwrap_or_else(|| format!("p{i}"));
+                                params.push(self.new_var(format!("{asm}__{pn}"), &pn, pt, VarKind::Param, Some(id), false));
                             }
                             self.fsyms[id].params = params;
                             self.fsyms[id].ty = fty.clone();
@@ -1740,11 +1506,7 @@ impl<'a> Lower<'a> {
                     }
                 }
                 _ => {
-                    self.err(
-                        "E-REDECL",
-                        span,
-                        format!("'{name}' redeclared as a different kind of symbol"),
-                    );
+                    self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
                     None
                 }
             };
@@ -1753,40 +1515,13 @@ impl<'a> Lower<'a> {
         let asm = self.unique(format!("C_{name}"));
         let mut params = Vec::new();
         for (i, pt) in fty.params.iter().enumerate() {
-            let pn = pnames
-                .get(i)
-                .cloned()
-                .flatten()
-                .unwrap_or_else(|| format!("p{i}"));
-            params.push(self.new_var(
-                format!("{asm}__{pn}"),
-                &pn,
-                pt,
-                VarKind::Param,
-                Some(id),
-                false,
-            ));
+            let pn = pnames.get(i).cloned().flatten().unwrap_or_else(|| format!("p{i}"));
+            params.push(self.new_var(format!("{asm}__{pn}"), &pn, pt, VarKind::Param, Some(id), false));
         }
-        let ret_ptr = matches!(fty.ret, CTy::Agg(_)).then(|| {
-            self.new_var(
-                format!("{asm}__RET"),
-                "(result address)",
-                &abi_ty(&fty.ret),
-                VarKind::Param,
-                Some(id),
-                false,
-            )
-        });
-        let result = (fty.ret != CTy::Void && ret_ptr.is_none()).then(|| {
-            self.new_var(
-                format!("{asm}__RESULT"),
-                "Result",
-                &fty.ret,
-                VarKind::Result,
-                Some(id),
-                false,
-            )
-        });
+        let ret_ptr = matches!(fty.ret, CTy::Agg(_))
+            .then(|| self.new_var(format!("{asm}__RET"), "(result address)", &abi_ty(&fty.ret), VarKind::Param, Some(id), false));
+        let result = (fty.ret != CTy::Void && ret_ptr.is_none())
+            .then(|| self.new_var(format!("{asm}__RESULT"), "Result", &fty.ret, VarKind::Result, Some(id), false));
         let va = fty.variadic.then(|| self.va_area(&asm, id));
         self.funcs.push(None);
         self.fsyms.push(FuncInfo {
@@ -1845,10 +1580,7 @@ impl<'a> Lower<'a> {
 
     fn param_names(d: &Declarator) -> Vec<Option<String>> {
         match d.derive.first() {
-            Some(Derive::Func { params, .. }) => params
-                .iter()
-                .map(|p| p.decl.name.as_ref().map(|n| n.0.clone()))
-                .collect(),
+            Some(Derive::Func { params, .. }) => params.iter().map(|p| p.decl.name.as_ref().map(|n| n.0.clone())).collect(),
             _ => vec![],
         }
     }
@@ -1865,14 +1597,7 @@ impl<'a> Lower<'a> {
             return;
         };
         // a definition with `()` takes no parameters and, from here on, has a prototype
-        let fty = if fty.unspecified {
-            Rc::new(FnTy {
-                unspecified: false,
-                ..(*fty).clone()
-            })
-        } else {
-            fty
-        };
+        let fty = if fty.unspecified { Rc::new(FnTy { unspecified: false, ..(*fty).clone() }) } else { fty };
         let (name, nspan) = f.decl.name.clone().unwrap();
         let pnames = Self::param_names(&f.decl);
         self.refuse_persistent(&f.spec, "a function");
@@ -1896,11 +1621,7 @@ impl<'a> Lower<'a> {
                 return;
             }
             let prev = self.fsyms[id].span;
-            let d = self.diags.error_with(
-                "E-REDECL",
-                nspan,
-                format!("redefinition of function '{name}'"),
-            );
+            let d = self.diags.error_with("E-REDECL", nspan, format!("redefinition of function '{name}'"));
             d.note(prev, "previous definition is here");
             self.failed = true;
             return;
@@ -1941,22 +1662,12 @@ impl<'a> Lower<'a> {
                 self.read_vectors(id, v, nspan);
             }
             if f.spec.storage == Storage::Static {
-                self.err(
-                    "E-DECL",
-                    nspan,
-                    "an interrupt routine cannot be 'static': the vector reaches it from outside",
-                );
+                self.err("E-DECL", nspan, "an interrupt routine cannot be 'static': the vector reaches it from outside");
             }
             self.isrs.push((id, prio, nspan));
         }
-        if name == "main"
-            && (!fty.params.is_empty() || !matches!(fty.ret, CTy::Void | CTy::Int(16, true, _)))
-        {
-            self.err(
-                "E-TYPE",
-                nspan,
-                "'main' must be 'int main(void)' or 'void main(void)'",
-            );
+        if name == "main" && (!fty.params.is_empty() || !matches!(fty.ret, CTy::Void | CTy::Int(16, true, _))) {
+            self.err("E-TYPE", nspan, "'main' must be 'int main(void)' or 'void main(void)'");
         }
         // name the parameters as the definition spells them
         for (i, pn) in pnames.iter().enumerate() {
@@ -1988,9 +1699,7 @@ impl<'a> Lower<'a> {
                         ap.q
                     } else {
                         let was = std::mem::replace(&mut self.param_ctx, true);
-                        let q = self.quietly(|l| l.resolve(&p.spec, &p.decl))
-                            .map(|b| b.1)
-                            .unwrap_or_default();
+                        let q = self.quietly(|l| l.resolve(&p.spec, &p.decl)).map(|b| b.1).unwrap_or_default();
                         self.param_ctx = was;
                         q
                     }
@@ -2006,10 +1715,7 @@ impl<'a> Lower<'a> {
                 {
                     self.register_vars.insert(v);
                 }
-                let q = Quals {
-                    is_restrict: false,
-                    ..pquals.get(i).copied().unwrap_or_default()
-                };
+                let q = Quals { is_restrict: false, ..pquals.get(i).copied().unwrap_or_default() };
                 self.vars[v].volatile |= q.is_volatile;
                 if let Some(Derive::Func { params, .. }) = f.decl.derive.first()
                     && let Some(p) = params.get(i)
@@ -2019,7 +1725,12 @@ impl<'a> Lower<'a> {
                     if p.decl.derive.iter().any(|x| matches!(x, Derive::Array(_, ap) if ap.star)) {
                         self.err("E-TYPE", nspan, format!("'{pn}': '[*]' is only for a prototype that is not a definition"));
                     } else if matches!(p.decl.derive.first(), Some(Derive::Array(..)))
-                        && p.decl.derive.iter().skip(1).take_while(|x| matches!(x, Derive::Array(..))).any(|x| matches!(x, Derive::Array(None, _)))
+                        && p.decl
+                            .derive
+                            .iter()
+                            .skip(1)
+                            .take_while(|x| matches!(x, Derive::Array(..)))
+                            .any(|x| matches!(x, Derive::Array(None, _)))
                     {
                         self.err("E-TYPE", nspan, format!("'{pn}': the elements of an array parameter need their size"));
                     }
@@ -2031,15 +1742,7 @@ impl<'a> Lower<'a> {
                     }
                     _ => fty.params[i].clone(),
                 };
-                let ob = Obj {
-                    ty,
-                    q,
-                    loc: Loc::Var(v),
-                    defined: true,
-                    has_init: true,
-                    bits: None,
-                    span: nspan,
-                };
+                let ob = Obj { ty, q, loc: Loc::Var(v), defined: true, has_init: true, bits: None, span: nspan };
                 self.define(pn, Sym::Obj(ob));
             }
         }
@@ -2057,11 +1760,7 @@ impl<'a> Lower<'a> {
         self.vla_gotos();
         for (n, (_, def)) in std::mem::take(&mut self.labels) {
             if def.is_none() {
-                self.err(
-                    "E-LABEL",
-                    nspan,
-                    format!("label '{n}' is used but never defined"),
-                );
+                self.err("E-LABEL", nspan, format!("label '{n}' is used but never defined"));
             }
         }
         if !matches!(self.cur.last(), Some(S { st: St::Return, .. })) {
@@ -2072,12 +1771,7 @@ impl<'a> Lower<'a> {
         self.funcs[id] = Some(Func {
             asm: info.asm.clone(),
             name: self.dspic_source.get(&id).cloned().unwrap_or_else(|| name.clone()),
-            params: info
-                .params
-                .iter()
-                .chain(info.ret_ptr.iter())
-                .copied()
-                .collect(),
+            params: info.params.iter().chain(info.ret_ptr.iter()).copied().collect(),
             result: info.result,
             body,
             span: nspan,
@@ -2146,11 +1840,7 @@ impl<'a> Lower<'a> {
                 // once for a name, however often it was declared
                 if told.insert(name.clone()) {
                     self.rejected.insert(name.clone());
-                    self.err(
-                        "E-TYPE",
-                        span,
-                        format!("'{name}' has incomplete type '{}'", ty.name()),
-                    );
+                    self.err("E-TYPE", span, format!("'{name}' has incomplete type '{}'", ty.name()));
                 }
                 continue;
             }
@@ -2160,15 +1850,7 @@ impl<'a> Lower<'a> {
     }
 
     /// Declares an object, sharing it with the other source files when its name has linkage.
-    pub(crate) fn declare_object(
-        &mut self,
-        name: &str,
-        span: Span,
-        ty: CTy,
-        q: Quals,
-        storage: Storage,
-        init: Option<&Init>,
-    ) {
+    pub(crate) fn declare_object(&mut self, name: &str, span: Span, ty: CTy, q: Quals, storage: Storage, init: Option<&Init>) {
         let errors = self.diags.error_count();
         self.declare_linked_object(name, span, ty, q, storage, init);
         if self.diags.error_count() > errors {
@@ -2176,39 +1858,24 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn declare_linked_object(
-        &mut self,
-        name: &str,
-        span: Span,
-        ty: CTy,
-        q: Quals,
-        storage: Storage,
-        init: Option<&Init>,
-    ) {
+    fn declare_linked_object(&mut self, name: &str, span: Span, ty: CTy, q: Quals, storage: Storage, init: Option<&Init>) {
         let global = self.fid.is_none();
-        let link = if global || storage == Storage::Extern {
-            self.object_linkage(name, storage, span)
-        } else {
-            Linkage::Internal
-        };
-        if !global && storage == Storage::Static && !q.is_const
+        let link = if global || storage == Storage::Extern { self.object_linkage(name, storage, span) } else { Linkage::Internal };
+        if !global
+            && storage == Storage::Static
+            && !q.is_const
             && let Some((id, at)) = self.inline_body
         {
             // a modifiable object of static duration inside the function
             self.note_inline_use(id, name, at);
         }
-        if global && storage == Storage::Static
-            && link == Linkage::Internal && !self.internal.contains(name) {
-                if self.scopes[0].contains_key(name) {
-                    self.err(
-                        "E-REDECL",
-                        span,
-                        format!("'{name}' is declared 'static' after a declaration without it"),
-                    );
-                    return;
-                }
-                self.internal.insert(name.to_string());
+        if global && storage == Storage::Static && link == Linkage::Internal && !self.internal.contains(name) {
+            if self.scopes[0].contains_key(name) {
+                self.err("E-REDECL", span, format!("'{name}' is declared 'static' after a declaration without it"));
+                return;
             }
+            self.internal.insert(name.to_string());
+        }
         let defines = !(storage == Storage::Extern && init.is_none());
         if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, defines) {
             return;
@@ -2222,15 +1889,7 @@ impl<'a> Lower<'a> {
         }
     }
 
-    fn declare_object_here(
-        &mut self,
-        name: &str,
-        span: Span,
-        ty: CTy,
-        q: Quals,
-        storage: Storage,
-        init: Option<&Init>,
-    ) {
+    fn declare_object_here(&mut self, name: &str, span: Span, ty: CTy, q: Quals, storage: Storage, init: Option<&Init>) {
         let global = self.fid.is_none();
         // `int a[];` or `struct s x;` before `struct s` is defined, at file scope, is a tentative definition whose type the
         // rest of the file may complete (C99 6.9.2): until the file ends it declares no more than `extern` would. With
@@ -2248,17 +1907,9 @@ impl<'a> Lower<'a> {
             return;
         }
         let is_static = storage == Storage::Static || global;
-        let clash = if global {
-            self.scopes[0].get(name)
-        } else {
-            self.scopes.last().unwrap().get(name)
-        };
+        let clash = if global { self.scopes[0].get(name) } else { self.scopes.last().unwrap().get(name) };
         if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(..)) = clash {
-            self.err(
-                "E-REDECL",
-                span,
-                format!("'{name}' redeclared as a different kind of symbol"),
-            );
+            self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
             return;
         }
         // (an `extern` without `__eeprom` names the EEPROM object; anything else would be another object under its name)
@@ -2276,11 +1927,7 @@ impl<'a> Lower<'a> {
             && !global
             && let Some(Sym::Func(_)) = self.scopes[0].get(name)
         {
-            self.err(
-                "E-REDECL",
-                span,
-                format!("'{name}' redeclared as a different kind of symbol"),
-            );
+            self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
             return;
         }
         if storage == Storage::Extern && init.is_none() {
@@ -2317,24 +1964,9 @@ impl<'a> Lower<'a> {
                 });
                 Loc::Flash(self.flash.len() - 1)
             } else {
-                Loc::Var(self.new_var(
-                    format!("C_{name}"),
-                    name,
-                    &ty,
-                    VarKind::Global,
-                    None,
-                    q.is_volatile || ty.has_union(),
-                ))
+                Loc::Var(self.new_var(format!("C_{name}"), name, &ty, VarKind::Global, None, q.is_volatile || ty.has_union()))
             };
-            let ob = Obj {
-                ty,
-                q,
-                loc,
-                defined: false,
-                has_init: false,
-                bits: None,
-                span,
-            };
+            let ob = Obj { ty, q, loc, defined: false, has_init: false, bits: None, span };
             self.scopes[0].insert(name.to_string(), Sym::Obj(ob.clone()));
             if scope != 0 {
                 self.define(name, Sym::Obj(ob));
@@ -2357,11 +1989,7 @@ impl<'a> Lower<'a> {
         };
         if let Some(o) = &prior {
             if !redeclares(&o.ty, &ty) || !same_quals(o.q, q) {
-                let d = self.diags.error_with(
-                    "E-REDECL",
-                    span,
-                    format!("conflicting types for '{name}'"),
-                );
+                let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for '{name}'"));
                 d.note(o.span, "previous declaration is here");
                 self.failed = true;
                 return;
@@ -2373,11 +2001,7 @@ impl<'a> Lower<'a> {
                     o2.ty = ty;
                 }
                 let Some(bytes) = o2.ty.size() else {
-                    self.err(
-                        "E-TYPE",
-                        span,
-                        format!("'{name}' has incomplete type '{}'", o2.ty.name()),
-                    );
+                    self.err("E-TYPE", span, format!("'{name}' has incomplete type '{}'", o2.ty.name()));
                     return;
                 };
                 match o2.loc {
@@ -2398,27 +2022,17 @@ impl<'a> Lower<'a> {
                 return;
             }
             if matches!(o.loc, Loc::Abs(..) | Loc::Rom(_)) {
-                self.err(
-                    "E-DECL",
-                    span,
-                    format!("'{name}' is placed with __at and cannot be initialised"),
-                );
+                self.err("E-DECL", span, format!("'{name}' is placed with __at and cannot be initialised"));
                 return;
             }
             if o.has_init {
-                let d =
-                    self.diags
-                        .error_with("E-REDECL", span, format!("redefinition of '{name}'"));
+                let d = self.diags.error_with("E-REDECL", span, format!("redefinition of '{name}'"));
                 d.note(o.span, "first defined here");
                 self.failed = true;
                 return;
             }
         } else if !global && self.scopes.last().unwrap().contains_key(name) {
-            self.err(
-                "E-REDECL",
-                span,
-                format!("redeclaration of '{name}' in the same scope"),
-            );
+            self.err("E-REDECL", span, format!("redeclaration of '{name}' in the same scope"));
             return;
         }
         // an array declared before with a size keeps it (the composite type, C99 6.2.7); otherwise an incomplete array takes
@@ -2436,11 +2050,7 @@ impl<'a> Lower<'a> {
             ty = CTy::Array(e.clone(), Len::Known(n));
         }
         if ty.size().is_none() {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("'{name}' has incomplete type '{}'", ty.name()),
-            );
+            self.err("E-TYPE", span, format!("'{name}' has incomplete type '{}'", ty.name()));
             return;
         }
         // declared `const` before: its table in program memory is there to be filled in
@@ -2458,13 +2068,7 @@ impl<'a> Lower<'a> {
             };
             self.flash[t].packed = matches!(ty.base_elem(), CTy::Agg(_));
             self.fill_table(t, image, span);
-            let ob = Obj {
-                ty,
-                defined: true,
-                has_init: true,
-                span,
-                ..o.clone()
-            };
+            let ob = Obj { ty, defined: true, has_init: true, span, ..o.clone() };
             self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
             return;
         }
@@ -2484,7 +2088,8 @@ impl<'a> Lower<'a> {
             && q.is_const
             && !q.is_volatile
             && let Some(init) = init
-            && (flash_ok(&ty, false) || relocs_ok && (matches!(ty.base_elem(), CTy::Agg(_)) || is_static && ty.is_array()) && flash_ok(&ty, true))
+            && (flash_ok(&ty, false)
+                || relocs_ok && (matches!(ty.base_elem(), CTy::Agg(_)) || is_static && ty.is_array()) && flash_ok(&ty, true))
             && storage != Storage::Register
             && (is_static || ty.is_array())
             && let Some(image) = self.quietly(|l| l.flash_image(&ty, init, span, relocs_ok))
@@ -2499,9 +2104,7 @@ impl<'a> Lower<'a> {
             return;
         }
         let v = match &prior {
-            Some(Obj {
-                loc: Loc::Var(v), ..
-            }) => {
+            Some(Obj { loc: Loc::Var(v), .. }) => {
                 let v = *v;
                 self.vars[v].ty = ty.ir();
                 self.vars[v].ctype = debug_type(&ty, &mut self.debug_types);
@@ -2511,16 +2114,8 @@ impl<'a> Lower<'a> {
             }
             _ => {
                 let owner = if is_static { None } else { self.fid };
-                let kind = if is_static {
-                    VarKind::Global
-                } else {
-                    VarKind::Local
-                };
-                let asm = if global {
-                    format!("C_{name}")
-                } else {
-                    format!("{}__{name}", self.fasm())
-                };
+                let kind = if is_static { VarKind::Global } else { VarKind::Local };
+                let asm = if global { format!("C_{name}") } else { format!("{}__{name}", self.fasm()) };
                 let v = self.new_var(asm, name, &ty, kind, owner, q.is_volatile || ty.has_union());
                 if is_static && !global {
                     self.vars[v].static_in = self.fid;
@@ -2531,15 +2126,7 @@ impl<'a> Lower<'a> {
         if storage == Storage::Register {
             self.register_vars.insert(v);
         }
-        let ob = Obj {
-            ty: ty.clone(),
-            q,
-            loc: Loc::Var(v),
-            defined: true,
-            has_init: init.is_some(),
-            bits: None,
-            span,
-        };
+        let ob = Obj { ty: ty.clone(), q, loc: Loc::Var(v), defined: true, has_init: init.is_some(), bits: None, span };
         if global {
             self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
         } else {
@@ -2566,7 +2153,11 @@ impl<'a> Lower<'a> {
 
     /// Whether any code lowered so far reads, writes or takes the address of `v`.
     fn is_named(&self, v: VarId) -> bool {
-        let blocks = self.funcs.iter().flatten().map(|f| f.body.as_slice()).chain([self.startup.as_slice(), self.held.as_slice(), self.cur.as_slice()]);
+        let blocks = self.funcs.iter().flatten().map(|f| f.body.as_slice()).chain([
+            self.startup.as_slice(),
+            self.held.as_slice(),
+            self.cur.as_slice(),
+        ]);
         backend::opt::referenced(blocks).0.contains(&v)
     }
 
@@ -2664,16 +2255,14 @@ impl<'a> Lower<'a> {
         if image.held.is_empty() {
             return;
         }
-        let at = |v: VarId, off: u32| Ex::new(ExK::Addr(Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }), 16, false);
+        let at = |v: VarId, off: u32| {
+            Ex::new(ExK::Addr(Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }), 16, false)
+        };
         self.held.push(S { st: St::Held(t, image.held.iter().map(|&(o, v, off)| (o, at(v, off))).collect()), span });
     }
 
     fn new_flash_obj(&mut self, name: &str, span: Span, ty: CTy, q: Quals, image: TableImage) {
-        let asm = self.unique(if self.fid.is_none() {
-            format!("C_{name}")
-        } else {
-            format!("{}__{name}", self.fasm())
-        });
+        let asm = self.unique(if self.fid.is_none() { format!("C_{name}") } else { format!("{}__{name}", self.fasm()) });
         self.flash.push(FlashObj {
             asm,
             bytes: Vec::new(),
@@ -2684,15 +2273,7 @@ impl<'a> Lower<'a> {
         });
         self.fill_table(self.flash.len() - 1, image, span);
         let loc = Loc::Flash(self.flash.len() - 1);
-        let ob = Obj {
-            ty,
-            q,
-            loc,
-            defined: true,
-            has_init: true,
-            bits: None,
-            span,
-        };
+        let ob = Obj { ty, q, loc, defined: true, has_init: true, bits: None, span };
         if self.fid.is_none() {
             self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
         } else {
@@ -2757,13 +2338,8 @@ impl<'a> Lower<'a> {
     /// The `n` of `T name[] = ...`.
     pub(crate) fn infer_len(&mut self, elem: &CTy, init: &Init) -> Option<u32> {
         match unbraced(elem, init) {
-            Init::Expr(Expr {
-                k: ExprK::Str(s) | ExprK::Str8(s), ..
-            }) if matches!(elem, CTy::Int(8, _, _)) => Some(s.len() as u32 + 1),
-            Init::Expr(Expr {
-                k: ExprK::WStr(u, w),
-                ..
-            }) if *elem == wide_ty(*w) => Some(u.len() as u32 + 1),
+            Init::Expr(Expr { k: ExprK::Str(s) | ExprK::Str8(s), .. }) if matches!(elem, CTy::Int(8, _, _)) => Some(s.len() as u32 + 1),
+            Init::Expr(Expr { k: ExprK::WStr(u, w), .. }) if *elem == wide_ty(*w) => Some(u.len() as u32 + 1),
             Init::List(items, span) => {
                 let (mut cur, mut max, mut pos) = (0u32, 0u32, 0usize);
                 while pos < items.len() {
@@ -2785,21 +2361,13 @@ impl<'a> Lower<'a> {
                     max = max.max(cur);
                 }
                 if max == 0 {
-                    self.err(
-                        "E-TYPE",
-                        *span,
-                        "an array with no size needs at least one initialiser",
-                    );
+                    self.err("E-TYPE", *span, "an array with no size needs at least one initialiser");
                     return None;
                 }
                 Some(max)
             }
             Init::Expr(e) => {
-                self.err(
-                    "E-INIT",
-                    e.span,
-                    "an array must be initialised with a brace-enclosed list",
-                );
+                self.err("E-INIT", e.span, "an array must be initialised with a brace-enclosed list");
                 None
             }
         }
@@ -2807,13 +2375,7 @@ impl<'a> Lower<'a> {
 
     /// The scalars of an initialiser for `ty`, in memory order; `None` entries are zero. With `rt` (an automatic object)
     /// an element that is not constant is kept as an expression to run where the declaration is.
-    pub(crate) fn flat_init(
-        &mut self,
-        ty: &CTy,
-        init: &Init,
-        span: Span,
-        rt: bool,
-    ) -> Option<Vec<Option<Slot>>> {
+    pub(crate) fn flat_init(&mut self, ty: &CTy, init: &Init, span: Span, rt: bool) -> Option<Vec<Option<Slot>>> {
         let n = ty.scalar_count() as usize;
         let mut out: Vec<Option<Slot>> = vec![None; n];
         let elem = ty.base_elem().clone();
@@ -2822,30 +2384,13 @@ impl<'a> Lower<'a> {
             _ => init,
         };
         match (ty, init) {
-            (
-                CTy::Array(..),
-                Init::Expr(Expr {
-                    k: ExprK::Str(s) | ExprK::Str8(s),
-                    span: ssp,
-                }),
-            ) => {
+            (CTy::Array(..), Init::Expr(Expr { k: ExprK::Str(s) | ExprK::Str8(s), span: ssp })) => {
                 if !matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _, _))) {
-                    self.err(
-                        "E-INIT",
-                        *ssp,
-                        "a string can only initialise an array of char",
-                    );
+                    self.err("E-INIT", *ssp, "a string can only initialise an array of char");
                     return None;
                 }
                 if s.len() > n {
-                    self.err(
-                        "E-INIT",
-                        *ssp,
-                        format!(
-                            "a string of {} characters does not fit an array of {n}",
-                            s.len()
-                        ),
-                    );
+                    self.err("E-INIT", *ssp, format!("a string of {} characters does not fit an array of {n}", s.len()));
                     return None;
                 }
                 for (i, b) in s.iter().enumerate() {
@@ -2853,22 +2398,9 @@ impl<'a> Lower<'a> {
                 }
                 Some(out)
             }
-            (
-                CTy::Array(el, _),
-                Init::Expr(Expr {
-                    k: ExprK::WStr(u, w),
-                    span: ssp,
-                }),
-            ) if **el == wide_ty(*w) => {
+            (CTy::Array(el, _), Init::Expr(Expr { k: ExprK::WStr(u, w), span: ssp })) if **el == wide_ty(*w) => {
                 if u.len() > n {
-                    self.err(
-                        "E-INIT",
-                        *ssp,
-                        format!(
-                            "a string of {} characters does not fit an array of {n}",
-                            u.len()
-                        ),
-                    );
+                    self.err("E-INIT", *ssp, format!("a string of {} characters does not fit an array of {n}", u.len()));
                     return None;
                 }
                 for (i, c) in u.iter().enumerate() {
@@ -2877,19 +2409,14 @@ impl<'a> Lower<'a> {
                 Some(out)
             }
             (CTy::Array(..), Init::Expr(e)) => {
-                self.err(
-                    "E-INIT",
-                    e.span,
-                    "an array must be initialised with a brace-enclosed list",
-                );
+                self.err("E-INIT", e.span, "an array must be initialised with a brace-enclosed list");
                 None
             }
             (CTy::Array(..), Init::List(items, _)) => {
                 let mut pos = 0;
                 self.fill(ty, items, &mut pos, &mut out, 0, true, rt)?;
                 if pos < items.len() {
-                    self.diags
-                        .warn("W-INIT", span, "excess elements in the array initialiser");
+                    self.diags.warn("W-INIT", span, "excess elements in the array initialiser");
                 }
                 Some(out)
             }
@@ -2926,9 +2453,7 @@ impl<'a> Lower<'a> {
         braced: bool,
         rt: bool,
     ) -> Option<()> {
-        let CTy::Array(elem, Len::Known(n)) = ty else {
-            unreachable!()
-        };
+        let CTy::Array(elem, Len::Known(n)) = ty else { unreachable!() };
         let per = elem.scalar_count() as usize;
         let mut k = 0usize;
         while *pos < items.len() {
@@ -2941,11 +2466,7 @@ impl<'a> Lower<'a> {
                     Designator::Index(e) => {
                         let idx = self.const_expr(e)?.k?;
                         if idx < 0 || idx >= i128::from(*n) {
-                            self.err(
-                                "E-INIT",
-                                e.span,
-                                format!("the index {idx} is outside the array of {n}"),
-                            );
+                            self.err("E-INIT", e.span, format!("the index {idx} is outside the array of {n}"));
                             return None;
                         }
                         k = idx as usize;
@@ -2968,29 +2489,13 @@ impl<'a> Lower<'a> {
                     let mut p = 0;
                     self.fill(elem, sub, &mut p, out, slot, true, rt)?;
                     if p < sub.len() {
-                        self.diags.warn(
-                            "W-INIT",
-                            self.span,
-                            "excess elements in the array initialiser",
-                        );
+                        self.diags.warn("W-INIT", self.span, "excess elements in the array initialiser");
                     }
                     *pos += 1;
                 }
-                (
-                    CTy::Array(..),
-                    Init::Expr(Expr {
-                        k: ExprK::Str(s) | ExprK::Str8(s),
-                        span,
-                    }),
-                ) => {
-                    if !matches!(**elem, CTy::Array(ref e, _) if matches!(**e, CTy::Int(8, _, _)))
-                        || s.len() > per
-                    {
-                        self.err(
-                            "E-INIT",
-                            *span,
-                            "this string does not fit the array it initialises",
-                        );
+                (CTy::Array(..), Init::Expr(Expr { k: ExprK::Str(s) | ExprK::Str8(s), span })) => {
+                    if !matches!(**elem, CTy::Array(ref e, _) if matches!(**e, CTy::Int(8, _, _))) || s.len() > per {
+                        self.err("E-INIT", *span, "this string does not fit the array it initialises");
                         return None;
                     }
                     for (i, b) in s.iter().enumerate() {
@@ -2998,19 +2503,9 @@ impl<'a> Lower<'a> {
                     }
                     *pos += 1;
                 }
-                (
-                    CTy::Array(el, _),
-                    Init::Expr(Expr {
-                        k: ExprK::WStr(u, w),
-                        span,
-                    }),
-                ) if **el == wide_ty(*w) => {
+                (CTy::Array(el, _), Init::Expr(Expr { k: ExprK::WStr(u, w), span })) if **el == wide_ty(*w) => {
                     if u.len() > per {
-                        self.err(
-                            "E-INIT",
-                            *span,
-                            "this string does not fit the array it initialises",
-                        );
+                        self.err("E-INIT", *span, "this string does not fit the array it initialises");
                         return None;
                     }
                     for (i, c) in u.iter().enumerate() {
@@ -3028,16 +2523,8 @@ impl<'a> Lower<'a> {
                     *pos += 1;
                 }
                 (sc, Init::List(sub, sp)) => {
-                    let Some(InitItem {
-                        init: Init::Expr(e),
-                        desig,
-                    }) = sub.first()
-                    else {
-                        self.err(
-                            "E-INIT",
-                            *sp,
-                            "an empty or nested brace in a scalar initialiser",
-                        );
+                    let Some(InitItem { init: Init::Expr(e), desig }) = sub.first() else {
+                        self.err("E-INIT", *sp, "an empty or nested brace in a scalar initialiser");
                         return None;
                     };
                     if sub.len() != 1 || !desig.is_empty() {
@@ -3080,14 +2567,7 @@ impl<'a> Lower<'a> {
             CTy::Int(w, s, _) => {
                 let r = wrap(k, *w, *s);
                 if r != k {
-                    self.diags.warn(
-                        "W-OVERFLOW",
-                        span,
-                        format!(
-                            "the constant {k} does not fit '{}' and becomes {r}",
-                            ty.name()
-                        ),
-                    );
+                    self.diags.warn("W-OVERFLOW", span, format!("the constant {k} does not fit '{}' and becomes {r}", ty.name()));
                 }
                 r
             }
@@ -3109,19 +2589,9 @@ impl<'a> Lower<'a> {
                 if x == 0 {
                     continue;
                 }
-                let place = Place {
-                    base: Base::Var(v),
-                    off: i as u32 * esz,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: elem.ir(),
-                };
+                let place = Place { base: Base::Var(v), off: i as u32 * esz, bit: None, idx: None, dbit: None, ty: elem.ir() };
                 let st = St::Assign(place, konst(x, elem.width(), elem.signed()));
-                self.startup.push(S {
-                    st,
-                    span: self.span,
-                });
+                self.startup.push(S { st, span: self.span });
             }
         } else if let Some(s) = vals.first() {
             let x = konst_of(s);
@@ -3134,12 +2604,7 @@ impl<'a> Lower<'a> {
         let e = match init {
             Init::Expr(e) => e,
             Init::List(items, sp) => match items.as_slice() {
-                [
-                    InitItem {
-                        init: Init::Expr(e),
-                        desig,
-                    },
-                ] if desig.is_empty() => e,
+                [InitItem { init: Init::Expr(e), desig }] if desig.is_empty() => e,
                 _ => {
                     self.err("E-INIT", *sp, "a scalar is initialised with one value");
                     return;
@@ -3157,37 +2622,19 @@ impl<'a> Lower<'a> {
         });
         let Some(val) = val else { return };
         if !pre.is_empty() {
-            self.err(
-                "E-INIT",
-                e.span,
-                "the initialiser of a static pointer must be an address constant",
-            );
+            self.err("E-INIT", e.span, "the initialiser of a static pointer must be an address constant");
             return;
         }
         if val.k == Some(0) {
             return;
         }
         if !address_constant(&val.ex, &self.vars) {
-            self.err(
-                "E-INIT",
-                e.span,
-                "the initialiser of a static pointer must be an address constant (C99 6.7.8p4)",
-            );
+            self.err("E-INIT", e.span, "the initialiser of a static pointer must be an address constant (C99 6.7.8p4)");
             return;
         }
-        let place = Place {
-            base: Base::Var(v),
-            off,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: ty.ir(),
-        };
+        let place = Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: ty.ir() };
         let ex = self.full(&val);
-        self.startup.push(S {
-            st: St::Assign(place, ex),
-            span,
-        });
+        self.startup.push(S { st: St::Assign(place, ex), span });
     }
 
     /// A static array of pointers: each element takes its address at start-up.
@@ -3200,11 +2647,9 @@ impl<'a> Lower<'a> {
         for (i, slot) in slots.iter().enumerate() {
             match slot {
                 None | Some(Slot::Const(0)) | Some(Slot::Agg(_)) => {}
-                Some(Slot::Const(_)) => self.err(
-                    "E-INIT",
-                    span,
-                    "the initialiser of a static pointer must be an address constant (C99 6.7.8p4)",
-                ),
+                Some(Slot::Const(_)) => {
+                    self.err("E-INIT", span, "the initialiser of a static pointer must be an address constant (C99 6.7.8p4)")
+                }
                 Some(Slot::Expr(e)) => self.static_pointer_store(v, i as u32 * esz, &elem, e, span),
             }
         }
@@ -3213,31 +2658,16 @@ impl<'a> Lower<'a> {
     /// An initialiser of a structure, a union, or an array of them (C99 6.7.8): designators, nested braces and brace elision.
     /// The initialiser is flattened into scalar `Leaf`s with their byte offsets; a static object is written at start-up (the
     /// rest is zero already), an automatic one is cleared where it is not covered and then assigned member by member.
-    fn agg_init(
-        &mut self,
-        v: VarId,
-        name: &str,
-        ty: &CTy,
-        init: &Init,
-        span: Span,
-        is_static: bool,
-    ) {
+    fn agg_init(&mut self, v: VarId, name: &str, ty: &CTy, init: &Init, span: Span, is_static: bool) {
         // `struct S b = a;`
         if let (CTy::Agg(_), Init::Expr(e)) = (ty, init)
             && !ty.is_wide()
         {
             if is_static {
-                self.err(
-                    "E-INIT",
-                    e.span,
-                    "a static structure is initialised with a brace-enclosed list of constants",
-                );
+                self.err("E-INIT", e.span, "a static structure is initialised with a brace-enclosed list of constants");
                 return;
             }
-            let l = Expr {
-                k: ExprK::Ident(name.to_string()),
-                span,
-            };
+            let l = Expr { k: ExprK::Ident(name.to_string()), span };
             self.assign(span, None, &l, e, false);
             return;
         }
@@ -3245,36 +2675,22 @@ impl<'a> Lower<'a> {
         let init = match init {
             // `long long x = 5;` is `long long x = {5};`
             Init::Expr(_) if ty.is_wide() => {
-                wrapped = Init::List(
-                    vec![InitItem {
-                        desig: vec![],
-                        init: init.clone(),
-                    }],
-                    span,
-                );
+                wrapped = Init::List(vec![InitItem { desig: vec![], init: init.clone() }], span);
                 &wrapped
             }
             _ => init,
         };
         let Init::List(items, sp) = init else {
-            self.err(
-                "E-INIT",
-                span,
-                "an array of structures must be initialised with a brace-enclosed list",
-            );
+            self.err("E-INIT", span, "an array of structures must be initialised with a brace-enclosed list");
             return;
         };
         let mut leaves = Vec::new();
         let mut pos = 0;
-        if self
-            .init_into(ty, items, &mut pos, 0, true, !is_static, &mut leaves)
-            .is_none()
-        {
+        if self.init_into(ty, items, &mut pos, 0, true, !is_static, &mut leaves).is_none() {
             return;
         }
         if pos < items.len() {
-            self.diags
-                .warn("W-INIT", *sp, "excess elements in the initialiser");
+            self.diags.warn("W-INIT", *sp, "excess elements in the initialiser");
         }
         let total = ty.size().unwrap_or(0);
         self.span = span;
@@ -3292,18 +2708,8 @@ impl<'a> Lower<'a> {
             // a pointer's bytes were stored by their own start-up code, which an image byte of zero must not undo
             for (i, b) in image.iter().enumerate() {
                 if *b != 0 {
-                    let place = Place {
-                        base: Base::Var(v),
-                        off: i as u32,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: Ty::Int(8, false),
-                    };
-                    self.startup.push(S {
-                        st: St::Assign(place, konst(i128::from(*b), 8, false)),
-                        span,
-                    });
+                    let place = Place { base: Base::Var(v), off: i as u32, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
+                    self.startup.push(S { st: St::Assign(place, konst(i128::from(*b), 8, false)), span });
                 }
             }
             return;
@@ -3321,38 +2727,20 @@ impl<'a> Lower<'a> {
             let mut off = 0;
             while off < total {
                 let n = (total - off).min(255);
-                let place = Place {
-                    base: Base::Var(v),
-                    off,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: ty.ir(),
-                };
+                let place = Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: ty.ir() };
                 self.emit(St::ClearMem(place, n));
                 off += n;
             }
         }
         for l in leaves {
-            let lv = LVal {
-                loc: Loc::Var(v),
-                off: l.off,
-                idx: None,
-                ty: l.ty.clone(),
-                q: Quals::default(),
-                name: l.name.clone(),
-                bits: l.bits,
-            };
+            let lv =
+                LVal { loc: Loc::Var(v), off: l.off, idx: None, ty: l.ty.clone(), q: Quals::default(), name: l.name.clone(), bits: l.bits };
             let val = match &l.slot {
                 Slot::Agg(e) => {
                     let Some(src) = self.lval(e) else { continue };
                     let bytes = l.ty.size().unwrap_or(0);
                     if src.ty != l.ty || bytes > 255 {
-                        self.err(
-                            "E-INIT",
-                            e.span,
-                            "this structure cannot initialise that member",
-                        );
+                        self.err("E-INIT", e.span, "this structure cannot initialise that member");
                         continue;
                     }
                     self.copy_object(&lv, &src, l.span);
@@ -3408,9 +2796,7 @@ impl<'a> Lower<'a> {
         match ty {
             CTy::Array(elem, Len::Known(n)) => {
                 let esz = elem.size()?;
-                parts = (0..*n)
-                    .map(|i| ((**elem).clone(), i * esz, None, String::new()))
-                    .collect();
+                parts = (0..*n).map(|i| ((**elem).clone(), i * esz, None, String::new())).collect();
             }
             CTy::Agg(a) => {
                 let def = a.def.borrow();
@@ -3420,23 +2806,12 @@ impl<'a> Lower<'a> {
                     .members
                     .iter()
                     .filter(|m| m.name.is_some() || m.bits.is_none())
-                    .map(|m| {
-                        (
-                            m.ty.clone(),
-                            m.off,
-                            m.bits,
-                            m.name.clone().unwrap_or_default(),
-                        )
-                    })
+                    .map(|m| (m.ty.clone(), m.off, m.bits, m.name.clone().unwrap_or_default()))
                     .collect();
             }
             _ => unreachable!(),
         }
-        let limit = if union {
-            1.min(parts.len())
-        } else {
-            parts.len()
-        };
+        let limit = if union { 1.min(parts.len()) } else { parts.len() };
         let mut k = 0usize;
         let first = *pos;
         while *pos < items.len() {
@@ -3452,40 +2827,25 @@ impl<'a> Lower<'a> {
                     Designator::Index(e) if is_array => {
                         let idx = self.const_expr(e)?.k?;
                         if idx < 0 || idx as usize >= parts.len() {
-                            self.err(
-                                "E-INIT",
-                                e.span,
-                                format!("the index {idx} is outside the array of {}", parts.len()),
-                            );
+                            self.err("E-INIT", e.span, format!("the index {idx} is outside the array of {}", parts.len()));
                             return None;
                         }
                         k = idx as usize;
                     }
                     Designator::Field(f) if !is_array => {
                         let Some(i) = parts.iter().position(|p| p.3 == *f) else {
-                            self.err(
-                                "E-INIT",
-                                self.span,
-                                format!("'{f}' is not a member of '{}'", ty.name()),
-                            );
+                            self.err("E-INIT", self.span, format!("'{f}' is not a member of '{}'", ty.name()));
                             return None;
                         };
                         k = i;
                     }
                     _ => {
-                        self.err(
-                            "E-INIT",
-                            self.span,
-                            "this designator does not fit the type it designates",
-                        );
+                        self.err("E-INIT", self.span, "this designator does not fit the type it designates");
                         return None;
                     }
                 }
                 if item.desig.len() > 1 {
-                    rest = Some(InitItem {
-                        desig: item.desig[1..].to_vec(),
-                        init: item.init.clone(),
-                    });
+                    rest = Some(InitItem { desig: item.desig[1..].to_vec(), init: item.init.clone() });
                 }
             } else if k >= limit {
                 break;
@@ -3517,8 +2877,12 @@ impl<'a> Lower<'a> {
             ExprK::Assign(None, l, _) => self.is_object_of(l, ty),
             ExprK::Call(f, _) => matches!(&f.k, ExprK::Ident(n)
                 if matches!(self.lookup(n), Some(Sym::Func(id)) if self.fsyms[*id].ty.ret == *ty)),
-            ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _)
-            | ExprK::CompoundLit(..) | ExprK::Generic(..) => {
+            ExprK::Ident(_)
+            | ExprK::Index(..)
+            | ExprK::Member(..)
+            | ExprK::Unary(UnOp::Deref, _)
+            | ExprK::CompoundLit(..)
+            | ExprK::Generic(..) => {
                 // the type from the syntax where that is enough, else by lowering the expression and discarding the code
                 let found = self.quietly(|l| l.lvalue_type_of(e)).or_else(|| self.quietly(|l| l.type_of(e)));
                 found.is_some_and(|t| t == *ty)
@@ -3546,11 +2910,7 @@ impl<'a> Lower<'a> {
                 Init::Expr(e) => e.span,
                 Init::List(_, sp) => *sp,
             };
-            self.err(
-                "E-INIT",
-                sp,
-                format!("the flexible array member '{name}' cannot be initialised"),
-            );
+            self.err("E-INIT", sp, format!("the flexible array member '{name}' cannot be initialised"));
             return None;
         }
         let given = match ty {
@@ -3563,25 +2923,15 @@ impl<'a> Lower<'a> {
                     let mut p = 0;
                     self.init_into(ty, sub, &mut p, off, true, rt, out)?;
                     if p < sub.len() {
-                        self.diags
-                            .warn("W-INIT", *sp, "excess elements in the initialiser");
+                        self.diags.warn("W-INIT", *sp, "excess elements in the initialiser");
                     }
                     *pos += 1;
                 }
-                Init::Expr(Expr {
-                    k: ExprK::Str(s) | ExprK::Str8(s),
-                    span,
-                }) if matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _, _))) => {
+                Init::Expr(Expr { k: ExprK::Str(s) | ExprK::Str8(s), span }) if matches!(ty, CTy::Array(e, _) if matches!(**e, CTy::Int(8, _, _))) =>
+                {
                     let n = ty.size()? as usize;
                     if s.len() > n {
-                        self.err(
-                            "E-INIT",
-                            *span,
-                            format!(
-                                "a string of {} characters does not fit an array of {n}",
-                                s.len()
-                            ),
-                        );
+                        self.err("E-INIT", *span, format!("a string of {} characters does not fit an array of {n}", s.len()));
                         return None;
                     }
                     for (i, b) in s.iter().enumerate() {
@@ -3596,22 +2946,12 @@ impl<'a> Lower<'a> {
                     }
                     *pos += 1;
                 }
-                Init::Expr(Expr {
-                    k: ExprK::WStr(u, w),
-                    span,
-                }) if matches!(ty, CTy::Array(e, _) if **e == wide_ty(*w)) => {
+                Init::Expr(Expr { k: ExprK::WStr(u, w), span }) if matches!(ty, CTy::Array(e, _) if **e == wide_ty(*w)) => {
                     let CTy::Array(el, _) = ty else { unreachable!() };
                     let esz = el.size()?;
                     let n = (ty.size()? / esz) as usize;
                     if u.len() > n {
-                        self.err(
-                            "E-INIT",
-                            *span,
-                            format!(
-                                "a string of {} characters does not fit an array of {n}",
-                                u.len()
-                            ),
-                        );
+                        self.err("E-INIT", *span, format!("a string of {} characters does not fit an array of {n}", u.len()));
                         return None;
                     }
                     for (i, c) in u.iter().enumerate() {
@@ -3628,21 +2968,10 @@ impl<'a> Lower<'a> {
                 }
                 Init::Expr(e) if matches!(ty, CTy::Agg(_)) && self.is_object_of(e, ty) => {
                     if !rt {
-                        self.err(
-                            "E-INIT",
-                            e.span,
-                            "a static structure is initialised with constants",
-                        );
+                        self.err("E-INIT", e.span, "a static structure is initialised with constants");
                         return None;
                     }
-                    out.push(Leaf {
-                        off,
-                        ty: ty.clone(),
-                        bits: None,
-                        slot: Slot::Agg(e.clone()),
-                        name: name.to_string(),
-                        span: e.span,
-                    });
+                    out.push(Leaf { off, ty: ty.clone(), bits: None, slot: Slot::Agg(e.clone()), name: name.to_string(), span: e.span });
                     *pos += 1;
                 }
                 Init::Expr(e) => {
@@ -3657,12 +2986,7 @@ impl<'a> Lower<'a> {
                 let e = match &item.init {
                     Init::Expr(e) => e,
                     Init::List(sub, sp) => match sub.as_slice() {
-                        [
-                            InitItem {
-                                init: Init::Expr(e),
-                                desig,
-                            },
-                        ] if desig.is_empty() => e,
+                        [InitItem { init: Init::Expr(e), desig }] if desig.is_empty() => e,
                         _ => {
                             self.err("E-INIT", *sp, "a scalar is initialised with one value");
                             return None;
@@ -3678,20 +3002,17 @@ impl<'a> Lower<'a> {
                         && !fits_field(*k, width, ty.signed())
                     {
                         let cut = wrap(*k, width, ty.signed());
-                        self.diags.warn("W-OVERFLOW", e.span, format!("the constant {k} does not fit the {width}-bit field '{name}' and is cut to {cut}"));
+                        self.diags.warn(
+                            "W-OVERFLOW",
+                            e.span,
+                            format!("the constant {k} does not fit the {width}-bit field '{name}' and is cut to {cut}"),
+                        );
                     }
                     s
                 } else {
                     self.scalar_slot(e, ty, rt)?
                 };
-                out.push(Leaf {
-                    off,
-                    ty: ty.clone(),
-                    bits,
-                    slot,
-                    name: name.to_string(),
-                    span: e.span,
-                });
+                out.push(Leaf { off, ty: ty.clone(), bits, slot, name: name.to_string(), span: e.span });
                 *pos += 1;
             }
         }
@@ -3713,27 +3034,13 @@ impl<'a> Lower<'a> {
                 let mut off = 0;
                 while off < total {
                     let n = (total - off).min(255);
-                    let place = Place {
-                        base: Base::Var(v),
-                        off,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: ty.ir(),
-                    };
+                    let place = Place { base: Base::Var(v), off, bit: None, idx: None, dbit: None, ty: ty.ir() };
                     self.emit(St::ClearMem(place, n));
                     off += n;
                 }
             }
             for (i, slot) in slots.iter().enumerate() {
-                let place = Place {
-                    base: Base::Var(v),
-                    off: i as u32 * esz,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: elem.ir(),
-                };
+                let place = Place { base: Base::Var(v), off: i as u32 * esz, bit: None, idx: None, dbit: None, ty: elem.ir() };
                 match slot {
                     None | Some(Slot::Agg(_)) => {}
                     Some(Slot::Const(0)) if cleared => {}
@@ -3757,12 +3064,7 @@ impl<'a> Lower<'a> {
         let e = match init {
             Init::Expr(e) => e,
             Init::List(items, sp) => match items.as_slice() {
-                [
-                    InitItem {
-                        init: Init::Expr(e),
-                        desig,
-                    },
-                ] if desig.is_empty() => e,
+                [InitItem { init: Init::Expr(e), desig }] if desig.is_empty() => e,
                 _ => {
                     self.err("E-INIT", *sp, "a scalar is initialised with one value");
                     return;
@@ -3773,14 +3075,7 @@ impl<'a> Lower<'a> {
         let Some(val) = self.assign_conv(val, ty, e.span) else {
             return;
         };
-        let place = Place {
-            base: Base::Var(v),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: ty.ir(),
-        };
+        let place = Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: ty.ir() };
         let ex = self.full(&val);
         self.emit(St::Assign(place, ex));
     }
@@ -3789,8 +3084,7 @@ impl<'a> Lower<'a> {
         if d.items.is_empty() {
             // `int;` declares nothing; a lone struct tag would, but those are M4
             if !matches!(d.spec.base, BaseTy::Agg(_) | BaseTy::Enum(_)) {
-                self.diags
-                    .warn("W-DECL", d.span, "this declaration declares nothing");
+                self.diags.warn("W-DECL", d.span, "this declaration declares nothing");
             }
             let _ = self.base_type(&d.spec);
             return;
@@ -3834,7 +3128,15 @@ impl<'a> Lower<'a> {
                 match (&auto_first, &resolved) {
                     (None, Some(r)) => auto_first = Some(r.clone()),
                     (Some(f), Some(r)) if f.0 != r.0 || !same_quals(f.1, r.1) => {
-                        self.err("E-DECL", nspan, format!("'{name}': an 'auto' declaration gives all its names one type, but this is '{}' and the first is '{}'", r.0.name(), f.0.name()));
+                        self.err(
+                            "E-DECL",
+                            nspan,
+                            format!(
+                                "'{name}': an 'auto' declaration gives all its names one type, but this is '{}' and the first is '{}'",
+                                r.0.name(),
+                                f.0.name()
+                            ),
+                        );
                         resolved = None;
                     }
                     _ => {}
@@ -3854,18 +3156,16 @@ impl<'a> Lower<'a> {
             }
             if !d.spec.align.is_empty()
                 && !align_refused
-                && (d.spec.storage == Storage::Typedef
-                    || d.spec.storage == Storage::Register
-                    || matches!(ty, CTy::Func(_)))
+                && (d.spec.storage == Storage::Typedef || d.spec.storage == Storage::Register || matches!(ty, CTy::Func(_)))
             {
-                self.err(
-                    "E-ALIGN",
-                    d.spec.span,
-                    "_Alignas cannot be used on a typedef, a register object or a function",
-                );
+                self.err("E-ALIGN", d.spec.span, "_Alignas cannot be used on a typedef, a register object or a function");
             }
             if q.space != Space::Any && d.spec.storage != Storage::Typedef {
-                self.err("E-DECL", nspan, "'__rom' and '__ram' say where a pointer may point: they cannot qualify an object that is not a pointer");
+                self.err(
+                    "E-DECL",
+                    nspan,
+                    "'__rom' and '__ram' say where a pointer may point: they cannot qualify an object that is not a pointer",
+                );
             }
             if self.fid.is_some() && ty.is_vm() {
                 // C99 6.7.5.2p2: a variably modified type is that of a name without linkage, and a variable length array
@@ -3897,7 +3197,9 @@ impl<'a> Lower<'a> {
                 // every other ordinary identifier
                 match self.scopes.last().and_then(|s| s.get(&name)) {
                     // (a variably modified typedef is declared once)
-                    Some(Sym::Typedef(t, p)) if *t == ty && !ty.is_vm() && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) => {
+                    Some(Sym::Typedef(t, p))
+                        if *t == ty && !ty.is_vm() && (p.is_restrict, p.space) == (q.is_restrict, q.space) && same_quals(*p, q) =>
+                    {
                         if distinct(t, &ty) {
                             let message = format!("the typedef '{name}' was '{}' and is now '{}'", t.name(), ty.name());
                             self.diags.warn("W-REDECL-TYPE", nspan, message);
@@ -3960,16 +3262,7 @@ impl<'a> Lower<'a> {
                 continue;
             }
             if let Some(at) = &it.decl.at {
-                self.declare_at(
-                    &name,
-                    nspan,
-                    ty,
-                    q,
-                    d.spec.storage,
-                    d.spec.base == BaseTy::Bit,
-                    at,
-                    it.init.as_ref(),
-                );
+                self.declare_at(&name, nspan, ty, q, d.spec.storage, d.spec.base == BaseTy::Bit, at, it.init.as_ref());
                 continue;
             }
             if d.spec.base == BaseTy::Bit {
@@ -4183,7 +3476,14 @@ impl<'a> Lower<'a> {
     /// The initialiser of a `constexpr` structure or array (C23 6.7.2, *Modern C* 5.6.5): every scalar in it is a constant
     /// that its type holds exactly, as for a scalar object. Gives the scalar members that are not zero, with their byte
     /// offsets, so that `s.m` can be a constant.
-    pub(crate) fn constexpr_aggregate(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, init: Option<&Init>) -> Option<Vec<(u32, CTy, i128)>> {
+    pub(crate) fn constexpr_aggregate(
+        &mut self,
+        name: &str,
+        span: Span,
+        ty: &CTy,
+        q: Quals,
+        init: Option<&Init>,
+    ) -> Option<Vec<(u32, CTy, i128)>> {
         if q.is_volatile {
             self.err("E-DECL", span, format!("'{name}': a 'constexpr' object cannot be 'volatile'"));
             return None;
@@ -4252,7 +3552,16 @@ impl<'a> Lower<'a> {
 
     /// The items of a (braced, or with brace elision not) list for the structure, union or array `ty`, from `*pos` on.
     #[allow(clippy::too_many_arguments)]
-    fn cx_fill(&mut self, name: &str, ty: &CTy, items: &[InitItem], pos: &mut usize, braced: bool, base: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
+    fn cx_fill(
+        &mut self,
+        name: &str,
+        ty: &CTy,
+        items: &[InitItem],
+        pos: &mut usize,
+        braced: bool,
+        base: u32,
+        out: &mut Vec<(u32, CTy, i128)>,
+    ) -> Option<()> {
         // the members: byte offset, type, bit-field width
         let slots: Vec<(Option<String>, u32, CTy, Option<u8>)> = match ty {
             CTy::Array(el, len) => {
@@ -4338,7 +3647,17 @@ impl<'a> Lower<'a> {
 
     /// One member's initialiser, at `items[*pos]`: braced, a single expression, or the start of an elided list.
     #[allow(clippy::too_many_arguments)]
-    fn cx_member(&mut self, name: &str, mty: &CTy, bw: Option<u8>, init: &Init, items: &[InitItem], pos: &mut usize, off: u32, out: &mut Vec<(u32, CTy, i128)>) -> Option<()> {
+    fn cx_member(
+        &mut self,
+        name: &str,
+        mty: &CTy,
+        bw: Option<u8>,
+        init: &Init,
+        items: &[InitItem],
+        pos: &mut usize,
+        off: u32,
+        out: &mut Vec<(u32, CTy, i128)>,
+    ) -> Option<()> {
         match init {
             Init::List(sub, _) => {
                 *pos += 1;
@@ -4383,7 +3702,11 @@ impl<'a> Lower<'a> {
         if let Some(w) = bw {
             let v = self.constexpr_leaf(name, mty, e)?;
             if v < 0 || v >= (1i128 << w) {
-                self.err("E-CONST", e.span, format!("'{name}': the value {v} does not fit a bit-field of {w} bits, so a 'constexpr' object cannot hold it exactly"));
+                self.err(
+                    "E-CONST",
+                    e.span,
+                    format!("'{name}': the value {v} does not fit a bit-field of {w} bits, so a 'constexpr' object cannot hold it exactly"),
+                );
                 return None;
             }
             // bit-fields are not folded: `s.m` of one is read from the object
@@ -4451,7 +3774,14 @@ impl<'a> Lower<'a> {
             }
             None => {
                 let Some(n) = ty.size() else {
-                    self.err("E-TYPE", span, format!("'{name}' has incomplete type '{}': an '__eeprom' array needs its length or its initialiser here", ty.name()));
+                    self.err(
+                        "E-TYPE",
+                        span,
+                        format!(
+                            "'{name}' has incomplete type '{}': an '__eeprom' array needs its length or its initialiser here",
+                            ty.name()
+                        ),
+                    );
                     return;
                 };
                 (ty, vec![0; n as usize])
@@ -4495,7 +3825,11 @@ impl<'a> Lower<'a> {
     /// that code before the definition, in this file or another, refers to the same one.
     fn declare_bit(&mut self, name: &str, span: Span, q: Quals, storage: Storage, persistent: bool, has_init: bool) {
         if has_init {
-            self.err("E-DECL", span, format!("'{name}' is a '__bit' object and cannot have an initialiser: it is 0 at start-up, and code must set it"));
+            self.err(
+                "E-DECL",
+                span,
+                format!("'{name}' is a '__bit' object and cannot have an initialiser: it is 0 at start-up, and code must set it"),
+            );
             return;
         }
         let global = self.fid.is_none();
@@ -4527,8 +3861,14 @@ impl<'a> Lower<'a> {
                 Obj { ty, q, loc: Loc::Var(v), defined: defines, has_init: false, bits: Some((bit, 1)), span }
             }
             // the byte was chosen at the first declaration: one that says otherwise about start-up cannot be honoured
-            Some(Sym::Obj(Obj { loc: Loc::Var(v), bits: Some(_), .. })) if linked && persistent != self.persistent.contains(&v) && (persistent || defines) => {
-                self.err("E-REDECL", span, format!("'{name}' is '__persistent' in one declaration and not in another: write it on every declaration"));
+            Some(Sym::Obj(Obj { loc: Loc::Var(v), bits: Some(_), .. }))
+                if linked && persistent != self.persistent.contains(&v) && (persistent || defines) =>
+            {
+                self.err(
+                    "E-REDECL",
+                    span,
+                    format!("'{name}' is '__persistent' in one declaration and not in another: write it on every declaration"),
+                );
                 self.refuse(name);
                 return;
             }
@@ -4593,22 +3933,8 @@ impl<'a> Lower<'a> {
     /// special function register. For a `__bit` the number is a bit address, `byte * 8 + bit`. The object is not allocated
     /// and takes no start-up code; it is the same memory under every name that gives the same address.
     #[allow(clippy::too_many_arguments)]
-    fn declare_at(
-        &mut self,
-        name: &str,
-        span: Span,
-        ty: CTy,
-        q: Quals,
-        storage: Storage,
-        is_bit: bool,
-        at: &Expr,
-        init: Option<&Init>,
-    ) {
-        let link = if self.fid.is_none() {
-            self.object_linkage(name, storage, span)
-        } else {
-            Linkage::Internal
-        };
+    fn declare_at(&mut self, name: &str, span: Span, ty: CTy, q: Quals, storage: Storage, is_bit: bool, at: &Expr, init: Option<&Init>) {
+        let link = if self.fid.is_none() { self.object_linkage(name, storage, span) } else { Linkage::Internal };
         // any number of files may declare the same register
         if link != Linkage::Internal && !self.import_object(name, span, &ty, q, link, false) {
             return;
@@ -4635,13 +3961,14 @@ impl<'a> Lower<'a> {
         }
         let prior = self.scopes[0].remove(name);
         if let Some(Sym::Obj(o)) = &prior
-            && !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty) && same_quals(o.q, q)) {
-                let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is redeclared with a different type or address"));
-                d.note(o.span, "previous declaration is here");
-                d.help("write '__at' on the earlier declaration too");
-                self.failed = true;
-                return;
-            }
+            && !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty) && same_quals(o.q, q))
+        {
+            let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is redeclared with a different type or address"));
+            d.note(o.span, "previous declaration is here");
+            d.help("write '__at' on the earlier declaration too");
+            self.failed = true;
+            return;
+        }
         let errors = self.diags.error_count();
         self.declare_object_here(name, span, ty, q, Storage::None, Some(init));
         if self.diags.error_count() > errors {
@@ -4714,22 +4041,15 @@ impl<'a> Lower<'a> {
             return;
         }
         if !matches!(storage, Storage::None | Storage::Extern) && !(storage == Storage::Static && init.is_some()) {
-            self.err(
-                "E-DECL",
-                span,
-                "'__at' needs a plain or 'extern' declaration at file scope",
-            );
+            self.err("E-DECL", span, "'__at' needs a plain or 'extern' declaration at file scope");
             self.refuse(name);
             return;
         }
         // an array may take its length from its initialiser, and an `extern` declaration of one may leave it to the definition
-        let sized_later = matches!(ty, CTy::Array(_, Len::Unknown)) && q.is_const && !is_bit && (init.is_some() || storage == Storage::Extern);
+        let sized_later =
+            matches!(ty, CTy::Array(_, Len::Unknown)) && q.is_const && !is_bit && (init.is_some() || storage == Storage::Extern);
         if ty.size().is_none() && !sized_later || matches!(ty, CTy::Void | CTy::Func(_)) {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("'{name}' has incomplete type '{}'", ty.name()),
-            );
+            self.err("E-TYPE", span, format!("'{name}' has incomplete type '{}'", ty.name()));
             self.refuse(name);
             return;
         }
@@ -4738,11 +4058,7 @@ impl<'a> Lower<'a> {
             return;
         };
         let Some(a) = v.k.filter(|a| (0..=0xFF_FFFF).contains(a)) else {
-            self.err(
-                "E-CONST",
-                at.span,
-                "the address of '__at' must be a constant between 0 and 0xFFFFFF",
-            );
+            self.err("E-CONST", at.span, "the address of '__at' must be a constant between 0 and 0xFFFFFF");
             self.refuse(name);
             return;
         };
@@ -4752,11 +4068,7 @@ impl<'a> Lower<'a> {
             // the object's last byte, as well as its first, must be in program memory
             let size = i128::from(ty.size().unwrap_or(1).max(1));
             if a + size - 1 > 0x3F_FFFF {
-                self.err(
-                    "E-CONST",
-                    at.span,
-                    "a 'const' object placed with '__at' is in program memory, whose addresses end at 0x3FFFFF",
-                );
+                self.err("E-CONST", at.span, "a 'const' object placed with '__at' is in program memory, whose addresses end at 0x3FFFFF");
                 self.refuse(name);
                 return;
             }
@@ -4771,11 +4083,7 @@ impl<'a> Lower<'a> {
             }
             if let Some(Sym::Obj(o)) = self.scopes[0].get(name) {
                 if !(matches!(o.loc, Loc::Rom(p) if p == a) && redeclares(&o.ty, &ty)) {
-                    let d = self.diags.error_with(
-                        "E-REDECL",
-                        span,
-                        format!("'{name}' is redeclared with a different type or address"),
-                    );
+                    let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is redeclared with a different type or address"));
                     d.note(o.span, "previous declaration is here");
                     self.failed = true;
                 }
@@ -4816,30 +4124,15 @@ impl<'a> Lower<'a> {
             return;
         }
         if is_bit && a / 8 > i128::from(data_end) {
-            self.err(
-                "E-CONST",
-                at.span,
-                "the bit address of '__at' is outside data memory",
-            );
+            self.err("E-CONST", at.span, "the bit address of '__at' is outside data memory");
             return;
         }
-        let (addr, bits) = if is_bit {
-            (
-                u32::try_from(a / 8).unwrap_or(0),
-                Some(((a % 8) as u8, 1u8)),
-            )
-        } else {
-            (u32::try_from(a).unwrap_or(0), None)
-        };
+        let (addr, bits) =
+            if is_bit { (u32::try_from(a / 8).unwrap_or(0), Some(((a % 8) as u8, 1u8))) } else { (u32::try_from(a).unwrap_or(0), None) };
         if let Some(Sym::Obj(o)) = self.scopes[0].get(name) {
-            let same =
-                matches!(&o.loc, Loc::Abs(p, _) if *p == addr) && o.bits == bits && o.ty == ty;
+            let same = matches!(&o.loc, Loc::Abs(p, _) if *p == addr) && o.bits == bits && o.ty == ty;
             if !same {
-                let d = self.diags.error_with(
-                    "E-REDECL",
-                    span,
-                    format!("'{name}' is redeclared with a different type or address"),
-                );
+                let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is redeclared with a different type or address"));
                 d.note(o.span, "previous declaration is here");
                 if matches!(o.loc, Loc::Var(_) | Loc::Flash(_)) {
                     d.help("write '__at' on the earlier declaration too (in the header the files share)");
@@ -4849,21 +4142,12 @@ impl<'a> Lower<'a> {
             return;
         }
         if let Some(Sym::Func(_) | Sym::Typedef(..) | Sym::EnumConst(..)) = self.scopes[0].get(name) {
-            self.err(
-                "E-REDECL",
-                span,
-                format!("'{name}' redeclared as a different kind of symbol"),
-            );
+            self.err("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
             return;
         }
         // the assembler knows the register under its own name, not under the C alias (`LATBbits`, `ACC0`): name the byte
         // by the register at that address, or by the number when none is there
-        let sym = if self
-            .dev
-            .sfr
-            .iter()
-            .any(|s| s.name == name && s.addr == addr)
-        {
+        let sym = if self.dev.sfr.iter().any(|s| s.name == name && s.addr == addr) {
             name.to_string()
         } else if let Some(s) = self.dev.sfr.iter().find(|s| s.addr == addr) {
             s.name.clone()
@@ -4873,12 +4157,9 @@ impl<'a> Lower<'a> {
         // address 0 is what a null data pointer holds: `&name` would compare equal to it (XC8 DS-50002737L 5.4.4.1 says
         // not to place an object there)
         // (not for a register the device really has there: INDF0 of the PIC16, which the device header declares)
-        if addr == 0 && bits.is_none() && !self.dev.sfr.iter().any(|s| s.addr == 0 && (s.name == name || format!("{}bits", s.name) == name)) {
-            self.diags.warn(
-                "W-AT",
-                span,
-                format!("'{name}' is placed at address 0, so its address is a null pointer"),
-            );
+        if addr == 0 && bits.is_none() && !self.dev.sfr.iter().any(|s| s.addr == 0 && (s.name == name || format!("{}bits", s.name) == name))
+        {
+            self.diags.warn("W-AT", span, format!("'{name}' is placed at address 0, so its address is a null pointer"));
         }
         let bytes = if bits.is_some() { 1 } else { ty.size().unwrap_or(1).max(1) };
         if !self.in_data_memory(addr, bytes) {
@@ -4900,15 +4181,7 @@ impl<'a> Lower<'a> {
                 self.at_ranges.push((lo, hi + 1));
             }
         }
-        let ob = Obj {
-            ty,
-            q,
-            loc: Loc::Abs(addr, sym),
-            defined: true,
-            has_init: false,
-            bits,
-            span,
-        };
+        let ob = Obj { ty, q, loc: Loc::Abs(addr, sym), defined: true, has_init: false, bits, span };
         self.scopes[0].insert(name.to_string(), Sym::Obj(ob));
     }
 
@@ -4916,11 +4189,7 @@ impl<'a> Lower<'a> {
         if let Some(v) = self.const_expr(e)
             && v.k == Some(0)
         {
-            self.err(
-                "E-STATIC-ASSERT",
-                span,
-                format!("static assertion failed: {msg}"),
-            );
+            self.err("E-STATIC-ASSERT", span, format!("static assertion failed: {msg}"));
         }
     }
 
@@ -4938,51 +4207,23 @@ impl<'a> Lower<'a> {
     /// of tests of the number against every function of that signature whose address is taken, each a direct call, so the
     /// call graph the back end sees is complete and exact. A number that names nothing (null) does nothing.
     pub(crate) fn dispatcher_for(&mut self, fty: &Rc<FnTy>, span: Span) -> FuncId {
-        if let Some((_, d)) = self
-            .dispatchers
-            .iter()
-            .find(|(t, _)| equivalent_signature(t, fty))
-        {
+        if let Some((_, d)) = self.dispatchers.iter().find(|(t, _)| equivalent_signature(t, fty)) {
             return *d;
         }
         let id = self.funcs.len();
         let asm = self.unique(format!("__icall{}", self.dispatchers.len()));
-        let mut params = vec![self.new_var(
-            format!("{asm}__fn"),
-            "fn",
-            &CTy::Int(8, false, Kind::Std),
-            VarKind::Param,
-            Some(id),
-            false,
-        )];
+        let mut params = vec![self.new_var(format!("{asm}__fn"), "fn", &CTy::Int(8, false, Kind::Std), VarKind::Param, Some(id), false)];
         for (i, pt) in fty.params.iter().enumerate() {
-            params.push(self.new_var(
-                format!("{asm}__a{i}"),
-                "arg",
-                pt,
-                VarKind::Param,
-                Some(id),
-                false,
-            ));
+            params.push(self.new_var(format!("{asm}__a{i}"), "arg", pt, VarKind::Param, Some(id), false));
         }
-        let result = (fty.ret != CTy::Void).then(|| {
-            self.new_var(
-                format!("{asm}__RESULT"),
-                "Result",
-                &fty.ret,
-                VarKind::Result,
-                Some(id),
-                false,
-            )
-        });
+        let result =
+            (fty.ret != CTy::Void).then(|| self.new_var(format!("{asm}__RESULT"), "Result", &fty.ret, VarKind::Result, Some(id), false));
         self.funcs.push(None);
         self.fsyms.push(FuncInfo {
             name: "(call through a pointer)".into(),
             ty: Rc::new(FnTy {
                 ret: fty.ret.clone(),
-                params: std::iter::once(CTy::Int(8, false, Kind::Std))
-                    .chain(fty.params.iter().cloned())
-                    .collect(),
+                params: std::iter::once(CTy::Int(8, false, Kind::Std)).chain(fty.params.iter().cloned()).collect(),
                 variadic: false,
                 unspecified: false,
             }),
@@ -5116,7 +4357,8 @@ impl<'a> Lower<'a> {
     /// has its own object at the same address: refused where the address is handed to a call that can come back.
     fn check_recursive_addresses(&mut self) {
         let fsyms = &self.fsyms;
-        let found = backend::opt::frame_addresses_into_recursion(&self.funcs, &self.vars, &|g| fsyms.get(g).is_some_and(|f| f.ty.ret.is_pointer()));
+        let found =
+            backend::opt::frame_addresses_into_recursion(&self.funcs, &self.vars, &|g| fsyms.get(g).is_some_and(|f| f.ty.ret.is_pointer()));
         let mut said = HashSet::new();
         for (f, span, v) in found {
             if !said.insert((span.file, span.line, span.col)) {
@@ -5207,7 +4449,13 @@ impl<'a> Lower<'a> {
             }
             let (sp, name, asm) = (f.span, f.name.clone(), f.asm.clone());
             if !f.params.is_empty() || f.result.is_some() || f.ty.ret != CTy::Void {
-                self.err("E-UNSUPPORTED", sp, format!("'{name}' is defined in assembly, so it takes no parameters and gives no result (pass values in 'volatile' objects)"));
+                self.err(
+                    "E-UNSUPPORTED",
+                    sp,
+                    format!(
+                        "'{name}' is defined in assembly, so it takes no parameters and gives no result (pass values in 'volatile' objects)"
+                    ),
+                );
                 continue;
             }
             self.fsyms[id].defined = true;
@@ -5220,7 +4468,14 @@ impl<'a> Lower<'a> {
                 params: vec![],
                 result: None,
                 body: vec![
-                    S { st: St::Asm(if dspic { vec![format!(".global {routine}"), format!("call {routine}")] } else { vec![format!("GLOBAL {routine}"), format!("call {routine}")] }), span: sp },
+                    S {
+                        st: St::Asm(if dspic {
+                            vec![format!(".global {routine}"), format!("call {routine}")]
+                        } else {
+                            vec![format!("GLOBAL {routine}"), format!("call {routine}")]
+                        }),
+                        span: sp,
+                    },
                     S { st: St::Return, span: sp },
                 ],
                 span: sp,
@@ -5259,7 +4514,10 @@ impl<'a> Lower<'a> {
         for &(isr, _) in isrs {
             let reached = reach_from(isr);
             if reached[save] || reached[jump] {
-                errors.push((self.fsyms[isr].span, format!("'setjmp' or 'longjmp' in the interrupt function '{}' or a function it calls", self.fsyms[isr].name)));
+                errors.push((
+                    self.fsyms[isr].span,
+                    format!("'setjmp' or 'longjmp' in the interrupt function '{}' or a function it calls", self.fsyms[isr].name),
+                ));
             }
         }
         for (span, what) in errors {
@@ -5279,7 +4537,8 @@ impl<'a> Lower<'a> {
             return false;
         };
         // `__pf_out` writes to `putch` only for `printf`: for `sprintf` alone it writes to the buffer
-        let skip = |a: FuncId, b: FuncId| b == putch && matches!(self.fsyms[a].name.as_str(), "__pf_out" | "__pf_out_n") && !self.printf_to_putch;
+        let skip =
+            |a: FuncId, b: FuncId| b == putch && matches!(self.fsyms[a].name.as_str(), "__pf_out" | "__pf_out_n") && !self.printf_to_putch;
         let reaches = |from: FuncId| {
             let mut seen = vec![false; self.fsyms.len()];
             let mut todo = vec![from];
@@ -5300,7 +4559,12 @@ impl<'a> Lower<'a> {
         // its address taken is a use of it, and so is a call with no function around it to record
         !self.fn_ids.contains(&putch)
             && self.call_edges.iter().any(|e| e.1 == putch)
-            && !(0..self.fsyms.len()).any(|g| g != putch && (!(self.builtin_files.contains(&self.fsyms[g].span.file) && of_header(&self.fsyms[g].name)) || self.fn_ids.contains(&g)) && reaches(g))
+            && !(0..self.fsyms.len()).any(|g| {
+                g != putch
+                    && (!(self.builtin_files.contains(&self.fsyms[g].span.file) && of_header(&self.fsyms[g].name))
+                        || self.fn_ids.contains(&g))
+                    && reaches(g)
+            })
     }
 
     /// Fits the routines of `<stdio.h>` to what the program uses: the length check of `snprintf` and `vsnprintf` goes into
@@ -5359,7 +4623,9 @@ impl<'a> Lower<'a> {
         if !bounded {
             return;
         }
-        let find = |name: &str| (0..self.fsyms.len()).find(|&id| self.fsyms[id].name == name && self.builtin_files.contains(&self.fsyms[id].span.file));
+        let find = |name: &str| {
+            (0..self.fsyms.len()).find(|&id| self.fsyms[id].name == name && self.builtin_files.contains(&self.fsyms[id].span.file))
+        };
         let (Some(out), Some(out_n)) = (find("__pf_out"), find("__pf_out_n")) else { return };
         let signed = !self.opts.unsigned_char;
         let place = |v: VarId| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, signed) };
@@ -5405,10 +4671,9 @@ impl<'a> Lower<'a> {
     /// A constant table is emitted whether or not anything reads it, so the tables of powers of ten in `<stdio.h>` are
     /// emptied here when no conversion uses them, along with the routine that reads each (which nothing then calls).
     fn drop_unused_powers(&mut self) {
-        for (used, table, routine) in [
-            (self.printf_decimal[0], "__pf_pow16", "__pf_pu"),
-            (self.printf_decimal[1], "__pf_pow32", "__pf_pul"),
-        ] {
+        for (used, table, routine) in
+            [(self.printf_decimal[0], "__pf_pow16", "__pf_pu"), (self.printf_decimal[1], "__pf_pow32", "__pf_pul")]
+        {
             if used {
                 continue;
             }
@@ -5472,10 +4737,7 @@ impl<'a> Lower<'a> {
                 let d = self.diags.error_with(
                     "E-UNSUPPORTED",
                     span,
-                    format!(
-                        "'{}' returns a structure and calls itself, directly or through other functions",
-                        self.fsyms[callee].name
-                    ),
+                    format!("'{}' returns a structure and calls itself, directly or through other functions", self.fsyms[callee].name),
                 );
                 d.help("return the result through a pointer parameter, or pass the structure in as a parameter");
                 self.failed = true;
@@ -5486,14 +4748,7 @@ impl<'a> Lower<'a> {
     fn build_dispatchers(&mut self) {
         for (fty, did) in self.dispatchers.clone() {
             let info = self.fsyms[did].clone();
-            let var = |v: VarId, ty: &CTy| Place {
-                base: Base::Var(v),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: ty.ir(),
-            };
+            let var = |v: VarId, ty: &CTy| Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: ty.ir() };
             let load = |p: Place, t: &CTy| Ex::new(ExK::Load(p), t.width(), t.signed());
             let mut tail: Vec<S> = vec![];
             for (k, &fid) in self.fn_ids.iter().enumerate().rev() {
@@ -5509,37 +4764,16 @@ impl<'a> Lower<'a> {
                     .map(|(i, (&cp, pt))| (var(cp, pt), load(var(info.params[i + 1], pt), pt)))
                     .collect();
                 let call = if let Some(r) = info.result {
-                    St::Assign(
-                        var(r, &fty.ret),
-                        Ex::new(ExK::Call(fid, args), fty.ret.width(), fty.ret.signed()),
-                    )
+                    St::Assign(var(r, &fty.ret), Ex::new(ExK::Call(fid, args), fty.ret.width(), fty.ret.signed()))
                 } else {
                     St::Call(fid, args)
                 };
                 self.call_edges.push((did, fid, info.span));
-                let id_ex = load(
-                    var(info.params[0], &CTy::Int(8, false, Kind::Std)),
-                    &CTy::Int(8, false, Kind::Std),
-                );
+                let id_ex = load(var(info.params[0], &CTy::Int(8, false, Kind::Std)), &CTy::Int(8, false, Kind::Std));
                 let cond = compare(CmpKind::Eq, id_ex, konst((k + 1) as i128, 8, false));
-                tail = vec![S {
-                    st: St::If(
-                        vec![(
-                            cond,
-                            vec![S {
-                                st: call,
-                                span: info.span,
-                            }],
-                        )],
-                        tail,
-                    ),
-                    span: info.span,
-                }];
+                tail = vec![S { st: St::If(vec![(cond, vec![S { st: call, span: info.span }])], tail), span: info.span }];
             }
-            tail.push(S {
-                st: St::Return,
-                span: info.span,
-            });
+            tail.push(S { st: St::Return, span: info.span });
             self.funcs[did] = Some(Func {
                 asm: info.asm.clone(),
                 name: info.name.clone(),
@@ -5617,7 +4851,14 @@ impl<'a> Lower<'a> {
             let flash = i128::from(self.dev.memory.program.size);
             match x.k {
                 Some(k) if k >= 8 && k % 2 == 0 && k + i128::from(2 * count) <= flash => bases.push((k as u32, e.span)),
-                _ => self.err("E-ISR", e.span, format!("a vector table starts at an even program address, 8 or above, with its {} bytes inside the program memory", 2 * count)),
+                _ => self.err(
+                    "E-ISR",
+                    e.span,
+                    format!(
+                        "a vector table starts at an even program address, 8 or above, with its {} bytes inside the program memory",
+                        2 * count
+                    ),
+                ),
             }
         }
         if v.bases.is_empty() {
@@ -5679,7 +4920,11 @@ impl<'a> Lower<'a> {
             // with vector tables each source has its own entry, so any number of routines may share a priority; but then
             // every routine must say which sources are its own
             if !self.vectors.is_empty() && !self.vectors.contains_key(&id) {
-                self.err("E-ISR", span, format!("'{}' names no irq(), which every interrupt routine must when one does", self.fsyms[id].name));
+                self.err(
+                    "E-ISR",
+                    span,
+                    format!("'{}' names no irq(), which every interrupt routine must when one does", self.fsyms[id].name),
+                );
                 continue;
             }
             if let Some(prev) = out.iter().find(|x| x.1 == level && !dspic && self.vectors.is_empty()) {
@@ -5687,10 +4932,7 @@ impl<'a> Lower<'a> {
                 let d = self.diags.error_with(
                     "E-ISR",
                     span,
-                    format!(
-                        "a second interrupt routine for the same vector ('{}' and '{}')",
-                        self.fsyms[prev.0].name, self.fsyms[id].name
-                    ),
+                    format!("a second interrupt routine for the same vector ('{}' and '{}')", self.fsyms[prev.0].name, self.fsyms[id].name),
                 );
                 d.note(first, "the first is here");
                 self.failed = true;
@@ -5698,13 +4940,7 @@ impl<'a> Lower<'a> {
             }
             if self.fsyms[id].called {
                 let name = self.fsyms[id].name.clone();
-                self.diags.error(
-                    "E-ISR",
-                    span,
-                    format!(
-                        "the interrupt routine '{name}' cannot be called: it returns with retfie"
-                    ),
-                );
+                self.diags.error("E-ISR", span, format!("the interrupt routine '{name}' cannot be called: it returns with retfie"));
                 self.failed = true;
             }
             out.push((id, level));
@@ -5723,19 +4959,11 @@ impl<'a> Lower<'a> {
             }
         }
         let Some(main_id) = self.main_function() else {
-            self.err(
-                "E-MAIN",
-                Span::default(),
-                "the program has no 'main' function",
-            );
+            self.err("E-MAIN", Span::default(), "the program has no 'main' function");
             return None;
         };
         if !self.fsyms[main_id].defined {
-            self.err(
-                "E-MAIN",
-                self.fsyms[main_id].span,
-                "'main' is declared but not defined",
-            );
+            self.err("E-MAIN", self.fsyms[main_id].span, "'main' is declared but not defined");
         }
         self.link_asm_modules();
         self.finish_stdio();
@@ -5743,7 +4971,11 @@ impl<'a> Lower<'a> {
             if f.called && !f.defined && !self.rejected.contains(&f.name) && !self.only_unused_output(&f.name) {
                 let sp = f.span;
                 let name = f.name.clone();
-                let d = self.diags.error_with("E-UNDEF", sp, format!("function '{name}' is called but never defined (the whole program is compiled at once)"));
+                let d = self.diags.error_with(
+                    "E-UNDEF",
+                    sp,
+                    format!("function '{name}' is called but never defined (the whole program is compiled at once)"),
+                );
                 d.help("define it, or add the source file that does to the command line");
                 self.failed = true;
             }
@@ -5778,10 +5010,7 @@ impl<'a> Lower<'a> {
                 name: info.name.clone(),
                 params: info.params.clone(),
                 result: info.result,
-                body: vec![S {
-                    st: St::Return,
-                    span: info.span,
-                }],
+                body: vec![S { st: St::Return, span: info.span }],
                 span: info.span,
                 reg: false,
                 no_inline: false,
@@ -5806,22 +5035,15 @@ impl<'a> Lower<'a> {
         let mut body = std::mem::take(&mut self.startup);
         body.append(&mut self.held);
         let sp = self.fsyms[main_id].span;
-        body.push(S {
-            st: St::Call(main_id, vec![]),
-            span: sp,
-        });
-        let main = Func {
-            asm: "__main".into(),
-            name: "main".into(),
-            params: vec![],
-            result: None,
-            body,
-            span: sp,
-            reg: false,
-            no_inline: false,
-        };
+        body.push(S { st: St::Call(main_id, vec![]), span: sp });
+        let main =
+            Func { asm: "__main".into(), name: "main".into(), params: vec![], result: None, body, span: sp, reg: false, no_inline: false };
         if let Some(span) = self.ee_misuse.get() {
-            self.diags.error_with("E-UNSUPPORTED", span, "an '__eeprom' object is used here in a way that is not supported: read or write it a number at a time");
+            self.diags.error_with(
+                "E-UNSUPPORTED",
+                span,
+                "an '__eeprom' object is used here in a way that is not supported: read or write it a number at a time",
+            );
             return None;
         }
         let start = self.dev.memory.eeprom.start;
@@ -5831,7 +5053,10 @@ impl<'a> Lower<'a> {
             has_int24: self.has_int24,
             odd_elems: self.odd_elems,
             core_pointers: self.core_pointers,
-            flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false,
+            flash_small: false,
+            narrowed: Vec::new(),
+            flash_pool: false,
+            seek_sum: false,
             exported: self.links.external_vars(),
             structs: Default::default(),
             vars: self.vars,
@@ -5856,7 +5081,11 @@ impl<'a> Lower<'a> {
         // the registers a module changes are not saved by a handler, however it gets there: by a call, through a pointer or
         // by an instruction in `asm`
         if let Some((span, name, label)) = backend::opt::asm_name_from_interrupt(&program, &self.module_labels) {
-            self.diags.error_with("E-UNSUPPORTED", span, format!("'{name}' runs '{label}' of an assembly module and cannot be reached from an interrupt routine"));
+            self.diags.error_with(
+                "E-UNSUPPORTED",
+                span,
+                format!("'{name}' runs '{label}' of an assembly module and cannot be reached from an interrupt routine"),
+            );
             return None;
         }
         // each interrupt routine gets its own copy of what the main line also runs
@@ -5930,11 +5159,7 @@ impl<'a> Lower<'a> {
                 let id = self.label_id(name);
                 let e = self.labels.get_mut(name).unwrap();
                 if let Some(prev) = e.1 {
-                    let d = self.diags.error_with(
-                        "E-LABEL",
-                        s.span,
-                        format!("label '{name}' is defined twice"),
-                    );
+                    let d = self.diags.error_with("E-LABEL", s.span, format!("label '{name}' is defined twice"));
                     d.note(prev, "first defined here");
                     self.failed = true;
                 } else {
@@ -5948,12 +5173,7 @@ impl<'a> Lower<'a> {
                 let id = self.label_id(name);
                 // with arrays in scope the jump may leave one: it is filled in once the label has been seen
                 let stand_in = (!self.vm_live.is_empty()).then(|| self.new_label());
-                self.vm_gotos.push(VmGoto {
-                    name: name.clone(),
-                    live: self.vm_live.clone(),
-                    span: s.span,
-                    stand_in,
-                });
+                self.vm_gotos.push(VmGoto { name: name.clone(), live: self.vm_live.clone(), span: s.span, stand_in });
                 self.emit(St::Goto(stand_in.unwrap_or(id)));
             }
             StmtK::Break => match self.brk.last() {
@@ -5982,11 +5202,7 @@ impl<'a> Lower<'a> {
             },
             StmtK::Return(e) => self.return_stmt(e.as_ref(), s.span),
             StmtK::Asm(text) => {
-                let lines: Vec<String> = text
-                    .split('\n')
-                    .map(|l| l.trim().to_string())
-                    .filter(|l| !l.is_empty())
-                    .collect();
+                let lines: Vec<String> = text.split('\n').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
                 self.asm_lines.extend(lines.iter().cloned());
                 self.emit(St::Asm(lines));
             }
@@ -5997,18 +5213,10 @@ impl<'a> Lower<'a> {
         match (e, self.ret_ty.clone()) {
             (None, CTy::Void) => {}
             (None, _) => {
-                self.diags.warn(
-                    "W-RETURN",
-                    span,
-                    "'return' with no value in a function that returns a value",
-                );
+                self.diags.warn("W-RETURN", span, "'return' with no value in a function that returns a value");
             }
             (Some(e), CTy::Void) => {
-                self.err(
-                    "E-TYPE",
-                    e.span,
-                    "'return' with a value in a function that returns void",
-                );
+                self.err("E-TYPE", e.span, "'return' with a value in a function that returns void");
                 return;
             }
             (Some(e), rt) if rt.is_wide() => {
@@ -6017,14 +5225,7 @@ impl<'a> Lower<'a> {
                     return;
                 };
                 let Some(rp) = self.ret_ptr else { return };
-                let dst = Place {
-                    base: Base::Ptr(rp),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: rt.ir(),
-                };
+                let dst = Place { base: Base::Ptr(rp), off: 0, bit: None, idx: None, dbit: None, ty: rt.ir() };
                 let src = self.ll_place(&v, span);
                 self.span = span;
                 self.emit(St::Copy { dst, src, bytes: 8 });
@@ -6032,35 +5233,17 @@ impl<'a> Lower<'a> {
             (Some(e), rt @ CTy::Agg(_)) => {
                 let Some(lv) = self.lval(e) else { return };
                 if lv.ty != rt {
-                    self.err(
-                        "E-TYPE",
-                        e.span,
-                        format!(
-                            "cannot return '{}' from a function that returns '{}'",
-                            lv.ty.name(),
-                            rt.name()
-                        ),
-                    );
+                    self.err("E-TYPE", e.span, format!("cannot return '{}' from a function that returns '{}'", lv.ty.name(), rt.name()));
                     return;
                 }
                 let (Some(rp), Some(bytes)) = (self.ret_ptr, rt.size()) else {
                     return;
                 };
                 if bytes > 255 {
-                    self.unsupported(
-                        e.span,
-                        "returning a structure larger than 255 bytes"
-                    );
+                    self.unsupported(e.span, "returning a structure larger than 255 bytes");
                     return;
                 }
-                let dst = Place {
-                    base: Base::Ptr(rp),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: rt.ir(),
-                };
+                let dst = Place { base: Base::Ptr(rp), off: 0, bit: None, idx: None, dbit: None, ty: rt.ir() };
                 let lv = match lv.loc {
                     Loc::DerefGen(_) => {
                         let Some(t) = self.agg_snapshot(&lv, e.span) else { return };
@@ -6078,22 +5261,20 @@ impl<'a> Lower<'a> {
                     return;
                 };
                 if rt.is_pointer()
-                    && let Some(n) = automatic_address(&v.ex, &self.vars) {
-                        self.diags.warn("W-RETURN-LOCAL", e.span, format!("returning the address of the local '{n}', which no longer exists when the function returns"));
-                    }
+                    && let Some(n) = automatic_address(&v.ex, &self.vars)
+                {
+                    self.diags.warn(
+                        "W-RETURN-LOCAL",
+                        e.span,
+                        format!("returning the address of the local '{n}', which no longer exists when the function returns"),
+                    );
+                }
                 let mut ex = self.full(&v);
                 if self.ret_bit {
                     ex = Ex::new(ExK::Bin(BinKind::And, Box::new(ex), Box::new(Ex::konst(1, 8, false))), 8, false);
                 }
                 let Some(r) = self.result else { return };
-                let place = Place {
-                    base: Base::Var(r),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: rt.ir(),
-                };
+                let place = Place { base: Base::Var(r), off: 0, bit: None, idx: None, dbit: None, ty: rt.ir() };
                 self.span = span;
                 self.emit(St::Assign(place, ex));
             }
@@ -6107,11 +5288,7 @@ impl<'a> Lower<'a> {
     fn condition(&mut self, e: &Expr) -> Option<Ex> {
         let v = self.rv(e)?;
         if !v.ty.is_scalar() {
-            self.err(
-                "E-TYPE",
-                e.span,
-                format!("a condition must be a number, not '{}'", v.ty.name()),
-            );
+            self.err("E-TYPE", e.span, format!("a condition must be a number, not '{}'", v.ty.name()));
             return None;
         }
         Some(self.truth(&v))
@@ -6141,12 +5318,7 @@ impl<'a> Lower<'a> {
         let span = c.span;
         let ((cond,), pre) = self.capture(|l| (l.condition(c),));
         let Some(cond) = cond else { return };
-        self.brk.push(Breakable {
-            vla: self.vla_save.len(),
-            switch: false,
-            brk: 0,
-            cont: None,
-        });
+        self.brk.push(Breakable { vla: self.vla_save.len(), switch: false, brk: 0, cont: None });
         let body = self.body(b);
         self.brk.pop();
         self.span = span;
@@ -6154,19 +5326,7 @@ impl<'a> Lower<'a> {
             self.emit(St::While(cond, body));
         } else {
             let mut all = pre;
-            all.push(S {
-                st: St::If(
-                    vec![(
-                        not_b(cond),
-                        vec![S {
-                            st: St::Break,
-                            span,
-                        }],
-                    )],
-                    vec![],
-                ),
-                span,
-            });
+            all.push(S { st: St::If(vec![(not_b(cond), vec![S { st: St::Break, span }])], vec![]), span });
             all.extend(body);
             self.emit(St::While(Ex::konst(1, 8, false), all));
         }
@@ -6177,12 +5337,7 @@ impl<'a> Lower<'a> {
         let (cond, pre) = self.capture(|l| l.condition(c));
         let Some(cond) = cond else { return };
         let cont = (!pre.is_empty() && has_continue(b)).then(|| self.new_label());
-        self.brk.push(Breakable {
-            vla: self.vla_save.len(),
-            switch: false,
-            brk: 0,
-            cont,
-        });
+        self.brk.push(Breakable { vla: self.vla_save.len(), switch: false, brk: 0, cont });
         let mut body = self.body(b);
         self.brk.pop();
         self.span = span;
@@ -6190,25 +5345,10 @@ impl<'a> Lower<'a> {
             self.emit(St::Repeat(body, not_b(cond)));
         } else {
             if let Some(l) = cont {
-                body.push(S {
-                    st: St::Label(l),
-                    span,
-                });
+                body.push(S { st: St::Label(l), span });
             }
             body.extend(pre);
-            body.push(S {
-                st: St::If(
-                    vec![(
-                        not_b(cond),
-                        vec![S {
-                            st: St::Break,
-                            span,
-                        }],
-                    )],
-                    vec![],
-                ),
-                span,
-            });
+            body.push(S { st: St::If(vec![(not_b(cond), vec![S { st: St::Break, span }])], vec![]), span });
             self.emit(St::While(Ex::konst(1, 8, false), body));
         }
     }
@@ -6245,40 +5385,20 @@ impl<'a> Lower<'a> {
             }
         });
         let cont = (!step_stmts.is_empty() && has_continue(b)).then(|| self.new_label());
-        self.brk.push(Breakable {
-            vla: self.vla_save.len(),
-            switch: false,
-            brk: 0,
-            cont,
-        });
+        self.brk.push(Breakable { vla: self.vla_save.len(), switch: false, brk: 0, cont });
         let mut body = self.body(b);
         self.brk.pop();
         self.scopes.pop();
         self.span = span;
         if let Some(l) = cont {
-            body.push(S {
-                st: St::Label(l),
-                span,
-            });
+            body.push(S { st: St::Label(l), span });
         }
         body.extend(step_stmts);
         if pre.is_empty() {
             self.emit(St::While(cond, body));
         } else {
             let mut all = pre;
-            all.push(S {
-                st: St::If(
-                    vec![(
-                        not_b(cond),
-                        vec![S {
-                            st: St::Break,
-                            span,
-                        }],
-                    )],
-                    vec![],
-                ),
-                span,
-            });
+            all.push(S { st: St::If(vec![(not_b(cond), vec![S { st: St::Break, span }])], vec![]), span });
             all.extend(body);
             self.emit(St::While(Ex::konst(1, 8, false), all));
         }
@@ -6290,11 +5410,7 @@ impl<'a> Lower<'a> {
         let v = self.demote(v);
         let wide = v.ty.is_ll();
         if !v.ty.is_integer() && !wide {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("a switch needs an integer, not '{}'", v.ty.name()),
-            );
+            self.err("E-TYPE", span, format!("a switch needs an integer, not '{}'", v.ty.name()));
             return;
         }
         let pt = if wide { v.ty.clone() } else { promote(&v.ty) };
@@ -6329,27 +5445,13 @@ impl<'a> Lower<'a> {
         } else if let (Some(sg), Some(bv)) = (byte_ty, byte_v) {
             let full = self.full(&bv);
             let t = self.temp(8, sg);
-            let place = Place {
-                base: Base::Var(t),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(8, sg),
-            };
+            let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, sg) };
             self.emit(St::Assign(place.clone(), full));
             byte_range = Some(if sg { (-128i128, 127i128) } else { (0, 255) });
             Ex::new(ExK::Load(place), 8, sg)
         } else {
             let t = self.temp(subject.w, subject.signed);
-            let place = Place {
-                base: Base::Var(t),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(subject.w, subject.signed),
-            };
+            let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(subject.w, subject.signed) };
             self.emit(St::Assign(place.clone(), subject.clone()));
             Ex::new(ExK::Load(place), subject.w, subject.signed)
         };
@@ -6382,16 +5484,13 @@ impl<'a> Lower<'a> {
             .filter_map(|(v, l, _)| {
                 let Case::Value(k) = *v else { return None };
                 if let Some((lo, hi)) = byte_range
-                    && (k < lo || k > hi) {
-                        return None;
-                    }
+                    && (k < lo || k > hi)
+                {
+                    return None;
+                }
                 Some({
                     let low = if wide { i128::from(k as u32) } else { k };
-                    let test = compare(
-                        CmpKind::Eq,
-                        subject.clone(),
-                        konst(low, subject.w, subject.signed),
-                    );
+                    let test = compare(CmpKind::Eq, subject.clone(), konst(low, subject.w, subject.signed));
                     match &high {
                         None => (test, jump(*l)),
                         Some(h) => {
@@ -6414,16 +5513,8 @@ impl<'a> Lower<'a> {
         } else {
             self.emit(St::If(arms, fallback));
         }
-        self.switches.push(SwitchCtx {
-            labels: cases.iter().map(|c| c.1).collect(),
-            vm: self.vm_live.len(),
-        });
-        self.brk.push(Breakable {
-            vla: self.vla_save.len(),
-            switch: true,
-            brk: end,
-            cont: None,
-        });
+        self.switches.push(SwitchCtx { labels: cases.iter().map(|c| c.1).collect(), vm: self.vm_live.len() });
+        self.brk.push(Breakable { vla: self.vla_save.len(), switch: true, brk: end, cont: None });
         self.scopes.push(HashMap::new());
         self.stmt(body);
         self.scopes.pop();
@@ -6434,20 +5525,11 @@ impl<'a> Lower<'a> {
     }
 
     /// Collects the case labels of a switch body in source order; one that is not directly in the body is an error.
-    fn scan_cases(
-        &mut self,
-        s: &Stmt,
-        top: bool,
-        pt: &CTy,
-        out: &mut Vec<(Case, LabelId, Span)>,
-    ) {
+    fn scan_cases(&mut self, s: &Stmt, top: bool, pt: &CTy, out: &mut Vec<(Case, LabelId, Span)>) {
         match &s.k {
             StmtK::Case(e, inner) => {
                 if !top {
-                    self.unsupported(
-                        s.span,
-                        "a case label inside a nested statement of the switch"
-                    );
+                    self.unsupported(s.span, "a case label inside a nested statement of the switch");
                 }
                 self.span = s.span;
                 // a refused value keeps its place, so that the labels still match their statements
@@ -6461,10 +5543,7 @@ impl<'a> Lower<'a> {
             }
             StmtK::Default(inner) => {
                 if !top {
-                    self.unsupported(
-                        s.span,
-                        "a default label inside a nested statement of the switch"
-                    );
+                    self.unsupported(s.span, "a default label inside a nested statement of the switch");
                 }
                 let l = self.new_label();
                 out.push((Case::Default, l, s.span));
@@ -6484,9 +5563,7 @@ impl<'a> Lower<'a> {
                     self.scan_cases(b, false, pt, out);
                 }
             }
-            StmtK::While(_, b) | StmtK::DoWhile(b, _) | StmtK::For(_, _, _, b) => {
-                self.scan_cases(b, false, pt, out)
-            }
+            StmtK::While(_, b) | StmtK::DoWhile(b, _) | StmtK::For(_, _, _, b) => self.scan_cases(b, false, pt, out),
             // a nested switch owns its own labels
             _ => {}
         }
@@ -6513,11 +5590,7 @@ fn fingerprint(f: &FuncDef) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     // `Span { file: N, line: N, col: N }` and `id: N`
-    while let Some(at) = ["file: ", "line: ", "col: ", "id: "]
-        .iter()
-        .filter_map(|k| rest.find(k))
-        .min()
-    {
+    while let Some(at) = ["file: ", "line: ", "col: ", "id: "].iter().filter_map(|k| rest.find(k)).min() {
         let digits = at + rest[at..].find(' ').unwrap_or(0) + 1;
         out.push_str(&rest[..digits]);
         rest = rest[digits..].trim_start_matches(|c: char| c.is_ascii_digit());
@@ -6551,7 +5624,9 @@ fn mark_setjmp(body: &mut Vec<S>, save: FuncId) {
                 arms.iter_mut().for_each(|(_, b)| mark_setjmp(b, save));
                 mark_setjmp(other, save);
             }
-            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => mark_setjmp(b, save),
+            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => {
+                mark_setjmp(b, save)
+            }
             _ => {}
         }
         if matches!(body[i].st, St::Call(f, _) if f == save) {
@@ -6565,7 +5640,9 @@ fn mark_setjmp(body: &mut Vec<S>, save: FuncId) {
 
 /// Whether a function of this name is one of the library's that write through `putch`.
 fn of_header(n: &str) -> bool {
-    n.starts_with("__pf_") || n.starts_with("__vpf") || matches!(n, "puts" | "putchar" | "putwchar" | "vprintf" | "vsprintf" | "vsnprintf" | "__assert_fail")
+    n.starts_with("__pf_")
+        || n.starts_with("__vpf")
+        || matches!(n, "puts" | "putchar" | "putwchar" | "vprintf" | "vsprintf" | "vsnprintf" | "__assert_fail")
 }
 
 /// Writes the constant `k` of one scalar of an initialiser into the image of its object.
@@ -6622,7 +5699,8 @@ fn data_target(ex: &Ex, vars: &[Var]) -> Option<(VarId, u32, bool)> {
     }
     let (v, off, generic) = at(ex)?;
     let var = &vars[v];
-    (var.kind == VarKind::Global && ex.w == if generic { 24 } else { 16 } && (0..=i64::from(var.bytes)).contains(&off)).then_some((v, off as u32, generic))
+    (var.kind == VarKind::Global && ex.w == if generic { 24 } else { 16 } && (0..=i64::from(var.bytes)).contains(&off))
+        .then_some((v, off as u32, generic))
 }
 
 /// Whether a `const` object of this type can be in program memory: integers, `float`, and arrays, structures and unions of
@@ -6631,7 +5709,10 @@ fn flash_ok(ty: &CTy, pointers: bool) -> bool {
     match ty {
         CTy::Int(..) | CTy::Bool | CTy::Float(_) => true,
         CTy::Array(el, _) => flash_ok(el, pointers),
-        CTy::Agg(a) => !ty.is_wide() && a.def.borrow().as_ref().is_some_and(|d| d.members.iter().all(|m| !m.q.is_volatile && flash_ok(&m.ty, pointers))),
+        CTy::Agg(a) => {
+            !ty.is_wide()
+                && a.def.borrow().as_ref().is_some_and(|d| d.members.iter().all(|m| !m.q.is_volatile && flash_ok(&m.ty, pointers)))
+        }
         CTy::Ptr(..) => pointers,
         _ => false,
     }
@@ -6661,13 +5742,9 @@ pub(crate) fn not_b(e: Ex) -> Ex {
 fn has_continue(s: &Stmt) -> bool {
     match &s.k {
         StmtK::Continue => true,
-        StmtK::Block(items) => items
-            .iter()
-            .any(|i| matches!(i, BlockItem::Stmt(s) if has_continue(s))),
+        StmtK::Block(items) => items.iter().any(|i| matches!(i, BlockItem::Stmt(s) if has_continue(s))),
         StmtK::If(_, a, b) => has_continue(a) || b.as_ref().is_some_and(|b| has_continue(b)),
-        StmtK::Switch(_, b) | StmtK::Case(_, b) | StmtK::Default(b) | StmtK::Label(_, b) => {
-            has_continue(b)
-        }
+        StmtK::Switch(_, b) | StmtK::Case(_, b) | StmtK::Default(b) | StmtK::Label(_, b) => has_continue(b),
         _ => false,
     }
 }
@@ -6675,14 +5752,9 @@ fn has_continue(s: &Stmt) -> bool {
 fn contains_label(s: &Stmt) -> bool {
     match &s.k {
         StmtK::Label(..) | StmtK::Case(..) | StmtK::Default(..) => true,
-        StmtK::Block(items) => items
-            .iter()
-            .any(|i| matches!(i, BlockItem::Stmt(s) if contains_label(s))),
+        StmtK::Block(items) => items.iter().any(|i| matches!(i, BlockItem::Stmt(s) if contains_label(s))),
         StmtK::If(_, a, b) => contains_label(a) || b.as_ref().is_some_and(|b| contains_label(b)),
-        StmtK::While(_, b)
-        | StmtK::DoWhile(b, _)
-        | StmtK::For(_, _, _, b)
-        | StmtK::Switch(_, b) => contains_label(b),
+        StmtK::While(_, b) | StmtK::DoWhile(b, _) | StmtK::For(_, _, _, b) | StmtK::Switch(_, b) => contains_label(b),
         _ => false,
     }
 }
@@ -6693,12 +5765,7 @@ fn obj_quals(derive: &[Derive], base: Quals) -> Quals {
         match d {
             Derive::Array(..) => continue,
             Derive::Ptr(pq) => {
-                return Quals {
-                    is_const: pq.is_const,
-                    is_volatile: pq.is_volatile,
-                    is_restrict: false,
-                    space: pq.space,
-                };
+                return Quals { is_const: pq.is_const, is_volatile: pq.is_volatile, is_restrict: false, space: pq.space };
             }
             Derive::Func { .. } => return Quals::default(),
         }
@@ -6711,16 +5778,13 @@ fn obj_quals(derive: &[Derive], base: Quals) -> Quals {
 fn address_constant(ex: &Ex, vars: &[Var]) -> bool {
     match &ex.k {
         ExK::Const(_) => true,
-        ExK::Addr(p) => {
-            matches!(p.base, Base::Var(v) if vars[v].kind == VarKind::Global) && p.idx.is_none()
-        }
+        ExK::Addr(p) => matches!(p.base, Base::Var(v) if vars[v].kind == VarKind::Global) && p.idx.is_none(),
         ExK::FlashAddr(..) => true,
         ExK::Conv(x) => address_constant(x, vars),
         // the generic form of a data address: the address with bit 23 set
         ExK::Bin(BinKind::Or, a, b) => address_constant(a, vars) && matches!(b.k, ExK::Const(_)),
         ExK::Bin(BinKind::Add | BinKind::Sub, a, b) => {
-            address_constant(a, vars) && matches!(b.k, ExK::Const(_))
-                || matches!(a.k, ExK::Const(_)) && address_constant(b, vars)
+            address_constant(a, vars) && matches!(b.k, ExK::Const(_)) || matches!(a.k, ExK::Const(_)) && address_constant(b, vars)
         }
         _ => false,
     }
@@ -6730,15 +5794,11 @@ fn address_constant(ex: &Ex, vars: &[Var]) -> bool {
 fn automatic_address(ex: &Ex, vars: &[Var]) -> Option<String> {
     match &ex.k {
         ExK::Addr(p) => match p.base {
-            Base::Var(v) if matches!(vars[v].kind, VarKind::Local | VarKind::Param) => {
-                Some(vars[v].name.clone())
-            }
+            Base::Var(v) if matches!(vars[v].kind, VarKind::Local | VarKind::Param) => Some(vars[v].name.clone()),
             _ => None,
         },
         ExK::Conv(x) => automatic_address(x, vars),
-        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::Or, a, b) => {
-            automatic_address(a, vars).or_else(|| automatic_address(b, vars))
-        }
+        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::Or, a, b) => automatic_address(a, vars).or_else(|| automatic_address(b, vars)),
         _ => None,
     }
 }

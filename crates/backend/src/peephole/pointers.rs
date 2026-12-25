@@ -41,11 +41,20 @@ pub(super) fn pass_store_through(items: &mut Vec<Item>, env: &Env) -> bool {
         }
         let (from, to) = (o[0].to_string(), o[1].to_string());
         let Some((base, _)) = split_off(&from) else { continue };
-        if !base.contains("__T") || !env.is_plain(&from) || scratch(&from).is_some() || taken.contains(base) || env.shared.contains(base) || named.get(&from) != Some(&2) {
+        if !base.contains("__T")
+            || !env.is_plain(&from)
+            || scratch(&from).is_some()
+            || taken.contains(base)
+            || env.shared.contains(base)
+            || named.get(&from) != Some(&2)
+        {
             continue;
         }
         let regs = group(&to);
-        let variable = regs.is_none() && env.is_access(&to) && scratch(&to).is_none() && split_off(&to).is_some_and(|(b, _)| !env.shared.contains(b) && !taken.contains(b));
+        let variable = regs.is_none()
+            && env.is_access(&to)
+            && scratch(&to).is_none()
+            && split_off(&to).is_some_and(|(b, _)| !env.shared.contains(b) && !taken.contains(b));
         if regs.is_none() && !variable {
             continue;
         }
@@ -74,7 +83,11 @@ pub(super) fn pass_store_through(items: &mut Vec<Item>, env: &Env) -> bool {
             }
             let clash = match regs {
                 // a table read moves the pointer
-                Some(r) => o.iter().any(|x| r.iter().any(|p| x.to_ascii_uppercase().starts_with(p))) || m == "lfsr" || r[0] == "TBLPTR" && m.starts_with("tbl"),
+                Some(r) => {
+                    o.iter().any(|x| r.iter().any(|p| x.to_ascii_uppercase().starts_with(p)))
+                        || m == "lfsr"
+                        || r[0] == "TBLPTR" && m.starts_with("tbl")
+                }
                 None => o.iter().any(|x| env.is_plain(x) && same_byte(env, x, &to)),
             };
             if clash || is_skip(u) || effect(u).is_none() {
@@ -105,18 +118,50 @@ mod tests {
         for (i, n) in ["C_f__T1", "x", "far", "seen"].into_iter().enumerate() {
             plain.insert(n.to_string(), (if n == "far" { 0x120 } else { 0x10 + 2 * i as u32 }, 2));
         }
-        Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec![], byte_results: vec![], shared: ["seen".to_string()].into_iter().collect(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default(), held: Default::default(), results: Default::default() }
+        Env {
+            plain,
+            access: (0x00, 0x60),
+            access_sfr: (0x60, 0x100),
+            keep_writes: false,
+            reg_calls: vec![],
+            byte_results: vec![],
+            shared: ["seen".to_string()].into_iter().collect(),
+            zero_abs: false,
+            speed: false,
+            closed_entries: None,
+            volatile: Default::default(),
+            held: Default::default(),
+            results: Default::default(),
+        }
     }
 
     fn run(code: &[&str]) -> Vec<String> {
-        let mut items: Vec<Item> = code.iter().map(|t| if let Some(l) = t.strip_suffix(':') { Item::Label(l.into()) } else { Item::Ins(Ins::new(t.to_string())) }).collect();
+        let mut items: Vec<Item> = code
+            .iter()
+            .map(|t| if let Some(l) = t.strip_suffix(':') { Item::Label(l.into()) } else { Item::Ins(Ins::new(t.to_string())) })
+            .collect();
         pass_store_through(&mut items, &env());
-        items.iter().map(|i| match i { Item::Ins(t) => t.trim().to_string(), Item::Label(l) => format!("{l}:"), _ => String::new() }).collect()
+        items
+            .iter()
+            .map(|i| match i {
+                Item::Ins(t) => t.trim().to_string(),
+                Item::Label(l) => format!("{l}:"),
+                _ => String::new(),
+            })
+            .collect()
     }
 
     #[test]
     fn a_pointer_read_from_a_table_goes_straight_into_fsr0() {
-        let r = run(&["movf TABLAT, w, c", "movwf C_f__T1, c", "tblrd*+", "movff TABLAT, C_f__T1+1", "movff C_f__T1, FSR0L", "movff C_f__T1+1, FSR0H", "movf INDF0, w, c"]);
+        let r = run(&[
+            "movf TABLAT, w, c",
+            "movwf C_f__T1, c",
+            "tblrd*+",
+            "movff TABLAT, C_f__T1+1",
+            "movff C_f__T1, FSR0L",
+            "movff C_f__T1+1, FSR0H",
+            "movf INDF0, w, c",
+        ]);
         assert_eq!(r, ["movf TABLAT, w, c", "movwf FSR0L, c", "tblrd*+", "movff TABLAT, FSR0H", "movf INDF0, w, c"]);
     }
 

@@ -37,38 +37,191 @@ int main(void)
 "#;
 
 const INLINE18: &[&str] = &[
-    "movlw 0x5A", "movwf BANKMASK(LATC), a", "movlw low(0x1234)", "movlw high 0x1234", "bsf TRISC, TRISC_TRISC3_POSN, a",
-    "movlw TRISC_TRISC3_MASK | STATUS_C_POSN", "movf LATC, w, c", "addwf LATC, f", "incf STATUS, 0, 0", "clrf LATC, 1",
-    "movlw (1 shl 4) and 0xF0", "bz $+4", "nop", "goto $+4", "tblrd *+", "tblwt+*", "movlw 0FFh", "movlw 'A'",
-    "lfsr 2, 0x123", "movlw LATC", "movlw 300", "movf LATC, W, A", "movf 0x20, F, b", "return f", "nop // c", "nop /* c */",
-    "movlw 6 ^ 3 & 1", "movlw 1 shl 2 + 1", "movlw 2+3*4", "movlw 17q", "movlb 5", "retlw 5", "tstfsz LATC", "btg LATC, 7", "daw", "sleep", "here_: bra here_",
-    "banksel LATC", "banksel(TRISC)", "banksel 0x320", "pagesel $", "pagesel(there_)", "fcall there_", "ljmp there_", "there_: nop",
-    "dw 0x1234, there_", "db 'a', 2", 
-    "bsf LATC3", "bcf RC3", "btfss GIE", "btg LATC0",
-    "K_ equ 0x30", "movwf K_", "movwf there_", "movwf later_", "later_ equ 0x20", "movwf 0x20", "movwf PORTA+1", "movwf low $",
+    "movlw 0x5A",
+    "movwf BANKMASK(LATC), a",
+    "movlw low(0x1234)",
+    "movlw high 0x1234",
+    "bsf TRISC, TRISC_TRISC3_POSN, a",
+    "movlw TRISC_TRISC3_MASK | STATUS_C_POSN",
+    "movf LATC, w, c",
+    "addwf LATC, f",
+    "incf STATUS, 0, 0",
+    "clrf LATC, 1",
+    "movlw (1 shl 4) and 0xF0",
+    "bz $+4",
+    "nop",
+    "goto $+4",
+    "tblrd *+",
+    "tblwt+*",
+    "movlw 0FFh",
+    "movlw 'A'",
+    "lfsr 2, 0x123",
+    "movlw LATC",
+    "movlw 300",
+    "movf LATC, W, A",
+    "movf 0x20, F, b",
+    "return f",
+    "nop // c",
+    "nop /* c */",
+    "movlw 6 ^ 3 & 1",
+    "movlw 1 shl 2 + 1",
+    "movlw 2+3*4",
+    "movlw 17q",
+    "movlb 5",
+    "retlw 5",
+    "tstfsz LATC",
+    "btg LATC, 7",
+    "daw",
+    "sleep",
+    "here_: bra here_",
+    "banksel LATC",
+    "banksel(TRISC)",
+    "banksel 0x320",
+    "pagesel $",
+    "pagesel(there_)",
+    "fcall there_",
+    "ljmp there_",
+    "there_: nop",
+    "dw 0x1234, there_",
+    "db 'a', 2",
+    "bsf LATC3",
+    "bcf RC3",
+    "btfss GIE",
+    "btg LATC0",
+    "K_ equ 0x30",
+    "movwf K_",
+    "movwf there_",
+    "movwf later_",
+    "later_ equ 0x20",
+    "movwf 0x20",
+    "movwf PORTA+1",
+    "movwf low $",
 ];
 
 const INLINE16: &[&str] = &[
-    "movlw 0x5A", "movwf BANKMASK(LATC)", "movf BANKMASK(LATC), w", "movf BANKMASK(LATC)", "addwf LATC, f", "clrf LATC",
-    "bsf TRISC, TRISC_TRISC3_POSN", "moviw ++FSR0", "moviw --FSR1", "movwi FSR0++", "movwi FSR1--", "moviw -32[FSR0]",
-    "movwi 31[FSR1]", "addfsr FSR0, -32", "addfsr FSR1, 31", "movlb 1", "movlp 0x7F", "movlw low 0x1234", "movlw -1", "movlw 300", "movf LATC, W", "addwf 0x20, F", "db -1", "db 0x123", "nop // c", "nop /* c */",
-    "movlw 6 ^ 3 & 1", "movlw 1 shl 2 + 1", "movlw 2+3*4", "movlw 17q",
-    "lslf LATC, f", "asrf LATC, w", "brw", "callw", "sleep", "clrwdt", "clrw", "bra $+1", "goto $+1", "here_: bra here_",
-    "banksel LATC", "banksel(TRISC)", "banksel 0x320", "pagesel $", "pagesel(there_)", "fcall there_", "ljmp there_", "there_: nop",
-    "dw 0x1234, there_", "db 'a', 2", 
-    "bsf LATC3", "bcf RC3", "btfsc GIE",
+    "movlw 0x5A",
+    "movwf BANKMASK(LATC)",
+    "movf BANKMASK(LATC), w",
+    "movf BANKMASK(LATC)",
+    "addwf LATC, f",
+    "clrf LATC",
+    "bsf TRISC, TRISC_TRISC3_POSN",
+    "moviw ++FSR0",
+    "moviw --FSR1",
+    "movwi FSR0++",
+    "movwi FSR1--",
+    "moviw -32[FSR0]",
+    "movwi 31[FSR1]",
+    "addfsr FSR0, -32",
+    "addfsr FSR1, 31",
+    "movlb 1",
+    "movlp 0x7F",
+    "movlw low 0x1234",
+    "movlw -1",
+    "movlw 300",
+    "movf LATC, W",
+    "addwf 0x20, F",
+    "db -1",
+    "db 0x123",
+    "nop // c",
+    "nop /* c */",
+    "movlw 6 ^ 3 & 1",
+    "movlw 1 shl 2 + 1",
+    "movlw 2+3*4",
+    "movlw 17q",
+    "lslf LATC, f",
+    "asrf LATC, w",
+    "brw",
+    "callw",
+    "sleep",
+    "clrwdt",
+    "clrw",
+    "bra $+1",
+    "goto $+1",
+    "here_: bra here_",
+    "banksel LATC",
+    "banksel(TRISC)",
+    "banksel 0x320",
+    "pagesel $",
+    "pagesel(there_)",
+    "fcall there_",
+    "ljmp there_",
+    "there_: nop",
+    "dw 0x1234, there_",
+    "db 'a', 2",
+    "bsf LATC3",
+    "bcf RC3",
+    "btfsc GIE",
 ];
 
 /// Macros, repeats and conditionals in `asm()`. Compared by their hex: the line `pic-as` gives an instruction of an
 /// expansion is that of the call or of an `ENDM` (the built-in assembler's is that of the body's line), and on the PIC16
 /// it gives directives that make no code lines of their own.
 const INLINE_MACROS: &[&str] = &[
-    "n_ SET 3", "REPT n_", "incf WREG, f", "ENDM", "twice_ MACRO val", "LOCAL over_", "movlw val", "over_: nop", "goto over_", "ENDM",
-    "twice_ 1", "twice_ <2+3>", "IRP v_, 4, 5", "movlw v_", "ENDM", "IRPC ch_, 67", "movlw ch_", "ENDM", "REPT 2", "REPT 2", "nop", "ENDM", "ENDM",
-    "v_ SET 2", "movlw v_", "v_ SET v_ + 3", "movlw v_", "IF v_ eq 5", "movlw 1", "ELSIF v_ > 9", "movlw 2", "ELSE", "movlw 3", "ENDIF", "ENDIF",
-    "IF 0", "movlw 4", "IF 1", "movlw 5", "ENDIF", "ENDIF", "IF v_ <> 5", "movlw 6", "ENDIF", "movlw 1+1 >= 2+1", "movlw v_ lt 6 and 3",
-    "IF 1", "l1_: ENDIF", "goto l1_", "IF 0", " IF 1", "l2_: ENDIF", "ENDIF", "goto l2_", "l3_: IF 0", "l4_: ELSE", "ENDIF", "goto l3_", "goto l4_",
-    "h_ set $", "nop", "goto h_", "x_ set l1_", "goto x_",
+    "n_ SET 3",
+    "REPT n_",
+    "incf WREG, f",
+    "ENDM",
+    "twice_ MACRO val",
+    "LOCAL over_",
+    "movlw val",
+    "over_: nop",
+    "goto over_",
+    "ENDM",
+    "twice_ 1",
+    "twice_ <2+3>",
+    "IRP v_, 4, 5",
+    "movlw v_",
+    "ENDM",
+    "IRPC ch_, 67",
+    "movlw ch_",
+    "ENDM",
+    "REPT 2",
+    "REPT 2",
+    "nop",
+    "ENDM",
+    "ENDM",
+    "v_ SET 2",
+    "movlw v_",
+    "v_ SET v_ + 3",
+    "movlw v_",
+    "IF v_ eq 5",
+    "movlw 1",
+    "ELSIF v_ > 9",
+    "movlw 2",
+    "ELSE",
+    "movlw 3",
+    "ENDIF",
+    "ENDIF",
+    "IF 0",
+    "movlw 4",
+    "IF 1",
+    "movlw 5",
+    "ENDIF",
+    "ENDIF",
+    "IF v_ <> 5",
+    "movlw 6",
+    "ENDIF",
+    "movlw 1+1 >= 2+1",
+    "movlw v_ lt 6 and 3",
+    "IF 1",
+    "l1_: ENDIF",
+    "goto l1_",
+    "IF 0",
+    " IF 1",
+    "l2_: ENDIF",
+    "ENDIF",
+    "goto l2_",
+    "l3_: IF 0",
+    "l4_: ELSE",
+    "ENDIF",
+    "goto l3_",
+    "goto l4_",
+    "h_ set $",
+    "nop",
+    "goto h_",
+    "x_ set l1_",
+    "goto x_",
 ];
 
 fn inline_program(lines: &[&str]) -> String {
@@ -92,7 +245,13 @@ fn devices() -> Vec<String> {
 fn compare(source: &Path, device: &str, dir: &Path) -> Result<bool, String> {
     let build = |name: &str, extra: &[&str]| {
         let hex = dir.join(name).join("p.hex");
-        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(source).args(["--device", device, "--save-temps", "-o"]).arg(&hex).args(extra).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+            .arg(source)
+            .args(["--device", device, "--save-temps", "-o"])
+            .arg(&hex)
+            .args(extra)
+            .output()
+            .unwrap();
         (out.status.success(), hex, String::from_utf8_lossy(&out.stderr).into_owned())
     };
     let (ok, reference, _) = build("pic-as", &["--pic-as", &pic_as()]);
@@ -120,8 +279,13 @@ fn compare(source: &Path, device: &str, dir: &Path) -> Result<bool, String> {
     // a table placed with `__at` has the assembly file named ahead of it: each build's own, and `pic-as` repeats it
     let normal = |lines: &[String]| {
         let mut file = String::new();
-        let names = |l: &String| if l.starts_with(|c: char| c.is_ascii_digit()) { l.clone() } else { l.rsplit('/').next().unwrap().to_string() };
-        lines.iter().map(names).filter(|l| l.starts_with(|c: char| c.is_ascii_digit()) || std::mem::replace(&mut file, l.clone()) != *l).collect::<Vec<_>>()
+        let names =
+            |l: &String| if l.starts_with(|c: char| c.is_ascii_digit()) { l.clone() } else { l.rsplit('/').next().unwrap().to_string() };
+        lines
+            .iter()
+            .map(names)
+            .filter(|l| l.starts_with(|c: char| c.is_ascii_digit()) || std::mem::replace(&mut file, l.clone()) != *l)
+            .collect::<Vec<_>>()
     };
     if normal(&theirs.1) != normal(&ours.1) {
         return Err(format!("the line addresses of {} and {} differ", reference.display(), own.display()));
@@ -179,7 +343,11 @@ fn elf_tables(hex: &Path) -> (std::collections::BTreeSet<(String, String)>, Vec<
     };
     let (table, size) = section(".symtab");
     let (strings, _) = section(".strtab");
-    let symbols = (table + 16..table + size).step_by(16).map(|s| (text(strings + word(s)), format!("{:X}", word(s + 4)))).filter(|(n, _)| compared(n)).collect();
+    let symbols = (table + 16..table + size)
+        .step_by(16)
+        .map(|s| (text(strings + word(s)), format!("{:X}", word(s + 4))))
+        .filter(|(n, _)| compared(n))
+        .collect();
 
     let (start, size) = section(".debug_line");
     let mut at = start + 10 + word(start + 6);
@@ -292,7 +460,11 @@ fn assembly_modules_match_pic_as() {
     let macros = dir.join("macros.c");
     std::fs::write(&macros, inline_program(INLINE_MACROS)).unwrap();
     let entries = dir.join("entries.S");
-    std::fs::write(&entries, "#include <xc.inc>\nGLOBAL _go, _other\nPSECT text,class=CODE,reloc=2,delta=DELTA\n_go:\n_other:\n return\n END\n").unwrap();
+    std::fs::write(
+        &entries,
+        "#include <xc.inc>\nGLOBAL _go, _other\nPSECT text,class=CODE,reloc=2,delta=DELTA\n_go:\n_other:\n return\n END\n",
+    )
+    .unwrap();
     let root = common::root();
     let tests = |p: &str| root.join("tests").join(p);
     let include = |p: &str| format!("-I{}", tests(p).display());
@@ -444,8 +616,11 @@ fn programs_of_assembly_alone_match_pic_as() {
     }
     let dir = common::scratch("hexasm-alone");
     let mut failures = Vec::new();
-    for (device, delta, vector) in [("18F27Q10", 1, "8h"), ("18F46K22", 1, "18h"), ("18F16Q41", 1, "8h"), ("16F18345", 2, "4h"), ("16F18056", 2, "4h")] {
-        let section = |name: &str, reloc: u32, nops: u32| format!("PSECT {name},class=CODE,reloc={reloc},delta={delta}\n REPT {nops}\n nop\n ENDM\n");
+    for (device, delta, vector) in
+        [("18F27Q10", 1, "8h"), ("18F46K22", 1, "18h"), ("18F16Q41", 1, "8h"), ("16F18345", 2, "4h"), ("16F18056", 2, "4h")]
+    {
+        let section =
+            |name: &str, reloc: u32, nops: u32| format!("PSECT {name},class=CODE,reloc={reloc},delta={delta}\n REPT {nops}\n nop\n ENDM\n");
         let first = dir.join(format!("a{device}.S"));
         let second = dir.join(format!("b{device}.S"));
         std::fs::write(
@@ -463,7 +638,15 @@ fn programs_of_assembly_alone_match_pic_as() {
         )
         .unwrap();
         std::fs::write(&second, format!("#include <xc.inc>\n{}{} END\n", section("shared", 4, 2), section("other", 2, 7))).unwrap();
-        for (k, pins) in [vec![], vec!["shared=100h"], vec!["shared=0x20", "big=200h"], vec![if device == "18F16Q41" { "udata_shr_=510h" } else { "udata_shr_=7Ah" }]].into_iter().enumerate() {
+        for (k, pins) in [
+            vec![],
+            vec!["shared=100h"],
+            vec!["shared=0x20", "big=200h"],
+            vec![if device == "18F16Q41" { "udata_shr_=510h" } else { "udata_shr_=7Ah" }],
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let options: Vec<String> = ["resetVec=0h".to_string(), format!("isrVec={vector}")]
                 .into_iter()
                 .chain(pins.iter().map(|p| p.to_string()))
@@ -489,7 +672,17 @@ fn placed_parts_and_eeprom_match_pic_as() {
         std::fs::write(&path, format!("#include <xc.inc>\n{body} END\n")).unwrap();
         path
     };
-    for (k, (first, one, second, two)) in [(2, "db 1", 1, "db 2"), (2, "nop", 4, "db 2"), (2, "db 1,2,3", 4, "nop"), (1, "db 1", 2, "db 2"), (2, "db 1", 2, "nop\n return"), (4, "db 1", 1, "db 2")].into_iter().enumerate() {
+    for (k, (first, one, second, two)) in [
+        (2, "db 1", 1, "db 2"),
+        (2, "nop", 4, "db 2"),
+        (2, "db 1,2,3", 4, "nop"),
+        (1, "db 1", 2, "db 2"),
+        (2, "db 1", 2, "nop\n return"),
+        (4, "db 1", 1, "db 2"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let a = write(&format!("a{k}.S"), format!("PSECT shared,class=CODE,reloc={first}\n {one}\n"));
         let b = write(&format!("b{k}.S"), format!("PSECT shared,class=CODE,reloc={second}\n {two}\n"));
         compare_modules("18F27Q10", None, &[a, b], &["-Wl,-pshared=100h".into()], &dir.join(k.to_string())).unwrap();
@@ -536,13 +729,27 @@ fn directives_match_pic_as() {
         compare_modules("18F27Q10", None, &modules, &[], &dir.join(k.to_string())).unwrap_or_else(|e| panic!("{body}: {e}"));
     }
     let k = cases.iter().position(|c| c.contains("INCLUDE")).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(dir.join(format!("m{k}.S"))).args(["--device", "18F27Q10", "-o"]).arg(dir.join("inc.hex")).output().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+        .arg(dir.join(format!("m{k}.S")))
+        .args(["--device", "18F27Q10", "-o"])
+        .arg(dir.join("inc.hex"))
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     // an include inside an included file, and one in a branch that is not taken
     std::fs::write(dir.join("outer.inc"), " INCLUDE \"inc.inc\"\n").unwrap();
     let module = dir.join("nest.S");
-    std::fs::write(&module, "#include <xc.inc>\nPSECT code\nstart:\n INCLUDE \"outer.inc\"\n IF 0\n INCLUDE \"nothere.inc\"\n ENDIF\n goto start\n END\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F27Q10", "-o"]).arg(dir.join("nest.hex")).output().unwrap();
+    std::fs::write(
+        &module,
+        "#include <xc.inc>\nPSECT code\nstart:\n INCLUDE \"outer.inc\"\n IF 0\n INCLUDE \"nothere.inc\"\n ENDIF\n goto start\n END\n",
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+        .arg(&module)
+        .args(["--device", "18F27Q10", "-o"])
+        .arg(dir.join("nest.hex"))
+        .output()
+        .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }
 
@@ -558,7 +765,8 @@ fn unreachable_operands_are_warned_of() {
          movwf far,c\n movwf far,b\n movwf far\n movwf near,c\n clrf 80h,c\n movwf LATB,c\n movwf PIR0,c\n setf 250h,a\n goto start\n END\n",
     )
     .unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F27Q10", "-o"]).arg(dir.join("a.hex")).output().unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F27Q10", "-o"]).arg(dir.join("a.hex")).output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     assert!(out.status.success(), "{said}");
     let warned: Vec<&str> = said.lines().filter(|l| l.contains("not in the access bank")).collect();
@@ -571,7 +779,8 @@ fn unreachable_operands_are_warned_of() {
     assert!(listing.contains("6E00") && listing.contains("movwf far,c") && listing.contains("far: DS 1"), "{listing}");
     // a variable or register below 100h that the access bank does not have, on a part whose access bank is at 500h
     std::fs::write(&module, "#include <xc.inc>\nPSECT code\nptr equ 0BAh\nstart:\n movwf ptr,c\n movwf CLKRCON,c\n movwf 250h,c\n movwf BANKMASK(CLKRCON),c\n goto start\n END\n").unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F14Q41", "-o"]).arg(dir.join("q.hex")).output().unwrap();
+    let out =
+        Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&module).args(["--device", "18F14Q41", "-o"]).arg(dir.join("q.hex")).output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
     let warned: Vec<&str> = said.lines().filter(|l| l.contains("not in the access bank")).collect();
     assert_eq!(warned.len(), 3, "{said}");
@@ -626,7 +835,11 @@ fn random_sections_are_placed_as_by_pic_as() {
     }
     let dir = common::scratch("hexasm-sections");
     let program = dir.join("main.c");
-    std::fs::write(&program, "#include <xc.h>\nvoid s0(void);\nvolatile unsigned char big[20], small;\nint main(void){ s0(); big[small] = 1; return 0; }\n").unwrap();
+    std::fs::write(
+        &program,
+        "#include <xc.h>\nvoid s0(void);\nvolatile unsigned char big[20], small;\nint main(void){ s0(); big[small] = 1; return 0; }\n",
+    )
+    .unwrap();
     let mut failures = Vec::new();
     for seed in 0..48u64 {
         let device = ["18F27Q10", "18F46K22", "16F18345", "16F18056"][seed as usize % 4];
@@ -634,7 +847,11 @@ fn random_sections_are_placed_as_by_pic_as() {
         let mut r = Random(seed + 100);
         // not ABS1 on the PIC16: `-mreserve` does not take the program's RAM out of it, so `pic-as` puts such a section
         // over the program's objects, which the built-in assembler does not
-        let classes: &[&str] = if pic16 { &["COMMON", "BANK0", "BANK1", "BANK2", "RAM"] } else { &["COMRAM", "BANK0", "BANK1", "BANK2", "RAM", "ABS1", "BIGRAM"] };
+        let classes: &[&str] = if pic16 {
+            &["COMMON", "BANK0", "BANK1", "BANK2", "RAM"]
+        } else {
+            &["COMRAM", "BANK0", "BANK1", "BANK2", "RAM", "ABS1", "BIGRAM"]
+        };
         let modules: Vec<PathBuf> = (0..1 + r.below(3))
             .map(|m| {
                 let mut text = String::from("#include <xc.inc>\n");
@@ -651,10 +868,15 @@ fn random_sections_are_placed_as_by_pic_as() {
                         let words = 1 + r.below(most);
                         let reloc = [1, 2, 2, 8, 16][r.below(5) as usize];
                         let reloc = if pic16 { reloc } else { reloc.max(2) };
-                        text.push_str(&format!("PSECT {name},class=CODE,reloc={reloc},delta=DELTA\n{name}l:\n REPT {words}\n nop\n ENDM\n"));
+                        text.push_str(&format!(
+                            "PSECT {name},class=CODE,reloc={reloc},delta=DELTA\n{name}l:\n REPT {words}\n nop\n ENDM\n"
+                        ));
                         refer.push_str(&format!(" movlw low {name}l\n movlw high {name}l\n"));
                     } else {
-                        let class = classes[{ let n = classes.len() as u64; r.below(n) as usize }];
+                        let class = classes[{
+                            let n = classes.len() as u64;
+                            r.below(n) as usize
+                        }];
                         let most = if class == "COMRAM" || class == "COMMON" { 3 } else { 30 };
                         text.push_str(&format!("PSECT {name},class={class},space=1\n{name}l: DS {}\n", 1 + r.below(most)));
                         refer.push_str(&format!(" movlw low {name}l\n movlw high {name}l\n"));
@@ -725,8 +947,10 @@ fn expression(r: &mut Random, depth: u32) -> String {
     };
     let mut text = atom(r);
     for _ in 0..r.below(5) {
-        let op = ["+", "-", "*", "/", "mod", "shl", "<<", "shr", ">>", "and", "&", "|", "^", "eq", "=", "ne", "<>", "lt", "<", "le", "<=", "gt", ">", "ge", ">="]
-            [r.below(25) as usize];
+        let op = [
+            "+", "-", "*", "/", "mod", "shl", "<<", "shr", ">>", "and", "&", "|", "^", "eq", "=", "ne", "<>", "lt", "<", "le", "<=", "gt",
+            ">", "ge", ">=",
+        ][r.below(25) as usize];
         let right = match op {
             "/" | "mod" => (1 + r.below(9)).to_string(),
             "shl" | "<<" | "shr" | ">>" => r.below(8).to_string(),

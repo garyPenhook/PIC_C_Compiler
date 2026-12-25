@@ -351,7 +351,12 @@ mod tests {
 
     #[test]
     fn the_heading_of_a_file_goes_to_the_top() {
-        let read = |f: &str| Some(if f == "a.c" { "// About.\n#include <x.h>\nvoid f(void) {\n    g();\n}\n" } else { "// Of f.\nvoid f(void) {\n}\n" }.to_string());
+        let read = |f: &str| {
+            Some(
+                if f == "a.c" { "// About.\n#include <x.h>\nvoid f(void) {\n    g();\n}\n" } else { "// Of f.\nvoid f(void) {\n}\n" }
+                    .to_string(),
+            )
+        };
         let mut c = Comments::new(&read);
         let sources = ["a.c".to_string(), "b.c".to_string()];
         assert_eq!(head("; device\ncode\n", &sources, &mut c), "; device\n; About.\ncode\n");
@@ -389,6 +394,9 @@ mod tests {
     fn the_assembly_takes_comments_before_the_marks() {
         let marked = "a:\n#line 17 \"a.c\"\n    clrf TRISA\n#line 17 \"a.c\"\n    nop\n    ORG 0x10\n";
         let got = annotate(marked, &mut Comments::new(&read));
-        assert_eq!(got, "a:\n    ; Blinks a lamp.\n    ; outputs\n    ; all of / * port A\n#line 17 \"a.c\"\n    clrf TRISA\n#line 17 \"a.c\"\n    nop\n    ORG 0x10\n");
+        assert_eq!(
+            got,
+            "a:\n    ; Blinks a lamp.\n    ; outputs\n    ; all of / * port A\n#line 17 \"a.c\"\n    clrf TRISA\n#line 17 \"a.c\"\n    nop\n    ORG 0x10\n"
+        );
     }
 }

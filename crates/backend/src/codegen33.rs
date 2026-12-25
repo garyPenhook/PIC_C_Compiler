@@ -29,7 +29,8 @@ const NEAR: u32 = 0x2000;
 /// The trap vectors a handler may fill, by their XC-DSC names without the leading underscore (DS70005399D Table 7-1, p.84),
 /// and the default handler the linker script puts in every vector nobody fills (`p33CK64MC105.gld`, `.ivt`). Their
 /// symbols are `__<name>`, where an interrupt source's is `__<source>Interrupt`.
-pub const TRAPS: [&str; 7] = ["OscillatorFail", "AddressError", "HardTrapError", "StackError", "MathError", "SoftTrapError", "DefaultInterrupt"];
+pub const TRAPS: [&str; 7] =
+    ["OscillatorFail", "AddressError", "HardTrapError", "StackError", "MathError", "SoftTrapError", "DefaultInterrupt"];
 
 /// The vector symbol of a handler named `name` (an interrupt source of `sources`, or a trap of `TRAPS`), compared without
 /// regard to case.
@@ -71,11 +72,19 @@ enum Acc {
     /// A local kept in a working register (`W10..W13`).
     W(u8),
     /// The first byte is `off` past `W3`; `even` when that address is known to be even.
-    Reg { even: bool, off: u32 },
+    Reg {
+        even: bool,
+        off: u32,
+    },
     /// The only byte or word of the place is at `W3` plus `W{wb}` (see `reach`); `even` as above.
-    Idx { even: bool, wb: u8 },
+    Idx {
+        even: bool,
+        wb: u8,
+    },
     /// `W3` points at the first byte in program memory (read with `tblrdl`); `even` as above.
-    Prog { even: bool },
+    Prog {
+        even: bool,
+    },
 }
 
 struct G<'p> {
@@ -191,9 +200,10 @@ impl<'p> G<'p> {
     fn abs_addr(&self, addr: u32, name: &str, write: bool) -> u32 {
         if write
             && let Some(port) = name.strip_prefix("PORT")
-                && let Some(a) = self.tgt.sfr.get(&format!("LAT{port}")) {
-                    return *a;
-                }
+            && let Some(a) = self.tgt.sfr.get(&format!("LAT{port}"))
+        {
+            return *a;
+        }
         addr
     }
 
@@ -295,16 +305,16 @@ impl<'p> G<'p> {
             Base::Var(_) | Base::Abs { .. } => 0,
         };
         let wb = pl.idx.as_ref().map(|ix| match self.reg_of(ix, 2) {
-                Some(r) => r,
-                None if self.light(ix) => {
-                    self.ld_light(ix, 5);
-                    5
-                }
-                None => {
-                    self.ev(ix);
-                    0
-                }
-            });
+            Some(r) => r,
+            None if self.light(ix) => {
+                self.ld_light(ix, 5);
+                5
+            }
+            None => {
+                self.ev(ix);
+                0
+            }
+        });
         let even = match &pl.base {
             Base::Var(_) | Base::Abs { .. } => {
                 let a = match &pl.base {
@@ -850,14 +860,13 @@ impl<'p> G<'p> {
                         self.i(if x.signed { "se W0,W0" } else { "ze W0,W0" });
                     }
                 }
-                if ds > ss
-                    && ds == 4 {
-                        if x.signed {
-                            self.i("asr W0,#15,W1");
-                        } else {
-                            self.i("clr W1");
-                        }
+                if ds > ss && ds == 4 {
+                    if x.signed {
+                        self.i("asr W0,#15,W1");
+                    } else {
+                        self.i("clr W1");
                     }
+                }
                 self.norm(e);
             }
             ExK::Cmp(..) | ExK::AndAlso(..) | ExK::OrElse(..) | ExK::NotB(..) => {
@@ -885,16 +894,14 @@ impl<'p> G<'p> {
                     self.i(l);
                 }
             }
-            ExK::Addr(pl) => {
-                match &pl.base {
-                    Base::Var(v) if pl.idx.is_none() => self.i(format!("mov #0x{:X},W0", self.addr[*v] + pl.off)),
-                    Base::Abs { addr, .. } if pl.idx.is_none() => self.i(format!("mov #0x{:X},W0", addr + pl.off)),
-                    _ => {
-                        self.prep(pl, false);
-                        self.i("mov W3,W0");
-                    }
+            ExK::Addr(pl) => match &pl.base {
+                Base::Var(v) if pl.idx.is_none() => self.i(format!("mov #0x{:X},W0", self.addr[*v] + pl.off)),
+                Base::Abs { addr, .. } if pl.idx.is_none() => self.i(format!("mov #0x{:X},W0", addr + pl.off)),
+                _ => {
+                    self.prep(pl, false);
+                    self.i("mov W3,W0");
                 }
-            }
+            },
             ExK::FuncAddr(f) => {
                 let name = self.p.funcs[*f].asm.clone();
                 self.i(format!("mov #tbloffset({name}),W0"));
@@ -931,12 +938,13 @@ impl<'p> G<'p> {
         if let Some(b) = pl.bit {
             // A single bit reads as 0 or 1.
             if let Some(a) = self.direct(pl, false)
-                && let Some((fa, fb)) = Self::word_bit(a, b) {
-                    self.i("clr.b W0");
-                    self.i(format!("btsc 0x{fa:X},#{fb}"));
-                    self.i("inc.b W0,W0");
-                    return;
-                }
+                && let Some((fa, fb)) = Self::word_bit(a, b)
+            {
+                self.i("clr.b W0");
+                self.i(format!("btsc 0x{fa:X},#{fb}"));
+                self.i("inc.b W0,W0");
+                return;
+            }
             let acc = self.prep(pl, false);
             self.ld_byte(acc, 0, 0);
             self.i(format!("btst.c W0,#{b}"));
@@ -1016,7 +1024,12 @@ impl<'p> G<'p> {
                 }
             }
             BinKind::Mul => {
-                let r2 = if s < 4 { self.operands_r(a, b, s) } else { self.operands(a, b); "W2".to_string() };
+                let r2 = if s < 4 {
+                    self.operands_r(a, b, s)
+                } else {
+                    self.operands(a, b);
+                    "W2".to_string()
+                };
                 if s < 4 {
                     self.i(format!("mul.uu W0,{r2},W0"));
                 } else {
@@ -1113,7 +1126,13 @@ impl<'p> G<'p> {
                             self.i("asr W0,#15,W0");
                         }
                     } else if n < 16 {
-                        let op = if left { "sl" } else if signed { "asr" } else { "lsr" };
+                        let op = if left {
+                            "sl"
+                        } else if signed {
+                            "asr"
+                        } else {
+                            "lsr"
+                        };
                         self.i(format!("{op} W0,#{n},W0"));
                     }
                 }
@@ -1265,7 +1284,12 @@ impl<'p> G<'p> {
                         self.i(format!("cp{bw} {},{}", reg(x), reg(y)));
                     }
                     _ => {
-                        let r2 = if s < 4 { self.operands_r(a, b, s) } else { self.operands(a, b); "W2".to_string() };
+                        let r2 = if s < 4 {
+                            self.operands_r(a, b, s)
+                        } else {
+                            self.operands(a, b);
+                            "W2".to_string()
+                        };
                         if s == 4 {
                             self.i("cp W0,W2");
                             self.i("cpb W1,W3");
@@ -1279,12 +1303,13 @@ impl<'p> G<'p> {
             ExK::Load(pl) if pl.bit.is_some() => {
                 let pl = &Self::byte_bit(pl);
                 if let Some(a) = self.direct(pl, false)
-                    && let Some((fa, fb)) = Self::word_bit(a, pl.bit.unwrap()) {
-                        // btsc skips the branch when the bit is clear.
-                        self.i(format!("{} 0x{fa:X},#{fb}", if when { "btsc" } else { "btss" }));
-                        self.bra("", t);
-                        return;
-                    }
+                    && let Some((fa, fb)) = Self::word_bit(a, pl.bit.unwrap())
+                {
+                    // btsc skips the branch when the bit is clear.
+                    self.i(format!("{} 0x{fa:X},#{fb}", if when { "btsc" } else { "btss" }));
+                    self.bra("", t);
+                    return;
+                }
                 self.ev(c);
                 self.i("cp0.b W0");
                 self.bra(if when { "nz" } else { "z" }, t);
@@ -1375,15 +1400,18 @@ impl<'p> G<'p> {
             }
         }
         if let Some(a) = self.direct(pl, true)
-            && n <= 2 && a < NEAR && (n == 1 || a % 2 == 0) {
-                let bw = if n == 1 { ".b" } else { "" };
-                if d == 1 {
-                    return self.i(format!("inc{bw} 0x{a:X}"));
-                }
-                if d == mask(w) {
-                    return self.i(format!("dec{bw} 0x{a:X}"));
-                }
+            && n <= 2
+            && a < NEAR
+            && (n == 1 || a % 2 == 0)
+        {
+            let bw = if n == 1 { ".b" } else { "" };
+            if d == 1 {
+                return self.i(format!("inc{bw} 0x{a:X}"));
             }
+            if d == mask(w) {
+                return self.i(format!("dec{bw} 0x{a:X}"));
+            }
+        }
         let ld = Ex::new(ExK::Load(rd), w, signed);
         let add = Ex::new(ExK::Bin(BinKind::Add, Box::new(ld), Box::new(Ex::konst(d, w, signed))), w, signed);
         self.store(pl, &add);
@@ -1418,7 +1446,8 @@ impl<'p> G<'p> {
         let recursive = self.cur < self.p.funcs.len() && self.isr_end.is_none() && self.reach[f].contains(&self.cur);
         let mut restore = Vec::new();
         if recursive {
-            let frame: BTreeSet<VarId> = self.p.vars.iter().enumerate().filter(|(_, v)| v.owner == Some(self.cur)).map(|(i, _)| i).collect();
+            let frame: BTreeSet<VarId> =
+                self.p.vars.iter().enumerate().filter(|(_, v)| v.owner == Some(self.cur)).map(|(i, _)| i).collect();
             let (save, rest) = self.frame_lines(&frame);
             for l in save {
                 self.i(l);
@@ -1548,11 +1577,18 @@ impl<'p> G<'p> {
                     self.err("Input/Output needs a port bit or a port");
                     return;
                 };
-                let Some(tris) = name.strip_prefix("PORT").or_else(|| name.strip_prefix("LAT")).and_then(|r| self.tgt.sfr.get(&format!("TRIS{r}")).copied()) else {
+                let Some(tris) = name
+                    .strip_prefix("PORT")
+                    .or_else(|| name.strip_prefix("LAT"))
+                    .and_then(|r| self.tgt.sfr.get(&format!("TRIS{r}")).copied())
+                else {
                     self.err(format!("`{name}` has no direction register"));
                     return;
                 };
-                let t = Place { base: Base::Abs { addr: tris, name: format!("TRIS{}", name.trim_start_matches("PORT").trim_start_matches("LAT")) }, ..place.clone() };
+                let t = Place {
+                    base: Base::Abs { addr: tris, name: format!("TRIS{}", name.trim_start_matches("PORT").trim_start_matches("LAT")) },
+                    ..place.clone()
+                };
                 let place = &Self::byte_bit(place);
                 match place.bit {
                     Some(b) => {
@@ -1704,7 +1740,16 @@ impl<'p> G<'p> {
                         }
                     }
                     // A step that wraps around the end of the type leaves the loop too.
-                    self.bra(if sg { "ov" } else if *step > 0 { "c" } else { "nc" }, &end);
+                    self.bra(
+                        if sg {
+                            "ov"
+                        } else if *step > 0 {
+                            "c"
+                        } else {
+                            "nc"
+                        },
+                        &end,
+                    );
                     let sz_ = sz(w);
                     if self.simple(limit) {
                         self.ld_simple(limit, 2);
@@ -1838,7 +1883,8 @@ impl<'p> G<'p> {
     fn str_set(&mut self, dst: &Place, cap: u32, parts: &[StrSrc], keep: bool) {
         self.uses_w8 = true;
         // A character may come from the string being assigned (`s = t + s(0)`): take them all before anything is written.
-        let chars: Vec<&Ex> = parts.iter().skip(usize::from(keep)).filter_map(|p| if let StrSrc::Char(e) = p { Some(&**e) } else { None }).collect();
+        let chars: Vec<&Ex> =
+            parts.iter().skip(usize::from(keep)).filter_map(|p| if let StrSrc::Char(e) = p { Some(&**e) } else { None }).collect();
         for e in &chars {
             self.ev(e);
             self.i("push W0");
@@ -2116,32 +2162,95 @@ impl<'p> G<'p> {
         for h in helpers {
             let lines: Vec<String> = match h {
                 "udiv32" => [
-                    "__udiv32:", "        clr W4", "        clr W5", "        mov #32,W6", "1:      sl W0,W0", "        rlc W1,W1", "        rlc W4,W4", "        rlc W5,W5",
-                    "        cp W4,W2", "        cpb W5,W3", "        bra ltu,2f", "        sub W4,W2,W4", "        subb W5,W3,W5", "        bset W0,#0",
-                    "2:      dec W6,W6", "        bra nz,1b", "        return",
-                ]
-                .iter()
-                .map(|l| l.to_string())
-                .collect(),
-                "sdiv32" => [
-                    "__sdiv32:", "        clr W7", "        btss W1,#15", "        bra 1f", "        com W0,W0", "        com W1,W1", "        add #1,W0", "        addc #0,W1",
-                    "        mov #3,W7", "1:      btss W3,#15", "        bra 2f", "        com W2,W2", "        com W3,W3", "        add #1,W2", "        addc #0,W3",
-                    // A nonzero divisor gives a magnitude of at most 2^31: bit 31 set means a zero divisor (all ones,
-                    // which must stay -1) or exactly 2^31, which negates to itself, so the negation is skipped.
-                    "        btg W7,#0", "2:      rcall __udiv32", "        btsc W1,#15", "        bclr W7,#0", "        btss W7,#0", "        bra 3f", "        com W0,W0", "        com W1,W1", "        add #1,W0",
-                    "        addc #0,W1", "3:      btss W7,#1", "        return", "        com W4,W4", "        com W5,W5", "        add #1,W4", "        addc #0,W5",
+                    "__udiv32:",
+                    "        clr W4",
+                    "        clr W5",
+                    "        mov #32,W6",
+                    "1:      sl W0,W0",
+                    "        rlc W1,W1",
+                    "        rlc W4,W4",
+                    "        rlc W5,W5",
+                    "        cp W4,W2",
+                    "        cpb W5,W3",
+                    "        bra ltu,2f",
+                    "        sub W4,W2,W4",
+                    "        subb W5,W3,W5",
+                    "        bset W0,#0",
+                    "2:      dec W6,W6",
+                    "        bra nz,1b",
                     "        return",
                 ]
                 .iter()
                 .map(|l| l.to_string())
                 .collect(),
-                "sskip" => ["__sskip:", "1:      cp0 W9", "        bra z,2f", "        mov.b [W8],W0", "        cp0.b W0", "        bra z,2f", "        inc W8,W8", "        dec W9,W9", "        bra 1b", "2:      return"]
-                    .iter()
-                    .map(|l| l.to_string())
-                    .collect(),
+                "sdiv32" => [
+                    "__sdiv32:",
+                    "        clr W7",
+                    "        btss W1,#15",
+                    "        bra 1f",
+                    "        com W0,W0",
+                    "        com W1,W1",
+                    "        add #1,W0",
+                    "        addc #0,W1",
+                    "        mov #3,W7",
+                    "1:      btss W3,#15",
+                    "        bra 2f",
+                    "        com W2,W2",
+                    "        com W3,W3",
+                    "        add #1,W2",
+                    "        addc #0,W3",
+                    // A nonzero divisor gives a magnitude of at most 2^31: bit 31 set means a zero divisor (all ones,
+                    // which must stay -1) or exactly 2^31, which negates to itself, so the negation is skipped.
+                    "        btg W7,#0",
+                    "2:      rcall __udiv32",
+                    "        btsc W1,#15",
+                    "        bclr W7,#0",
+                    "        btss W7,#0",
+                    "        bra 3f",
+                    "        com W0,W0",
+                    "        com W1,W1",
+                    "        add #1,W0",
+                    "        addc #0,W1",
+                    "3:      btss W7,#1",
+                    "        return",
+                    "        com W4,W4",
+                    "        com W5,W5",
+                    "        add #1,W4",
+                    "        addc #0,W5",
+                    "        return",
+                ]
+                .iter()
+                .map(|l| l.to_string())
+                .collect(),
+                "sskip" => [
+                    "__sskip:",
+                    "1:      cp0 W9",
+                    "        bra z,2f",
+                    "        mov.b [W8],W0",
+                    "        cp0.b W0",
+                    "        bra z,2f",
+                    "        inc W8,W8",
+                    "        dec W9,W9",
+                    "        bra 1b",
+                    "2:      return",
+                ]
+                .iter()
+                .map(|l| l.to_string())
+                .collect(),
                 "sapp_ram" | "sapp_lit" => {
                     let rd = if h == "sapp_ram" { "mov.b [W2++],W0" } else { "tblrdl.b [W2++],W0" };
-                    vec![format!("__{h}:"), "1:      cp0 W9".into(), "        bra z,2f".into(), format!("        {rd}"), "        cp0.b W0".into(), "        bra z,2f".into(), "        mov.b W0,[W8++]".into(), "        dec W9,W9".into(), "        bra 1b".into(), "2:      return".into()]
+                    vec![
+                        format!("__{h}:"),
+                        "1:      cp0 W9".into(),
+                        "        bra z,2f".into(),
+                        format!("        {rd}"),
+                        "        cp0.b W0".into(),
+                        "        bra z,2f".into(),
+                        "        mov.b W0,[W8++]".into(),
+                        "        dec W9,W9".into(),
+                        "        bra 1b".into(),
+                        "2:      return".into(),
+                    ]
                 }
                 "seq_ram" | "seq_lit" => {
                     let rd = if h == "seq_ram" { "mov.b [W3++],W1" } else { "tblrdl.b [W3++],W1" };
@@ -2363,7 +2472,15 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     let reachable = crate::opt::reachable_funcs(p);
     let dead = crate::opt::dead_vars(p, &reachable);
     for (i, v) in p.vars.iter().enumerate() {
-        objs.push(Obj { name: v.asm.clone(), bytes: v.bytes, weight: 0, force_access: false, zero: !v.persistent, owner: v.owner, addressed: false });
+        objs.push(Obj {
+            name: v.asm.clone(),
+            bytes: v.bytes,
+            weight: 0,
+            force_access: false,
+            zero: !v.persistent,
+            owner: v.owner,
+            addressed: false,
+        });
         if v.persistent || dead.contains(&i) {
             continue;
         }
@@ -2501,7 +2618,9 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
         alloc: regvars.clone(),
     };
     let mut func_words: Vec<(String, u32)> = Vec::new();
-    let count = |lines: &[String]| lines.iter().filter(|l| l.starts_with("        ") && !l.trim_start().starts_with('.') && !l.trim().is_empty()).count() as u32;
+    let count = |lines: &[String]| {
+        lines.iter().filter(|l| l.starts_with("        ") && !l.trim_start().starts_with('.') && !l.trim().is_empty()).count() as u32
+    };
 
     // Start-up: stack, stack limit, zeroed RAM, initial values; then the program body.
     g.out.push(format!("; cpic output for {}", p.device));
@@ -2688,7 +2807,8 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     let mut debug = crate::dwarf::DebugInfo::default();
     {
         let mut scope_of = vec![None; nf];
-        let routine = |f: &crate::ir::Func, i: usize| if isr_set.contains(&i) { vector_symbol(&mem.vectors, &f.name) } else { Some(f.asm.clone()) };
+        let routine =
+            |f: &crate::ir::Func, i: usize| if isr_set.contains(&i) { vector_symbol(&mem.vectors, &f.name) } else { Some(f.asm.clone()) };
         for (i, f) in p.funcs.iter().enumerate() {
             if let Some(label) = routine(f, i).filter(|_| isr_set.contains(&i) || reachable.contains(&i)) {
                 scope_of[i] = Some(debug.funcs.len());
@@ -2710,7 +2830,15 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
                     None => continue,
                 },
             };
-            debug.vars.push(crate::dwarf::DVar { name: v.name.clone(), ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr: addr[i], scope, param: matches!(v.kind, VarKind::Param) });
+            debug.vars.push(crate::dwarf::DVar {
+                name: v.name.clone(),
+                ctype: v.ctype.clone(),
+                ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() },
+                bytes: v.bytes,
+                addr: addr[i],
+                scope,
+                param: matches!(v.kind, VarKind::Param),
+            });
         }
     }
     if let Some(t) = g.tblp {
@@ -2725,13 +2853,18 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     let mut head: Vec<String> = Vec::new();
     // Assembly modules are linked with the program: every address of RAM is the program's, so a module of its own data
     // (which the linker would put at the first free address) does not link instead of overwriting a variable.
-    let tail_reserve = tgt.linked_modules.then(|| format!("        .section __cpic_ram,bss,address(0x{:X})\n        .space {}", mem.ram.0, mem.ram.1 - mem.ram.0));
+    let tail_reserve = tgt
+        .linked_modules
+        .then(|| format!("        .section __cpic_ram,bss,address(0x{:X})\n        .space {}", mem.ram.0, mem.ram.1 - mem.ram.0));
     for (i, v) in p.vars.iter().enumerate().filter(|(i, _)| !dead.contains(i)) {
         head.push(format!("        .equ {}, 0x{:X}    ; {} ({} bytes)", v.asm, addr[i], v.name, v.bytes));
     }
     let mut cfg = Vec::new();
     for (name, _addr, value) in &p.config {
-        cfg.push(format!("        .section __{name}.sec,code\n        .global __{name}\n__{name}:\n        .pword 0x{:06X}", 0xFF0000 | u32::from(*value)));
+        cfg.push(format!(
+            "        .section __{name}.sec,code\n        .global __{name}\n__{name}:\n        .pword 0x{:06X}",
+            0xFF0000 | u32::from(*value)
+        ));
     }
     let first = g.out.remove(0);
     text.push_str(&first);
@@ -2755,7 +2888,8 @@ fn generate_with(p: &Program, tgt: &Target, want_tblp: bool) -> (Generated, bool
     let words = count(&g.out);
     let mut errors = g.errors;
     if errors.is_empty() && words > mem.prog_words {
-        errors.push((Span::default(), format!("the program needs {} words of program memory but the device has {}", words, mem.prog_words)));
+        errors
+            .push((Span::default(), format!("the program needs {} words of program memory but the device has {}", words, mem.prog_words)));
     }
     if errors.is_empty() && stack_base + 32 > mem.ram.1 {
         errors.push((Span::default(), format!("out of data RAM: the variables need {} bytes", stack_base - mem.ram.0)));

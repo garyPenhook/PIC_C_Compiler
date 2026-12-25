@@ -30,14 +30,8 @@ struct Ty {
     bits: u32,
     signed: bool,
 }
-const INT: Ty = Ty {
-    bits: 16,
-    signed: true,
-};
-const LONG: Ty = Ty {
-    bits: 32,
-    signed: true,
-};
+const INT: Ty = Ty { bits: 16, signed: true };
+const LONG: Ty = Ty { bits: 32, signed: true };
 
 fn wrap(v: i128, t: Ty) -> i128 {
     let m = 1i128 << t.bits;
@@ -62,39 +56,11 @@ fn common(a: Ty, b: Ty) -> Ty {
 
 /// (C type name, variable prefix, type)
 const TYPES: [(&str, &str, Ty); 6] = [
-    (
-        "unsigned char",
-        "uc",
-        Ty {
-            bits: 8,
-            signed: false,
-        },
-    ),
-    (
-        "signed char",
-        "sc",
-        Ty {
-            bits: 8,
-            signed: true,
-        },
-    ),
-    (
-        "unsigned int",
-        "ui",
-        Ty {
-            bits: 16,
-            signed: false,
-        },
-    ),
+    ("unsigned char", "uc", Ty { bits: 8, signed: false }),
+    ("signed char", "sc", Ty { bits: 8, signed: true }),
+    ("unsigned int", "ui", Ty { bits: 16, signed: false }),
     ("int", "si", INT),
-    (
-        "unsigned long",
-        "ul",
-        Ty {
-            bits: 32,
-            signed: false,
-        },
-    ),
+    ("unsigned long", "ul", Ty { bits: 32, signed: false }),
     ("long", "sl", LONG),
 ];
 
@@ -116,63 +82,14 @@ const CONSTS: [(&str, i128, Ty); 24] = [
     ("65535", 65535, LONG),
     ("70000L", 70000, LONG),
     ("0x7FFFFFFFL", 0x7FFF_FFFF, LONG),
-    (
-        "0x8000",
-        0x8000,
-        Ty {
-            bits: 16,
-            signed: false,
-        },
-    ),
-    (
-        "0x80000000UL",
-        0x8000_0000,
-        Ty {
-            bits: 32,
-            signed: false,
-        },
-    ),
-    (
-        "40000u",
-        40000,
-        Ty {
-            bits: 16,
-            signed: false,
-        },
-    ),
-    (
-        "65535u",
-        65535,
-        Ty {
-            bits: 16,
-            signed: false,
-        },
-    ),
-    (
-        "4000000000UL",
-        4_000_000_000,
-        Ty {
-            bits: 32,
-            signed: false,
-        },
-    ),
+    ("0x8000", 0x8000, Ty { bits: 16, signed: false }),
+    ("0x80000000UL", 0x8000_0000, Ty { bits: 32, signed: false }),
+    ("40000u", 40000, Ty { bits: 16, signed: false }),
+    ("65535u", 65535, Ty { bits: 16, signed: false }),
+    ("4000000000UL", 4_000_000_000, Ty { bits: 32, signed: false }),
     ("'a'", 97, INT),
-    (
-        "200u",
-        200,
-        Ty {
-            bits: 16,
-            signed: false,
-        },
-    ),
-    (
-        "0xFFFF",
-        0xFFFF,
-        Ty {
-            bits: 16,
-            signed: false,
-        },
-    ),
+    ("200u", 200, Ty { bits: 16, signed: false }),
+    ("0xFFFF", 0xFFFF, Ty { bits: 16, signed: false }),
 ];
 
 #[derive(Clone, Debug)]
@@ -257,26 +174,14 @@ impl E {
                 let divisor = (conv(m, tm).0 & 0x7F) | 1;
                 let t = common(x.1, tm);
                 let p = conv(x, t).0;
-                (
-                    wrap(if *op == "/" { p / divisor } else { p % divisor }, t),
-                    t,
-                )
+                (wrap(if *op == "/" { p / divisor } else { p % divisor }, t), t)
             }
             E::Shl(cast, a, b) => {
                 let (x, n) = (a.eval(vars), (b.eval(vars).0 & 7) as u32);
                 let ct = match *cast {
-                    "unsigned" => Ty {
-                        bits: 16,
-                        signed: false,
-                    },
-                    "unsigned long" => Ty {
-                        bits: 32,
-                        signed: false,
-                    },
-                    _ => Ty {
-                        bits: 8,
-                        signed: false,
-                    },
+                    "unsigned" => Ty { bits: 16, signed: false },
+                    "unsigned long" => Ty { bits: 32, signed: false },
+                    _ => Ty { bits: 8, signed: false },
                 };
                 let t = promote(ct);
                 (wrap(conv(x, ct).0 << n, t), t)
@@ -299,26 +204,12 @@ impl E {
             E::Not(a) => (i128::from(a.eval(vars).0 == 0), INT),
             E::Cast(n, t, a) => {
                 let x = a.eval(vars);
-                if *n == "_Bool" {
-                    (
-                        i128::from(x.0 != 0),
-                        Ty {
-                            bits: 8,
-                            signed: false,
-                        },
-                    )
-                } else {
-                    conv(x, *t)
-                }
+                if *n == "_Bool" { (i128::from(x.0 != 0), Ty { bits: 8, signed: false }) } else { conv(x, *t) }
             }
             E::Cond(c, a, b) => {
                 let (x, y) = (a.eval(vars), b.eval(vars));
                 let t = common(x.1, y.1);
-                if c.eval(vars).0 != 0 {
-                    conv(x, t)
-                } else {
-                    conv(y, t)
-                }
+                if c.eval(vars).0 != 0 { conv(x, t) } else { conv(y, t) }
             }
         }
     }
@@ -326,40 +217,14 @@ impl E {
 
 fn edge_value(r: &mut Rng, ty: usize) -> (String, i128) {
     let t = TYPES[ty].2;
-    let (lo, hi) = if t.signed {
-        (-(1i128 << (t.bits - 1)), (1i128 << (t.bits - 1)) - 1)
-    } else {
-        (0, (1i128 << t.bits) - 1)
-    };
-    let pool: Vec<i128> = vec![
-        0,
-        1,
-        2,
-        3,
-        7,
-        100,
-        hi,
-        hi - 1,
-        hi / 2,
-        hi / 2 + 1,
-        85,
-        1234 % (hi + 1),
-        lo,
-        lo + 1,
-        -1,
-        -2,
-        -86,
-    ]
-    .into_iter()
-    .filter(|v| *v >= lo && *v <= hi)
-    .collect();
+    let (lo, hi) = if t.signed { (-(1i128 << (t.bits - 1)), (1i128 << (t.bits - 1)) - 1) } else { (0, (1i128 << t.bits) - 1) };
+    let pool: Vec<i128> = vec![0, 1, 2, 3, 7, 100, hi, hi - 1, hi / 2, hi / 2 + 1, 85, 1234 % (hi + 1), lo, lo + 1, -1, -2, -86]
+        .into_iter()
+        .filter(|v| *v >= lo && *v <= hi)
+        .collect();
     let v = *r.pick(&pool);
     let suffix = ["", "", "u", "", "ul", "L"][ty];
-    let text = if v == lo && t.signed {
-        format!("(-{}{suffix} - 1{suffix})", -(v + 1))
-    } else {
-        format!("{v}{suffix}")
-    };
+    let text = if v == lo && t.signed { format!("(-{}{suffix} - 1{suffix})", -(v + 1)) } else { format!("{v}{suffix}") };
     (text, v)
 }
 
@@ -382,34 +247,14 @@ impl Gen<'_> {
         }
         let a = Box::new(self.expr(depth - 1));
         match self.r.below(20) {
-            0..=7 => E::Bin(
-                self.r.pick(&["+", "-", "*", "&", "|", "^"]),
-                a,
-                Box::new(self.expr(depth - 1)),
-            ),
+            0..=7 => E::Bin(self.r.pick(&["+", "-", "*", "&", "|", "^"]), a, Box::new(self.expr(depth - 1))),
             8 | 9 => E::Div(self.r.pick(&["/", "%"]), a, Box::new(self.expr(depth - 1))),
             10 | 11 => {
                 let b = Box::new(self.expr(depth - 1));
-                if self.r.below(2) == 0 {
-                    E::Shl(
-                        self.r.pick(&["unsigned", "unsigned long", "unsigned char"]),
-                        a,
-                        b,
-                    )
-                } else {
-                    E::Shr(a, b)
-                }
+                if self.r.below(2) == 0 { E::Shl(self.r.pick(&["unsigned", "unsigned long", "unsigned char"]), a, b) } else { E::Shr(a, b) }
             }
-            12 | 13 => E::Bin(
-                self.r.pick(&["<", ">", "<=", ">=", "==", "!="]),
-                a,
-                Box::new(self.expr(depth - 1)),
-            ),
-            14 => E::Bin(
-                self.r.pick(&["&&", "||"]),
-                a,
-                Box::new(self.expr(depth - 1)),
-            ),
+            12 | 13 => E::Bin(self.r.pick(&["<", ">", "<=", ">=", "==", "!="]), a, Box::new(self.expr(depth - 1))),
+            14 => E::Bin(self.r.pick(&["&&", "||"]), a, Box::new(self.expr(depth - 1))),
             15 => E::Neg(a),
             16 => E::Com(a),
             17 => E::Not(a),
@@ -425,11 +270,7 @@ impl Gen<'_> {
                 ]);
                 E::Cast(n, t, a)
             }
-            _ => E::Cond(
-                a,
-                Box::new(self.expr(depth - 1)),
-                Box::new(self.expr(depth - 1)),
-            ),
+            _ => E::Cond(a, Box::new(self.expr(depth - 1)), Box::new(self.expr(depth - 1))),
         }
     }
 }
@@ -446,9 +287,7 @@ fn program(seed: u64) -> (String, Vec<E>, Vec<u32>) {
             src.push_str(&format!("volatile {ty} {p}{k} = {text};\n"));
         }
     }
-    src.push_str(&format!(
-        "volatile long res[{n}];\nvolatile unsigned char done;\n\nint main(void)\n{{\n"
-    ));
+    src.push_str(&format!("volatile long res[{n}];\nvolatile unsigned char done;\n\nint main(void)\n{{\n"));
     let (mut exprs, mut want) = (Vec::new(), Vec::new());
     let mut g = Gen { r: &mut r };
     for k in 0..n {
@@ -466,14 +305,8 @@ fn random_integer_expressions_match_the_c99_rules() {
     if !common::require_sim("the fuzz test") {
         return;
     }
-    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(12);
-    let first: u64 = std::env::var("CPIC_FUZZ_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1);
+    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(12);
+    let first: u64 = std::env::var("CPIC_FUZZ_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let (mut bad, mut oracle_wrong, mut skipped) = (Vec::new(), 0, 0);
     for seed in first..first + rounds {
         let (src, exprs, want) = program(seed);
@@ -489,24 +322,13 @@ fn random_integer_expressions_match_the_c99_rules() {
         };
         let ours = match common::run_cpic(&path, &spec, &format!("fuzz{seed}")) {
             Ok(g) => g,
-            Err(e) => panic!(
-                "cpic rejected the generated program (seed {seed}, kept in {}):\n{e}",
-                path.display()
-            ),
+            Err(e) => panic!("cpic rejected the generated program (seed {seed}, kept in {}):\n{e}", path.display()),
         };
-        assert_eq!(
-            ours[1],
-            vec![1],
-            "cpic's program did not finish (seed {seed}, {})",
-            path.display()
-        );
+        assert_eq!(ours[1], vec![1], "cpic's program did not finish (seed {seed}, {})", path.display());
         let theirs = match common::try_oracle(&path, &spec, &format!("fuzz{seed}")) {
             Ok(t) => t,
             Err(e) => {
-                eprintln!(
-                    "note: seed {seed}: the oracle compiler rejected the program: {}",
-                    e.lines().next().unwrap_or("")
-                );
+                eprintln!("note: seed {seed}: the oracle compiler rejected the program: {}", e.lines().next().unwrap_or(""));
                 skipped += 1;
                 None
             }
@@ -515,11 +337,7 @@ fn random_integer_expressions_match_the_c99_rules() {
         for k in 0..exprs.len() {
             let got = common::value_of(&ours[0][k * 4..k * 4 + 4]) as u32;
             if got != want[k] {
-                bad.push(format!(
-                    "seed {seed} res[{k}]: cpic {got:#010X}, C99 reference {:#010X}\n    {}",
-                    want[k],
-                    exprs[k].c()
-                ));
+                bad.push(format!("seed {seed} res[{k}]: cpic {got:#010X}, C99 reference {:#010X}\n    {}", want[k], exprs[k].c()));
             }
             if let Some(t) = &theirs {
                 let o = common::value_of(&t[0][k * 4..k * 4 + 4]) as u32;
@@ -528,11 +346,7 @@ fn random_integer_expressions_match_the_c99_rules() {
                     eprintln!(
                         "note: seed {seed} res[{k}]: the oracle compiler gives {o:#010X}, the C99 reference {:#010X} (cpic {})\n    {}",
                         want[k],
-                        if got == want[k] {
-                            "agrees with the reference"
-                        } else {
-                            "differs too"
-                        },
+                        if got == want[k] { "agrees with the reference" } else { "differs too" },
                         exprs[k].c()
                     );
                 }
@@ -546,12 +360,7 @@ fn random_integer_expressions_match_the_c99_rules() {
         "fuzz: {} programs, {} expressions each; the oracle compiler rejected {skipped} and disagreed with the C99 rules on {oracle_wrong} expressions",
         rounds, 10
     );
-    assert!(
-        bad.is_empty(),
-        "{} expression(s) differ from the C99 rules:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
+    assert!(bad.is_empty(), "{} expression(s) differ from the C99 rules:\n{}", bad.len(), bad.join("\n"));
 }
 
 // ---- side effects: assignment, compound assignment, ++/--, ?:, &&, || as values --------------------------------------------
@@ -561,23 +370,9 @@ fn random_integer_expressions_match_the_c99_rules() {
 
 const SV: [(&str, &str, Ty); 4] = [
     ("int", "a", INT),
-    (
-        "unsigned char",
-        "b",
-        Ty {
-            bits: 8,
-            signed: false,
-        },
-    ),
+    ("unsigned char", "b", Ty { bits: 8, signed: false }),
     ("long", "c", LONG),
-    (
-        "signed char",
-        "d",
-        Ty {
-            bits: 8,
-            signed: true,
-        },
-    ),
+    ("signed char", "d", Ty { bits: 8, signed: true }),
 ];
 
 #[derive(Clone, Debug)]
@@ -597,11 +392,7 @@ enum X {
 
 fn lit_ty(v: i64) -> Ty {
     // a negative literal is a unary minus on a positive one: -32768 is the long 32768 negated
-    if (-32767..=32767).contains(&v) {
-        INT
-    } else {
-        LONG
-    }
+    if (-32767..=32767).contains(&v) { INT } else { LONG }
 }
 
 impl X {
@@ -620,11 +411,7 @@ impl X {
             X::Compound(v, op, e) => format!("({} {op}= {})", SV[*v].1, e.c()),
             X::IncDec(v, d, pre) => {
                 let op = if *d > 0 { "++" } else { "--" };
-                if *pre {
-                    format!("({op}{})", SV[*v].1)
-                } else {
-                    format!("({}{op})", SV[*v].1)
-                }
+                if *pre { format!("({op}{})", SV[*v].1) } else { format!("({}{op})", SV[*v].1) }
             }
             X::Cond(c, a, b) => format!("({} ? {} : {})", c.c(), a.c(), b.c()),
             X::Neg(a) => format!("(-{})", a.c()),
@@ -660,19 +447,11 @@ impl X {
                 match *op {
                     "&&" => {
                         let x = a.eval(st);
-                        if x == 0 {
-                            0
-                        } else {
-                            i128::from(b.eval(st) != 0)
-                        }
+                        if x == 0 { 0 } else { i128::from(b.eval(st) != 0) }
                     }
                     "||" => {
                         let x = a.eval(st);
-                        if x != 0 {
-                            1
-                        } else {
-                            i128::from(b.eval(st) != 0)
-                        }
+                        if x != 0 { 1 } else { i128::from(b.eval(st) != 0) }
                     }
                     _ => {
                         let x = a.eval(st);
@@ -725,11 +504,7 @@ impl X {
             }
             X::Cond(c, a, b) => {
                 let t = common(a.ty(), b.ty());
-                let taken = if c.eval(st) != 0 {
-                    a.eval(st)
-                } else {
-                    b.eval(st)
-                };
+                let taken = if c.eval(st) != 0 { a.eval(st) } else { b.eval(st) };
                 conv(taken, t)
             }
             X::Neg(a) => {
@@ -749,46 +524,19 @@ fn gen_x(r: &mut Rng, depth: u32) -> X {
     let var = |r: &mut Rng| r.below(4) as usize;
     if depth == 0 {
         return if r.below(3) == 0 {
-            X::Lit(*r.pick(&[
-                0i64, 1, 2, 3, 5, 100, 127, 128, 255, 1000, 32767, 40000, -1, -2, -100, -32768,
-                70000,
-            ]))
+            X::Lit(*r.pick(&[0i64, 1, 2, 3, 5, 100, 127, 128, 255, 1000, 32767, 40000, -1, -2, -100, -32768, 70000]))
         } else {
             X::Var(var(r))
         };
     }
     match r.below(16) {
-        0..=3 => X::Bin(
-            r.pick(&["+", "-", "*", "&", "|", "^"]),
-            Box::new(gen_x(r, depth - 1)),
-            Box::new(gen_x(r, depth - 1)),
-        ),
-        4 => X::Bin(
-            r.pick(&["<", ">", "<=", ">=", "==", "!="]),
-            Box::new(gen_x(r, depth - 1)),
-            Box::new(gen_x(r, depth - 1)),
-        ),
-        5 | 6 => X::Bin(
-            r.pick(&["&&", "||"]),
-            Box::new(gen_x(r, depth - 1)),
-            Box::new(gen_x(r, depth - 1)),
-        ),
+        0..=3 => X::Bin(r.pick(&["+", "-", "*", "&", "|", "^"]), Box::new(gen_x(r, depth - 1)), Box::new(gen_x(r, depth - 1))),
+        4 => X::Bin(r.pick(&["<", ">", "<=", ">=", "==", "!="]), Box::new(gen_x(r, depth - 1)), Box::new(gen_x(r, depth - 1))),
+        5 | 6 => X::Bin(r.pick(&["&&", "||"]), Box::new(gen_x(r, depth - 1)), Box::new(gen_x(r, depth - 1))),
         7 | 8 => X::Assign(var(r), Box::new(gen_x(r, depth - 1))),
-        9 | 10 => X::Compound(
-            var(r),
-            r.pick(&["+", "-", "*", "&", "|", "^"]),
-            Box::new(gen_x(r, depth - 1)),
-        ),
-        11 => X::IncDec(
-            var(r),
-            if r.below(2) == 0 { 1 } else { -1 },
-            r.below(2) == 0,
-        ),
-        12 | 13 => X::Cond(
-            Box::new(gen_x(r, depth - 1)),
-            Box::new(gen_x(r, depth - 1)),
-            Box::new(gen_x(r, depth - 1)),
-        ),
+        9 | 10 => X::Compound(var(r), r.pick(&["+", "-", "*", "&", "|", "^"]), Box::new(gen_x(r, depth - 1))),
+        11 => X::IncDec(var(r), if r.below(2) == 0 { 1 } else { -1 }, r.below(2) == 0),
+        12 | 13 => X::Cond(Box::new(gen_x(r, depth - 1)), Box::new(gen_x(r, depth - 1)), Box::new(gen_x(r, depth - 1))),
         14 => X::Neg(Box::new(gen_x(r, depth - 1))),
         _ => {
             if r.below(2) == 0 {
@@ -805,21 +553,13 @@ fn random_side_effects_follow_the_documented_order() {
     if !common::require_sim("the fuzz test") {
         return;
     }
-    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(12);
-    let first: u64 = std::env::var("CPIC_FUZZ_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1);
+    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(12);
+    let first: u64 = std::env::var("CPIC_FUZZ_SEED").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
     let mut bad = Vec::new();
     for seed in first..first + rounds {
         let mut r = Rng(seed ^ 0xABCD_1234);
         let mut st = [0i128; 4];
-        let mut src = String::from(
-            "volatile long res[16];\nvolatile unsigned char done;\n\nint main(void)\n{\n",
-        );
+        let mut src = String::from("volatile long res[16];\nvolatile unsigned char done;\n\nint main(void)\n{\n");
         for (i, (ty, name, t)) in SV.iter().enumerate() {
             let (text, v) = edge_value(&mut r, [3, 0, 5, 1][i]);
             st[i] = wrap(v, *t);
@@ -852,32 +592,24 @@ fn random_side_effects_follow_the_documented_order() {
         };
         let ours = match common::run_cpic(&path, &spec, &format!("sfuzz{seed}")) {
             Ok(g) => g,
-            Err(e) => panic!(
-                "cpic rejected the generated program (seed {seed}, kept in {}):\n{e}",
-                path.display()
-            ),
+            Err(e) => panic!("cpic rejected the generated program (seed {seed}, kept in {}):\n{e}", path.display()),
         };
-        assert_eq!(
-            ours[1],
-            vec![1],
-            "the program did not finish (seed {seed}, {})",
-            path.display()
-        );
+        assert_eq!(ours[1], vec![1], "the program did not finish (seed {seed}, {})", path.display());
         let before = bad.len();
         for k in 0..want.len() {
             let got = common::value_of(&ours[0][k * 4..k * 4 + 4]) as u32;
             if got != want[k] {
-                bad.push(format!("seed {seed} res[{k}]: cpic {got:#010X}, reference {:#010X}   [{}]  (program kept in {})", want[k], shown[k], path.display()));
+                bad.push(format!(
+                    "seed {seed} res[{k}]: cpic {got:#010X}, reference {:#010X}   [{}]  (program kept in {})",
+                    want[k],
+                    shown[k],
+                    path.display()
+                ));
             }
         }
         if bad.len() == before {
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
-    assert!(
-        bad.is_empty(),
-        "{} value(s) differ from the left-to-right reference:\n{}",
-        bad.len(),
-        bad.join("\n")
-    );
+    assert!(bad.is_empty(), "{} value(s) differ from the left-to-right reference:\n{}", bad.len(), bad.join("\n"));
 }

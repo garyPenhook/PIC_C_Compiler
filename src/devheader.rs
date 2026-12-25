@@ -74,7 +74,13 @@ pub fn header(dev: &Device) -> String {
                     continue;
                 }
                 let mask = ((1u32 << f.width) - 1) << f.pos;
-                for (what, v) in [("POSN", u32::from(f.pos)), ("POSITION", u32::from(f.pos)), ("SIZE", u32::from(f.width)), ("LENGTH", u32::from(f.width)), ("MASK", mask)] {
+                for (what, v) in [
+                    ("POSN", u32::from(f.pos)),
+                    ("POSITION", u32::from(f.pos)),
+                    ("SIZE", u32::from(f.width)),
+                    ("LENGTH", u32::from(f.width)),
+                    ("MASK", mask),
+                ] {
                     let _ = writeln!(out, "#define _{name}_{}_{what} {v:#X}", f.name);
                 }
             }

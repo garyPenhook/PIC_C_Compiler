@@ -81,9 +81,10 @@ pub(super) fn selections(items: &[Item], long: &[bool], labels: &HashMap<String,
             }
             if skipped(&items[i])
                 && let Some(j) = (i + 1..n).find(|&j| super::size16(&items[j], long[j], true) > 0)
-                    && j + 1 < n {
-                        out.push(j + 1);
-                    }
+                && j + 1 < n
+            {
+                out.push(j + 1);
+            }
         }
         out
     };
@@ -158,10 +159,9 @@ pub(super) fn selections(items: &[Item], long: &[bool], labels: &HashMap<String,
                 join(&mut at, &mut todo, i + 1, if preserves.get(t.as_str()).copied().unwrap_or(false) { p } else { UNKNOWN });
             }
         } else {
-            if (matches!(&items[i], Item::Br(cc, _) if *cc != Cc::Always) || matches!(&items[i], Item::SkipBr(..)))
-                && i + 1 < n {
-                    join(&mut at, &mut todo, i + 1, cur);
-                }
+            if (matches!(&items[i], Item::Br(cc, _) if *cc != Cc::Always) || matches!(&items[i], Item::SkipBr(..))) && i + 1 < n {
+                join(&mut at, &mut todo, i + 1, cur);
+            }
             for j in edges(i) {
                 let taken = matches!(&items[i], Item::Br(_, t) | Item::SkipBr(_, t) if index.get(t.as_str()) == Some(&j));
                 let value = if taken && selected(&items[i], long[i]) { target(&items[i]).and_then(page).unwrap_or(UNKNOWN) } else { cur };
@@ -189,7 +189,18 @@ mod tests {
     }
     #[test]
     fn calls_preserve_latch_not_program_counter_page() {
-        let items = vec![call("A"), call("B"), call("B"), call("A"), ins("return"), label("A"), ins("nop"), ins("return"), label("B"), ins("return")];
+        let items = vec![
+            call("A"),
+            call("B"),
+            call("B"),
+            call("A"),
+            ins("return"),
+            label("A"),
+            ins("nop"),
+            ins("return"),
+            label("B"),
+            ins("return"),
+        ];
         assert_eq!(selections(&items, &vec![false; items.len()], &labs())[..4], [false, true, false, true]);
     }
     #[test]
@@ -202,8 +213,17 @@ mod tests {
     }
     #[test]
     fn joins_and_skips_include_the_unselected_path_with_zero_word_metadata() {
-        let items =
-            vec![Item::Br(Cc::Z, "JOIN".into()), call("B"), label("JOIN"), call("A"), ins("return"), label("A"), ins("return"), label("B"), ins("return")];
+        let items = vec![
+            Item::Br(Cc::Z, "JOIN".into()),
+            call("B"),
+            label("JOIN"),
+            call("A"),
+            ins("return"),
+            label("A"),
+            ins("return"),
+            label("B"),
+            ins("return"),
+        ];
         assert!(selections(&items, &vec![false; items.len()], &labs())[3]);
         let items = vec![
             ins("btfsc STATUS, 0"),
@@ -226,11 +246,21 @@ mod tests {
         // the entry through `bra TWO` comes from page 1, the other from page 0: the call at JOIN has to select
         let table = |two: &str| {
             let items = vec![
-                ins("brw"), ins("bra ONE"), ins("bra TWO"),
-                label("ONE"), ins("bra JOIN"),
-                label("TWO"), call(two), ins("bra JOIN"),
-                label("JOIN"), call("A"), ins("return"),
-                label("A"), ins("return"), label("B"), ins("return"),
+                ins("brw"),
+                ins("bra ONE"),
+                ins("bra TWO"),
+                label("ONE"),
+                ins("bra JOIN"),
+                label("TWO"),
+                call(two),
+                ins("bra JOIN"),
+                label("JOIN"),
+                call("A"),
+                ins("return"),
+                label("A"),
+                ins("return"),
+                label("B"),
+                ins("return"),
             ];
             selections(&items, &vec![false; items.len()], &labs())
         };
@@ -244,7 +274,18 @@ mod tests {
     }
     #[test]
     fn assembler_recomputes_layout_after_removing_page_selections() {
-        let items = vec![call("A"), call("B"), call("B"), call("A"), ins("return"), label("A"), ins("return"), Item::Org(2048), label("B"), ins("return")];
+        let items = vec![
+            call("A"),
+            call("B"),
+            call("B"),
+            call("A"),
+            ins("return"),
+            label("A"),
+            ins("return"),
+            Item::Org(2048),
+            label("B"),
+            ins("return"),
+        ];
         let baseline = crate::asm::assemble16(&items, 0, true);
         let result = crate::asm::assemble16_tracked(&items, 0);
         assert_eq!(result.lines.iter().filter(|l| l.contains("movlp")).count(), 2);

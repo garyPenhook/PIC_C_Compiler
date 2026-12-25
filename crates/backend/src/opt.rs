@@ -35,7 +35,11 @@ pub(crate) enum Acc {
 /// whether a routine's result may be one of its pointer arguments, or what is behind one. An address is followed behind
 /// any number of pointers. The order of statements is not followed: a variable that ever holds the address counts.
 /// Gives (the calling routine, the statement, the object).
-pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], returns_pointer: &dyn Fn(FuncId) -> bool) -> Vec<(FuncId, crate::diag::Span, VarId)> {
+pub fn frame_addresses_into_recursion(
+    funcs: &[Option<Func>],
+    vars: &[Var],
+    returns_pointer: &dyn Fn(FuncId) -> bool,
+) -> Vec<(FuncId, crate::diag::Span, VarId)> {
     struct Calls(HashSet<FuncId>);
     impl Visit for Calls {
         fn call(&mut self, f: FuncId, _: &[(Place, Ex)]) {
@@ -132,16 +136,17 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
         fn find_aliases(&mut self, b: &[S]) {
             for s in b {
                 if let St::Assign(Place { base: Base::Var(t), .. }, e) = &s.st
-                    && self.vars[*t].kind == VarKind::Hidden {
-                        let to = match &e.k {
-                            ExK::Addr(q) if q.idx.is_none() && matches!(q.base, Base::Var(v) if self.automatic(v)) => Some(q.clone()),
-                            _ => None,
-                        };
-                        let known = self.aliases.entry(*t).or_insert_with(|| to.clone());
-                        if *known != to {
-                            *known = None;
-                        }
+                    && self.vars[*t].kind == VarKind::Hidden
+                {
+                    let to = match &e.k {
+                        ExK::Addr(q) if q.idx.is_none() && matches!(q.base, Base::Var(v) if self.automatic(v)) => Some(q.clone()),
+                        _ => None,
+                    };
+                    let known = self.aliases.entry(*t).or_insert_with(|| to.clone());
+                    if *known != to {
+                        *known = None;
                     }
+                }
                 for inner in sub_blocks_of(&s.st) {
                     self.find_aliases(inner);
                 }
@@ -151,10 +156,11 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
         fn direct(&self, p: &Place) -> Place {
             let mut p = p.clone();
             if let Base::Ptr(t) = p.base
-                && let Some(Some(q)) = self.aliases.get(&t) {
-                    p.base = q.base.clone();
-                    p.off += q.off;
-                }
+                && let Some(Some(q)) = self.aliases.get(&t)
+            {
+                p.base = q.base.clone();
+                p.off += q.off;
+            }
             p
         }
         /// What is held behind a pointer to any of `objects`.
@@ -287,7 +293,8 @@ pub fn frame_addresses_into_recursion(funcs: &[Option<Func>], vars: &[Var], retu
             };
             let var = &self.flow.vars[v];
             // this routine's own named parameters are ordinary variables of it
-            let own = var.owner == Some(self.flow.f) && var.kind != VarKind::Global && (var.kind != VarKind::Param || self.params.contains(&v));
+            let own =
+                var.owner == Some(self.flow.f) && var.kind != VarKind::Global && (var.kind != VarKind::Param || self.params.contains(&v));
             if var.kind == VarKind::Param && !own {
                 // the argument area of a call, written outside its argument list
                 if var.owner.is_some_and(|g| (self.again)(g)) {
@@ -425,9 +432,10 @@ pub fn address_taken_vars<'a>(blocks: impl IntoIterator<Item = &'a [S]>) -> Hash
     impl Visit for Taken {
         fn ex(&mut self, e: &Ex) {
             if let ExK::Addr(p) = &e.k
-                && let Base::Var(v) = p.base {
-                    self.0.insert(v);
-                }
+                && let Base::Var(v) = p.base
+            {
+                self.0.insert(v);
+            }
         }
     }
     let mut r = Taken(HashSet::new());
@@ -491,10 +499,9 @@ pub fn drop_unused_literals(p: &mut Program, literals: &HashSet<usize>) {
     }
     // a routine that cannot run still names its literals: its body goes with them
     for (i, f) in p.funcs.iter_mut().enumerate() {
-        if !reach.contains(&i)
-            && !tables_of(&f.body).is_disjoint(&dead) {
-                f.body = vec![S { st: St::Return, span: f.span }];
-            }
+        if !reach.contains(&i) && !tables_of(&f.body).is_disjoint(&dead) {
+            f.body = vec![S { st: St::Return, span: f.span }];
+        }
     }
 }
 
@@ -601,7 +608,9 @@ fn w_block<V: Visit>(v: &mut V, b: &[S]) {
                 w_place(v, p, Acc::Write);
                 w_ex(v, e);
             }
-            St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => w_place(v, p, Acc::Write),
+            St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => {
+                w_place(v, p, Acc::Write)
+            }
             St::Copy { dst, src, .. } => {
                 w_place(v, dst, Acc::Write);
                 w_place(v, src, Acc::Read);
@@ -645,7 +654,18 @@ fn w_block<V: Visit>(v: &mut V, b: &[S]) {
             }
             St::Save { body, .. } => w_block(v, body),
             St::DelayUs(e) | St::DelayMs(e) => w_ex(v, e),
-            St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Inert(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+            St::Break
+            | St::Continue
+            | St::Return
+            | St::Goto(_)
+            | St::GoSub(_)
+            | St::SubRet
+            | St::Label(_)
+            | St::Asm(_)
+            | St::Inert(_)
+            | St::DelayCycles(_)
+            | St::Halt
+            | St::Int { .. } => {}
             St::FlashSeek(_, _, e) => {
                 if let Some(e) = e {
                     w_ex(v, e);
@@ -716,7 +736,9 @@ fn m_stmt(s: &mut S, f: &mut dyn FnMut(&mut Ex)) {
             m_idx(p, f);
             m_ex(e, f);
         }
-        St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => m_idx(p, f),
+        St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => {
+            m_idx(p, f)
+        }
         St::Copy { dst, src, .. } => {
             m_idx(dst, f);
             m_idx(src, f);
@@ -759,7 +781,18 @@ fn m_stmt(s: &mut S, f: &mut dyn FnMut(&mut Ex)) {
         }
         St::Save { body, .. } => m_block(body, f),
         St::DelayUs(e) | St::DelayMs(e) => m_ex(e, f),
-        St::Break | St::Continue | St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) | St::Asm(_) | St::Inert(_) | St::DelayCycles(_) | St::Halt | St::Int { .. } => {}
+        St::Break
+        | St::Continue
+        | St::Return
+        | St::Goto(_)
+        | St::GoSub(_)
+        | St::SubRet
+        | St::Label(_)
+        | St::Asm(_)
+        | St::Inert(_)
+        | St::DelayCycles(_)
+        | St::Halt
+        | St::Int { .. } => {}
         St::FlashSeek(_, _, e) => {
             if let Some(e) = e {
                 m_ex(e, f);
@@ -781,7 +814,11 @@ fn retain_stmts(b: &mut Vec<S>, keep: &mut dyn FnMut(&mut S) -> bool) {
                 }
                 retain_stmts(other, keep);
             }
-            St::While(_, blk) | St::Repeat(blk, _) | St::For { body: blk, .. } | St::Count { body: blk, .. } | St::Save { body: blk, .. } => retain_stmts(blk, keep),
+            St::While(_, blk)
+            | St::Repeat(blk, _)
+            | St::For { body: blk, .. }
+            | St::Count { body: blk, .. }
+            | St::Save { body: blk, .. } => retain_stmts(blk, keep),
             _ => {}
         }
     }
@@ -790,7 +827,13 @@ fn retain_stmts(b: &mut Vec<S>, keep: &mut dyn FnMut(&mut S) -> bool) {
 // ---- constant folding -------------------------------------------------------------------------
 
 fn as_i64(v: u32, w: u8, signed: bool) -> i64 {
-    if signed && w < 32 && v & (1 << (w - 1)) != 0 { (v | !mask(w)) as i32 as i64 } else if signed && w == 32 { v as i32 as i64 } else { v as i64 }
+    if signed && w < 32 && v & (1 << (w - 1)) != 0 {
+        (v | !mask(w)) as i32 as i64
+    } else if signed && w == 32 {
+        v as i32 as i64
+    } else {
+        v as i64
+    }
 }
 
 /// Folds one node whose operands are already folded.
@@ -805,13 +848,11 @@ fn fold(e: &mut Ex) {
         // A byte widened without a sign compared with a constant of 0 to 255, or with another such byte: the compare is made
         // on the bytes (the widening cannot change the order, whether the wide compare is signed or not).
         ExK::Cmp(k, a, b)
-            if a.w == b.w
-                && a.w > 8
-                && {
-                    let byte = |x: &Ex| matches!(&x.k, ExK::Conv(i) if i.w == 8 && !i.signed);
-                    let small = |x: &Ex| x.as_const().is_some_and(|c| (0..=255).contains(&as_i64(c, x.w, x.signed)));
-                    (byte(a) && (byte(b) || small(b))) || (small(a) && byte(b))
-                } =>
+            if a.w == b.w && a.w > 8 && {
+                let byte = |x: &Ex| matches!(&x.k, ExK::Conv(i) if i.w == 8 && !i.signed);
+                let small = |x: &Ex| x.as_const().is_some_and(|c| (0..=255).contains(&as_i64(c, x.w, x.signed)));
+                (byte(a) && (byte(b) || small(b))) || (small(a) && byte(b))
+            } =>
         {
             let narrow = |x: &Ex| match &x.k {
                 ExK::Conv(i) => (**i).clone(),
@@ -821,7 +862,9 @@ fn fold(e: &mut Ex) {
             return;
         }
         // The address of an object is not null, wherever it lies.
-        ExK::Cmp(k @ (CmpKind::Eq | CmpKind::Ne), a, b) if a.w == 16 && b.as_const() == Some(0) && known_ptr::address_of(a).is_some() => Some(u32::from(*k == CmpKind::Ne)),
+        ExK::Cmp(k @ (CmpKind::Eq | CmpKind::Ne), a, b) if a.w == 16 && b.as_const() == Some(0) && known_ptr::address_of(a).is_some() => {
+            Some(u32::from(*k == CmpKind::Ne))
+        }
         ExK::Cmp(k, a, b) if a.w == b.w => match (a.as_const(), b.as_const()) {
             (Some(x), Some(y)) => {
                 let s = a.signed || b.signed;
@@ -837,13 +880,23 @@ fn fold(e: &mut Ex) {
             }
             _ => None,
         },
-        ExK::Bin(BinKind::Add, a, b) if a.w == w && b.w == w && (a.as_const() == Some(0) || b.as_const() == Some(0)) && !(a.as_const().is_some() && b.as_const().is_some()) => {
+        ExK::Bin(BinKind::Add, a, b)
+            if a.w == w
+                && b.w == w
+                && (a.as_const() == Some(0) || b.as_const() == Some(0))
+                && !(a.as_const().is_some() && b.as_const().is_some()) =>
+        {
             let keep = if a.as_const() == Some(0) { (**b).clone() } else { (**a).clone() };
             *e = keep;
             return;
         }
         // `x | 0` and `x ^ 0` (the tag bits of a pointer that is known to point to data memory, once the tag is no longer kept)
-        ExK::Bin(BinKind::Or | BinKind::Xor, a, b) if a.w == w && b.w == w && (a.as_const() == Some(0) || b.as_const() == Some(0)) && !(a.as_const().is_some() && b.as_const().is_some()) => {
+        ExK::Bin(BinKind::Or | BinKind::Xor, a, b)
+            if a.w == w
+                && b.w == w
+                && (a.as_const() == Some(0) || b.as_const() == Some(0))
+                && !(a.as_const().is_some() && b.as_const().is_some()) =>
+        {
             let keep = if a.as_const() == Some(0) { (**b).clone() } else { (**a).clone() };
             *e = keep;
             return;
@@ -1034,7 +1087,11 @@ fn scan(b: &[S]) -> Facts {
 
 fn whole_var(p: &Place, vars: &[Var]) -> Option<VarId> {
     match p.base {
-        Base::Var(v) if p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() && p.bytes() == vars[v].bytes && !vars[v].by_ref => Some(v),
+        Base::Var(v)
+            if p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() && p.bytes() == vars[v].bytes && !vars[v].by_ref =>
+        {
+            Some(v)
+        }
         _ => None,
     }
 }
@@ -1043,7 +1100,18 @@ fn whole_var(p: &Place, vars: &[Var]) -> Option<VarId> {
 /// position of the byte, so a known value of the whole variable gives the byte's value.
 fn byte_part(p: &Place, vars: &[Var]) -> Option<(VarId, u32)> {
     match p.base {
-        Base::Var(v) if p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() && !vars[v].by_ref && p.width() == 8 && p.bytes() == 1 && p.off < vars[v].bytes && vars[v].bytes > 1 => Some((v, p.off * 8)),
+        Base::Var(v)
+            if p.bit.is_none()
+                && p.idx.is_none()
+                && p.dbit.is_none()
+                && !vars[v].by_ref
+                && p.width() == 8
+                && p.bytes() == 1
+                && p.off < vars[v].bytes
+                && vars[v].bytes > 1 =>
+        {
+            Some((v, p.off * 8))
+        }
         _ => None,
     }
 }
@@ -1122,13 +1190,20 @@ fn propagate_params(p: &mut Program) -> bool {
         let Some(sites) = all.sites.get(&fi) else { continue };
         for &pv in &p.funcs[fi].params.clone() {
             let var = &p.vars[pv];
-            if var.kind != VarKind::Param || var.by_ref || all.addr.contains(&pv) || per[fi].written.contains(&pv) || p.funcs[fi].result == Some(pv) {
+            if var.kind != VarKind::Param
+                || var.by_ref
+                || all.addr.contains(&pv)
+                || per[fi].written.contains(&pv)
+                || p.funcs[fi].result == Some(pv)
+            {
                 continue;
             }
             let mut value: Option<Ex> = None;
             let mut ok = true;
             for site in sites {
-                let arg = site.iter().find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none());
+                let arg = site
+                    .iter()
+                    .find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none());
                 match arg {
                     Some((_, e)) if e.as_const().is_some() && e.w as u32 == var.bytes * 8 => match &value {
                         None => value = Some(e.clone()),
@@ -1237,7 +1312,8 @@ fn space_of(e: &Ex, vars: &[Var], funcs: &[Func], flash: &[FlashObj], sp: &HashM
                 ExK::Const(0x80_0000) => true,
                 // `(address != 0) << 23`
                 ExK::Bin(BinKind::Shl, n, k) => {
-                    k.as_const() == Some(23) && matches!(&n.k, ExK::Conv(c) if matches!(c.k, ExK::Cmp(CmpKind::Ne, _, ref z) if z.as_const() == Some(0)))
+                    k.as_const() == Some(23)
+                        && matches!(&n.k, ExK::Conv(c) if matches!(c.k, ExK::Cmp(CmpKind::Ne, _, ref z) if z.as_const() == Some(0)))
                 }
                 _ => false,
             };
@@ -1283,16 +1359,17 @@ fn pointer_spaces(p: &mut Program) -> bool {
     impl Visit for W<'_> {
         fn ex(&mut self, e: &Ex) {
             if let ExK::Addr(pl) = &e.k
-                && let Some(v) = base_var(pl) {
-                    self.bad.insert(v);
-                }
+                && let Some(v) = base_var(pl)
+            {
+                self.bad.insert(v);
+            }
         }
         fn place(&mut self, pl: &Place, a: Acc) {
-
             if a != Acc::Read
-                && let Some(v) = base_var(pl) {
-                    *self.writes.entry(v).or_default() += 1;
-                }
+                && let Some(v) = base_var(pl)
+            {
+                *self.writes.entry(v).or_default() += 1;
+            }
             // a pointer parameter used as the base of a place is a different, 16-bit, use; nothing to record
         }
         fn stmt(&mut self, s: &S) {
@@ -1369,7 +1446,9 @@ fn pointer_spaces(p: &mut Program) -> bool {
                         }
                         lines(other, out);
                     }
-                    St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => lines(b, out),
+                    St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => {
+                        lines(b, out)
+                    }
                     _ => {}
                 }
             }
@@ -1489,7 +1568,9 @@ fn pointer_spaces(p: &mut Program) -> bool {
         let partial = pt.1;
         let narrow: HashSet<VarId> = sp
             .iter()
-            .filter(|&(&v, &s)| s == Space::Flash && !partial.contains(&v) && matches!(vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden))
+            .filter(|&(&v, &s)| {
+                s == Space::Flash && !partial.contains(&v) && matches!(vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden)
+            })
             .map(|(&v, _)| v)
             .collect();
         if !narrow.is_empty() {
@@ -1503,7 +1584,11 @@ fn pointer_spaces(p: &mut Program) -> bool {
     // mid-range core the two bytes tell the spaces apart (`one_space`), so there it holds for a pointer to either.
     let data: HashSet<VarId> = sp
         .iter()
-        .filter(|&(&v, &s)| (s == Space::Data || p.seek_sum && s == Space::Either) && p.vars[v].bytes == 3 && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden))
+        .filter(|&(&v, &s)| {
+            (s == Space::Data || p.seek_sum && s == Space::Either)
+                && p.vars[v].bytes == 3
+                && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden)
+        })
         .map(|(&v, _)| v)
         .collect();
     if !data.is_empty() {
@@ -1532,18 +1617,29 @@ pub fn narrow_bytes(p: &mut Program) -> bool {
     if !p.flash_small || p.narrowed.is_empty() {
         return false;
     }
-    let size: usize = p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.bytes.len() + (f.bytes.len() & 1)).sum();
+    let size: usize =
+        p.flash.iter().filter(|f| f.alias.is_none() && !f.bytes.is_empty()).map(|f| f.bytes.len() + (f.bytes.len() & 1)).sum();
     // one byte of slack: a pointer one past the end of the last table stays in the page
     if size == 0 || size > 254 {
         return false;
     }
-    let nar: HashSet<VarId> = p.narrowed.iter().copied().filter(|&v| p.vars[v].bytes == 2 && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden)).collect();
+    let nar: HashSet<VarId> = p
+        .narrowed
+        .iter()
+        .copied()
+        .filter(|&v| p.vars[v].bytes == 2 && matches!(p.vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Hidden))
+        .collect();
     let keep = keep_pointers(p, &nar, 16, false);
     if keep.is_empty() {
         return false;
     }
     let whole = |pl: &Place| {
-        matches!(pl.base, Base::Var(v) if keep.contains(&v)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 16
+        matches!(pl.base, Base::Var(v) if keep.contains(&v))
+            && pl.idx.is_none()
+            && pl.bit.is_none()
+            && pl.dbit.is_none()
+            && pl.off == 0
+            && pl.width() == 16
     };
     fn to8(e: &Ex) -> Ex {
         match &e.k {
@@ -1668,7 +1764,8 @@ fn keep_pointers(p: &Program, nar: &HashSet<VarId>, width: u32, data: bool) -> H
     let vars = p.vars.clone();
     let mut keep = nar.clone();
     loop {
-        let mut sc = ByteScan { nar, c: &keep, vars: &vars, remove: HashSet::new(), width, data, loads: HashMap::new(), dests: HashMap::new() };
+        let mut sc =
+            ByteScan { nar, c: &keep, vars: &vars, remove: HashSet::new(), width, data, loads: HashMap::new(), dests: HashMap::new() };
         for f in p.funcs.iter().map(|f| &f.body).chain(std::iter::once(&p.main.body)) {
             sc.block(f);
         }
@@ -1678,7 +1775,9 @@ fn keep_pointers(p: &Program, nar: &HashSet<VarId>, width: u32, data: bool) -> H
         }
         let mut remove: HashSet<VarId> = sc.remove;
         for &v in &keep {
-            if u.loads.get(&v).copied().unwrap_or(0) != sc.loads.get(&v).copied().unwrap_or(0) || u.places.get(&v).copied().unwrap_or(0) != sc.dests.get(&v).copied().unwrap_or(0) {
+            if u.loads.get(&v).copied().unwrap_or(0) != sc.loads.get(&v).copied().unwrap_or(0)
+                || u.places.get(&v).copied().unwrap_or(0) != sc.dests.get(&v).copied().unwrap_or(0)
+            {
                 remove.insert(v);
             }
         }
@@ -1697,14 +1796,35 @@ impl ByteScan<'_> {
     /// The two-byte pointer a place names whole.
     fn pl(&self, pl: &Place) -> Option<VarId> {
         match pl.base {
-            Base::Var(v) if self.nar.contains(&v) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && u32::from(pl.width()) == self.width && self.vars[v].bytes == self.width / 8 => Some(v),
+            Base::Var(v)
+                if self.nar.contains(&v)
+                    && pl.idx.is_none()
+                    && pl.bit.is_none()
+                    && pl.dbit.is_none()
+                    && pl.off == 0
+                    && u32::from(pl.width()) == self.width
+                    && self.vars[v].bytes == self.width / 8 =>
+            {
+                Some(v)
+            }
             _ => None,
         }
     }
     /// The low two bytes of a data pointer, which hold the address (the third is the tag).
     fn low16(&self, pl: &Place) -> Option<VarId> {
         match pl.base {
-            Base::Var(v) if self.data && self.nar.contains(&v) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 16 && self.vars[v].bytes == 3 => Some(v),
+            Base::Var(v)
+                if self.data
+                    && self.nar.contains(&v)
+                    && pl.idx.is_none()
+                    && pl.bit.is_none()
+                    && pl.dbit.is_none()
+                    && pl.off == 0
+                    && pl.width() == 16
+                    && self.vars[v].bytes == 3 =>
+            {
+                Some(v)
+            }
             _ => None,
         }
     }
@@ -1877,7 +1997,12 @@ fn to16(e: &Ex) -> Ex {
 /// bytes: a load reads the 16 bits and zero-extends, an assignment, an increment and a call argument keep the low 16 bits.
 fn narrow_pointers(p: &mut Program, set: &HashSet<VarId>, flash: bool) {
     let whole = |pl: &Place| {
-        matches!(pl.base, Base::Var(v) if set.contains(&v)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == 24
+        matches!(pl.base, Base::Var(v) if set.contains(&v))
+            && pl.idx.is_none()
+            && pl.bit.is_none()
+            && pl.dbit.is_none()
+            && pl.off == 0
+            && pl.width() == 24
     };
     fn stmts(b: &mut [S], whole: &dyn Fn(&Place) -> bool) {
         for s in b {
@@ -2002,10 +2127,14 @@ fn propagate_ref_params(p: &mut Program) -> bool {
             let mut target: Option<Ex> = None;
             let mut ok = true;
             for site in sites {
-                let arg = site.iter().find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none());
+                let arg = site
+                    .iter()
+                    .find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none());
                 match arg {
                     Some((_, e @ Ex { k: ExK::Addr(a), .. }))
-                        if a.idx.is_none() && a.bit.is_none() && a.dbit.is_none()
+                        if a.idx.is_none()
+                            && a.bit.is_none()
+                            && a.dbit.is_none()
                             && matches!(a.base, Base::Var(g) if p.vars[g].kind == VarKind::Global && !p.vars[g].by_ref) =>
                     {
                         match &target {
@@ -2035,7 +2164,14 @@ fn propagate_ref_params(p: &mut Program) -> bool {
                 }
             };
             m_block(&mut body, &mut |e: &mut Ex| match &mut e.k {
-                ExK::Load(pl) if pl.base == Base::Var(pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none() && pl.dbit.is_none() && e.w == target.w => {
+                ExK::Load(pl)
+                    if pl.base == Base::Var(pv)
+                        && pl.off == 0
+                        && pl.bit.is_none()
+                        && pl.idx.is_none()
+                        && pl.dbit.is_none()
+                        && e.w == target.w =>
+                {
                     *e = target.clone();
                 }
                 ExK::Load(pl) | ExK::Addr(pl) => retarget(pl),
@@ -2043,7 +2179,13 @@ fn propagate_ref_params(p: &mut Program) -> bool {
             });
             stmt_places(&mut body, &mut |pl: &mut Place| retarget(pl), &mut |_| {});
             let after = scan(&body);
-            if after.read.contains(&pv) || after.written.contains(&pv) || after.addr.contains(&pv) || after.raw.contains(&pv) || after.ptr_stmt.contains(&pv) || after.ptr_written.contains(&pv) {
+            if after.read.contains(&pv)
+                || after.written.contains(&pv)
+                || after.addr.contains(&pv)
+                || after.raw.contains(&pv)
+                || after.ptr_stmt.contains(&pv)
+                || after.ptr_written.contains(&pv)
+            {
                 continue;
             }
             p.funcs[fi].body = body;
@@ -2088,7 +2230,13 @@ fn specialize_literals(p: &mut Program) -> bool {
         let Some(sites) = all.sites.get(&fi) else { continue };
         for &pv in &p.funcs[fi].params.clone() {
             let var = &p.vars[pv];
-            if !var.by_ref || !matches!(var.ty, Ty::Str(_)) || !per[fi].read.contains(&pv) || per[fi].ptr_stmt.contains(&pv) || per[fi].raw.contains(&pv) || per[fi].addr.contains(&pv) {
+            if !var.by_ref
+                || !matches!(var.ty, Ty::Str(_))
+                || !per[fi].read.contains(&pv)
+                || per[fi].ptr_stmt.contains(&pv)
+                || per[fi].raw.contains(&pv)
+                || per[fi].addr.contains(&pv)
+            {
                 continue;
             }
             let mut lits: Vec<VarId> = Vec::new();
@@ -2189,7 +2337,11 @@ fn specialize_const_arrays(p: &mut Program) -> bool {
     for s in &p.main.body {
         if let St::Copy { dst, src, bytes } = &s.st
             && let (Base::Var(v), Base::Flash(f)) = (&dst.base, &src.base)
-            && dst.off == 0 && dst.idx.is_none() && src.idx.is_none() && dst.bit.is_none() && src.bit.is_none()
+            && dst.off == 0
+            && dst.idx.is_none()
+            && src.idx.is_none()
+            && dst.bit.is_none()
+            && src.bit.is_none()
             && p.vars[*v].name == "(constant array)"
             && p.vars[*v].bytes == *bytes
         {
@@ -2215,8 +2367,15 @@ fn specialize_const_arrays(p: &mut Program) -> bool {
         for &pv in &p.funcs[fi].params.clone() {
             let var = &p.vars[pv];
             let f = &per[fi];
-            if var.kind != VarKind::Param || !var.by_ref || var.volatile || !matches!(var.ty, Ty::Array(..)) || !f.read.contains(&pv)
-                || f.ptr_stmt.contains(&pv) || f.ptr_written.contains(&pv) || f.addr.contains(&pv) || f.written.contains(&pv)
+            if var.kind != VarKind::Param
+                || !var.by_ref
+                || var.volatile
+                || !matches!(var.ty, Ty::Array(..))
+                || !f.read.contains(&pv)
+                || f.ptr_stmt.contains(&pv)
+                || f.ptr_written.contains(&pv)
+                || f.addr.contains(&pv)
+                || f.written.contains(&pv)
             {
                 continue;
             }
@@ -2226,15 +2385,17 @@ fn specialize_const_arrays(p: &mut Program) -> bool {
             for site in sites {
                 let arg = site.iter().find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == pv) && pl.off == 0);
                 match arg {
-                    Some((_, Ex { k: ExK::Addr(a), .. })) if a.off == 0 && a.idx.is_none() && a.bit.is_none() && a.dbit.is_none() => match a.base {
-                        Base::Var(l) if table_of.contains_key(&l) => {
-                            let t = table_of[&l];
-                            if !slices.contains(&t) {
-                                slices.push(t);
+                    Some((_, Ex { k: ExK::Addr(a), .. })) if a.off == 0 && a.idx.is_none() && a.bit.is_none() && a.dbit.is_none() => {
+                        match a.base {
+                            Base::Var(l) if table_of.contains_key(&l) => {
+                                let t = table_of[&l];
+                                if !slices.contains(&t) {
+                                    slices.push(t);
+                                }
                             }
+                            _ => ok = false,
                         }
-                        _ => ok = false,
-                    },
+                    }
                     _ => ok = false,
                 }
                 if !ok {
@@ -2285,7 +2446,8 @@ fn specialize_const_arrays(p: &mut Program) -> bool {
                     && pl.base == Base::Ptr(pv)
                 {
                     pl.base = Base::Flash(target);
-                    let at = Ex::new(ExK::Load(Place { base: Base::Var(pv), off: 0, bit: None, idx: None, dbit: None, ty: WORD }), 16, false);
+                    let at =
+                        Ex::new(ExK::Load(Place { base: Base::Var(pv), off: 0, bit: None, idx: None, dbit: None, ty: WORD }), 16, false);
                     let sum = match pl.idx.take() {
                         Some(i) => Ex::new(ExK::Bin(BinKind::Add, Box::new(at), Box::new(conv16(*i))), 16, false),
                         None => at,
@@ -2507,7 +2669,11 @@ fn range_check(e: &mut Ex, vars: &[Var]) -> bool {
     *e = if lo == hi {
         rel(if inside { CmpKind::Eq } else { CmpKind::Ne }, x, Ex::konst(lo as u32, w, s))
     } else {
-        let shifted = if lo == 0 && !s { x } else { Ex::new(ExK::Bin(BinKind::Sub, Box::new(x), Box::new(Ex::konst(lo as u32, w, false))), w, false) };
+        let shifted = if lo == 0 && !s {
+            x
+        } else {
+            Ex::new(ExK::Bin(BinKind::Sub, Box::new(x), Box::new(Ex::konst(lo as u32, w, false))), w, false)
+        };
         rel(if inside { CmpKind::Le } else { CmpKind::Gt }, shifted, Ex::konst((hi - lo) as u32, w, false))
     };
     true
@@ -2651,7 +2817,14 @@ impl Sim<'_> {
 /// becomes an assignment of the final value of every variable it wrote (and nothing at all when it
 /// runs no pass), so `I2cInit` finds its baud divider at compile time instead of adding in a loop.
 /// Gives up (None) for anything it cannot follow, or for a loop that needs more than a few thousand steps.
-fn fold_loop(c: &Ex, body: &[S], known: &HashMap<VarId, u32>, vars: &[Var], tracked: &dyn Fn(VarId) -> bool, span: crate::diag::Span) -> Option<Vec<S>> {
+fn fold_loop(
+    c: &Ex,
+    body: &[S],
+    known: &HashMap<VarId, u32>,
+    vars: &[Var],
+    tracked: &dyn Fn(VarId) -> bool,
+    span: crate::diag::Span,
+) -> Option<Vec<S>> {
     let mut sim = Sim { env: known.clone(), written: Vec::new(), vars, tracked, fuel: 20_000, ret_ok: false };
     if sim.looping(c, body)? != Flow::Next {
         return None;
@@ -2683,7 +2856,11 @@ fn eval_pure_calls(p: &mut Program) -> bool {
             continue;
         }
         let own = |v: VarId| vars[v].owner == Some(i) && !vars[v].volatile && !vars[v].by_ref;
-        if !own(r) || !f.params.iter().all(|&v| own(v) && vars[v].kind == VarKind::Param) || crate::ir::has_jump_target(&f.body) || scan(&f.body).asm {
+        if !own(r)
+            || !f.params.iter().all(|&v| own(v) && vars[v].kind == VarKind::Param)
+            || crate::ir::has_jump_target(&f.body)
+            || scan(&f.body).asm
+        {
             continue;
         }
         bodies.insert(i, f.body.clone());
@@ -2691,7 +2868,8 @@ fn eval_pure_calls(p: &mut Program) -> bool {
     if bodies.is_empty() {
         return false;
     }
-    let params: HashMap<FuncId, (Vec<VarId>, VarId)> = bodies.keys().map(|&f| (f, (p.funcs[f].params.clone(), p.funcs[f].result.unwrap()))).collect();
+    let params: HashMap<FuncId, (Vec<VarId>, VarId)> =
+        bodies.keys().map(|&f| (f, (p.funcs[f].params.clone(), p.funcs[f].result.unwrap()))).collect();
     let mut memo: HashMap<(FuncId, Vec<u32>), Option<u32>> = HashMap::new();
     let mut changed = false;
     let mut run = |f: FuncId, args: &[(Place, Ex)]| -> Option<u32> {
@@ -2712,11 +2890,19 @@ fn eval_pure_calls(p: &mut Program) -> bool {
             return *v;
         }
         for (v, var) in vars.iter().enumerate() {
-            if var.owner == Some(f) && var.kind == VarKind::Local && let Some(k) = var.init {
+            if var.owner == Some(f)
+                && var.kind == VarKind::Local
+                && let Some(k) = var.init
+            {
                 env.insert(v, k & mask((var.bytes * 8).min(32) as u8));
             }
         }
-        let tracked = |v: VarId| vars[v].owner == Some(f) && !vars[v].volatile && !vars[v].by_ref && matches!(vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Result | VarKind::Hidden);
+        let tracked = |v: VarId| {
+            vars[v].owner == Some(f)
+                && !vars[v].volatile
+                && !vars[v].by_ref
+                && matches!(vars[v].kind, VarKind::Local | VarKind::Param | VarKind::Result | VarKind::Hidden)
+        };
         let mut sim = Sim { env, written: Vec::new(), vars: &vars, tracked: &tracked, fuel: 20_000, ret_ok: true };
         let out = match sim.block(&bodies[&f]) {
             Some(Flow::Next | Flow::Ret) => sim.env.get(r).copied(),
@@ -2771,7 +2957,6 @@ impl Visit for Cnt {
     }
 }
 
-
 /// The front end lowers `a && b`, where `b` needs statements before it (a pointer dereference), to a flag: `T = a;
 /// if (T) { ...; T = b; }` and then a test of `T`. When `T` is only that, the tests nest instead:
 /// `if (a) { ...; if (b) { Y } }`, or with the negated test `if (a) { ...; if (!b) { Y } } else { Y }` for a short `Y`
@@ -2784,12 +2969,25 @@ fn thread_flags(p: &mut Program) -> bool {
         w_block(&mut cnt, body);
         addr.extend(scan(body).addr);
     }
-    let flag = |v: VarId| vars[v].name == "(temporary)" && vars[v].kind == VarKind::Hidden && !vars[v].volatile && !vars[v].by_ref && !addr.contains(&v) && vars[v].bytes == 1 && cnt.reads.get(&v) == Some(&2) && cnt.writes.get(&v) == Some(&2);
+    let flag = |v: VarId| {
+        vars[v].name == "(temporary)"
+            && vars[v].kind == VarKind::Hidden
+            && !vars[v].volatile
+            && !vars[v].by_ref
+            && !addr.contains(&v)
+            && vars[v].bytes == 1
+            && cnt.reads.get(&v) == Some(&2)
+            && cnt.writes.get(&v) == Some(&2)
+    };
     fn is(e: &Ex, t: VarId) -> bool {
         matches!(&e.k, ExK::Load(pl) if pl.base == Base::Var(t) && pl.idx.is_none() && pl.off == 0 && pl.dbit.is_none() && pl.bit.is_none())
     }
     fn short(y: &[S]) -> bool {
-        y.len() <= 2 && y.iter().all(|s| matches!(s.st, St::Break | St::Continue | St::Return | St::Goto(_)) || matches!(&s.st, St::Assign(p, e) if p.idx.is_none() && matches!(e.k, ExK::Const(_) | ExK::Load(_))))
+        y.len() <= 2
+            && y.iter().all(|s| {
+                matches!(s.st, St::Break | St::Continue | St::Return | St::Goto(_))
+                    || matches!(&s.st, St::Assign(p, e) if p.idx.is_none() && matches!(e.k, ExK::Const(_) | ExK::Load(_)))
+            })
     }
     fn block(b: &mut Vec<S>, flag: &dyn Fn(VarId) -> bool) -> bool {
         let mut changed = false;
@@ -2811,7 +3009,14 @@ fn thread_flags(p: &mut Program) -> bool {
                         _ => None,
                     };
                     match (neg, a1[0].1.last()) {
-                        (Some(neg), Some(S { st: St::Assign(pl, _), .. })) if pl.base == Base::Var(t) && !has_jump_target(&a1[0].1) && !has_jump_target(&a2[0].1) && (!neg || short(&a2[0].1)) => Some(neg),
+                        (Some(neg), Some(S { st: St::Assign(pl, _), .. }))
+                            if pl.base == Base::Var(t)
+                                && !has_jump_target(&a1[0].1)
+                                && !has_jump_target(&a2[0].1)
+                                && (!neg || short(&a2[0].1)) =>
+                        {
+                            Some(neg)
+                        }
                         _ => None,
                     }
                 }
@@ -2821,7 +3026,10 @@ fn thread_flags(p: &mut Program) -> bool {
                 i += 1;
                 continue;
             };
-            let (St::Assign(_, c1), St::If(mut a1, _), St::If(mut a2, _)) = (b[i].st.clone(), b[i + 1].st.clone(), b[i + 2].st.clone()) else { unreachable!() };
+            let (St::Assign(_, c1), St::If(mut a1, _), St::If(mut a2, _)) = (b[i].st.clone(), b[i + 1].st.clone(), b[i + 2].st.clone())
+            else {
+                unreachable!()
+            };
             let (_, mut blk) = a1.remove(0);
             let Some(S { st: St::Assign(_, c2), span: sp2 }) = blk.pop() else { unreachable!() };
             // the flag is a byte: a wider value is cut to it, and its test is not the test of the whole value
@@ -2884,7 +3092,11 @@ fn forward_temps(p: &mut Program) -> bool {
     fn movable(e: &Ex, vars: &[Var], addr: &HashSet<VarId>) -> bool {
         match &e.k {
             ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => true,
-            ExK::Load(pl) => matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref && !addr.contains(&v)) && pl.idx.is_none() && pl.dbit.is_none(),
+            ExK::Load(pl) => {
+                matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref && !addr.contains(&v))
+                    && pl.idx.is_none()
+                    && pl.dbit.is_none()
+            }
             ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => movable(x, vars, addr),
             ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) => movable(a, vars, addr) && movable(b, vars, addr),
             _ => false,
@@ -2892,7 +3104,10 @@ fn forward_temps(p: &mut Program) -> bool {
     }
     fn has_call(e: &Ex) -> bool {
         let mut c = false;
-        m_ex(&mut e.clone(), &mut |x: &mut Ex| c |= matches!(x.k, ExK::Call(..) | ExK::StrEq(..) | ExK::AndAlso(..) | ExK::OrElse(..)) || matches!(&x.k, ExK::Load(pl) if matches!(pl.base, Base::FlashNext(_))));
+        m_ex(&mut e.clone(), &mut |x: &mut Ex| {
+            c |= matches!(x.k, ExK::Call(..) | ExK::StrEq(..) | ExK::AndAlso(..) | ExK::OrElse(..))
+                || matches!(&x.k, ExK::Load(pl) if matches!(pl.base, Base::FlashNext(_)))
+        });
         c
     }
     /// An `If` that only assigns to variables other than `inputs`, with no call in it (`x = c ? a : b`).
@@ -2917,9 +3132,21 @@ fn forward_temps(p: &mut Program) -> bool {
     }
     // (the result of a routine that was copied into its one caller is another)
     let results: HashSet<VarId> = p.funcs.iter().filter_map(|f| f.result).collect();
-    let temp = |v: VarId| (vars[v].name == "(temporary)" && vars[v].kind == VarKind::Hidden || vars[v].kind == VarKind::Result && !results.contains(&v)) && !vars[v].volatile && !vars[v].by_ref && !addr.contains(&v) && cnt.reads.get(&v) == Some(&1) && cnt.writes.get(&v) == Some(&1);
+    let temp = |v: VarId| {
+        (vars[v].name == "(temporary)" && vars[v].kind == VarKind::Hidden || vars[v].kind == VarKind::Result && !results.contains(&v))
+            && !vars[v].volatile
+            && !vars[v].by_ref
+            && !addr.contains(&v)
+            && cnt.reads.get(&v) == Some(&1)
+            && cnt.writes.get(&v) == Some(&1)
+    };
     fn whole(pl: &Place, v: VarId, vars: &[Var]) -> bool {
-        pl.base == Base::Var(v) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && u32::from(pl.width()) == vars[v].bytes * 8
+        pl.base == Base::Var(v)
+            && pl.idx.is_none()
+            && pl.bit.is_none()
+            && pl.dbit.is_none()
+            && pl.off == 0
+            && u32::from(pl.width()) == vars[v].bytes * 8
     }
     fn block(b: &mut Vec<S>, vars: &[Var], addr: &HashSet<VarId>, seek_sum: bool, temp: &dyn Fn(VarId) -> bool) -> bool {
         let mut changed = false;
@@ -2950,14 +3177,19 @@ fn forward_temps(p: &mut Program) -> bool {
                 _ => false,
             };
             // the only argument of a call, which is stored into the parameter as an assignment would be
-            let sole_arg = |st: &St| matches!(st, St::Call(_, args) if args.len() == 1 && matches!(&args[0].1.k, ExK::Load(rp) if whole(rp, t, vars)));
+            let sole_arg =
+                |st: &St| matches!(st, St::Call(_, args) if args.len() == 1 && matches!(&args[0].1.k, ExK::Load(rp) if whole(rp, t, vars)));
             // a byte the table pointer is at, likewise
             let next_byte = matches!(&e.k, ExK::Load(pl) if matches!(pl.base, Base::FlashNext(_)) && pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none())
                 && matches!(b.get(i + 1).map(|n| &n.st), Some(St::Assign(d, r)) if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.sel().next().is_none() && d.bit.is_none());
             let stored_next = matches!(b.get(i + 1).map(|n| &n.st), Some(St::Assign(d, r))
                 if matches!(&r.k, ExK::Load(rp) if whole(rp, t, vars)) && matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)))
                 || b.get(i + 1).is_some_and(|n| sole_arg(&n.st));
-            if !temp(t) || !whole(dst, t, vars) || u32::from(e.w) != vars[t].bytes * 8 || !(movable(e, vars, addr) || next_byte || (stored_next && plain_load(e))) {
+            if !temp(t)
+                || !whole(dst, t, vars)
+                || u32::from(e.w) != vars[t].bytes * 8
+                || !(movable(e, vars, addr) || next_byte || (stored_next && plain_load(e)))
+            {
                 i += 1;
                 continue;
             }
@@ -2965,7 +3197,9 @@ fn forward_temps(p: &mut Program) -> bool {
             let e_val = e.clone();
             let mut inputs: HashSet<VarId> = HashSet::new();
             m_ex(&mut e_val.clone(), &mut |x: &mut Ex| {
-                if let ExK::Load(pl) = &x.k && let Base::Var(v) = pl.base {
+                if let ExK::Load(pl) = &x.k
+                    && let Base::Var(v) = pl.base
+                {
                     inputs.insert(v);
                 }
             });
@@ -2990,7 +3224,9 @@ fn forward_temps(p: &mut Program) -> bool {
             let next = &mut b[j];
             // the statement that reads it
             let ok_next = match &next.st {
-                St::Assign(d, r) => matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix)),
+                St::Assign(d, r) => {
+                    matches!(d.base, Base::Var(_)) && d.dbit.is_none() && !has_call(r) && d.idx.as_ref().is_none_or(|ix| !has_call(ix))
+                }
                 // a table seek only where no pointer is kept in one byte: those (`narrow_bytes`) need the sum in a variable of its own
                 St::FlashSeekAt(r) => seek_sum && !has_call(r),
                 // the first condition of an `If` is worked out before anything else in it
@@ -3024,7 +3260,9 @@ fn forward_temps(p: &mut Program) -> bool {
                         let (base, idx) = match &value.k {
                             ExK::Load(q) if q.idx.is_none() && q.off == 0 && q.width() == 16 => (q.base.clone(), None),
                             ExK::Bin(BinKind::Add, a, k) => match &a.k {
-                                ExK::Load(q) if q.idx.is_none() && q.off == 0 && q.width() == 16 && value.w == 16 && a.w == 16 => (q.base.clone(), Some((**k).clone())),
+                                ExK::Load(q) if q.idx.is_none() && q.off == 0 && q.width() == 16 && value.w == 16 && a.w == 16 => {
+                                    (q.base.clone(), Some((**k).clone()))
+                                }
                                 _ => return,
                             },
                             _ => return,
@@ -3084,7 +3322,15 @@ fn merge_branch_temps(p: &mut Program) -> bool {
     /// The number of assignments to `t` that end `b`: its last statement is one, or an `If` whose every arm ends in them.
     fn leaves(b: &[S], t: VarId, vars: &[Var]) -> Option<u32> {
         match b {
-            [.., S { st: St::Assign(d, e), .. }] => (d.base == Base::Var(t) && d.idx.is_none() && d.bit.is_none() && d.dbit.is_none() && d.off == 0 && matches!(d.ty, Ty::Int(..)) && u32::from(d.width()) == vars[t].bytes * 8 && u32::from(e.w) == vars[t].bytes * 8).then_some(1),
+            [.., S { st: St::Assign(d, e), .. }] => (d.base == Base::Var(t)
+                && d.idx.is_none()
+                && d.bit.is_none()
+                && d.dbit.is_none()
+                && d.off == 0
+                && matches!(d.ty, Ty::Int(..))
+                && u32::from(d.width()) == vars[t].bytes * 8
+                && u32::from(e.w) == vars[t].bytes * 8)
+                .then_some(1),
             [.., S { st: St::If(arms, other), .. }] => if_leaves(arms, other, t, vars),
             _ => None,
         }
@@ -3191,12 +3437,32 @@ fn propagate_locals(p: &mut Program) -> bool {
     for (owner, body) in all_bodies(p) {
         let Some(owner) = owner else { continue };
         // Hidden variables too: a loop limit that is a constant by now (`For i = 0 To n - 1` with `n` known).
-        let tracked = |v: VarId| matches!(vars[v].kind, VarKind::Local | VarKind::Hidden) && vars[v].owner == Some(owner) && !vars[v].by_ref && !vars[v].volatile && !addr.contains(&v);
+        let tracked = |v: VarId| {
+            matches!(vars[v].kind, VarKind::Local | VarKind::Hidden)
+                && vars[v].owner == Some(owner)
+                && !vars[v].by_ref
+                && !vars[v].volatile
+                && !addr.contains(&v)
+        };
         let mut known: HashMap<VarId, u32> = HashMap::new();
         let mut todo: std::collections::VecDeque<S> = std::mem::take(body).into();
         let mut out: Vec<S> = Vec::with_capacity(todo.len());
         while let Some(mut s) = todo.pop_front() {
-            let straight = matches!(s.st, St::Assign(..) | St::Add(..) | St::SetBit(..) | St::ToggleBit(..) | St::Clear(..) | St::ClearMem(..) | St::Copy { .. } | St::StrSet { .. } | St::Call(..) | St::DelayUs(_) | St::DelayMs(_) | St::Direction { .. });
+            let straight = matches!(
+                s.st,
+                St::Assign(..)
+                    | St::Add(..)
+                    | St::SetBit(..)
+                    | St::ToggleBit(..)
+                    | St::Clear(..)
+                    | St::ClearMem(..)
+                    | St::Copy { .. }
+                    | St::StrSet { .. }
+                    | St::Call(..)
+                    | St::DelayUs(_)
+                    | St::DelayMs(_)
+                    | St::Direction { .. }
+            );
             // A `For` works out its start and limit once, before the loop: what is known then applies to them.
             if let St::For { from, limit, .. } = &mut s.st
                 && !known.is_empty()
@@ -3205,7 +3471,8 @@ fn propagate_locals(p: &mut Program) -> bool {
                 changed |= subst_known(limit, &known, &vars);
             }
             if !straight {
-                let compound = matches!(s.st, St::If(..) | St::While(..)) && !known.is_empty() && !has_jump_target(std::slice::from_ref(&s));
+                let compound =
+                    matches!(s.st, St::If(..) | St::While(..)) && !known.is_empty() && !has_jump_target(std::slice::from_ref(&s));
                 if !compound {
                     known.clear();
                     out.push(s);
@@ -3385,7 +3652,9 @@ fn value_writes(b: &[S], vars: &[Var], vals: &mut HashMap<VarId, HashSet<u32>>) 
                 }
                 None => lose(pl, vals),
             },
-            St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::ClearMem(pl, _) | St::Direction { place: pl, .. } => lose(pl, vals),
+            St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::ClearMem(pl, _) | St::Direction { place: pl, .. } => {
+                lose(pl, vals)
+            }
             St::Copy { dst, .. } | St::StrSet { dst, .. } => lose(dst, vals),
             St::For { var, .. } => lose(var, vals),
             St::Count { counter, step, .. } => {
@@ -3485,17 +3754,20 @@ fn global_value_sets(p: &mut Program) -> bool {
     let reach = reachable_funcs(p);
     let mut vals: HashMap<VarId, HashSet<u32>> = HashMap::new();
     for (i, v) in p.vars.iter().enumerate() {
-        let scalar = matches!(v.ty, Ty::Int(8 | 16 | 32, _) | Ty::Bool) && v.bytes * 8 == match v.ty {
-            Ty::Int(w, _) => w as u32,
-            _ => 8,
-        };
+        let scalar = matches!(v.ty, Ty::Int(8 | 16 | 32, _) | Ty::Bool)
+            && v.bytes * 8
+                == match v.ty {
+                    Ty::Int(w, _) => w as u32,
+                    _ => 8,
+                };
         if v.kind == VarKind::Global && v.owner.is_none() && scalar && !v.volatile && !v.by_ref {
             vals.insert(i, HashSet::from([v.init.unwrap_or(0) & mask((v.bytes * 8) as u8)]));
         }
     }
     let mut all = Facts::default();
     let mut lines: Vec<&String> = Vec::new();
-    let bodies: Vec<&Vec<S>> = p.funcs.iter().enumerate().filter(|(i, _)| reach.contains(i)).map(|(_, f)| &f.body).chain(std::iter::once(&p.main.body)).collect();
+    let bodies: Vec<&Vec<S>> =
+        p.funcs.iter().enumerate().filter(|(i, _)| reach.contains(i)).map(|(_, f)| &f.body).chain(std::iter::once(&p.main.body)).collect();
     for b in &bodies {
         w_block(&mut all, b);
         collect_asm(b, &mut lines);
@@ -3536,7 +3808,9 @@ fn global_value_sets(p: &mut Program) -> bool {
             t.as_const()
         });
         let first = res.next().unwrap();
-        if let Some(k) = first && res.all(|r| r == first) {
+        if let Some(k) = first
+            && res.all(|r| r == first)
+        {
             *e = Ex::konst(k, e.w, e.signed);
             changed = true;
         }
@@ -3583,10 +3857,12 @@ fn global_values_after_init(p: &mut Program) -> bool {
     // The values each store writes (the start-up value is not one of them).
     let mut written: HashMap<VarId, HashSet<u32>> = HashMap::new();
     for (i, v) in p.vars.iter().enumerate() {
-        let scalar = matches!(v.ty, Ty::Int(8 | 16 | 32, _) | Ty::Bool) && v.bytes * 8 == match v.ty {
-            Ty::Int(w, _) => w as u32,
-            _ => 8,
-        };
+        let scalar = matches!(v.ty, Ty::Int(8 | 16 | 32, _) | Ty::Bool)
+            && v.bytes * 8
+                == match v.ty {
+                    Ty::Int(w, _) => w as u32,
+                    _ => 8,
+                };
         if v.kind == VarKind::Global && v.owner.is_none() && scalar && !v.volatile && !v.by_ref {
             written.insert(i, HashSet::new());
         }
@@ -3744,12 +4020,15 @@ fn global_values_after_init(p: &mut Program) -> bool {
             }
             let signed = a.signed || b.signed;
             let mut res = set.iter().map(|&val| {
-                let mut t = Ex::new(ExK::Cmp(op, Box::new(Ex::konst(val, x.w, signed)), Box::new(Ex::konst(c, x.w, signed))), e.w, e.signed);
+                let mut t =
+                    Ex::new(ExK::Cmp(op, Box::new(Ex::konst(val, x.w, signed)), Box::new(Ex::konst(c, x.w, signed))), e.w, e.signed);
                 fold(&mut t);
                 t.as_const()
             });
             let first = res.next().unwrap();
-            if let Some(k) = first && res.all(|r| r == first) {
+            if let Some(k) = first
+                && res.all(|r| r == first)
+            {
                 *e = Ex::konst(k, e.w, e.signed);
                 hit = true;
             }
@@ -3757,7 +4036,9 @@ fn global_values_after_init(p: &mut Program) -> bool {
         if p.main.body.len() > s + 1 {
             m_block(&mut p.main.body[s + 1..], &mut decide);
         }
-        if let Some((f, w)) = inner && p.funcs[f].body.len() > w + 1 {
+        if let Some((f, w)) = inner
+            && p.funcs[f].body.len() > w + 1
+        {
             m_block(&mut p.funcs[f].body[w + 1..], &mut decide);
         }
         for f in &late {
@@ -3808,21 +4089,36 @@ fn drop_dead(p: &mut Program) -> bool {
     let saved = saved_funcs(p);
     let dead = |vars: &[Var], v: VarId| {
         let var = &vars[v];
-        !var.volatile && matches!(var.kind, VarKind::Local | VarKind::Param | VarKind::Hidden) && var.owner.map_or(!main_asm, |o| !pinned.contains(&o) && !saved.contains(&o)) && !all.read.contains(&v)
+        !var.volatile
+            && matches!(var.kind, VarKind::Local | VarKind::Param | VarKind::Hidden)
+            && var.owner.map_or(!main_asm, |o| !pinned.contains(&o) && !saved.contains(&o))
+            && !all.read.contains(&v)
     };
     let vars = p.vars.clone();
     let mut changed = false;
     for (_, body) in all_bodies(p) {
         retain_stmts(body, &mut |s: &mut S| {
             let drop = match &mut s.st {
-                St::Assign(pl, e) => matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pl.dbit.is_none() && pure(e) && unused_data::quiet(e, &vars),
-                St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::Clear(pl) | St::ClearMem(pl, _) => matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pl.dbit.is_none(),
+                St::Assign(pl, e) => {
+                    matches!(pl.base, Base::Var(v) if dead(&vars, v))
+                        && pl.idx.is_none()
+                        && pl.dbit.is_none()
+                        && pure(e)
+                        && unused_data::quiet(e, &vars)
+                }
+                St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::Clear(pl) | St::ClearMem(pl, _) => {
+                    matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pl.dbit.is_none()
+                }
                 St::StrSet { dst, parts, .. } => {
-                    matches!(dst.base, Base::Var(v) if dead(&vars, v)) && dst.idx.is_none() && parts.iter().all(|p| matches!(p, StrSrc::Lit(_)))
+                    matches!(dst.base, Base::Var(v) if dead(&vars, v))
+                        && dst.idx.is_none()
+                        && parts.iter().all(|p| matches!(p, StrSrc::Lit(_)))
                 }
                 St::Call(_, args) => {
                     let n = args.len();
-                    args.retain(|(pl, e)| !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(e) && unused_data::quiet(e, &vars)));
+                    args.retain(|(pl, e)| {
+                        !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(e) && unused_data::quiet(e, &vars))
+                    });
                     changed |= args.len() != n;
                     false
                 }
@@ -3834,7 +4130,9 @@ fn drop_dead(p: &mut Program) -> bool {
         m_block(body, &mut |e: &mut Ex| {
             if let ExK::Call(_, args) = &mut e.k {
                 let n = args.len();
-                args.retain(|(pl, a)| !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(a) && unused_data::quiet(a, &vars)));
+                args.retain(|(pl, a)| {
+                    !(matches!(pl.base, Base::Var(v) if dead(&vars, v)) && pl.idx.is_none() && pure(a) && unused_data::quiet(a, &vars))
+                });
                 changed |= args.len() != n;
             }
         });
@@ -3897,12 +4195,34 @@ fn index_plus(e: &Ex, i: VarId, vars: &[Var], owner: FuncId) -> Option<(u32, Opt
     fn go(e: &Ex, i: VarId, vars: &[Var], owner: FuncId, seen_i: &mut u32) -> Option<(u32, Option<Ex>)> {
         match &e.k {
             ExK::Const(c) => Some((*c, None)),
-            ExK::Load(p) if matches!(p.base, Base::Var(v) if v == i) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() && !e.signed => {
+            ExK::Load(p)
+                if matches!(p.base, Base::Var(v) if v == i)
+                    && p.off == 0
+                    && p.bit.is_none()
+                    && p.idx.is_none()
+                    && p.dbit.is_none()
+                    && !e.signed =>
+            {
                 *seen_i += 1;
                 Some((0, None))
             }
             ExK::Load(p) => match p.base {
-                Base::Var(v) if v != i && vars[v].kind == VarKind::Param && vars[v].owner == Some(owner) && !vars[v].by_ref && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() && e.w == 16 && !e.signed && p.width() == 16 && !p.signed() => Some((0, Some(e.clone()))),
+                Base::Var(v)
+                    if v != i
+                        && vars[v].kind == VarKind::Param
+                        && vars[v].owner == Some(owner)
+                        && !vars[v].by_ref
+                        && p.off == 0
+                        && p.bit.is_none()
+                        && p.idx.is_none()
+                        && p.dbit.is_none()
+                        && e.w == 16
+                        && !e.signed
+                        && p.width() == 16
+                        && !p.signed() =>
+                {
+                    Some((0, Some(e.clone())))
+                }
                 _ => None,
             },
             ExK::Conv(x) if !x.signed => go(x, i, vars, owner, seen_i),
@@ -3934,7 +4254,10 @@ fn blocks_mut(st: &mut St) -> Vec<&mut Vec<S>> {
 /// Whether a statement of `b`, at any depth, is a label, a jump to one, a call of a subroutine of the routine or raw assembly:
 /// code that can enter or leave the middle of a block.
 fn has_jump_label(b: &[S]) -> bool {
-    b.iter().any(|s| matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Asm(_)) || sub_blocks_of(&s.st).into_iter().any(has_jump_label))
+    b.iter().any(|s| {
+        matches!(s.st, St::Label(_) | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Asm(_))
+            || sub_blocks_of(&s.st).into_iter().any(has_jump_label)
+    })
 }
 
 fn has_continue(s: &S) -> bool {
@@ -3944,7 +4267,9 @@ fn has_continue(s: &S) -> bool {
 fn sub_blocks_of(st: &St) -> Vec<&[S]> {
     match st {
         St::If(arms, other) => arms.iter().map(|(_, b)| b.as_slice()).chain(std::iter::once(other.as_slice())).collect(),
-        St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => vec![b.as_slice()],
+        St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => {
+            vec![b.as_slice()]
+        }
         _ => Vec::new(),
     }
 }
@@ -3984,17 +4309,31 @@ fn walk_tables(blk: &mut Vec<S>, vars: &[Var], users: &HashSet<FuncId>, owner: F
             _ => continue,
         };
         let var = &vars[i];
-        if !matches!(var.kind, VarKind::Local | VarKind::Hidden) || var.owner != Some(owner) || var.by_ref || var.volatile || !matches!(var.ty, Ty::Int(_, false)) || body.len() < 2 {
+        if !matches!(var.kind, VarKind::Local | VarKind::Hidden)
+            || var.owner != Some(owner)
+            || var.by_ref
+            || var.volatile
+            || !matches!(var.ty, Ty::Int(_, false))
+            || body.len() < 2
+        {
             continue;
         }
         // It starts at a constant: the last statement before the loop that mentions it.
         let Some(j) = (0..k).rev().find(|&j| mentions(std::slice::from_ref(&blk[j]), i)) else { continue };
         let start = match &blk[j].st {
-            St::Assign(p, e) if matches!(p.base, Base::Var(v) if v == i) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() => match e.as_const() {
-                Some(c) => c,
-                None => continue,
-            },
-            St::Clear(p) if matches!(p.base, Base::Var(v) if v == i) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() => 0,
+            St::Assign(p, e)
+                if matches!(p.base, Base::Var(v) if v == i) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() =>
+            {
+                match e.as_const() {
+                    Some(c) => c,
+                    None => continue,
+                }
+            }
+            St::Clear(p)
+                if matches!(p.base, Base::Var(v) if v == i) && p.off == 0 && p.bit.is_none() && p.idx.is_none() && p.dbit.is_none() =>
+            {
+                0
+            }
             _ => continue,
         };
         // Statements in between run after the pointer is set only if they are moved; the pointer
@@ -4005,10 +4344,16 @@ fn walk_tables(blk: &mut Vec<S>, vars: &[Var], users: &HashSet<FuncId>, owner: F
         // One statement reads the table at `i + k`.
         let n = body.len() - 1;
         let Some((t, f, at, x)) = body[..n].iter().enumerate().find_map(|(t, s)| match &s.st {
-            St::Assign(dst, Ex { k: ExK::Load(src), w: 8, .. }) if dst.idx.is_none() && dst.dbit.is_none() && !matches!(dst.base, Base::Flash(_)) => match (&src.base, &src.idx) {
-                (Base::Flash(f), Some(ix)) if src.bit.is_none() && src.dbit.is_none() => index_plus(ix, i, vars, owner).map(|(o, x)| (t, *f, src.off.wrapping_add(o), x)),
-                _ => None,
-            },
+            St::Assign(dst, Ex { k: ExK::Load(src), w: 8, .. })
+                if dst.idx.is_none() && dst.dbit.is_none() && !matches!(dst.base, Base::Flash(_)) =>
+            {
+                match (&src.base, &src.idx) {
+                    (Base::Flash(f), Some(ix)) if src.bit.is_none() && src.dbit.is_none() => {
+                        index_plus(ix, i, vars, owner).map(|(o, x)| (t, *f, src.off.wrapping_add(o), x))
+                    }
+                    _ => None,
+                }
+            }
             _ => None,
         }) else {
             continue;
@@ -4075,7 +4420,10 @@ fn plain_asm(p: &mut Program) {
                 block(sub);
             }
             match s.st {
-                St::Asm(ref lines) if !lines.is_empty() && lines.iter().all(|l| ["nop", "clrwdt", "sleep"].iter().any(|k| l.trim().eq_ignore_ascii_case(k))) => {
+                St::Asm(ref lines)
+                    if !lines.is_empty()
+                        && lines.iter().all(|l| ["nop", "clrwdt", "sleep"].iter().any(|k| l.trim().eq_ignore_ascii_case(k))) =>
+                {
                     b.extend(lines.iter().map(|l| S { st: St::Inert(l.trim().to_ascii_lowercase()), span: s.span }));
                 }
                 _ => b.push(s),
@@ -4160,14 +4508,28 @@ pub fn without_write_only(p: &Program, names: &HashSet<String>) -> Option<Progra
     let vars = q.vars.clone();
     let dead = |v: VarId| {
         let var = &vars[v];
-        var.kind == VarKind::Global && !var.volatile && !var.by_ref && names.contains(&var.asm) && !in_asm.contains(&var.asm) && !all.read.contains(&v) && !all.addr.contains(&v)
+        var.kind == VarKind::Global
+            && !var.volatile
+            && !var.by_ref
+            && names.contains(&var.asm)
+            && !in_asm.contains(&var.asm)
+            && !all.read.contains(&v)
+            && !all.addr.contains(&v)
     };
     let mut changed = false;
     for (_, body) in all_bodies(&mut q) {
         retain_stmts(body, &mut |s: &mut S| {
             let drop = match &s.st {
-                St::Assign(pl, e) => matches!(pl.base, Base::Var(v) if dead(v)) && pl.idx.is_none() && pl.dbit.is_none() && pure(e) && unused_data::quiet(e, &vars),
-                St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::Clear(pl) | St::ClearMem(pl, _) => matches!(pl.base, Base::Var(v) if dead(v)) && pl.idx.is_none() && pl.dbit.is_none(),
+                St::Assign(pl, e) => {
+                    matches!(pl.base, Base::Var(v) if dead(v))
+                        && pl.idx.is_none()
+                        && pl.dbit.is_none()
+                        && pure(e)
+                        && unused_data::quiet(e, &vars)
+                }
+                St::Add(pl, _) | St::SetBit(pl, _) | St::ToggleBit(pl) | St::Clear(pl) | St::ClearMem(pl, _) => {
+                    matches!(pl.base, Base::Var(v) if dead(v)) && pl.idx.is_none() && pl.dbit.is_none()
+                }
                 _ => false,
             };
             changed |= drop;
@@ -4189,17 +4551,21 @@ pub fn without_write_only(p: &Program, names: &HashSet<String>) -> Option<Progra
 /// its interrupt shadow, indirect registers, pointer parameters and register aliases. The
 /// emitted raw assembly must be checked separately by the code generator.
 pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> bool {
-    struct Uses { bad: bool, pointers: bool, special: Vec<u32> }
+    struct Uses {
+        bad: bool,
+        pointers: bool,
+        special: Vec<u32>,
+    }
     impl Uses {
         fn access(&mut self, pl: &Place, bytes: u32) {
             match &pl.base {
                 Base::Ptr(_) => self.bad |= self.pointers,
                 Base::Abs { addr, name } => {
-                    self.bad |= pl.idx.is_some() || crate::ir::indirect_sfr(name)
+                    self.bad |= pl.idx.is_some()
+                        || crate::ir::indirect_sfr(name)
                         || (0..bytes).any(|off| {
                             let a = addr.saturating_add(pl.off).saturating_add(off);
-                            matches!(a & 0x7f, 0 | 1 | 2 | 10)
-                                || self.special.contains(&a)
+                            matches!(a & 0x7f, 0 | 1 | 2 | 10) || self.special.contains(&a)
                         });
                 }
                 _ => {}
@@ -4207,21 +4573,34 @@ pub(crate) fn preserves_page_zero(p: &Program, tgt: &crate::codegen::Target) -> 
         }
     }
     impl Visit for Uses {
-        fn place(&mut self, pl: &Place, _: Acc) { self.access(pl, pl.bytes()); }
+        fn place(&mut self, pl: &Place, _: Acc) {
+            self.access(pl, pl.bytes());
+        }
         fn ex(&mut self, e: &Ex) {
-            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k { self.access(pl, pl.bytes()); }
+            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k {
+                self.access(pl, pl.bytes());
+            }
         }
         fn stmt(&mut self, s: &S) {
             match &s.st {
                 St::ClearMem(pl, bytes) => self.access(pl, *bytes),
-                St::Copy { dst, src, bytes } => { self.access(dst, *bytes); self.access(src, *bytes); }
+                St::Copy { dst, src, bytes } => {
+                    self.access(dst, *bytes);
+                    self.access(src, *bytes);
+                }
                 _ => {}
             }
         }
     }
-    let mut uses = Uses { bad: false, pointers: p.core_pointers, special: tgt.sfr.iter().filter(|(n, _)| n.to_ascii_uppercase().starts_with("PCL")).map(|(_, &a)| a).collect() };
+    let mut uses = Uses {
+        bad: false,
+        pointers: p.core_pointers,
+        special: tgt.sfr.iter().filter(|(n, _)| n.to_ascii_uppercase().starts_with("PCL")).map(|(_, &a)| a).collect(),
+    };
     w_block(&mut uses, &p.main.body);
-    for f in &p.funcs { w_block(&mut uses, &f.body); }
+    for f in &p.funcs {
+        w_block(&mut uses, &f.body);
+    }
     !uses.bad
 }
 
@@ -4230,18 +4609,18 @@ mod bit_store;
 pub use bit_store::direct_bits;
 pub(crate) mod byte_range;
 pub use byte_range::narrow_bounded_sums;
+mod address;
 mod duplicate;
 pub(crate) mod regvars;
-mod address;
 pub use address::index_constants;
 mod held_addresses;
 mod known_ptr;
 mod one_space;
 mod result_place;
 mod unused_data;
+pub use duplicate::{OWN_RESULT, asm_name_from_interrupt, duplicate_for_interrupts};
 pub use result_place::results_in_place;
 pub use unused_data::drop_unused_data;
-pub use duplicate::{asm_name_from_interrupt, duplicate_for_interrupts, OWN_RESULT};
 
 /// Where a routine is called: the caller, the statement and the arguments.
 type CallSite = (FuncId, usize, Vec<(Place, Ex)>);
@@ -4320,7 +4699,9 @@ pub fn coalesce_params(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
         struct Reads(VarId, u32);
         impl Visit for Reads {
             fn ex(&mut self, e: &Ex) {
-                if let ExK::Load(pl) | ExK::Addr(pl) = &e.k && matches!(pl.base, Base::Var(v) | Base::Ptr(v) if v == self.0) {
+                if let ExK::Load(pl) | ExK::Addr(pl) = &e.k
+                    && matches!(pl.base, Base::Var(v) | Base::Ptr(v) if v == self.0)
+                {
                     self.1 += 1;
                 }
             }
@@ -4342,10 +4723,27 @@ pub fn coalesce_params(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
             let mut rd = Reads(qv, 0);
             w_block(&mut rd, std::slice::from_ref(&ff.body[k]));
             let other_args_read = rd.1 != 1;
-            if pvar.kind != VarKind::Param || pvar.owner != Some(g) || pvar.by_ref || pvar.volatile || all.addr.contains(&pv) || q.funcs.iter().any(|x| x.result == Some(pv))
-                || !matches!(qvar.kind, VarKind::Param | VarKind::Local) || qvar.owner != Some(fi) || qvar.by_ref || qvar.volatile || all.addr.contains(&qv) || ff.result == Some(qv)
-                || pvar.ty != qvar.ty || pvar.bytes != qvar.bytes || !whole(pl, pvar.bytes) || !whole(src, qvar.bytes) || e.w as u32 != qvar.bytes * 8
-                || after.read.contains(&qv) || after.written.contains(&qv) || other_args_read || renames.iter().any(|r| r.1 == qv)
+            if pvar.kind != VarKind::Param
+                || pvar.owner != Some(g)
+                || pvar.by_ref
+                || pvar.volatile
+                || all.addr.contains(&pv)
+                || q.funcs.iter().any(|x| x.result == Some(pv))
+                || !matches!(qvar.kind, VarKind::Param | VarKind::Local)
+                || qvar.owner != Some(fi)
+                || qvar.by_ref
+                || qvar.volatile
+                || all.addr.contains(&qv)
+                || ff.result == Some(qv)
+                || pvar.ty != qvar.ty
+                || pvar.bytes != qvar.bytes
+                || !whole(pl, pvar.bytes)
+                || !whole(src, qvar.bytes)
+                || e.w as u32 != qvar.bytes * 8
+                || after.read.contains(&qv)
+                || after.written.contains(&qv)
+                || other_args_read
+                || renames.iter().any(|r| r.1 == qv)
                 || targets.contains(&pv)
             {
                 continue;
@@ -4401,7 +4799,9 @@ pub fn coalesce_copies(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
     struct Count(VarId, u32);
     impl Visit for Count {
         fn ex(&mut self, e: &Ex) {
-            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k && matches!(pl.base, Base::Var(v) | Base::Ptr(v) if v == self.0) {
+            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k
+                && matches!(pl.base, Base::Var(v) | Base::Ptr(v) if v == self.0)
+            {
                 self.1 += 1;
             }
         }
@@ -4411,7 +4811,9 @@ pub fn coalesce_copies(p: &Program, _tgt: &crate::codegen::Target) -> Option<Pro
             }
         }
         fn stmt(&mut self, s: &S) {
-            if let St::Save { items, .. } = &s.st && items.contains(&SaveIt::Var(self.0)) {
+            if let St::Save { items, .. } = &s.st
+                && items.contains(&SaveIt::Var(self.0))
+            {
                 self.1 += 1;
             }
         }
@@ -4485,47 +4887,65 @@ pub fn without_array_clears(p: &Program, tgt: &crate::codegen::Target) -> Option
 
 /// Try phase-local storage reuse. Code generation accepts this candidate only when RAM and flash do not grow.
 pub fn compact_storage(p: &Program, tgt: &crate::codegen::Target) -> Option<Program> {
-    if opaque_ram(p, tgt) { return None; }
+    if opaque_ram(p, tgt) {
+        return None;
+    }
     let mut q = p.clone();
     reuse_locals(&mut q).then_some(q)
 }
 
-fn opaque_ram(p: &Program, tgt: &crate::codegen::Target) -> bool { opaque_ram_with(p, tgt, true) }
+fn opaque_ram(p: &Program, tgt: &crate::codegen::Target) -> bool {
+    opaque_ram_with(p, tgt, true)
+}
 
 /// `through_ptr` false ignores pointer-parameter accesses: a caller whose variable never has its address taken
 /// (`scan(..).addr`) cannot be reached through one. A named special-function register is never frame RAM.
 fn opaque_ram_with(p: &Program, tgt: &crate::codegen::Target, through_ptr: bool) -> bool {
     // Absolute RAM and indirect-register accesses may observe a local without naming it,
     // including from an interrupt handler while the leaf routine is running.
-    struct Opaque<'a> { found: bool, tgt: &'a crate::codegen::Target, through_ptr: bool }
+    struct Opaque<'a> {
+        found: bool,
+        tgt: &'a crate::codegen::Target,
+        through_ptr: bool,
+    }
     impl Visit for Opaque<'_> {
         fn place(&mut self, p: &Place, _: Acc) {
             match &p.base {
                 Base::Ptr(_) => self.found |= self.through_ptr,
                 Base::Abs { addr, name } => {
-                    let sfr = !crate::ir::indirect_sfr(name) && p.idx.is_none() && self.tgt.sfr.get(name.as_str()).is_some_and(|a| a == addr);
-                    if !self.through_ptr && sfr { return; }
-                    self.found |= p.idx.is_some() || crate::ir::indirect_sfr(name) || (0..p.bytes()).any(|off| {
-                        let a = addr.saturating_add(p.off).saturating_add(off);
-                        if let Some(mem) = &self.tgt.pic16 {
-                            mem.gpr.iter().any(|&(s, e)| (s..e).contains(&a))
-                                || (mem.common.0..mem.common.1).contains(&(a & 0x7f)) || a >= 0x2000
-                        } else {
-                            (self.tgt.access.0..self.tgt.access.1).contains(&a)
-                                || self.tgt.ram.iter().any(|&(s, e)| (s..e).contains(&a))
-                        }
-                    });
+                    let sfr =
+                        !crate::ir::indirect_sfr(name) && p.idx.is_none() && self.tgt.sfr.get(name.as_str()).is_some_and(|a| a == addr);
+                    if !self.through_ptr && sfr {
+                        return;
+                    }
+                    self.found |= p.idx.is_some()
+                        || crate::ir::indirect_sfr(name)
+                        || (0..p.bytes()).any(|off| {
+                            let a = addr.saturating_add(p.off).saturating_add(off);
+                            if let Some(mem) = &self.tgt.pic16 {
+                                mem.gpr.iter().any(|&(s, e)| (s..e).contains(&a))
+                                    || (mem.common.0..mem.common.1).contains(&(a & 0x7f))
+                                    || a >= 0x2000
+                            } else {
+                                (self.tgt.access.0..self.tgt.access.1).contains(&a)
+                                    || self.tgt.ram.iter().any(|&(s, e)| (s..e).contains(&a))
+                            }
+                        });
                 }
                 _ => {}
             }
         }
         fn ex(&mut self, e: &Ex) {
-            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k { self.place(pl, Acc::Read); }
+            if let ExK::Load(pl) | ExK::Addr(pl) = &e.k {
+                self.place(pl, Acc::Read);
+            }
         }
     }
     let mut opaque = Opaque { found: false, tgt, through_ptr };
     w_block(&mut opaque, &p.main.body);
-    for f in &p.funcs { w_block(&mut opaque, &f.body); }
+    for f in &p.funcs {
+        w_block(&mut opaque, &f.body);
+    }
     opaque.found
 }
 
@@ -4533,7 +4953,9 @@ fn opaque_ram_with(p: &Program, tgt: &crate::codegen::Target, through_ptr: bool)
 /// statements are indivisible intervals, so loop backedges cannot invalidate the analysis.
 /// Each local must start with a whole assignment that does not read its previous value.
 fn reuse_locals(p: &mut Program) -> bool {
-    if p.funcs.iter().any(|f| scan(&f.body).asm) || scan(&p.main.body).asm { return false; }
+    if p.funcs.iter().any(|f| scan(&f.body).asm) || scan(&p.main.body).asm {
+        return false;
+    }
     struct Unsafe(bool);
     impl Visit for Unsafe {
         fn stmt(&mut self, s: &S) {
@@ -4554,18 +4976,29 @@ fn reuse_locals(p: &mut Program) -> bool {
     let mut changed = false;
     for fi in 0..p.funcs.len() {
         let f = &p.funcs[fi];
-        if f.reg || effects[fi].is_none() { continue; }
+        if f.reg || effects[fi].is_none() {
+            continue;
+        }
         struct Calls(HashSet<FuncId>);
         impl Visit for Calls {
-            fn call(&mut self, f: FuncId, _: &[(Place, Ex)]) { self.0.insert(f); }
+            fn call(&mut self, f: FuncId, _: &[(Place, Ex)]) {
+                self.0.insert(f);
+            }
         }
         let mut calls = Calls(HashSet::new());
         w_block(&mut calls, &f.body);
-        if calls.0.iter().any(|&callee| effects[callee].as_ref().is_none_or(|e|
-            callee == fi || e.reads.iter().chain(e.writes.iter()).any(|&v| p.vars[v].owner == Some(fi)))) { continue; }
+        if calls.0.iter().any(|&callee| {
+            effects[callee]
+                .as_ref()
+                .is_none_or(|e| callee == fi || e.reads.iter().chain(e.writes.iter()).any(|&v| p.vars[v].owner == Some(fi)))
+        }) {
+            continue;
+        }
         let mut unsafe_uses = Unsafe(false);
         w_block(&mut unsafe_uses, &f.body);
-        if unsafe_uses.0 { continue; }
+        if unsafe_uses.0 {
+            continue;
+        }
         let mut outside = scan(&p.main.body);
         for (j, other) in p.funcs.iter().enumerate() {
             if j != fi {
@@ -4579,44 +5012,74 @@ fn reuse_locals(p: &mut Program) -> bool {
         let statements: Vec<Facts> = f.body.iter().map(|s| scan(std::slice::from_ref(s))).collect();
         let mut intervals = Vec::new();
         for (v, var) in p.vars.iter().enumerate() {
-            if var.kind != VarKind::Local || var.owner != Some(fi) || var.volatile || var.by_ref
-                || var.init.is_some() || !matches!(var.ty, Ty::Int(..) | Ty::Bool)
-                || facts.addr.contains(&v) || outside.read.contains(&v) || outside.written.contains(&v)
-                || outside.addr.contains(&v) { continue; }
+            if var.kind != VarKind::Local
+                || var.owner != Some(fi)
+                || var.volatile
+                || var.by_ref
+                || var.init.is_some()
+                || !matches!(var.ty, Ty::Int(..) | Ty::Bool)
+                || facts.addr.contains(&v)
+                || outside.read.contains(&v)
+                || outside.written.contains(&v)
+                || outside.addr.contains(&v)
+            {
+                continue;
+            }
             // Entry clears may be dropped only after proving the first real use overwrites all bytes.
-            let uses: Vec<usize> = f.body.iter().enumerate().filter_map(|(i, s)| {
-                if matches!(&s.st, St::Clear(pl) if whole_var(pl, &p.vars) == Some(v)) { return None; }
-                let u = &statements[i];
-                (u.read.contains(&v) || u.written.contains(&v)).then_some(i)
-            }).collect();
+            let uses: Vec<usize> = f
+                .body
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| {
+                    if matches!(&s.st, St::Clear(pl) if whole_var(pl, &p.vars) == Some(v)) {
+                        return None;
+                    }
+                    let u = &statements[i];
+                    (u.read.contains(&v) || u.written.contains(&v)).then_some(i)
+                })
+                .collect();
             let (Some(&first), Some(&last)) = (uses.first(), uses.last()) else { continue };
             if !matches!(&f.body[first].st, St::Assign(pl, e)
-                if whole_var(pl, &p.vars) == Some(v) && !e.touches(v, true)) { continue; }
+                if whole_var(pl, &p.vars) == Some(v) && !e.touches(v, true))
+            {
+                continue;
+            }
             // A later clear is a real write, not an entry initialization.
-            if f.body[first..].iter().any(|s| matches!(&s.st, St::Clear(pl) if whole_var(pl, &p.vars) == Some(v))) { continue; }
+            if f.body[first..].iter().any(|s| matches!(&s.st, St::Clear(pl) if whole_var(pl, &p.vars) == Some(v))) {
+                continue;
+            }
             intervals.push((first, last, v));
         }
         intervals.sort_unstable();
         let mut slots: Vec<(usize, VarId)> = Vec::new();
         let mut rename = HashMap::new();
         for (first, last, v) in intervals {
-            if let Some(slot) = slots.iter_mut().find(|(end, old)| *end < first && p.vars[*old].ty == p.vars[v].ty && p.vars[*old].bytes == p.vars[v].bytes) {
+            if let Some(slot) =
+                slots.iter_mut().find(|(end, old)| *end < first && p.vars[*old].ty == p.vars[v].ty && p.vars[*old].bytes == p.vars[v].bytes)
+            {
                 rename.insert(v, slot.1);
                 slot.0 = last;
             } else {
                 slots.push((last, v));
             }
         }
-        if rename.is_empty() { continue; }
+        if rename.is_empty() {
+            continue;
+        }
         let body = &mut p.funcs[fi].body;
         body.retain(|s| !matches!(&s.st, St::Clear(pl) if matches!(pl.base, Base::Var(v) if rename.contains_key(&v))));
         let mut remap = |pl: &mut Place| {
             if let Base::Var(v) = &mut pl.base
-                && let Some(&to) = rename.get(v) { *v = to; }
+                && let Some(&to) = rename.get(v)
+            {
+                *v = to;
+            }
         };
         stmt_places(body, &mut remap, &mut |_| {});
         m_block(body, &mut |e| {
-            if let ExK::Load(pl) | ExK::Addr(pl) = &mut e.k { remap(pl); }
+            if let ExK::Load(pl) | ExK::Addr(pl) = &mut e.k {
+                remap(pl);
+            }
         });
         changed = true;
     }
@@ -4630,7 +5093,9 @@ pub fn without_dead_updates(p: &Program, tgt: &crate::codegen::Target) -> Option
     fn safe(e: &Ex, vars: &[Var]) -> bool {
         match &e.k {
             ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => true,
-            ExK::Load(pl) => matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref) && pl.idx.is_none() && pl.dbit.is_none(),
+            ExK::Load(pl) => {
+                matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref) && pl.idx.is_none() && pl.dbit.is_none()
+            }
             ExK::Neg(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) | ExK::Abs(x) => safe(x, vars),
             ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => safe(a, vars) && safe(b, vars),
             _ => false,
@@ -4638,33 +5103,43 @@ pub fn without_dead_updates(p: &Program, tgt: &crate::codegen::Target) -> Option
     }
     let mut q = p.clone();
     // Raw assembly can access RAM through an address or an alias, not just a symbol name.
-    struct Indirect<'a> { found: bool, tgt: &'a crate::codegen::Target }
+    struct Indirect<'a> {
+        found: bool,
+        tgt: &'a crate::codegen::Target,
+    }
     impl Visit for Indirect<'_> {
         fn place(&mut self, p: &Place, _: Acc) {
             if let Base::Abs { addr, name } = &p.base {
                 let ram = (0..p.bytes()).any(|off| {
                     let a = addr.saturating_add(p.off).saturating_add(off);
                     if let Some(mem) = &self.tgt.pic16 {
-                        mem.gpr.iter().any(|&(s, e)| a >= s && a < e)
-                            || (mem.common.0..mem.common.1).contains(&(a & 0x7f)) || a >= 0x2000
+                        mem.gpr.iter().any(|&(s, e)| a >= s && a < e) || (mem.common.0..mem.common.1).contains(&(a & 0x7f)) || a >= 0x2000
                     } else {
-                        (self.tgt.access.0..self.tgt.access.1).contains(&a)
-                            || self.tgt.ram.iter().any(|&(s, e)| a >= s && a < e)
+                        (self.tgt.access.0..self.tgt.access.1).contains(&a) || self.tgt.ram.iter().any(|&(s, e)| a >= s && a < e)
                     }
                 });
                 self.found |= ram || p.idx.is_some() || crate::ir::indirect_sfr(name);
             }
         }
     }
-    struct Candidates<'a> { vars: &'a [Var], ids: HashSet<VarId> }
+    struct Candidates<'a> {
+        vars: &'a [Var],
+        ids: HashSet<VarId>,
+    }
     impl Visit for Candidates<'_> {
         fn stmt(&mut self, s: &S) {
             match &s.st {
                 St::Assign(pl, e) => {
-                    if let Some(v) = whole_var(pl, self.vars) && e.touches(v, true) { self.ids.insert(v); }
+                    if let Some(v) = whole_var(pl, self.vars)
+                        && e.touches(v, true)
+                    {
+                        self.ids.insert(v);
+                    }
                 }
                 St::Add(pl, _) => {
-                    if let Some(v) = whole_var(pl, self.vars) { self.ids.insert(v); }
+                    if let Some(v) = whole_var(pl, self.vars) {
+                        self.ids.insert(v);
+                    }
                 }
                 _ => {}
             }
@@ -4676,15 +5151,23 @@ pub fn without_dead_updates(p: &Program, tgt: &crate::codegen::Target) -> Option
         let mut indirect = Indirect { found: false, tgt };
         w_block(&mut indirect, body);
         w_block(&mut candidates, body);
-        if f.asm || f.save_func || indirect.found { return None; }
+        if f.asm || f.save_func || indirect.found {
+            return None;
+        }
     }
     // Each candidate requires a whole-program check; bound compile time on large modules.
-    if candidates.ids.iter().filter(|&&v| p.vars[v].kind == VarKind::Global).count() > 16 { return None; }
+    if candidates.ids.iter().filter(|&&v| p.vars[v].kind == VarKind::Global).count() > 16 {
+        return None;
+    }
     let mut changed = false;
     for v in 0..q.vars.len() {
-        if !candidates.ids.contains(&v) { continue; }
+        if !candidates.ids.contains(&v) {
+            continue;
+        }
         let var = &q.vars[v];
-        if var.kind != VarKind::Global || var.volatile || var.by_ref || !matches!(var.ty, Ty::Int(..) | Ty::Bool) { continue; }
+        if var.kind != VarKind::Global || var.volatile || var.by_ref || !matches!(var.ty, Ty::Int(..) | Ty::Bool) {
+            continue;
+        }
         let mut trial = q.clone();
         let vars = trial.vars.clone();
         let mut removed = false;
@@ -4699,7 +5182,9 @@ pub fn without_dead_updates(p: &Program, tgt: &crate::codegen::Target) -> Option
                 !drop
             });
         }
-        if !removed { continue; }
+        if !removed {
+            continue;
+        }
         let mut used = false;
         for (_, body) in all_bodies(&mut trial) {
             let f = scan(body);
@@ -4773,7 +5258,8 @@ fn share_results(p: &mut Program) -> bool {
             continue;
         }
         let var = &p.vars[rv];
-        if var.kind != VarKind::Result || var.owner != Some(fi) || var.by_ref || var.volatile || !matches!(var.ty, Ty::Int(w, _) if w >= 16) {
+        if var.kind != VarKind::Result || var.owner != Some(fi) || var.by_ref || var.volatile || !matches!(var.ty, Ty::Int(w, _) if w >= 16)
+        {
             continue;
         }
         // The body ends with the statement, then the routine's own closing `Return`.
@@ -4783,12 +5269,25 @@ fn share_results(p: &mut Program) -> bool {
         let St::Assign(pl, ex) = &last.st else { continue };
         let ExK::Call(g, _) = &ex.k else { continue };
         let g = *g;
-        if !(matches!(pl.base, Base::Var(v) if v == rv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none() && pl.dbit.is_none() && pl.ty == var.ty) {
+        if !(matches!(pl.base, Base::Var(v) if v == rv)
+            && pl.off == 0
+            && pl.bit.is_none()
+            && pl.idx.is_none()
+            && pl.dbit.is_none()
+            && pl.ty == var.ty)
+        {
             continue;
         }
         let Some(gv) = p.funcs[g].result else { continue };
         let gvar = &p.vars[gv];
-        if g == fi || hot.contains(&g) || gvar.kind != VarKind::Result || gvar.owner != Some(g) || gvar.by_ref || gvar.volatile || gvar.ty != var.ty {
+        if g == fi
+            || hot.contains(&g)
+            || gvar.kind != VarKind::Result
+            || gvar.owner != Some(g)
+            || gvar.by_ref
+            || gvar.volatile
+            || gvar.ty != var.ty
+        {
             continue;
         }
         if reach(g).contains(&g) || reach(g).contains(&fi) {
@@ -4812,9 +5311,10 @@ fn share_results(p: &mut Program) -> bool {
             }
             fn ex(&mut self, e: &Ex) {
                 if let ExK::Addr(p) = &e.k
-                    && matches!(p.base, Base::Var(v) | Base::Ptr(v) if v == self.rv) {
-                        self.bad = true;
-                    }
+                    && matches!(p.base, Base::Var(v) | Base::Ptr(v) if v == self.rv)
+                {
+                    self.bad = true;
+                }
             }
             fn stmt(&mut self, s: &S) {
                 match &s.st {
@@ -4836,9 +5336,14 @@ fn share_results(p: &mut Program) -> bool {
         let mut clears = 0;
         for s in &body[..k] {
             if let St::Clear(c) = &s.st
-                && matches!(c.base, Base::Var(v) if v == rv) && c.off == 0 && c.idx.is_none() && c.bit.is_none() && c.dbit.is_none() {
-                    clears += 1;
-                }
+                && matches!(c.base, Base::Var(v) if v == rv)
+                && c.off == 0
+                && c.idx.is_none()
+                && c.bit.is_none()
+                && c.dbit.is_none()
+            {
+                clears += 1;
+            }
         }
         // `places` counts the clears, the final target, and nothing else.
         if u.bad || u.ret || u.places != clears + 1 {
@@ -4859,9 +5364,10 @@ fn share_results(p: &mut Program) -> bool {
         }
         let mut rename = |e: &mut Ex| {
             if let ExK::Load(pl) = &mut e.k
-                && matches!(pl.base, Base::Var(v) if v == rv) {
-                    pl.base = Base::Var(gv);
-                }
+                && matches!(pl.base, Base::Var(v) if v == rv)
+            {
+                pl.base = Base::Var(gv);
+            }
         };
         for f in p.funcs.iter_mut() {
             m_block(&mut f.body, &mut rename);
@@ -4909,7 +5415,14 @@ fn coalesce_results(p: &mut Program) -> bool {
         asm_lines.extend(refs.into_iter().cloned());
     }
     let named = |asm: &str| asm_lines.iter().any(|l| l.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|t| t == asm));
-    let whole = |pl: &Place, v: VarId, ty: &Ty| matches!(pl.base, Base::Var(x) if x == v) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none() && pl.dbit.is_none() && pl.ty == *ty;
+    let whole = |pl: &Place, v: VarId, ty: &Ty| {
+        matches!(pl.base, Base::Var(x) if x == v)
+            && pl.off == 0
+            && pl.bit.is_none()
+            && pl.idx.is_none()
+            && pl.dbit.is_none()
+            && pl.ty == *ty
+    };
     struct Uses {
         v: VarId,
         loads: usize,
@@ -4934,7 +5447,11 @@ fn coalesce_results(p: &mut Program) -> bool {
             match &s.st {
                 St::Return | St::Goto(_) | St::GoSub(_) | St::SubRet | St::Label(_) => self.jump = true,
                 St::Save { items, .. } if items.contains(&SaveIt::Var(self.v)) => self.bad = true,
-                St::StrSet { parts, .. } if parts.iter().any(|q| matches!(q, StrSrc::Ram(pl) if matches!(pl.base, Base::Var(x) if x == self.v))) => self.bad = true,
+                St::StrSet { parts, .. }
+                    if parts.iter().any(|q| matches!(q, StrSrc::Ram(pl) if matches!(pl.base, Base::Var(x) if x == self.v))) =>
+                {
+                    self.bad = true
+                }
                 St::Copy { src, .. } if matches!(src.base, Base::Var(x) if x == self.v) => self.bad = true,
                 _ => {}
             }
@@ -4949,7 +5466,13 @@ fn coalesce_results(p: &mut Program) -> bool {
         }
         let Some(rv) = p.funcs[fi].result else { continue };
         let rvar = &p.vars[rv];
-        if rvar.kind != VarKind::Result || rvar.owner != Some(fi) || rvar.by_ref || rvar.volatile || rvar.init.is_some() || !matches!(rvar.ty, Ty::Int(..)) {
+        if rvar.kind != VarKind::Result
+            || rvar.owner != Some(fi)
+            || rvar.by_ref
+            || rvar.volatile
+            || rvar.init.is_some()
+            || !matches!(rvar.ty, Ty::Int(..))
+        {
             continue;
         }
         let rty = rvar.ty.clone();
@@ -5089,10 +5612,11 @@ fn share_counters(p: &mut Program) -> bool {
                 _ => None,
             };
             if let Some(vp) = target
-                && let St::Count { counter, .. } = &mut blk[i].st {
-                    *counter = vp;
-                    changed = true;
-                }
+                && let St::Count { counter, .. } = &mut blk[i].st
+            {
+                *counter = vp;
+                changed = true;
+            }
         }
         changed
     }
@@ -5154,12 +5678,19 @@ fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
             // `continue` of a C `for` is a jump to the label before the step).
             St::Continue => in_loop,
             St::Label(_) | St::GoSub(_) | St::SubRet | St::Asm(_) | St::Save { .. } => false,
-            St::While(..) | St::Repeat(..) | St::For { .. } | St::Count { .. } => sub_blocks_of(&s.st).into_iter().all(|x| jumps_ok(x, lab, true)),
+            St::While(..) | St::Repeat(..) | St::For { .. } | St::Count { .. } => {
+                sub_blocks_of(&s.st).into_iter().all(|x| jumps_ok(x, lab, true))
+            }
             _ => sub_blocks_of(&s.st).into_iter().all(|x| jumps_ok(x, lab, in_loop)),
         })
     }
     fn gotos(b: &[S], lab: crate::ir::LabelId) -> usize {
-        b.iter().map(|s| usize::from(matches!(s.st, St::Goto(l) if l == lab)) + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, lab)).sum::<usize>()).sum()
+        b.iter()
+            .map(|s| {
+                usize::from(matches!(s.st, St::Goto(l) if l == lab))
+                    + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, lab)).sum::<usize>()
+            })
+            .sum()
     }
     fn to_continue(b: &mut [S], lab: crate::ir::LabelId) {
         for s in b.iter_mut() {
@@ -5177,7 +5708,13 @@ fn recover_in(body: &mut Vec<S>, v: VarId, vars: &[Var], root: &[S]) -> bool {
         let ExK::Cmp(kind, a, b) = &cond.k else { return None };
         let ExK::Load(cp) = &a.k else { return None };
         let (w, sg) = (a.w, a.signed);
-        if whole_var(vp, vars) != Some(v) || whole_var(cp, vars) != Some(v) || vp.width() != w || vp.signed() != sg || from.w != w || from.touches(v, true) {
+        if whole_var(vp, vars) != Some(v)
+            || whole_var(cp, vars) != Some(v)
+            || vp.width() != w
+            || vp.signed() != sg
+            || from.w != w
+            || from.touches(v, true)
+        {
             return None;
         }
         let c = b.as_const().filter(|_| b.w == w && b.signed == sg)?;
@@ -5261,7 +5798,8 @@ fn sink_steps(p: &mut Program) -> bool {
                 for b in blocks_mut(&mut head.st) {
                     b.clear();
                 }
-                usize::from(crate::ir::mentions(std::slice::from_ref(&head), t)) + sub_blocks_of(&s.st).into_iter().map(|b| count(b, t)).sum::<usize>()
+                usize::from(crate::ir::mentions(std::slice::from_ref(&head), t))
+                    + sub_blocks_of(&s.st).into_iter().map(|b| count(b, t)).sum::<usize>()
             })
             .sum()
     }
@@ -5274,7 +5812,8 @@ fn sink_steps(p: &mut Program) -> bool {
                 let ExK::Bin(op @ (BinKind::Add | BinKind::Sub), a, k) = &e.k else { return None };
                 let ExK::Load(ap) = &a.k else { return None };
                 let k = k.as_const()?;
-                (whole_var(ap, vars) == Some(v) && u32::from(e.w) == vars[v].bytes * 8).then(|| (v, if *op == BinKind::Add { k } else { k.wrapping_neg() }))
+                (whole_var(ap, vars) == Some(v) && u32::from(e.w) == vars[v].bytes * 8)
+                    .then(|| (v, if *op == BinKind::Add { k } else { k.wrapping_neg() }))
             }
             _ => None,
         }
@@ -5366,7 +5905,9 @@ fn sink_steps(p: &mut Program) -> bool {
                 St::Assign(dst, e) => place(dst) && reads(e),
                 St::Call(_, args) => calls && args.iter().all(|(d, e)| place(d) && reads(e)),
                 St::FlashSeekAt(e) => reads(e),
-                St::If(arms, other) => arms.iter().all(|(c, b)| reads(c) && b.iter().all(|s| passes(s, t, calls))) && other.iter().all(|s| passes(s, t, calls)),
+                St::If(arms, other) => {
+                    arms.iter().all(|(c, b)| reads(c) && b.iter().all(|s| passes(s, t, calls))) && other.iter().all(|s| passes(s, t, calls))
+                }
                 _ => false,
             }
         }
@@ -5450,7 +5991,12 @@ fn free_loop_ends(p: &mut Program) {
             })
         }
         fn gotos(b: &[S], l: crate::ir::LabelId) -> usize {
-            b.iter().map(|s| usize::from(matches!(s.st, St::Goto(x) | St::GoSub(x) if x == l)) + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, l)).sum::<usize>()).sum()
+            b.iter()
+                .map(|s| {
+                    usize::from(matches!(s.st, St::Goto(x) | St::GoSub(x) if x == l))
+                        + sub_blocks_of(&s.st).into_iter().map(|x| gotos(x, l)).sum::<usize>()
+                })
+                .sum()
         }
         let mut here = Vec::new();
         labels(inner, &mut here) || here.into_iter().any(|l| gotos(root, l) != gotos(inner, l))
@@ -5504,10 +6050,16 @@ fn free_loop_ends(p: &mut Program) {
         let mut ok = HashSet::new();
         for (v, var) in vars.iter().enumerate() {
             // A routine's result is read by its callers (a parameter can be one, `coalesce_results`).
-            if var.volatile || var.by_ref || !named[v][bi] || !matches!(var.kind, VarKind::Global | VarKind::Local | VarKind::Param) || results.contains(&v) {
+            if var.volatile
+                || var.by_ref
+                || !named[v][bi]
+                || !matches!(var.kind, VarKind::Global | VarKind::Local | VarKind::Param)
+                || results.contains(&v)
+            {
                 continue;
             }
-            if var.kind == VarKind::Global && (named[v].iter().filter(|x| **x).count() != 1 || seen.as_ref().is_none_or(|s| s.contains(&v))) {
+            if var.kind == VarKind::Global && (named[v].iter().filter(|x| **x).count() != 1 || seen.as_ref().is_none_or(|s| s.contains(&v)))
+            {
                 continue;
             }
             // Loops from C: `while` forms of counted loops over `v`; kept as `For` only when that frees `v`.
@@ -5568,7 +6120,16 @@ fn const_result_calls(p: &mut Program) -> bool {
         let mut ok = !f.body.is_empty();
         for s in &f.body {
             match &s.st {
-                St::Assign(pl, e) if matches!(pl.base, Base::Var(v) if v == r) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none() && pl.dbit.is_none() && pl.width() == e.w && e.as_const().is_some() && !p.vars[r].volatile => {
+                St::Assign(pl, e)
+                    if matches!(pl.base, Base::Var(v) if v == r)
+                        && pl.off == 0
+                        && pl.bit.is_none()
+                        && pl.idx.is_none()
+                        && pl.dbit.is_none()
+                        && pl.width() == e.w
+                        && e.as_const().is_some()
+                        && !p.vars[r].volatile =>
+                {
                     last = Some((e.as_const().unwrap(), e.w));
                 }
                 _ => {
@@ -5621,10 +6182,9 @@ impl Visit for Shape {
     fn stmt(&mut self, s: &S) {
         match &s.st {
             St::Save { .. } => self.save = true,
-            St::Label(l) | St::Goto(l) | St::GoSub(l)
-                if !self.labels.contains(l) => {
-                    self.labels.push(*l);
-                }
+            St::Label(l) | St::Goto(l) | St::GoSub(l) if !self.labels.contains(l) => {
+                self.labels.push(*l);
+            }
             _ => {}
         }
     }
@@ -5664,7 +6224,13 @@ fn stmt_places(b: &mut [S], g: &mut dyn FnMut(&mut Place), lab: &mut dyn FnMut(&
     }
     for s in b {
         match &mut s.st {
-            St::Assign(p, _) | St::Add(p, _) | St::SetBit(p, _) | St::ToggleBit(p) | St::Clear(p) | St::ClearMem(p, _) | St::Direction { place: p, .. } => g(p),
+            St::Assign(p, _)
+            | St::Add(p, _)
+            | St::SetBit(p, _)
+            | St::ToggleBit(p)
+            | St::Clear(p)
+            | St::ClearMem(p, _)
+            | St::Direction { place: p, .. } => g(p),
             St::Copy { dst, src, .. } => {
                 g(dst);
                 g(src);
@@ -5719,7 +6285,11 @@ fn each_call(b: &mut [S], g: &mut CallVisitor<'_>) {
                     }
                     blocks(other, g);
                 }
-                St::While(_, blk) | St::Repeat(blk, _) | St::For { body: blk, .. } | St::Count { body: blk, .. } | St::Save { body: blk, .. } => blocks(blk, g),
+                St::While(_, blk)
+                | St::Repeat(blk, _)
+                | St::For { body: blk, .. }
+                | St::Count { body: blk, .. }
+                | St::Save { body: blk, .. } => blocks(blk, g),
                 _ => {}
             }
         }
@@ -5739,7 +6309,8 @@ fn site_key(args: &[(Place, Ex)], spec: &[(VarId, u32)], mask: u32) -> Vec<(usiz
         if mask >> i & 1 == 0 {
             continue;
         }
-        let arg = args.iter().find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == *pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none());
+        let arg =
+            args.iter().find(|(pl, _)| matches!(pl.base, Base::Var(v) if v == *pv) && pl.off == 0 && pl.bit.is_none() && pl.idx.is_none());
         if let Some((_, e)) = arg
             && let Some(k) = e.as_const()
             && e.w as u32 == bytes * 8
@@ -5779,14 +6350,28 @@ fn specialize_func(p: &mut Program, f: FuncId, mask: u32, tried: Option<&mut Has
     let mut shape = Shape::default();
     w_block(&mut shape, &p.funcs[f].body);
     let func = &p.funcs[f];
-    if func.reg || func.no_inline || fa.asm || fa.save_func || ctx.saved.contains(&f) || shape.save || p.isrs.iter().any(|(i, _)| *i == f) || ctx.other.contains(&f) {
+    if func.reg
+        || func.no_inline
+        || fa.asm
+        || fa.save_func
+        || ctx.saved.contains(&f)
+        || shape.save
+        || p.isrs.iter().any(|(i, _)| *i == f)
+        || ctx.other.contains(&f)
+    {
         return false;
     }
     // Parameters whose value a copy can fix: read-only ByVal scalars.
     let mut spec: Vec<(VarId, u32)> = Vec::new();
     for &pv in &func.params {
         let var = &p.vars[pv];
-        if var.kind == VarKind::Param && !var.by_ref && var.bytes <= 4 && !all.addr.contains(&pv) && !fa.written.contains(&pv) && func.result != Some(pv) {
+        if var.kind == VarKind::Param
+            && !var.by_ref
+            && var.bytes <= 4
+            && !all.addr.contains(&pv)
+            && !fa.written.contains(&pv)
+            && func.result != Some(pv)
+        {
             spec.push((pv, var.bytes));
         }
     }
@@ -5903,13 +6488,31 @@ fn specialize_func(p: &mut Program, f: FuncId, mask: u32, tried: Option<&mut Has
         // Places inside the index expressions of statement places were visited by m_block (as expressions);
         // the index of a place that is itself rewritten above needs nothing more.
         let mapped = |v: VarId| *vmap.get(&v).unwrap_or(&v);
-        p.funcs.push(Func { asm: format!("{}_S{nf}", old.asm), name: format!("{}_S{nf}", old.name), params: old.params.iter().map(|&v| mapped(v)).collect(), result: old.result.map(mapped), body, span: old.span, reg: false, no_inline: old.no_inline });
+        p.funcs.push(Func {
+            asm: format!("{}_S{nf}", old.asm),
+            name: format!("{}_S{nf}", old.name),
+            params: old.params.iter().map(|&v| mapped(v)).collect(),
+            result: old.result.map(mapped),
+            body,
+            span: old.span,
+            reg: false,
+            no_inline: old.no_inline,
+        });
         // The copy must not name any object of the original's frame: a place the walkers above did not know about
         // would leave both routines sharing storage. Give the copy up (and every copy made so far) when one does.
         let mut seen = Facts::default();
         w_block(&mut seen, &p.funcs[nf].body);
         let stale = |v: &VarId| vmap.contains_key(v);
-        if seen.read.iter().chain(&seen.written).chain(&seen.raw).chain(&seen.addr).chain(&seen.ptr_stmt).chain(&seen.ptr_written).any(stale) {
+        if seen
+            .read
+            .iter()
+            .chain(&seen.written)
+            .chain(&seen.raw)
+            .chain(&seen.addr)
+            .chain(&seen.ptr_stmt)
+            .chain(&seen.ptr_written)
+            .any(stale)
+        {
             p.funcs.truncate(first_copy);
             p.vars.truncate(first_var);
             p.label_names.truncate(first_label);
@@ -6121,7 +6724,15 @@ struct Trials<B> {
 /// trials of the next routines are built together with the last ones of this one. A routine is decided as soon as all
 /// its trials are built; when a copy is kept, the program has changed, so the trials made after it are thrown away
 /// (and not counted) and made again. The decisions, and the builds counted, are those of one routine at a time.
-fn specialize_greedy<B: Send>(start: Program, start_w: u32, start_b: B, size: &Size<B>, builds: &mut u32, max_builds: u32, debug: bool) -> (u32, Program, B) {
+fn specialize_greedy<B: Send>(
+    start: Program,
+    start_w: u32,
+    start_b: B,
+    size: &Size<B>,
+    builds: &mut u32,
+    max_builds: u32,
+    debug: bool,
+) -> (u32, Program, B) {
     let mut cur = start;
     let mut cur_w = start_w;
     let mut cur_b = start_b;
@@ -6147,7 +6758,8 @@ fn specialize_greedy<B: Send>(start: Program, start_w: u32, start_b: B, size: &S
                     made_to += 1;
                 }
                 // The first trials not built yet, in order.
-                let wave: Vec<usize> = waiting.iter().enumerate().flat_map(|(g, t)| std::iter::repeat_n(g, t.made.len() - t.built.len())).take(jobs).collect();
+                let wave: Vec<usize> =
+                    waiting.iter().enumerate().flat_map(|(g, t)| std::iter::repeat_n(g, t.made.len() - t.built.len())).take(jobs).collect();
                 if !wave.is_empty() {
                     let got = {
                         let mut at: Vec<usize> = waiting.iter().map(|t| t.built.len()).collect();
@@ -6384,7 +6996,17 @@ fn whole_ptr(e: &Ex, vars: &[Var]) -> Option<VarId> {
         _ => return None,
     };
     match pl.base {
-        Base::Var(v) if pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() == bits && matches!(bits, 16 | 24) && vars[v].bytes * 8 == bits as u32 => Some(v),
+        Base::Var(v)
+            if pl.idx.is_none()
+                && pl.bit.is_none()
+                && pl.dbit.is_none()
+                && pl.off == 0
+                && pl.width() == bits
+                && matches!(bits, 16 | 24)
+                && vars[v].bytes * 8 == bits as u32 =>
+        {
+            Some(v)
+        }
         _ => None,
     }
 }
@@ -6424,8 +7046,10 @@ fn reread_block(blk: &mut Vec<S>, vars: &[Var], tracked: &dyn Fn(VarId) -> bool)
             St::Assign(pl, e) => {
                 let has_call = e.has_call() || pl.sel().any(|x| x.has_call());
                 if let Base::Var(d) = pl.base {
-                    let whole = pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() as u32 == vars[d].bytes * 8;
-                    let copy = if whole { whole_ptr(e, vars).filter(|&s| s != d && tracked(s) && vars[s].bytes == vars[d].bytes) } else { None };
+                    let whole =
+                        pl.idx.is_none() && pl.bit.is_none() && pl.dbit.is_none() && pl.off == 0 && pl.width() as u32 == vars[d].bytes * 8;
+                    let copy =
+                        if whole { whole_ptr(e, vars).filter(|&s| s != d && tracked(s) && vars[s].bytes == vars[d].bytes) } else { None };
                     let key = copy.map(|s| k.key(s));
                     k.written(d);
                     if let (Some(key), true) = (key, tracked(d)) {
@@ -6461,7 +7085,8 @@ fn reread_block(blk: &mut Vec<S>, vars: &[Var], tracked: &dyn Fn(VarId) -> bool)
                                     St::Assign(pl, _) => (pl.clone(), ()),
                                     _ => unreachable!(),
                                 };
-                                let from = Place { base: Base::Var(rb), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, load.signed) };
+                                let from =
+                                    Place { base: Base::Var(rb), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, load.signed) };
                                 blk[i + 1].st = St::Assign(pl, Ex::new(ExK::Load(from), 8, load.signed));
                                 blk.remove(i);
                                 k.written(b);
@@ -6543,7 +7168,8 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
                 && let Some(v) = whole_var(var, self.vars)
             {
                 let k = |e: &Ex| e.as_const().map(|c| as_i64(c, e.w, e.signed));
-                let fits = matches!((k(from), k(limit)), (Some(f), Some(l)) if f >= 0 && l >= 0 && *step >= 1 && l + *step <= 255 && f <= 255);
+                let fits =
+                    matches!((k(from), k(limit)), (Some(f), Some(l)) if f >= 0 && l >= 0 && *step >= 1 && l + *step <= 255 && f <= 255);
                 if fits {
                     *self.heads.entry(v).or_default() += 1;
                     self.ok.entry(v).or_insert(true);
@@ -6573,7 +7199,9 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
                     St::Add(dp, k) if whole_var(dp, self.vars) == Some(v) => Some(i64::from(*k)),
                     St::Assign(dp, de) if whole_var(dp, self.vars) == Some(v) => match &de.k {
                         ExK::Bin(BinKind::Add, l, r) => [(l, r), (r, l)].iter().find_map(|(x, y)| match (&x.k, y.as_const()) {
-                            (ExK::Load(q), Some(st)) if whole_var(q, self.vars) == Some(v) && x.w == de.w => Some(as_i64(st, y.w, y.signed)),
+                            (ExK::Load(q), Some(st)) if whole_var(q, self.vars) == Some(v) && x.w == de.w => {
+                                Some(as_i64(st, y.w, y.signed))
+                            }
                             _ => None,
                         }),
                         _ => None,
@@ -6678,7 +7306,11 @@ pub fn narrow_loop_counters(p: &mut Program) -> bool {
                     (None, Some(st)) => {
                         let mut inner = dp.clone();
                         inner.ty = Ty::Int(8, false);
-                        Some(Ex::new(ExK::Bin(BinKind::Add, Box::new(Ex::new(ExK::Load(inner), 8, false)), Box::new(Ex::konst(st, 8, false))), 8, false))
+                        Some(Ex::new(
+                            ExK::Bin(BinKind::Add, Box::new(Ex::new(ExK::Load(inner), 8, false)), Box::new(Ex::konst(st, 8, false))),
+                            8,
+                            false,
+                        ))
                     }
                     _ => None,
                 };
@@ -6748,11 +7380,21 @@ pub fn narrow_scaled_indexes(p: &mut Program) {
             let Some(v) = whole_var(var, vars) else { continue };
             let k = |e: &Ex| e.as_const().map(|c| as_i64(c, e.w, e.signed));
             let (Some(f), Some(hi)) = (k(from), k(limit)) else { continue };
-            if vars[v].bytes != 1 || vars[v].volatile || addr.contains(&v) || *step < 1 || f < 0 || f > hi || hi > 255 || writes_var(body, v) {
+            if vars[v].bytes != 1
+                || vars[v].volatile
+                || addr.contains(&v)
+                || *step < 1
+                || f < 0
+                || f > hi
+                || hi > 255
+                || writes_var(body, v)
+            {
                 continue;
             }
             let byte_of = |x: &Ex| match &x.k {
-                ExK::Conv(i) if i.w == 8 && !i.signed && matches!(&i.k, ExK::Load(pl) if whole_var(pl, vars) == Some(v)) => Some((**i).clone()),
+                ExK::Conv(i) if i.w == 8 && !i.signed && matches!(&i.k, ExK::Load(pl) if whole_var(pl, vars) == Some(v)) => {
+                    Some((**i).clone())
+                }
                 _ => None,
             };
             m_block(body, &mut |e: &mut Ex| {
@@ -6775,7 +7417,9 @@ pub fn narrow_scaled_indexes(p: &mut Program) {
                     return;
                 }
                 let inner = match op {
-                    BinKind::Shl => Ex::new(ExK::Bin(BinKind::Shl, Box::new(x), Box::new(Ex::konst(m.trailing_zeros(), 8, false))), 8, false),
+                    BinKind::Shl => {
+                        Ex::new(ExK::Bin(BinKind::Shl, Box::new(x), Box::new(Ex::konst(m.trailing_zeros(), 8, false))), 8, false)
+                    }
                     _ => Ex::new(ExK::Bin(BinKind::Mul, Box::new(x), Box::new(Ex::konst(m as u32, 8, false))), 8, false),
                 };
                 *e = Ex::new(ExK::Conv(Box::new(inner)), e.w, e.signed);
@@ -6827,12 +7471,23 @@ pub fn split_narrow_shifts(p: &mut Program) {
         let ExK::Bin(BinKind::Shr, a, k) = &x.k else { return };
         let ExK::Load(pl) = &a.k else { return };
         let Some(k @ 4..=7) = k.as_const() else { return };
-        if e.w != 8 || x.w != 16 || a.w != 16 || pl.idx.is_some() || pl.bit.is_some() || pl.dbit.is_some() || !matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref) {
+        if e.w != 8
+            || x.w != 16
+            || a.w != 16
+            || pl.idx.is_some()
+            || pl.bit.is_some()
+            || pl.dbit.is_some()
+            || !matches!(pl.base, Base::Var(v) if !vars[v].volatile && !vars[v].by_ref)
+        {
             return;
         }
         let byte = |n: u32| Ex::new(ExK::Load(Place { off: pl.off + n, ty: Ty::Int(8, false), ..pl.clone() }), 8, false);
         let shift = |op, x: Ex, n: u32| Ex::new(ExK::Bin(op, Box::new(x), Box::new(Ex::konst(n, 8, false))), 8, false);
-        let or = Ex::new(ExK::Bin(BinKind::Or, Box::new(shift(BinKind::Shr, byte(0), k)), Box::new(shift(BinKind::Shl, byte(1), 8 - k))), 8, false);
+        let or = Ex::new(
+            ExK::Bin(BinKind::Or, Box::new(shift(BinKind::Shr, byte(0), k)), Box::new(shift(BinKind::Shl, byte(1), 8 - k))),
+            8,
+            false,
+        );
         *e = if e.signed { Ex::new(ExK::Conv(Box::new(or)), 8, true) } else { or };
     };
     for (_, body) in all_bodies(p) {
@@ -6894,7 +7549,13 @@ fn narrow_addresses(p: &mut Program) {
 /// start-up. A literal nothing reads any more loses its copy. Each one's only write must be its start-up `StrSet` at the
 /// top level of the main program.
 fn pool_literals(p: &mut Program) {
-    let lits: HashSet<VarId> = p.vars.iter().enumerate().filter(|(_, v)| v.kind == VarKind::Hidden && v.name == "(string literal)" && v.owner.is_none()).map(|(i, _)| i).collect();
+    let lits: HashSet<VarId> = p
+        .vars
+        .iter()
+        .enumerate()
+        .filter(|(_, v)| v.kind == VarKind::Hidden && v.name == "(string literal)" && v.owner.is_none())
+        .map(|(i, _)| i)
+        .collect();
     if lits.is_empty() {
         return;
     }
@@ -6938,7 +7599,21 @@ fn pool_literals(p: &mut Program) {
         let total = data.len() as u32;
         let ty = Ty::Array(Box::new(Ty::Int(8, false)), total);
         let pool = p.vars.len();
-        p.vars.push(Var { asm: "__STRLITS".into(), name: "(string literals)".into(), ty: ty.clone(), bytes: total, kind: VarKind::Hidden, owner: None, init: None, by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None });
+        p.vars.push(Var {
+            asm: "__STRLITS".into(),
+            name: "(string literals)".into(),
+            ty: ty.clone(),
+            bytes: total,
+            kind: VarKind::Hidden,
+            owner: None,
+            init: None,
+            by_ref: false,
+            volatile: false,
+            persistent: false,
+            even: false,
+            static_in: None,
+            ctype: None,
+        });
         let f = p.flash.len();
         p.flash.push(FlashObj { asm: "__STRLITS_F".into(), bytes: data, alias: None, relocs: Vec::new(), held: Vec::new(), packed: false });
         let first = used[0].0;
@@ -7011,21 +7686,72 @@ mod local_storage_tests {
     fn place(v: VarId) -> Place {
         Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: WORD }
     }
-    fn stmt(st: St) -> S { S { st, span: Default::default() } }
-    fn load(v: VarId) -> Ex { Ex::new(ExK::Load(place(v)), 16, false) }
-    fn assign(v: VarId, e: Ex) -> S { stmt(St::Assign(place(v), e)) }
+    fn stmt(st: St) -> S {
+        S { st, span: Default::default() }
+    }
+    fn load(v: VarId) -> Ex {
+        Ex::new(ExK::Load(place(v)), 16, false)
+    }
+    fn assign(v: VarId, e: Ex) -> S {
+        stmt(St::Assign(place(v), e))
+    }
     fn fixture() -> Program {
-        let func = Func { asm: "F".into(), name: "F".into(), params: vec![], result: Some(2),
-            body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)),
-                assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
-            span: Default::default(), reg: false, no_inline: true };
-        Program { exported: Default::default(), reserved: Vec::new(), has_int24: false, odd_elems: false, core_pointers: false, flash_small: false, narrowed: Vec::new(), flash_pool: false, seek_sum: false, structs: Default::default(),
-            vars: (0..3).map(|i| Var { asm: format!("V{i}"), name: format!("v{i}"), ty: WORD, bytes: 2,
-                kind: if i == 2 { VarKind::Result } else { VarKind::Local }, owner: Some(0), init: None,
-                by_ref: false, volatile: false, persistent: false, even: false, static_in: None, ctype: None }).collect(),
-            funcs: vec![func.clone()], flash: vec![], fixed: vec![], powerup: false, main: Func { body: vec![], ..func }, label_names: vec![],
-            device: String::new(), clock_mhz: 64.0, config: vec![], edata: vec![], isrs: vec![], ivt: vec![], n_saves: 0,
-            isr_shadow: true, isr_callees: false, fetch_nop: true, speed: false }
+        let func = Func {
+            asm: "F".into(),
+            name: "F".into(),
+            params: vec![],
+            result: Some(2),
+            body: vec![assign(0, Ex::konst(7, 16, false)), assign(2, load(0)), assign(1, Ex::konst(9, 16, false)), assign(2, load(1))],
+            span: Default::default(),
+            reg: false,
+            no_inline: true,
+        };
+        Program {
+            exported: Default::default(),
+            reserved: Vec::new(),
+            has_int24: false,
+            odd_elems: false,
+            core_pointers: false,
+            flash_small: false,
+            narrowed: Vec::new(),
+            flash_pool: false,
+            seek_sum: false,
+            structs: Default::default(),
+            vars: (0..3)
+                .map(|i| Var {
+                    asm: format!("V{i}"),
+                    name: format!("v{i}"),
+                    ty: WORD,
+                    bytes: 2,
+                    kind: if i == 2 { VarKind::Result } else { VarKind::Local },
+                    owner: Some(0),
+                    init: None,
+                    by_ref: false,
+                    volatile: false,
+                    persistent: false,
+                    even: false,
+                    static_in: None,
+                    ctype: None,
+                })
+                .collect(),
+            funcs: vec![func.clone()],
+            flash: vec![],
+            fixed: vec![],
+            powerup: false,
+            main: Func { body: vec![], ..func },
+            label_names: vec![],
+            device: String::new(),
+            clock_mhz: 64.0,
+            config: vec![],
+            edata: vec![],
+            isrs: vec![],
+            ivt: vec![],
+            n_saves: 0,
+            isr_shadow: true,
+            isr_callees: false,
+            fetch_nop: true,
+            speed: false,
+        }
     }
     #[test]
     fn separate_phases_reuse_storage_and_drop_only_the_replaced_entry_clear() {
@@ -7048,10 +7774,25 @@ mod local_storage_tests {
     #[test]
     fn a_copied_parameter_that_is_a_pointer_keeps_its_accesses() {
         // `b = base; *b = 7;` with `base` a parameter: the copy goes and the access through `b` goes through `base`
-        let tgt = crate::codegen::Target { ram: vec![(0x100, 0x400)], access: (0, 0x60),
-            access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false, ipen: None,
-            prog_bytes: 0, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt: true, keep_vars: false,
-            debug_files: vec![], pic16: None, dspic: None };
+        let tgt = crate::codegen::Target {
+            ram: vec![(0x100, 0x400)],
+            access: (0, 0x60),
+            access_sfr: (0xf60, 0x1000),
+            sfr: Default::default(),
+            hw_context: false,
+            ipen: None,
+            prog_bytes: 0,
+            data_top: 0x1000,
+            hw_stack: 31,
+            soft_stack: None,
+            linked_modules: false,
+            stkovf: None,
+            opt: true,
+            keep_vars: false,
+            debug_files: vec![],
+            pic16: None,
+            dspic: None,
+        };
         let mut p = fixture();
         p.vars[0].kind = VarKind::Param;
         let mut through = place(1);
@@ -7065,10 +7806,25 @@ mod local_storage_tests {
     }
     #[test]
     fn absolute_reads_outside_the_routine_prevent_local_reuse() {
-        let tgt = crate::codegen::Target { ram: vec![(0x100, 0x400)], access: (0, 0x60),
-            access_sfr: (0xf60, 0x1000), sfr: Default::default(), hw_context: false, ipen: None,
-            prog_bytes: 0, data_top: 0x1000, hw_stack: 31, soft_stack: None, linked_modules: false, stkovf: None, opt: true, keep_vars: false,
-            debug_files: vec![], pic16: None, dspic: None };
+        let tgt = crate::codegen::Target {
+            ram: vec![(0x100, 0x400)],
+            access: (0, 0x60),
+            access_sfr: (0xf60, 0x1000),
+            sfr: Default::default(),
+            hw_context: false,
+            ipen: None,
+            prog_bytes: 0,
+            data_top: 0x1000,
+            hw_stack: 31,
+            soft_stack: None,
+            linked_modules: false,
+            stkovf: None,
+            opt: true,
+            keep_vars: false,
+            debug_files: vec![],
+            pic16: None,
+            dspic: None,
+        };
         for (addr, name) in [(0x20, "RAM"), (0xfef, "INDF0")] {
             let mut p = fixture();
             let mut pl = place(0);
@@ -7079,10 +7835,30 @@ mod local_storage_tests {
     }
     #[test]
     fn reset_page_source_proof_covers_aliases_shadow_registers_and_wide_accesses() {
-        let tgt = crate::codegen::Target { ram: vec![(0x20, 0x70)], access: (0x70, 0x80),
-            access_sfr: (0, 0), sfr: [("PCLATH_SHAD".into(), 0x1fe7)].into_iter().collect(), hw_context: false, ipen: None,
-            prog_bytes: 0, data_top: 0x2000, hw_stack: 16, soft_stack: None, linked_modules: false, stkovf: None, opt: true, keep_vars: false,
-            debug_files: vec![], pic16: Some(crate::codegen::Pic16Mem { gpr: vec![(0x20, 0x70)], common: (0x70, 0x80), prog_words: 16384, reserved: Vec::new() }), dspic: None };
+        let tgt = crate::codegen::Target {
+            ram: vec![(0x20, 0x70)],
+            access: (0x70, 0x80),
+            access_sfr: (0, 0),
+            sfr: [("PCLATH_SHAD".into(), 0x1fe7)].into_iter().collect(),
+            hw_context: false,
+            ipen: None,
+            prog_bytes: 0,
+            data_top: 0x2000,
+            hw_stack: 16,
+            soft_stack: None,
+            linked_modules: false,
+            stkovf: None,
+            opt: true,
+            keep_vars: false,
+            debug_files: vec![],
+            pic16: Some(crate::codegen::Pic16Mem {
+                gpr: vec![(0x20, 0x70)],
+                common: (0x70, 0x80),
+                prog_words: 16384,
+                reserved: Vec::new(),
+            }),
+            dspic: None,
+        };
         assert!(preserves_page_zero(&fixture(), &tgt));
         for addr in [0, 1, 2, 10, 0x18a, 0x1fe7] {
             let mut p = fixture();
@@ -7093,21 +7869,27 @@ mod local_storage_tests {
             assert!(!preserves_page_zero(&p, &tgt), "alias {addr:#x}");
         }
         let mut p = fixture();
-        let mut wide = place(0); wide.base = Base::Abs { addr: 9, name: "WIDE".into() };
+        let mut wide = place(0);
+        wide.base = Base::Abs { addr: 9, name: "WIDE".into() };
         p.main.body.push(assign(2, Ex::new(ExK::Load(wide), 16, false)));
         assert!(!preserves_page_zero(&p, &tgt));
         let mut p = fixture();
-        let mut block = place(0); block.ty = crate::types::BYTE; block.base = Base::Abs { addr: 8, name: "RANGE".into() };
+        let mut block = place(0);
+        block.ty = crate::types::BYTE;
+        block.base = Base::Abs { addr: 8, name: "RANGE".into() };
         p.main.body.push(stmt(St::ClearMem(block, 4)));
         assert!(!preserves_page_zero(&p, &tgt));
         let mut p = fixture();
-        let mut ptr = place(0); ptr.base = Base::Ptr(0);
+        let mut ptr = place(0);
+        ptr.base = Base::Ptr(0);
         p.main.body.push(assign(2, Ex::new(ExK::Load(ptr), 16, false)));
         assert!(preserves_page_zero(&p, &tgt), "a pointer to an object");
         p.core_pointers = true;
         assert!(!preserves_page_zero(&p, &tgt), "a pointer that may hold any address");
         let mut p = fixture();
-        let mut port = place(0); port.ty = crate::types::BYTE; port.base = Base::Abs { addr: 12, name: "PORTA".into() };
+        let mut port = place(0);
+        port.ty = crate::types::BYTE;
+        port.base = Base::Abs { addr: 12, name: "PORTA".into() };
         p.main.body.push(assign(2, Ex::new(ExK::Load(port), 8, false)));
         assert!(preserves_page_zero(&p, &tgt));
     }
@@ -7116,8 +7898,10 @@ mod local_storage_tests {
         for case in 0..4 {
             let mut p = fixture();
             let mut callee = p.funcs[0].clone();
-            callee.asm = "G".into(); callee.name = "G".into();
-            callee.result = None; callee.body.clear();
+            callee.asm = "G".into();
+            callee.name = "G".into();
+            callee.result = None;
+            callee.body.clear();
             p.funcs.push(callee);
             // The first value stays live across this call; the second starts after it dies.
             p.funcs[0].body.insert(1, stmt(St::Call(1, vec![])));
@@ -7135,20 +7919,24 @@ mod local_storage_tests {
         for case in 0..9 {
             let mut p = fixture();
             match case {
-                0 => p.funcs[0].body.push(assign(2, load(0))), // a is still live
+                0 => p.funcs[0].body.push(assign(2, load(0))),      // a is still live
                 1 => p.funcs[0].body.insert(2, assign(2, load(1))), // b's initial zero is read
                 2 => p.vars[1].volatile = true,
                 3 => p.vars[1].init = Some(3),
                 4 => p.funcs[0].body.insert(2, stmt(St::Label(0))),
-                5 => { // Taking an address anywhere prevents sharing that local.
+                5 => {
+                    // Taking an address anywhere prevents sharing that local.
                     p.main.body.push(assign(2, Ex::new(ExK::Addr(place(1)), 16, false)));
                 }
-                6 => { // Both values belong to the same loop interval.
+                6 => {
+                    // Both values belong to the same loop interval.
                     let body = std::mem::take(&mut p.funcs[0].body);
                     p.funcs[0].body.push(stmt(St::While(Ex::konst(1, 8, false), body)));
                 }
                 7 => {
-                    if let St::Assign(pl, _) = &mut p.funcs[0].body[2].st { pl.ty = crate::types::BYTE; }
+                    if let St::Assign(pl, _) = &mut p.funcs[0].body[2].st {
+                        pl.ty = crate::types::BYTE;
+                    }
                 }
                 8 => p.funcs[0].body.push(stmt(St::Clear(place(1)))),
                 _ => unreachable!(),

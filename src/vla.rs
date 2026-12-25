@@ -22,8 +22,8 @@
 //! every one taken after it (`vla_gotos`). A jump into the scope of an identifier with a variably modified type, past its
 //! declaration, is not valid C and is refused.
 
-use crate::ctype::Kind;
 use crate::ast::*;
+use crate::ctype::Kind;
 use crate::ctype::*;
 use crate::expr::Val;
 use crate::lower::*;
@@ -33,14 +33,7 @@ use backend::types::Ty;
 use std::collections::HashMap;
 
 fn var_place(v: VarId, w: u8) -> Place {
-    Place {
-        base: Base::Var(v),
-        off: 0,
-        bit: None,
-        idx: None,
-        dbit: None,
-        ty: Ty::Int(w, false),
-    }
+    Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, false) }
 }
 
 fn load(v: VarId, w: u8) -> Ex {
@@ -111,22 +104,8 @@ impl Lower<'_> {
             return p;
         }
         let aty = CTy::Array(Box::new(CTy::Int(8, false, Kind::Std)), Len::Known(self.opts.vla_size));
-        let pool = self.new_var(
-            "C___vla_pool".into(),
-            "__vla_pool",
-            &aty,
-            VarKind::Global,
-            None,
-            true,
-        );
-        let top = self.new_var(
-            "C___vla_top".into(),
-            "__vla_top",
-            &UINT,
-            VarKind::Global,
-            None,
-            true,
-        );
+        let pool = self.new_var("C___vla_pool".into(), "__vla_pool", &aty, VarKind::Global, None, true);
+        let top = self.new_var("C___vla_top".into(), "__vla_top", &UINT, VarKind::Global, None, true);
         self.vla_pool = Some((pool, top));
         (pool, top)
     }
@@ -189,10 +168,7 @@ impl Lower<'_> {
     /// A jump out of every scope from number `depth` of `vla_save` inwards: gives their arrays back by restoring the pool
     /// position of the outermost one that declared any.
     pub(crate) fn vla_release(&mut self, depth: usize) {
-        let first = self
-            .vla_save
-            .get(depth..)
-            .and_then(|s| s.iter().flatten().next().copied());
+        let first = self.vla_save.get(depth..).and_then(|s| s.iter().flatten().next().copied());
         if let (Some(sv), Some((_, top))) = (first, self.vla_pool) {
             self.emit(St::Assign(var_place(top, 16), load16(sv)));
         }
@@ -211,31 +187,16 @@ impl Lower<'_> {
             let mut release = None;
             if let Some(at) = self.vm_labels.get(&g.name) {
                 if !g.live.starts_with(at) {
-                    self.err(
-                        "E-VLA",
-                        g.span,
-                        format!("this goto jumps to '{}', into the scope of a variably modified name", g.name),
-                    );
+                    self.err("E-VLA", g.span, format!("this goto jumps to '{}', into the scope of a variably modified name", g.name));
                 } else if let Some(&first) = g.live[at.len()..].iter().find_map(|n| self.vm_base.get(n))
                     && let Some((pool, top)) = self.vla_pool
                 {
                     let start = Ex::new(
-                        ExK::Addr(Place {
-                            base: Base::Var(pool),
-                            off: 0,
-                            bit: None,
-                            idx: None,
-                            dbit: None,
-                            ty: Ty::Int(8, false),
-                        }),
+                        ExK::Addr(Place { base: Base::Var(pool), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }),
                         16,
                         false,
                     );
-                    let used = Ex::new(
-                        ExK::Bin(BinKind::Sub, Box::new(load16(first)), Box::new(start)),
-                        16,
-                        false,
-                    );
+                    let used = Ex::new(ExK::Bin(BinKind::Sub, Box::new(load16(first)), Box::new(start)), 16, false);
                     release = Some(St::Assign(var_place(top, 16), used));
                 }
             }
@@ -348,19 +309,11 @@ impl Lower<'_> {
         if let Some(esz) = elem.size()
             && esz > size
         {
-            self.err(
-                "E-VLA",
-                span,
-                format!("one element of '{name}' is {esz} bytes, more than the pool of {size} bytes (--vla-size)"),
-            );
+            self.err("E-VLA", span, format!("one element of '{name}' is {esz} bytes, more than the pool of {size} bytes (--vla-size)"));
             return;
         }
         if self.scopes.last().is_some_and(|s| s.contains_key(name)) {
-            self.err(
-                "E-REDECL",
-                span,
-                format!("redeclaration of '{name}' in the same scope"),
-            );
+            self.err("E-REDECL", span, format!("redeclaration of '{name}' in the same scope"));
             return;
         }
         let (pool, top) = self.vla_pool();
@@ -387,18 +340,8 @@ impl Lower<'_> {
         let room = bin(BinKind::Sub, konst(i128::from(size), 16, false), load16(top), 16);
         self.reset_if(gt(load16(bytes), room));
         // the array starts at the first free byte
-        let base = Ex::new(
-            ExK::Addr(Place {
-                base: Base::Var(pool),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(8, false),
-            }),
-            16,
-            false,
-        );
+        let base =
+            Ex::new(ExK::Addr(Place { base: Base::Var(pool), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }), 16, false);
         self.emit(St::Assign(var_place(p, 16), bin(BinKind::Add, base, load16(top), 16)));
         self.emit(St::Assign(var_place(top, 16), bin(BinKind::Add, load16(top), load16(bytes), 16)));
         let number = self.vm_name();
@@ -408,14 +351,7 @@ impl Lower<'_> {
             let i = self.temp(16, false);
             self.span = span;
             self.emit(St::Assign(var_place(i, 16), konst(0, 16, false)));
-            let byte = Place {
-                base: Base::Ptr(p),
-                off: 0,
-                bit: None,
-                idx: Some(Box::new(load16(i))),
-                dbit: None,
-                ty: Ty::Int(8, false),
-            };
+            let byte = Place { base: Base::Ptr(p), off: 0, bit: None, idx: Some(Box::new(load16(i))), dbit: None, ty: Ty::Int(8, false) };
             let at = |st| S { st, span };
             let body = vec![
                 at(St::Assign(byte, konst(0, 8, false))),
@@ -424,15 +360,7 @@ impl Lower<'_> {
             let more = Ex::boolean(ExK::Cmp(CmpKind::Lt, Box::new(load16(i)), Box::new(load16(bytes))));
             self.emit(St::While(more, body));
         }
-        let ob = Obj {
-            ty,
-            q,
-            loc: Loc::Deref(p),
-            defined: true,
-            has_init: false,
-            bits: None,
-            span,
-        };
+        let ob = Obj { ty, q, loc: Loc::Deref(p), defined: true, has_init: false, bits: None, span };
         self.define(name, Sym::Obj(ob));
     }
 

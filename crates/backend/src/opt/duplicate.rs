@@ -119,7 +119,9 @@ fn each_asm(b: &mut [S], g: &mut dyn FnMut(&mut String)) {
                 }
                 each_asm(other, g);
             }
-            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => each_asm(b, g),
+            St::While(_, b) | St::Repeat(b, _) | St::For { body: b, .. } | St::Count { body: b, .. } | St::Save { body: b, .. } => {
+                each_asm(b, g)
+            }
             _ => {}
         }
     }
@@ -191,7 +193,8 @@ pub fn duplicate_for_interrupts(p: &mut Program) -> Result<(), (Span, String)> {
     let mut taken = reach(p, &p.main.body);
     let reached: Vec<BTreeSet<FuncId>> = p.isrs.iter().map(|&(h, _)| reach(p, &p.funcs[h].body)).collect();
     let original_vars = p.vars.len();
-    let mut used: HashSet<String> = p.funcs.iter().map(|f| f.asm.clone()).chain(p.vars.iter().map(|v| v.asm.clone())).chain(p.label_names.iter().cloned()).collect();
+    let mut used: HashSet<String> =
+        p.funcs.iter().map(|f| f.asm.clone()).chain(p.vars.iter().map(|v| v.asm.clone())).chain(p.label_names.iter().cloned()).collect();
     let isrs: Vec<FuncId> = p.isrs.iter().map(|i| i.0).collect();
     for (k, &h) in isrs.iter().enumerate() {
         let mine = &reached[k];
@@ -206,7 +209,13 @@ pub fn duplicate_for_interrupts(p: &mut Program) -> Result<(), (Span, String)> {
             collect_asm(&written[f].body, &mut lines);
             if lines.iter().any(|l| has_label(l)) {
                 let func = &written[f];
-                return Err((func.span, format!("'{}' is run by an interrupt routine and elsewhere, so it is copied, but the label in its assembly cannot be written twice", func.name)));
+                return Err((
+                    func.span,
+                    format!(
+                        "'{}' is run by an interrupt routine and elsewhere, so it is copied, but the label in its assembly cannot be written twice",
+                        func.name
+                    ),
+                ));
             }
             r.funcs.insert(f, p.funcs.len() + n);
             r.names.insert(p.funcs[f].asm.clone(), fresh(&mut used, &p.funcs[f].asm, k));
@@ -215,11 +224,15 @@ pub fn duplicate_for_interrupts(p: &mut Program) -> Result<(), (Span, String)> {
         let mut theirs = BTreeSet::new();
         for &f in &shared {
             let mut body = written[f].body.clone();
-            stmt_places(&mut body, &mut |pl| {
-                if let Base::Var(v) = pl.base {
-                    theirs.insert(v);
-                }
-            }, &mut |_| {});
+            stmt_places(
+                &mut body,
+                &mut |pl| {
+                    if let Base::Var(v) = pl.base {
+                        theirs.insert(v);
+                    }
+                },
+                &mut |_| {},
+            );
             m_block(&mut body, &mut |e| {
                 if let ExK::Load(pl) | ExK::Addr(pl) = &e.k
                     && let Base::Var(v) = pl.base
@@ -262,7 +275,8 @@ pub fn duplicate_for_interrupts(p: &mut Program) -> Result<(), (Span, String)> {
             p.funcs.push(func);
         }
         // the handler, the routines only it runs, and its copies
-        let own: Vec<FuncId> = std::iter::once(h).chain(mine.iter().copied().filter(|f| !r.funcs.contains_key(f))).chain(r.funcs.values().copied()).collect();
+        let own: Vec<FuncId> =
+            std::iter::once(h).chain(mine.iter().copied().filter(|f| !r.funcs.contains_key(f))).chain(r.funcs.values().copied()).collect();
         for f in own {
             r.apply(&mut p.funcs[f].body);
         }

@@ -5,8 +5,8 @@
 //! point nothing does any more, and the text of an instruction says all it does, so the two may be in different routines. A
 //! jump needs no return stack, so this also serves a program that has no level to spare for a shared block.
 
-use super::{classify, ends_flow, is_skip, mnemonic, Core};
-use crate::asm::{words_of, words_of16, Cc, Item};
+use super::{Core, classify, ends_flow, is_skip, mnemonic};
+use crate::asm::{Cc, Item, words_of, words_of16};
 use crate::fxhash::HashMap;
 
 /// Longest ending, in instructions, that is looked for.
@@ -189,12 +189,18 @@ mod tests {
             "F: / clrf a / bra _Le0 / H: / clrf d / _Le0: / movwf b / call G / incf c / return"
         );
         // the one that stays may be entered in the middle
-        assert_eq!(merged("F: / clrf a / _L1: / clrf b / return / H: / clrf d / clrf a / clrf b / return"), "F: / _Le0: / clrf a / _L1: / clrf b / return / H: / clrf d / bra _Le0");
+        assert_eq!(
+            merged("F: / clrf a / _L1: / clrf b / return / H: / clrf d / clrf a / clrf b / return"),
+            "F: / _Le0: / clrf a / _L1: / clrf b / return / H: / clrf d / bra _Le0"
+        );
     }
 
     #[test]
     fn a_jump_to_the_same_place_ends_like_a_return() {
-        assert_eq!(merged("F: / clrf a / clrf b / bra _L1 / H: / clrf c / clrf b / bra _L1"), "F: / clrf a / bra _Le0 / H: / clrf c / _Le0: / clrf b / bra _L1");
+        assert_eq!(
+            merged("F: / clrf a / clrf b / bra _L1 / H: / clrf c / clrf b / bra _L1"),
+            "F: / clrf a / bra _Le0 / H: / clrf c / _Le0: / clrf b / bra _L1"
+        );
         for all in ["F: / clrf b / bra _L1 / H: / clrf b / bra _L2", "F: / clrf b / return / H: / clrf b / retfie"] {
             assert_eq!(merged(all), all);
         }

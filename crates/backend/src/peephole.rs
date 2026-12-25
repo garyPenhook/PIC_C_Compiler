@@ -109,7 +109,12 @@ impl Env {
 /// Scratch registers, temporaries (`__`) and special registers are not named: only variables the program declared.
 fn abs_var(env: &Env, op: &str) -> Option<String> {
     let a = u32::from_str_radix(op.trim().strip_prefix("0x")?, 16).ok()?;
-    env.plain.iter().find(|(n, v)| !n.starts_with("__") && !n.contains("__TMP") && n.as_str() != "PRODL" && n.as_str() != "PRODH" && a >= v.0 && a < v.0 + v.1).map(|(n, v)| if a == v.0 { n.clone() } else { format!("{n}+{}", a - v.0) })
+    env.plain
+        .iter()
+        .find(|(n, v)| {
+            !n.starts_with("__") && !n.contains("__TMP") && n.as_str() != "PRODL" && n.as_str() != "PRODH" && a >= v.0 && a < v.0 + v.1
+        })
+        .map(|(n, v)| if a == v.0 { n.clone() } else { format!("{n}+{}", a - v.0) })
 }
 
 fn split_off(sym: &str) -> Option<(&str, u32)> {
@@ -194,11 +199,7 @@ fn loc(op: &str) -> Option<Loc> {
 }
 
 fn mem_of(op: &str) -> Mem {
-    if is_indirect(op) || op.chars().next().is_some_and(|c| c.is_ascii_digit()) {
-        Mem::Unknown
-    } else {
-        Mem::Sym(op.trim().to_string())
-    }
+    if is_indirect(op) || op.chars().next().is_some_and(|c| c.is_ascii_digit()) { Mem::Unknown } else { Mem::Sym(op.trim().to_string()) }
 }
 
 enum Dest {
@@ -375,7 +376,11 @@ fn split_mn_text(t: &str) -> Option<(&str, &str)> {
 /// Splits `mnemonic op, op, ...`.
 fn parse_text(t: &str) -> Option<(Mn<'_>, Ops<'_>)> {
     let (mn, rest) = split_mn_text(t)?;
-    let mn = if mn.bytes().any(|b| b.is_ascii_uppercase()) { std::borrow::Cow::Owned(mn.to_ascii_lowercase()) } else { std::borrow::Cow::Borrowed(mn) };
+    let mn = if mn.bytes().any(|b| b.is_ascii_uppercase()) {
+        std::borrow::Cow::Owned(mn.to_ascii_lowercase())
+    } else {
+        std::borrow::Cow::Borrowed(mn)
+    };
     Some((Mn(mn), Ops::split(trim_ws(rest))))
 }
 
@@ -751,7 +756,10 @@ fn effect16<T: Text + ?Sized>(t: &T) -> Option<Eff> {
                 Dest::F => write(&mut e, ops[0]),
             }
         }
-        "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "incf" | "decf" | "comf" | "swapf" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf" if ops.len() == 2 => {
+        "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "incf" | "decf" | "comf" | "swapf" | "rlf" | "rrf"
+        | "lslf" | "lsrf" | "asrf"
+            if ops.len() == 2 =>
+        {
             let d = dest(ops[1])?;
             let two = matches!(mn.as_str(), "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf");
             if two {
@@ -809,7 +817,11 @@ fn effect16<T: Text + ?Sized>(t: &T) -> Option<Eff> {
 
 fn parse_lit(s: &str) -> Option<u8> {
     let s = s.trim();
-    let v = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) { u32::from_str_radix(h, 16).ok()? } else { s.parse::<u32>().ok()? };
+    let v = if let Some(h) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        u32::from_str_radix(h, 16).ok()?
+    } else {
+        s.parse::<u32>().ok()?
+    };
     (v <= 0xFF).then_some(v as u8)
 }
 
@@ -934,7 +946,8 @@ fn dead_paths(items: &[Item], from: usize, w: bool, need: u8) -> bool {
                         work.push((n + 1, w, need));
                     }
                     // A bit test reads one byte and changes neither `WREG` nor a flag (unless it tests `WREG`).
-                    if matches!(parse(t), Some((m, o)) if (m == "btfsc" || m == "btfss") && !o.is_empty() && !o[0].eq_ignore_ascii_case("WREG") && !o[0].to_ascii_uppercase().contains("STATUS")) {
+                    if matches!(parse(t), Some((m, o)) if (m == "btfsc" || m == "btfss") && !o.is_empty() && !o[0].eq_ignore_ascii_case("WREG") && !o[0].to_ascii_uppercase().contains("STATUS"))
+                    {
                         k += 1;
                         continue;
                     }
@@ -1174,10 +1187,12 @@ fn pass_wreg(items: &mut Vec<Item>, env: &Env) -> bool {
                 if wrote_w {
                     also.clear();
                 } else {
-                    also.retain(|a| !e.wmem.iter().any(|m| match m {
-                        Mem::Unknown => true,
-                        Mem::Sym(s) => may_alias(env, s, a),
-                    }));
+                    also.retain(|a| {
+                        !e.wmem.iter().any(|m| match m {
+                            Mem::Unknown => true,
+                            Mem::Sym(s) => may_alias(env, s, a),
+                        })
+                    });
                 }
                 let mut next = if wrote_w {
                     match (&e.w_imm, &e.w_mem) {
@@ -1198,7 +1213,12 @@ fn pass_wreg(items: &mut Vec<Item>, env: &Env) -> bool {
                     }
                 }
                 // `movwf m` leaves a copy of W in m.
-                if !wrote_w && let Some(m) = &e.w_mem && e.reads == [Loc::W] && env.is_plain(m) && e.wmem == [Mem::Sym(m.clone())] {
+                if !wrote_w
+                    && let Some(m) = &e.w_mem
+                    && e.reads == [Loc::W]
+                    && env.is_plain(m)
+                    && e.wmem == [Mem::Sym(m.clone())]
+                {
                     next = match &next {
                         W::Imm(k) | W::Both(k, _) => W::Both(*k, m.clone()),
                         _ => W::Mem(m.clone()),
@@ -1309,7 +1329,9 @@ fn pass_write_only(items: &mut Vec<Item>, env: &Env) -> bool {
     // goes, and the stores to the `Result` have no reader under their own name though the callee reads them. A store to a
     // `Result` is dead only if no byte it writes is in a variable that is used, whatever the name.
     let used_ranges: Vec<(u32, u32)> = used.iter().filter_map(|n| env.plain.get(*n)).map(|&(a, b)| (a, a + b)).collect();
-    let read_by_alias = |sym: &str| sym.ends_with("__RESULT") && env.plain.get(sym).is_some_and(|&(a, b)| used_ranges.iter().any(|&(lo, hi)| lo < a + b && a < hi));
+    let read_by_alias = |sym: &str| {
+        sym.ends_with("__RESULT") && env.plain.get(sym).is_some_and(|&(a, b)| used_ranges.iter().any(|&(lo, hi)| lo < a + b && a < hi))
+    };
     let mut dead = vec![false; items.len()];
     for (sym, at) in &stores {
         if !used.contains(sym) && !read_by_alias(sym) {
@@ -1371,7 +1393,9 @@ fn pass_movwf_retest16(items: &mut Vec<Item>, env: &Env) -> bool {
         Some((m, _)) if m == "moviw" => true,
         _ => matches!(effect(t), Some(e) if e.writes == [Loc::W] && e.flags_w & Z == Z),
     };
-    let between = |it: &Item| matches!(it, Item::Comment(_) | Item::Fence) || matches!(it, Item::Ins(t) if matches!(parse(t), Some((m, _)) if m == "movlb"));
+    let between = |it: &Item| {
+        matches!(it, Item::Comment(_) | Item::Fence) || matches!(it, Item::Ins(t) if matches!(parse(t), Some((m, _)) if m == "movlb"))
+    };
     let mut dead = vec![false; items.len()];
     for i in 0..items.len() {
         let Item::Ins(t) = &items[i] else { continue };
@@ -1579,10 +1603,11 @@ fn match_bit_branch(items: &[Item], i: usize, keep: &[bool]) -> Option<(usize, V
     let mut k = i + 1;
     let mut bank = None;
     if let Some((m, _)) = ins(k)
-        && m == "movlb" {
-            bank = Some(items[k].clone());
-            k += 1;
-        }
+        && m == "movlb"
+    {
+        bank = Some(items[k].clone());
+        k += 1;
+    }
     let (skip, bit) = ins(k)?;
     if skip != "btfsc" && skip != "btfss" {
         return None;
@@ -1749,9 +1774,11 @@ fn match_bool_thread(items: &[Item], i: usize, keep: &[bool], env: &Env) -> Opti
     k += 1;
     // The generator's zero test of `WREG`, when it is still there.
     if let Some(Item::Ins(t)) = items.get(k)
-        && matches!(parse(t), Some((m, o)) if (m == "iorlw" || m == "xorlw") && o.len() == 1 && parse_lit(o[0]) == Some(0)) && !keep[k] {
-            k += 1;
-        }
+        && matches!(parse(t), Some((m, o)) if (m == "iorlw" || m == "xorlw") && o.len() == 1 && parse_lit(o[0]) == Some(0))
+        && !keep[k]
+    {
+        k += 1;
+    }
     let Item::Br(cc, target) = items.get(k)? else { return None };
     if keep[k] || !matches!(cc, Cc::Z | Cc::Nz) {
         return None;
@@ -1765,9 +1792,7 @@ fn match_bool_thread(items: &[Item], i: usize, keep: &[bool], env: &Env) -> Opti
         return None;
     }
     let droppable = bool_store_droppable(items, sym, i..end, end, target_at, env);
-    let first = |v: u8| -> Vec<Item> {
-        if droppable { vec![] } else { vec![Item::Ins(Ins::new(format!("movlw {v}"))), store.clone()] }
-    };
+    let first = |v: u8| -> Vec<Item> { if droppable { vec![] } else { vec![Item::Ins(Ins::new(format!("movlw {v}"))), store.clone()] } };
     let mut new = first(a);
     if taken(a) {
         new.push(Item::Br(Cc::Always, target.clone()));
@@ -2007,7 +2032,11 @@ fn skip_over_branch_once(items: &mut Vec<Item>) -> bool {
         if in_keep[i] || in_keep[m] || keep[i] {
             continue;
         }
-        let (Item::Ins(t), Item::Br(Cc::Always, l1), Item::Br(Cc::Always, l2), Item::Label(l)) = (&items[i], &items[j], &items[k], &items[m]) else { continue };
+        let (Item::Ins(t), Item::Br(Cc::Always, l1), Item::Br(Cc::Always, l2), Item::Label(l)) =
+            (&items[i], &items[j], &items[k], &items[m])
+        else {
+            continue;
+        };
         if l1 != l || l2 == l1 {
             continue;
         }
@@ -2304,7 +2333,17 @@ fn pass_repeat_test(items: &mut Vec<Item>, env: &Env) -> bool {
         let (Some((ma, oa)), Some((mb, ob)), Some((mc, oc))) = (parse(a), parse(b), parse(c)) else { continue };
         let is_w = |o: &str| matches!(o, "w" | "0");
         let is_f = |o: &str| matches!(o, "f" | "1");
-        if ma == "movf" && oa.len() >= 2 && is_w(oa[1]) && mb == "movwf" && !ob.is_empty() && mc == "movf" && oc.len() >= 2 && oc[0] == ob[0] && is_f(oc[1]) && env.is_plain(ob[0]) {
+        if ma == "movf"
+            && oa.len() >= 2
+            && is_w(oa[1])
+            && mb == "movwf"
+            && !ob.is_empty()
+            && mc == "movf"
+            && oc.len() >= 2
+            && oc[0] == ob[0]
+            && is_f(oc[1])
+            && env.is_plain(ob[0])
+        {
             dead[k] = true;
             fences_dead(items, i, k, &mut dead);
         }
@@ -2428,7 +2467,26 @@ fn pass_small(items: &mut Vec<Item>, env: &Env) -> bool {
         }
         let rmw = matches!(
             ma.as_str(),
-            "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "incf" | "decf" | "comf" | "swapf" | "rlcf" | "rrcf" | "rlncf" | "rrncf" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf"
+            "addwf"
+                | "addwfc"
+                | "subwf"
+                | "subwfb"
+                | "andwf"
+                | "iorwf"
+                | "xorwf"
+                | "incf"
+                | "decf"
+                | "comf"
+                | "swapf"
+                | "rlcf"
+                | "rrcf"
+                | "rlncf"
+                | "rrncf"
+                | "rlf"
+                | "rrf"
+                | "lslf"
+                | "lsrf"
+                | "asrf"
         );
         if rmw && mb == "movwf" && ob.first() == oa.first() && acc(&ob, 1) == acc(&oa, 2) && dead_paths(items, j + 1, true, 0) {
             let mut o: Vec<&str> = oa.to_vec();
@@ -2439,7 +2497,11 @@ fn pass_small(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         // movf X, w / op WREG, w / movwf X
-        if ma == "movf" && matches!(mb.as_str(), "addwf" | "andwf" | "iorwf" | "xorwf") && ob.first().is_some_and(|x| x.eq_ignore_ascii_case("WREG")) && is_w(ob.get(1)) {
+        if ma == "movf"
+            && matches!(mb.as_str(), "addwf" | "andwf" | "iorwf" | "xorwf")
+            && ob.first().is_some_and(|x| x.eq_ignore_ascii_case("WREG"))
+            && is_w(ob.get(1))
+        {
             let Some(&k) = real.get(n + 2) else { continue };
             let Item::Ins(c) = &items[k] else { continue };
             let Some((mc, oc)) = parse(c) else { continue };
@@ -2811,7 +2873,9 @@ fn fsr_flow(items: &[Item]) -> Option<(Vec<[F; 3]>, Vec<String>)> {
     let unknown = [F::Unknown; 3];
     let mut inb: Vec<[F; 3]> = vec![[F::Top; 3]; n + 1];
     for (i, it) in items.iter().enumerate() {
-        if let Item::Label(l) = it && (computed || !local_label(l) || named.contains(l.as_str())) {
+        if let Item::Label(l) = it
+            && (computed || !local_label(l) || named.contains(l.as_str()))
+        {
             inb[i] = unknown;
         }
     }
@@ -2924,10 +2988,14 @@ fn pass_same_load(items: &mut Vec<Item>, env: &Env) -> bool {
             return None;
         }
         // A scratch register read is a dependency too (`#n`).
-        let mut deps: Vec<String> = e.reads.iter().filter_map(|r| match r {
-            Loc::S(k) => Some(format!("#{k}")),
-            Loc::W => None,
-        }).collect();
+        let mut deps: Vec<String> = e
+            .reads
+            .iter()
+            .filter_map(|r| match r {
+                Loc::S(k) => Some(format!("#{k}")),
+                Loc::W => None,
+            })
+            .collect();
         let mut text = t.trim().to_string();
         for r in &e.rmem {
             if own_byte(env, r) {
@@ -2951,7 +3019,11 @@ fn pass_same_load(items: &mut Vec<Item>, env: &Env) -> bool {
     // The address as the first `lfsr` that loads it writes it, by its lower-case form.
     let mut first_lfsr: HashMap<String, String> = HashMap::default();
     for it in items.iter() {
-        if let Item::Ins(t) = it && let Some((m, o)) = parse(t) && m == "lfsr" && o.len() == 2 {
+        if let Item::Ins(t) = it
+            && let Some((m, o)) = parse(t)
+            && m == "lfsr"
+            && o.len() == 2
+        {
             first_lfsr.entry(o[1].to_ascii_lowercase()).or_insert_with(|| o[1].to_string());
         }
     }
@@ -3094,7 +3166,11 @@ fn pass_forward_unary(items: &mut [Item], env: &Env) -> bool {
         }
         let (Item::Ins(t0), Item::Ins(t1)) = (&items[i], &items[i + 1]) else { continue };
         let (Some((m0, o0)), Some((m1, o1))) = (parse(t0), parse(t1)) else { continue };
-        if !matches!(m0.as_str(), "comf" | "incf" | "decf" | "swapf" | "rlncf" | "rrncf") || o0.len() != 3 || !matches!(o0[1], "w" | "0") || !own_byte(env, o0[0]) {
+        if !matches!(m0.as_str(), "comf" | "incf" | "decf" | "swapf" | "rlncf" | "rrncf")
+            || o0.len() != 3
+            || !matches!(o0[1], "w" | "0")
+            || !own_byte(env, o0[0])
+        {
             continue;
         }
         if m1 != "movwf" || o1.len() != 2 || !own_byte(env, o1[0]) || may_alias(env, o0[0], o1[0]) {
@@ -3156,7 +3232,8 @@ fn addr_taken(items: &[Item], env: &Env) -> HashSet<String> {
             Item::Raw(t) => add(t),
             Item::Ins(t) => match parse(t) {
                 Some((m, o)) => {
-                    let literal = matches!(m.as_str(), "lfsr" | "movlw" | "addlw" | "sublw" | "andlw" | "iorlw" | "xorlw" | "retlw" | "mullw");
+                    let literal =
+                        matches!(m.as_str(), "lfsr" | "movlw" | "addlw" | "sublw" | "andlw" | "iorlw" | "xorlw" | "retlw" | "mullw");
                     for x in &o {
                         if literal || x.contains('(') {
                             add(x);
@@ -3177,13 +3254,19 @@ fn written_files<T: Text + ?Sized>(t: &T) -> Option<Vec<String>> {
     let (mn, o) = parse(t)?;
     let first = || o.first().map(|x| vec![x.to_string()]);
     match mn.as_str() {
-        "movlw" | "addlw" | "sublw" | "andlw" | "iorlw" | "xorlw" | "nop" | "lfsr" | "movlb" | "return" | "tstfsz" | "cpfseq" | "cpfsgt" | "cpfslt" | "btfsc" | "btfss" => Some(Vec::new()),
+        "movlw" | "addlw" | "sublw" | "andlw" | "iorlw" | "xorlw" | "nop" | "lfsr" | "movlb" | "return" | "tstfsz" | "cpfseq"
+        | "cpfsgt" | "cpfslt" | "btfsc" | "btfss" => Some(Vec::new()),
         "mullw" | "mulwf" => Some(vec!["PRODL".into(), "PRODH".into()]),
         "tblrd*" | "tblrd*+" | "tblrd*-" | "tblrd+*" => Some(vec!["TABLAT".into()]),
         "movff" => o.get(1).map(|x| vec![x.to_string()]),
         "movwf" | "clrf" | "setf" | "negf" | "bsf" | "bcf" | "btg" => first(),
-        "addwf" | "addwfc" | "andwf" | "comf" | "decf" | "decfsz" | "dcfsnz" | "incf" | "incfsz" | "infsnz" | "iorwf" | "movf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "subfwb" | "subwf" | "subwfb" | "swapf" | "xorwf" => {
-            if o.len() >= 2 && matches!(o[1], "w" | "0") { Some(Vec::new()) } else { first() }
+        "addwf" | "addwfc" | "andwf" | "comf" | "decf" | "decfsz" | "dcfsnz" | "incf" | "incfsz" | "infsnz" | "iorwf" | "movf" | "rlcf"
+        | "rlncf" | "rrcf" | "rrncf" | "subfwb" | "subwf" | "subwfb" | "swapf" | "xorwf" => {
+            if o.len() >= 2 && matches!(o[1], "w" | "0") {
+                Some(Vec::new())
+            } else {
+                first()
+            }
         }
         _ => None,
     }
@@ -3193,19 +3276,31 @@ fn written_files<T: Text + ?Sized>(t: &T) -> Option<Vec<String>> {
 /// Every reachable instruction must avoid reading the byte until an overwrite.
 /// A revisited loop needs no second scan: its exits are checked by the first
 /// visit. Falling out of the list, returns and unknown code fail the proof.
-fn result_overwritten(items: &[Item], from: usize, source: &str, env: &Env,
-    taken: &HashSet<String>) -> bool {
+fn result_overwritten(items: &[Item], from: usize, source: &str, env: &Env, taken: &HashSet<String>) -> bool {
     let Some(address) = env.addr(source) else { return false };
     // Taking the address of any overlapping object exposes this byte too.
-    let indirect = taken.iter().any(|n| env.plain.get(n)
-        .is_some_and(|&(a, size)| address >= a && address - a < size));
-    let labels: HashMap<&str, usize> = items.iter().enumerate().filter_map(|(i, it)|
-        if let Item::Label(l) = it { Some((l.as_str(), i)) } else { None }).collect();
+    let indirect = taken.iter().any(|n| env.plain.get(n).is_some_and(|&(a, size)| address >= a && address - a < size));
+    let labels: HashMap<&str, usize> =
+        items.iter().enumerate().filter_map(|(i, it)| if let Item::Label(l) = it { Some((l.as_str(), i)) } else { None }).collect();
     #[allow(clippy::too_many_arguments)] // a recursion that carries its context
-    fn visit(items: &[Item], i: usize, source: &str, env: &Env, indirect: bool,
-        labels: &HashMap<&str, usize>, states: &mut [u8], budget: &mut usize) -> bool {
-        if i >= items.len() || *budget == 0 { return false; }
-        match states[i] { 3 => return false, 1 | 2 => return true, _ => {} }
+    fn visit(
+        items: &[Item],
+        i: usize,
+        source: &str,
+        env: &Env,
+        indirect: bool,
+        labels: &HashMap<&str, usize>,
+        states: &mut [u8],
+        budget: &mut usize,
+    ) -> bool {
+        if i >= items.len() || *budget == 0 {
+            return false;
+        }
+        match states[i] {
+            3 => return false,
+            1 | 2 => return true,
+            _ => {}
+        }
         *budget -= 1;
         states[i] = 1;
         let mut next = vec![i + 1];
@@ -3213,35 +3308,67 @@ fn result_overwritten(items: &[Item], from: usize, source: &str, env: &Env,
         let known = match &items[i] {
             Item::Comment(_) | Item::Fence | Item::Label(_) => true,
             Item::Br(cc, target) => {
-                if *cc == Cc::Always { next.clear(); }
-                if let Some(&p) = labels.get(target.as_str()) { next.push(p); true } else { false }
+                if *cc == Cc::Always {
+                    next.clear();
+                }
+                if let Some(&p) = labels.get(target.as_str()) {
+                    next.push(p);
+                    true
+                } else {
+                    false
+                }
             }
-            Item::Call(c) if core16() && !env.reg_calls.contains(c)
-                && ["__mul", "__smul", "__div", "__sdiv", "__shl", "__shr", "__sar"].iter().any(|h| c.starts_with(h)) => true,
+            Item::Call(c)
+                if core16()
+                    && !env.reg_calls.contains(c)
+                    && ["__mul", "__smul", "__div", "__sdiv", "__shl", "__shr", "__sar"].iter().any(|h| c.starts_with(h)) =>
+            {
+                true
+            }
             Item::SkipBr(t, target) if core16() => {
                 if let Some((_, ops)) = parse(t) {
-                    let read = ops.first().is_none_or(|r| r.starts_with(|c: char| c.is_ascii_digit())
-                        || if is_indirect(r) { indirect } else { may_alias(env, r, source) });
-                    if let Some(&p) = labels.get(target.as_str()) { next.push(p); !read } else { false }
-                } else { false }
+                    let read = ops.first().is_none_or(|r| {
+                        r.starts_with(|c: char| c.is_ascii_digit()) || if is_indirect(r) { indirect } else { may_alias(env, r, source) }
+                    });
+                    if let Some(&p) = labels.get(target.as_str()) {
+                        next.push(p);
+                        !read
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             }
             Item::Ins(t) => {
                 if let Some((m, ops)) = parse(t) {
                     if matches!(m.as_str(), "bra" | "goto") && ops.len() == 1 {
                         next.clear();
-                        if let Some(&p) = labels.get(ops[0]) { next.push(p); true } else { false }
+                        if let Some(&p) = labels.get(ops[0]) {
+                            next.push(p);
+                            true
+                        } else {
+                            false
+                        }
                     } else {
                         // All skips read their file operand; a modifying skip
                         // cannot establish a pure overwrite of the result.
-                        let reads = if matches!(m.as_str(), "btfsc" | "btfss" | "tstfsz" | "cpfseq" | "cpfsgt" | "cpfslt" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz") {
+                        let reads = if matches!(
+                            m.as_str(),
+                            "btfsc" | "btfss" | "tstfsz" | "cpfseq" | "cpfsgt" | "cpfslt" | "decfsz" | "dcfsnz" | "incfsz" | "infsnz"
+                        ) {
                             ops.first().map(|o| vec![o.to_string()])
-                        } else { None };
+                        } else {
+                            None
+                        };
                         let e = effect(t);
                         if let Some(rmem) = reads.as_ref().or(e.as_ref().map(|e| &e.rmem)) {
-                            let read = rmem.iter().any(|r| r.starts_with(|c: char| c.is_ascii_digit())
-                                || if is_indirect(r) { indirect } else { may_alias(env, r, source) });
-                            overwritten = e.as_ref().is_some_and(|e| e.wmem.iter()
-                                .any(|w| matches!(w, Mem::Sym(w) if same_byte(env, w, source))));
+                            let read = rmem.iter().any(|r| {
+                                r.starts_with(|c: char| c.is_ascii_digit())
+                                    || if is_indirect(r) { indirect } else { may_alias(env, r, source) }
+                            });
+                            overwritten =
+                                e.as_ref().is_some_and(|e| e.wmem.iter().any(|w| matches!(w, Mem::Sym(w) if same_byte(env, w, source))));
                             if is_skip(t) {
                                 if !matches!(items.get(i + 1), Some(Item::Ins(_) | Item::Br(_, _))) {
                                     states[i] = 3;
@@ -3250,14 +3377,17 @@ fn result_overwritten(items: &[Item], from: usize, source: &str, env: &Env,
                                 next.push(i + 2);
                             }
                             !read
-                        } else { false }
+                        } else {
+                            false
+                        }
                     }
-                } else { false }
+                } else {
+                    false
+                }
             }
             _ => false,
         };
-        let ok = known && (overwritten || next.into_iter().all(|p|
-            visit(items, p, source, env, indirect, labels, states, budget)));
+        let ok = known && (overwritten || next.into_iter().all(|p| visit(items, p, source, env, indirect, labels, states, budget)));
         states[i] = if ok { 2 } else { 3 };
         ok
     }
@@ -3289,8 +3419,7 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
         let is_source = |o: &str| sk.map_or(o == source, |k| scratch(o) == Some(k));
         // Inlined results can be built in the caller's saved temporary, even when
         // the next routine reuses the result's physical byte.
-        let result = split_off(&source).is_some_and(|(n, _)| n.ends_with("__RESULT")
-            && !env.shared.contains(n) && !taken.contains(n));
+        let result = split_off(&source).is_some_and(|(n, _)| n.ends_with("__RESULT") && !env.shared.contains(n) && !taken.contains(n));
         if sk.is_none() && (!result || env.keep_writes || !env.is_access(&source)) {
             continue;
         }
@@ -3300,7 +3429,12 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
         let vol = env.addr(&d).is_none() && env.volatile_addr(&d).is_some();
         let d_addr = env.addr(&d).or_else(|| env.volatile_addr(&d));
         let banked = d_addr.is_some_and(|a| !crate::codegen::in_access(env.access, env.access_sfr, a));
-        if scratch(&d).is_some() || is_indirect(&d) || d_addr.is_none() || (banked && core16()) || env.shared.contains(d.split('+').next().unwrap_or("").trim()) {
+        if scratch(&d).is_some()
+            || is_indirect(&d)
+            || d_addr.is_none()
+            || (banked && core16())
+            || env.shared.contains(d.split('+').next().unwrap_or("").trim())
+        {
             continue;
         }
         if sk.is_none() && may_alias(env, &source, &d) {
@@ -3331,7 +3465,9 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
                         break;
                     };
                     // A file operand given as a number could be any byte.
-                    let absolute = parse(u).is_some_and(|(mm, o)| !mm.ends_with("lw") && mm != "lfsr" && mm != "movlb" && o.iter().take(2).any(|x| x.starts_with("0x")));
+                    let absolute = parse(u).is_some_and(|(mm, o)| {
+                        !mm.ends_with("lw") && mm != "lfsr" && mm != "movlb" && o.iter().take(2).any(|x| x.starts_with("0x"))
+                    });
                     let touches_d = absolute
                         || e.rmem.iter().any(|r| may_alias(env, r, &d) || (by_ptr && is_indirect(r)))
                         || e.wmem.iter().any(|w| match w {
@@ -3344,16 +3480,19 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
                     }
                     // Aliased spellings are deliberately left alone: every
                     // access being retargeted must name this exact operand.
-                    if sk.is_none() && (e.rmem.iter().any(|r| is_indirect(r) || (may_alias(env, r, &source) && r != &source))
-                        || e.wmem.iter().any(|w| match w {
-                            Mem::Unknown => true,
-                            Mem::Sym(w) => may_alias(env, w, &source) && w != &source,
-                        })) {
+                    if sk.is_none()
+                        && (e.rmem.iter().any(|r| is_indirect(r) || (may_alias(env, r, &source) && r != &source))
+                            || e.wmem.iter().any(|w| match w {
+                                Mem::Unknown => true,
+                                Mem::Sym(w) => may_alias(env, w, &source) && w != &source,
+                            }))
+                    {
                         ok = false;
                         break;
                     }
                     let reads_s = sk.map_or_else(|| e.rmem.contains(&source), |k| e.reads.contains(&Loc::S(k)));
-                    let writes_s = sk.map_or_else(|| e.wmem.iter().any(|w| matches!(w, Mem::Sym(w) if w == &source)), |k| e.writes.contains(&Loc::S(k)));
+                    let writes_s = sk
+                        .map_or_else(|| e.wmem.iter().any(|w| matches!(w, Mem::Sym(w) if w == &source)), |k| e.writes.contains(&Loc::S(k)));
                     if writes_s && !reads_s {
                         let (wm, wo) = parse(u).unwrap_or_default();
                         let pure = match wm.as_str() {
@@ -3397,12 +3536,13 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
             let names = |t: &str| t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|x| x == base);
             let aliases = |t: &str| parse(t).is_some_and(|(_, ops)| ops.iter().any(|o| may_alias(env, o, &source)));
             let outside = items.iter().enumerate().any(|(x, it)| {
-                !(def..=j).contains(&x) && match it {
-                    Item::Ins(t) | Item::Raw(t) => names(t) || aliases(t),
-                    Item::Call(t) | Item::Br(_, t) => names(t),
-                    Item::SkipBr(t, _) => names(t),
-                    _ => false,
-                }
+                !(def..=j).contains(&x)
+                    && match it {
+                        Item::Ins(t) | Item::Raw(t) => names(t) || aliases(t),
+                        Item::Call(t) | Item::Br(_, t) => names(t),
+                        Item::SkipBr(t, _) => names(t),
+                        _ => false,
+                    }
             });
             if outside {
                 continue;
@@ -3420,7 +3560,10 @@ fn pass_retarget_build(items: &mut Vec<Item>, env: &Env) -> bool {
             let Item::Ins(u) = &items[w] else { continue };
             let (wm, wo) = parse(u).unwrap();
             let mut new: Vec<String> = wo.iter().map(|o| if is_source(o) { d.clone() } else { o.to_string() }).collect();
-            if banked && wm != "movff" && let Some(last) = new.last_mut() {
+            if banked
+                && wm != "movff"
+                && let Some(last) = new.last_mut()
+            {
                 *last = "b".into();
             }
             items[w] = Item::Ins(Ins::new(format!("{wm} {}", new.join(", "))));
@@ -3486,7 +3629,12 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
     }
     let taken = addr_taken(items, env);
     let usable = |sym: &str| -> bool {
-        scratch(sym).is_none() && !sym.starts_with("__") && !sym.starts_with("PROD") && !is_indirect(sym) && env.is_plain(sym) && split_off(sym).is_some_and(|(n, _)| !env.shared.contains(n) && env.plain.contains_key(n))
+        scratch(sym).is_none()
+            && !sym.starts_with("__")
+            && !sym.starts_with("PROD")
+            && !is_indirect(sym)
+            && env.is_plain(sym)
+            && split_off(sym).is_some_and(|(n, _)| !env.shared.contains(n) && env.plain.contains_key(n))
     };
     let mut bases: Vec<&String> = named.keys().collect();
     bases.sort();
@@ -3536,7 +3684,10 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
                             Item::Comment(_) => {}
                             Item::Ins(u) if core16() && parse(u).is_some_and(|(m, _)| m == "movlb") => {}
                             Item::Ins(u) if !keep[c] => {
-                                src = parse(u).and_then(|(m, o)| (m == "movf" && o.len() == (if core16() { 2 } else { 3 }) && matches!(dest(o[1]), Some(Dest::W))).then(|| o[0].to_string()));
+                                src = parse(u).and_then(|(m, o)| {
+                                    (m == "movf" && o.len() == (if core16() { 2 } else { 3 }) && matches!(dest(o[1]), Some(Dest::W)))
+                                        .then(|| o[0].to_string())
+                                });
                                 break;
                             }
                             _ => break,
@@ -3548,7 +3699,8 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
                     }
                 }
                 "movff" if ops.len() == 2 && h == 0 => reads.push((i, h)),
-                "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf" | "decf" | "rlcf" | "rrcf" | "rlncf" | "rrncf" | "swapf"
+                "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf" | "decf"
+                | "rlcf" | "rrcf" | "rlncf" | "rrncf" | "swapf"
                     if h == 0 && ops.len() == (if core16() { 2 } else { 3 }) && matches!(dest(ops[1]), Some(Dest::W)) =>
                 {
                     reads.push((i, h))
@@ -3580,7 +3732,9 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
                     ok = false;
                     break;
                 }
-            } else if mn != "movff" && !(ops.last().is_some_and(|a| a.eq_ignore_ascii_case("c")) && env.is_access(sb) && env.is_access(ops[h])) {
+            } else if mn != "movff"
+                && !(ops.last().is_some_and(|a| a.eq_ignore_ascii_case("c")) && env.is_access(sb) && env.is_access(ops[h]))
+            {
                 ok = false;
                 break;
             }
@@ -3603,28 +3757,40 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
         let def_items: HashSet<usize> = defs.values().map(|d| d.0).collect();
         // A store through an FSR can change a source only when the program takes the address of its variable.
         let exposed = |byte: &str, names: &HashSet<String>| {
-            env.addr(byte).is_none_or(|address| names.iter().any(|n| env.plain.get(n)
-                .is_some_and(|&(a, size)| address >= a && address - a < size)))
+            env.addr(byte)
+                .is_none_or(|address| names.iter().any(|n| env.plain.get(n).is_some_and(|&(a, size)| address >= a && address - a < size)))
         };
         let src_by_ptr = srcs.iter().any(|sb| exposed(sb, &taken));
-        if core16() && (defs.keys().any(|d| exposed(d, &taken) || exposed(d, &env.shared))
-            || srcs.iter().any(|sb| exposed(sb, &env.shared))
-            || items.iter().any(|it| match it {
-                Item::Raw(_) => true,
-                Item::Ins(t) => effect(t).is_some_and(|e| e.rmem.iter()
-                    .any(|r| r.starts_with(|c: char| c.is_ascii_digit()))),
-                _ => false,
-            })) { continue; }
+        if core16()
+            && (defs.keys().any(|d| exposed(d, &taken) || exposed(d, &env.shared))
+                || srcs.iter().any(|sb| exposed(sb, &env.shared))
+                || items.iter().any(|it| match it {
+                    Item::Raw(_) => true,
+                    Item::Ins(t) => effect(t).is_some_and(|e| e.rmem.iter().any(|r| r.starts_with(|c: char| c.is_ascii_digit()))),
+                    _ => false,
+                }))
+        {
+            continue;
+        }
         // Removing the copy must not expose an old value through another frame
         // name after the final explicit read. Prove that byte dead on all paths.
-        if core16() && !env.keep_writes && defs.keys().any(|d| {
-            let alias_used = named.keys().any(|n| n != base && env.plain.get(n.as_str())
-                .is_some_and(|&(a, size)| env.addr(d).is_some_and(|p| p >= a && p - a < size)));
-            alias_used && !result_overwritten(items, last + 1, d, env, &taken)
-        }) { continue; }
+        if core16()
+            && !env.keep_writes
+            && defs.keys().any(|d| {
+                let alias_used = named.keys().any(|n| {
+                    n != base && env.plain.get(n.as_str()).is_some_and(|&(a, size)| env.addr(d).is_some_and(|p| p >= a && p - a < size))
+                });
+                alias_used && !result_overwritten(items, last + 1, d, env, &taken)
+            })
+        {
+            continue;
+        }
         let mut labels: Vec<&str> = Vec::new();
         for (idx, it) in items.iter().enumerate().take(last + 1).skip(first) {
-            if core16() && idx < last_def && matches!(it, Item::Br(..) | Item::SkipBr(..) | Item::Label(_)) { ok = false; break; }
+            if core16() && idx < last_def && matches!(it, Item::Br(..) | Item::SkipBr(..) | Item::Label(_)) {
+                ok = false;
+                break;
+            }
             match it {
                 Item::Comment(_) | Item::Fence | Item::Br(..) | Item::Fit(_) | Item::Keep(_) => {}
                 Item::Label(l) => {
@@ -3641,10 +3807,14 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
                         ok = false;
                     }
                 }
-                Item::Ins(t) if core16() && (effect(t).is_some_and(|e| e.rmem.iter()
-                    .any(|r| r.starts_with(|c: char| c.is_ascii_digit())))
-                    || parse(t).is_some_and(|(_, ops)| ops.iter().any(|o|
-                        defs.keys().any(|d| may_alias(env, o, d) && o != d)))) => { ok = false; }
+                Item::Ins(t)
+                    if core16()
+                        && (effect(t).is_some_and(|e| e.rmem.iter().any(|r| r.starts_with(|c: char| c.is_ascii_digit())))
+                            || parse(t)
+                                .is_some_and(|(_, ops)| ops.iter().any(|o| defs.keys().any(|d| may_alias(env, o, d) && o != d)))) =>
+                {
+                    ok = false;
+                }
                 Item::Ins(t) => match written_files(t) {
                     None => ok = false,
                     Some(ws) => {
@@ -3693,13 +3863,19 @@ fn copy_prop_one(items: &mut Vec<Item>, env: &Env) -> bool {
             let mut new: Vec<String> = ops.iter().map(|o| o.to_string()).collect();
             let banks = if core16() && !reach16(env, &sb, ops[h]) {
                 Some((env.addr(&sb).unwrap() >> 7, env.addr(ops[h]).unwrap() >> 7))
-            } else { None };
+            } else {
+                None
+            };
             new[h] = sb;
             let replacement = Item::Ins(Ins::new(format!("{mn} {}", new.join(", "))));
             if let Some((source_bank, old_bank)) = banks {
-                items.splice(i..=i, [Item::Ins(Ins::new(format!("movlb {source_bank}"))), replacement,
-                    Item::Ins(Ins::new(format!("movlb {old_bank}")))]);
-            } else { items[i] = replacement; }
+                items.splice(
+                    i..=i,
+                    [Item::Ins(Ins::new(format!("movlb {source_bank}"))), replacement, Item::Ins(Ins::new(format!("movlb {old_bank}")))],
+                );
+            } else {
+                items[i] = replacement;
+            }
         }
         // With `--keep-vars` the copies stay (the variable keeps its value); nothing reads them any more.
         if !env.keep_writes {
@@ -3768,14 +3944,32 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         let next = real.get(n + 1).copied();
-        let next_ins = |k: Option<usize>| k.and_then(|k| if let Item::Ins(u) = &items[k] { if keep[k] { None } else { parse(u).map(|(m, o)| (k, m, o.iter().map(|x| x.to_string()).collect::<Vec<_>>())) } } else { None });
+        let next_ins = |k: Option<usize>| {
+            k.and_then(|k| {
+                if let Item::Ins(u) = &items[k] {
+                    if keep[k] { None } else { parse(u).map(|(m, o)| (k, m, o.iter().map(|x| x.to_string()).collect::<Vec<_>>())) }
+                } else {
+                    None
+                }
+            })
+        };
         // A copy of a known zero.
-        if !core16() && mn == "movff" && ops.len() == 2 && zero.iter().any(|z| z == ops[0]) && !is_indirect(ops[1]) && env.is_access(ops[1]) && dead_paths(items, i + 1, false, Z) {
+        if !core16()
+            && mn == "movff"
+            && ops.len() == 2
+            && zero.iter().any(|z| z == ops[0])
+            && !is_indirect(ops[1])
+            && env.is_access(ops[1])
+            && dead_paths(items, i + 1, false, Z)
+        {
             edits.push((i, format!("clrf {}, c", ops[1])));
             zero.retain(|z| !may_alias(env, z, ops[1]));
             continue;
         }
-        if core16() && mn == "movf" && is_w(ops.get(1)) && zero.iter().any(|z| z == ops[0])
+        if core16()
+            && mn == "movf"
+            && is_w(ops.get(1))
+            && zero.iter().any(|z| z == ops[0])
             && let Some((j, m2, o2)) = next_ins(next)
             && m2 == "movwf"
             && o2.len() == 1
@@ -3790,7 +3984,9 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         // movlw k / movwf FSRnH with the register already holding k.
-        if core16() && mn == "movlw" && ops.len() == 1
+        if core16()
+            && mn == "movlw"
+            && ops.len() == 1
             && let Some(k) = parse_lit(ops[0])
             && let Some((j, m2, o2)) = next_ins(next)
             && m2 == "movwf"
@@ -3810,13 +4006,16 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
             }
         }
         // A load nothing reads.
-        let loads_w = (mn == "movf" && is_w(ops.get(1)) && ops.first().is_some_and(|o| env.is_plain(o) || scratch(o).is_some())) || (mn == "movlw" && ops.len() == 1);
+        let loads_w = (mn == "movf" && is_w(ops.get(1)) && ops.first().is_some_and(|o| env.is_plain(o) || scratch(o).is_some()))
+            || (mn == "movlw" && ops.len() == 1);
         if loads_w && !dead[i] && dead_paths(items, i + 1, true, if mn == "movf" { zf } else { 0 }) {
             dead[i] = true;
             continue;
         }
         // clrf X / movwf X.
-        if mn == "clrf" && !ops.is_empty() && (env.is_plain(ops[0]) || scratch(ops[0]).is_some())
+        if mn == "clrf"
+            && !ops.is_empty()
+            && (env.is_plain(ops[0]) || scratch(ops[0]).is_some())
             && let Some((j, m2, o2)) = next_ins(next)
             && m2 == "movwf"
             && o2.first().map(String::as_str) == ops.first().copied()
@@ -3827,7 +4026,9 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         // clrf T / movf T, w / xorwf X, f.
-        if mn == "clrf" && !ops.is_empty() && (env.is_plain(ops[0]) || scratch(ops[0]).is_some())
+        if mn == "clrf"
+            && !ops.is_empty()
+            && (env.is_plain(ops[0]) || scratch(ops[0]).is_some())
             && let Some((j, m2, o2)) = next_ins(next)
             && m2 == "movf"
             && o2.first().map(String::as_str) == ops.first().copied()
@@ -3844,7 +4045,12 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
         // Keep the facts up to date.
         let fsr_touch = |r: usize| {
             let u = t.to_ascii_uppercase();
-            u.contains(&format!("FSR{r}H")) || u.contains(&format!("FSR{r}++")) || u.contains(&format!("++FSR{r}")) || u.contains(&format!("FSR{r}--")) || u.contains(&format!("--FSR{r}")) || u.starts_with("ADDFSR")
+            u.contains(&format!("FSR{r}H"))
+                || u.contains(&format!("FSR{r}++"))
+                || u.contains(&format!("++FSR{r}"))
+                || u.contains(&format!("FSR{r}--"))
+                || u.contains(&format!("--FSR{r}"))
+                || u.starts_with("ADDFSR")
         };
         let set_h = if mn == "movwf" && ops.len() == 1 {
             match ops[0].to_ascii_uppercase().as_str() {
@@ -3876,7 +4082,8 @@ fn pass_dead_loads(items: &mut Vec<Item>, env: &Env) -> bool {
                     zero.retain(|z| scratch(z).is_some());
                 }
                 zero.retain(|z| {
-                    !e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, z))) && !scratch(z).is_some_and(|k| e.writes.contains(&Loc::S(k)))
+                    !e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, z)))
+                        && !scratch(z).is_some_and(|k| e.writes.contains(&Loc::S(k)))
                 });
                 if e.writes.contains(&Loc::W) {
                     w_lit = e.w_imm;
@@ -3947,7 +4154,9 @@ fn pass_fold_postinc(items: &mut Vec<Item>) -> bool {
         let plain = match mn.as_str() {
             "movwf" | "clrf" | "setf" => at == [0],
             "movff" => at.len() == 1,
-            "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "comf" => at == [0] && ops.get(1).is_some_and(|d| matches!(*d, "w" | "0")),
+            "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "comf" => {
+                at == [0] && ops.get(1).is_some_and(|d| matches!(*d, "w" | "0"))
+            }
             "cpfseq" | "cpfsgt" | "cpfslt" | "tstfsz" => false,
             _ => false,
         };
@@ -4075,7 +4284,9 @@ fn pass_mask_fold(items: &mut Vec<Item>, env: &Env) -> bool {
             n += 1;
             continue;
         };
-        if mn == "andlw" && ops.len() == 1 && !core16()
+        if mn == "andlw"
+            && ops.len() == 1
+            && !core16()
             && let Some(m1) = parse_lit(&ops[0])
         {
             let mut k = 0u32;
@@ -4087,7 +4298,11 @@ fn pass_mask_fold(items: &mut Vec<Item>, env: &Env) -> bool {
                     "rlncf" => false,
                     _ => break,
                 };
-                if o2.len() != 3 || !o2[0].eq_ignore_ascii_case("WREG") || !matches!(o2[1].as_str(), "w" | "0") || dir.is_some_and(|d| d != right) {
+                if o2.len() != 3
+                    || !o2[0].eq_ignore_ascii_case("WREG")
+                    || !matches!(o2[1].as_str(), "w" | "0")
+                    || dir.is_some_and(|d| d != right)
+                {
                     break;
                 }
                 dir = Some(right);
@@ -4107,7 +4322,10 @@ fn pass_mask_fold(items: &mut Vec<Item>, env: &Env) -> bool {
                 continue;
             }
         }
-        if mn == "movf" && ops.len() >= 2 && matches!(ops[1].as_str(), "w" | "0") && env.is_plain(&ops[0])
+        if mn == "movf"
+            && ops.len() >= 2
+            && matches!(ops[1].as_str(), "w" | "0")
+            && env.is_plain(&ops[0])
             && let Some((j, m2, o2)) = ins(real.get(n + 1))
             && m2 == "andlw"
             && o2.len() == 1
@@ -4193,7 +4411,9 @@ fn pass_tail_merge(items: &mut Vec<Item>, env: &Env) -> bool {
                 _ => 1,
             }
         };
-        let ends: Vec<usize> = (0..items.len()).filter(|&i| !timed[i] && !after_skip(i) && (matches!(&items[i], Item::Br(Cc::Always, _)) || is_ret(&items[i]))).collect();
+        let ends: Vec<usize> = (0..items.len())
+            .filter(|&i| !timed[i] && !after_skip(i) && (matches!(&items[i], Item::Br(Cc::Always, _)) || is_ret(&items[i])))
+            .collect();
         let mut best: Option<(usize, usize, usize, usize)> = None; // (words, first item of A's run, A's end, first item of B's run)
         for &ea in &ends {
             // Where the same ending is found again: the same branch or return, or the label the branch goes to.
@@ -4217,7 +4437,11 @@ fn pass_tail_merge(items: &mut Vec<Item>, env: &Env) -> bool {
                 let (mut a, mut b) = (ea, eb);
                 while let (Some(pa), Some(pb)) = (prev(a), prev(b)) {
                     let (Item::Ins(ta), Item::Ins(tb)) = (&items[pa], &items[pb]) else { break };
-                    if ta != tb || timed[pa] || timed[pb] || matches!(parse(ta), Some((m, _)) if m == "return" || m == "retfie" || m == "retlw") {
+                    if ta != tb
+                        || timed[pa]
+                        || timed[pb]
+                        || matches!(parse(ta), Some((m, _)) if m == "return" || m == "retfie" || m == "retlw")
+                    {
                         break;
                     }
                     run.push((pa, pb));
@@ -4304,7 +4528,9 @@ fn quiet_sfr(sym: &str, env: &Env) -> bool {
     if env.is_plain(sym) {
         return false;
     }
-    ["ANSEL", "TRIS", "LAT", "WPU", "ODCON", "SLRCON", "INLVL"].iter().any(|p| sym.strip_prefix(p).is_some_and(|r| r.len() == 1 && r.bytes().all(|b| b.is_ascii_uppercase())))
+    ["ANSEL", "TRIS", "LAT", "WPU", "ODCON", "SLRCON", "INLVL"]
+        .iter()
+        .any(|p| sym.strip_prefix(p).is_some_and(|r| r.len() == 1 && r.bytes().all(|b| b.is_ascii_uppercase())))
 }
 
 /// `clrf ANSELC / bcf ANSELC,5`: a bit set or cleared in a port-configuration register that a `clrf`, `setf`
@@ -4422,7 +4648,8 @@ impl Bank {
 fn jump_table(items: &[Item], i: usize) -> Option<Vec<usize>> {
     let Item::Ins(t) = items.get(i)? else { return None };
     let (m, o) = parse(t)?;
-    let jump = m == "brw" || (m == "addwf" && o.first().is_some_and(|x| x.eq_ignore_ascii_case("PCL")) && o.get(1).is_some_and(|d| matches!(*d, "f" | "1")));
+    let jump = m == "brw"
+        || (m == "addwf" && o.first().is_some_and(|x| x.eq_ignore_ascii_case("PCL")) && o.get(1).is_some_and(|d| matches!(*d, "f" | "1")));
     if !jump {
         return None;
     }
@@ -4537,7 +4764,10 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
     let mut cur = usize::MAX;
     for (i, it) in items.iter().enumerate() {
         // A label the program wrote (a `GoSub` target) is inside a routine, not the start of one.
-        if let Item::Label(l) = it && !local_label(l) && !user_label(l) {
+        if let Item::Label(l) = it
+            && !local_label(l)
+            && !user_label(l)
+        {
             cur = i;
         }
         routine[i] = cur;
@@ -4561,13 +4791,18 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
                     entered.insert(l.as_str());
                 }
                 Item::Ins(t) => {
-                    let jump = parse(t).filter(|(m, o)| matches!(m.as_str(), "call" | "rcall" | "bra" | "goto") && o.len() == 1).map(|(_, o)| o[0].to_string());
+                    let jump = parse(t)
+                        .filter(|(m, o)| matches!(m.as_str(), "call" | "rcall" | "bra" | "goto") && o.len() == 1)
+                        .map(|(_, o)| o[0].to_string());
                     if let Some(j) = &jump
-                        && let Some((&l, _)) = label_at.get_key_value(j.as_str()) {
-                            entered.insert(l);
-                        }
+                        && let Some((&l, _)) = label_at.get_key_value(j.as_str())
+                    {
+                        entered.insert(l);
+                    }
                     for tok in t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-                        if jump.as_deref() != Some(tok) && let Some((&l, _)) = label_at.get_key_value(tok) {
+                        if jump.as_deref() != Some(tok)
+                            && let Some((&l, _)) = label_at.get_key_value(tok)
+                        {
                             mentioned.insert(l);
                         }
                     }
@@ -4580,7 +4815,10 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
         }
         for (i, it) in items.iter().enumerate() {
             let Item::Label(l) = it else { continue };
-            let after_org = (0..i).rev().find(|&k| !matches!(items[k], Item::Comment(_) | Item::Fence | Item::Keep(_))).is_some_and(|k| matches!(items[k], Item::Org(_)));
+            let after_org = (0..i)
+                .rev()
+                .find(|&k| !matches!(items[k], Item::Comment(_) | Item::Fence | Item::Keep(_)))
+                .is_some_and(|k| matches!(items[k], Item::Org(_)));
             if i > 0
                 && !local_label(l)
                 && !user_label(l)
@@ -4595,7 +4833,10 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
         }
     }
     for (i, it) in items.iter().enumerate() {
-        if let Item::Label(l) = it && (!local_label(l) || named.contains(l.as_str())) && !closed.contains(&i) {
+        if let Item::Label(l) = it
+            && (!local_label(l) || named.contains(l.as_str()))
+            && !closed.contains(&i)
+        {
             inb[i] = Bank::Unknown;
         }
     }
@@ -4626,8 +4867,15 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
         Stop,
         Unknown,
         Data,
-        Call { closed: Option<usize>, callee: Callee },
-        Jump { closed: Option<usize>, to: Target, falls: bool },
+        Call {
+            closed: Option<usize>,
+            callee: Callee,
+        },
+        Jump {
+            closed: Option<usize>,
+            to: Target,
+            falls: bool,
+        },
         Movlb(Bank),
         Ret,
         Halt,
@@ -4679,7 +4927,9 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
                                     Some(&k) if routine[i] != usize::MAX => Some(Target::Tail(k)),
                                     Some(_) => Some(Target::Nothing),
                                     // `bra $+4` and the like land somewhere in this routine.
-                                    None if ops.first().is_none_or(|o| !o.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) => None,
+                                    None if ops.first().is_none_or(|o| !o.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')) => {
+                                        None
+                                    }
                                     None if routine[i] != usize::MAX => Some(Target::Out),
                                     None => Some(Target::Nothing),
                                 };
@@ -4688,8 +4938,12 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
                                     None => M::Bail,
                                 }
                             }
-                            "call" | "rcall" => M::Call { closed: ops.first().and_then(|o| closed_at(o)), callee: ops.first().map_or(Callee::Unknown, |o| callee_of(o)) },
-                            "bz" | "bnz" | "bc" | "bnc" | "bn" | "bnn" | "bov" | "bnov" => match ops.first().and_then(|o| label_at.get(*o)) {
+                            "call" | "rcall" => M::Call {
+                                closed: ops.first().and_then(|o| closed_at(o)),
+                                callee: ops.first().map_or(Callee::Unknown, |o| callee_of(o)),
+                            },
+                            "bz" | "bnz" | "bc" | "bnc" | "bn" | "bnn" | "bov" | "bnov" => match ops.first().and_then(|o| label_at.get(*o))
+                            {
                                 Some(&k) => M::Cond(k),
                                 None => M::Bail,
                             },
@@ -4708,7 +4962,8 @@ fn bank_flow(items: &[Item], outside: Option<&Vec<String>>) -> Option<Vec<Bank>>
             // Running on into the next routine (a tail call placed right before its target) leaves by that
             // routine's exits.
             let nx = next_real(i + 1);
-            let into = (matches!(items.get(nx), Some(Item::Label(l)) if !local_label(l)) && routine[i] != usize::MAX && routine[i] != nx).then_some(nx);
+            let into = (matches!(items.get(nx), Some(Item::Label(l)) if !local_label(l)) && routine[i] != usize::MAX && routine[i] != nx)
+                .then_some(nx);
             (m, bsr, into)
         })
         .collect();
@@ -4843,7 +5098,10 @@ fn pass_bank_prologue(items: &mut Vec<Item>) -> bool {
         let end = (r + 1..items.len()).find(|&k| matches!(&items[k], Item::Label(l) if !local_label(l))).unwrap_or(items.len());
         let mut tally: HashMap<String, usize> = HashMap::default();
         for it in &items[r..end] {
-            if let Item::Ins(t) = it && let Some(("movlb", ops)) = parse(t).as_ref().map(|(m, o)| (m.as_str(), o)) && let Some(k) = ops.first() {
+            if let Item::Ins(t) = it
+                && let Some(("movlb", ops)) = parse(t).as_ref().map(|(m, o)| (m.as_str(), o))
+                && let Some(k) = ops.first()
+            {
                 *tally.entry(k.to_string()).or_default() += 1;
             }
         }
@@ -4918,9 +5176,8 @@ fn z_from_w(items: &[Item], at: usize) -> bool {
                 let to_w = ops.get(1).is_some_and(|d| matches!(*d, "w" | "0"));
                 return match mn.as_str() {
                     "andlw" | "iorlw" | "xorlw" | "addlw" | "sublw" => true,
-                    "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf" | "decf" | "rlcf" | "rrcf" | "rlncf" | "rrncf" => {
-                        to_w && !ops.first().is_some_and(|x| x.eq_ignore_ascii_case("WREG"))
-                    }
+                    "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf" | "comf" | "incf"
+                    | "decf" | "rlcf" | "rrcf" | "rlncf" | "rrncf" => to_w && !ops.first().is_some_and(|x| x.eq_ignore_ascii_case("WREG")),
                     _ => false,
                 };
             }
@@ -5007,16 +5264,20 @@ fn pass_w_return(items: &mut Vec<Item>, env: &Env) -> bool {
             match &items[k] {
                 Item::Raw(_) | Item::Data(_) | Item::Org(_) | Item::SkipBr(..) => ok = false,
                 Item::Br(_, l) if !local_label(l) => ok = false,
-                Item::Ins(t) => if let Some((m, ops)) = parse(t) { match m.as_str() {
-                    "return" if ops.is_empty() => {
-                        if keep[k] {
-                            ok = false;
+                Item::Ins(t) => {
+                    if let Some((m, ops)) = parse(t) {
+                        match m.as_str() {
+                            "return" if ops.is_empty() => {
+                                if keep[k] {
+                                    ok = false;
+                                }
+                                returns.push(k);
+                            }
+                            "return" | "retfie" | "retlw" | "goto" | "reset" | "bra" => ok = false,
+                            _ => {}
                         }
-                        returns.push(k);
                     }
-                    "return" | "retfie" | "retlw" | "goto" | "reset" | "bra" => ok = false,
-                    _ => {}
-                } },
+                }
                 _ => {}
             }
         }
@@ -5031,7 +5292,12 @@ fn pass_w_return(items: &mut Vec<Item>, env: &Env) -> bool {
         // A skip before that exit leaves a path that runs on all the same.
         let skipped = (r + 1..end)
             .rev()
-            .filter(|&k| matches!(items[k], Item::Ins(_) | Item::Br(..) | Item::Call(_) | Item::SkipBr(..) | Item::Raw(_) | Item::Data(_) | Item::Org(_)))
+            .filter(|&k| {
+                matches!(
+                    items[k],
+                    Item::Ins(_) | Item::Br(..) | Item::Call(_) | Item::SkipBr(..) | Item::Raw(_) | Item::Data(_) | Item::Org(_)
+                )
+            })
             .nth(1)
             .is_some_and(|k| matches!(&items[k], Item::Ins(t) if is_skip(t)));
         if !ok || !closed || skipped || returns.is_empty() || crosses(items, r + 1..end) {
@@ -5183,7 +5449,9 @@ fn pass_xor_chain16(items: &mut Vec<Item>, env: &Env) -> bool {
         };
         match (m.as_str(), &o[..]) {
             ("movlb", _) => {}
-            ("movwf", [v]) => w = if env.is_plain(v) { Some((v.to_string(), 0)) } else { w.filter(|(x, _)| !is_indirect(v) && env.is_plain(x)) },
+            ("movwf", [v]) => {
+                w = if env.is_plain(v) { Some((v.to_string(), 0)) } else { w.filter(|(x, _)| !is_indirect(v) && env.is_plain(x)) }
+            }
             ("movf", [v, "w"]) => w = env.is_plain(v).then(|| (v.to_string(), 0)),
             ("xorlw", [k]) => w = w.zip(parse_lit(k)).map(|((v, a), k)| (v, a ^ k)),
             ("movlw", [k]) => {
@@ -5224,7 +5492,8 @@ fn pass_xor_chain16(items: &mut Vec<Item>, env: &Env) -> bool {
                 let kept = effect(t).is_some_and(|e| {
                     !e.writes.contains(&Loc::W)
                         && w.as_ref().is_some_and(|(v, _)| {
-                            !e.writes.iter().any(|l| scratch(v).is_some_and(|s| *l == Loc::S(s))) && e.wmem.iter().all(|x| matches!(x, Mem::Sym(x) if !same_byte(env, x, v)))
+                            !e.writes.iter().any(|l| scratch(v).is_some_and(|s| *l == Loc::S(s)))
+                                && e.wmem.iter().all(|x| matches!(x, Mem::Sym(x) if !same_byte(env, x, v)))
                         })
                 });
                 if !kept || is_skip(t) {
@@ -5262,7 +5531,9 @@ fn pass_redundant_movlb(items: &mut Vec<Item>) -> bool {
             }
             // A conditional branch falls through with the bank unchanged; the rest ends the run.
             Item::Br(cc, _) if *cc != Cc::Always => {}
-            Item::Ins(t) if parse(t).is_some_and(|(m, _)| !matches!(m.as_str(), "return" | "retfie" | "goto" | "bra" | "call" | "rcall")) => {
+            Item::Ins(t)
+                if parse(t).is_some_and(|(m, _)| !matches!(m.as_str(), "return" | "retfie" | "goto" | "bra" | "call" | "rcall")) =>
+            {
                 if keep[i] {
                     known = None;
                 }
@@ -5338,8 +5609,14 @@ fn pass_redundant_lfsr(items: &mut Vec<Item>) -> bool {
                         }
                         _ => known = [None, None, None],
                     }
-                } else if parse(t).is_none() || low.contains("fsr") || low.contains("inc0") || low.contains("dec0")
-                    || low.contains("inc1") || low.contains("dec1") || low.contains("inc2") || low.contains("dec2")
+                } else if parse(t).is_none()
+                    || low.contains("fsr")
+                    || low.contains("inc0")
+                    || low.contains("dec0")
+                    || low.contains("inc1")
+                    || low.contains("dec1")
+                    || low.contains("inc2")
+                    || low.contains("dec2")
                     || matches!(parse(t), Some((m, _)) if matches!(m.as_str(), "return" | "retfie" | "goto" | "bra" | "call" | "rcall"))
                 {
                     known = [None, None, None];
@@ -5375,7 +5652,12 @@ fn pass_fsr_step(items: &mut Vec<Item>, env: &Env) {
     let add = |k: usize, mn: &str, reg: &str| -> Option<u32> {
         let (m0, o0) = op(k)?;
         let (m1, o1) = op(k + 1)?;
-        let ok = m0 == "movlw" && o0.len() == 1 && m1 == mn && o1.len() >= 2 && o1[0].eq_ignore_ascii_case(reg) && o1[1].eq_ignore_ascii_case("f");
+        let ok = m0 == "movlw"
+            && o0.len() == 1
+            && m1 == mn
+            && o1.len() >= 2
+            && o1[0].eq_ignore_ascii_case(reg)
+            && o1[1].eq_ignore_ascii_case("f");
         ok.then(|| parse_lit(&o0[0])).flatten().map(u32::from)
     };
     // Nothing reads `WREG` or the flags from `k` on: they are written first, or the routine returns. (Results come back in
@@ -5388,7 +5670,10 @@ fn pass_fsr_step(items: &mut Vec<Item>, env: &Env) {
             match it {
                 Item::Comment(_) => {}
                 Item::Ins(t) if matches!(parse(t), Some((m, _)) if m == "return") => return true,
-                Item::Ins(t) if effect(t).is_some_and(|e| !e.reads.contains(&Loc::W) && e.flags_r == 0 && !e.writes.contains(&Loc::W) && e.flags_w == 0) => {}
+                Item::Ins(t)
+                    if effect(t)
+                        .is_some_and(|e| !e.reads.contains(&Loc::W) && e.flags_r == 0 && !e.writes.contains(&Loc::W) && e.flags_w == 0) => {
+                }
                 _ => return false,
             }
         }
@@ -5466,7 +5751,9 @@ fn pass_fsr_step(items: &mut Vec<Item>, env: &Env) {
                             // `INDF0` alone, or after the step its own `POSTINC0` source made (`movff POSTINC0, INDF0`).
                             last_indf = indf.then_some(i);
                         }
-                        known = known.filter(|(p, _)| !may_write_sym(&low, &p.to_ascii_lowercase())).map(|(p, at)| (p, at.wrapping_add_signed(step) & 0xFFFF));
+                        known = known
+                            .filter(|(p, _)| !may_write_sym(&low, &p.to_ascii_lowercase()))
+                            .map(|(p, at)| (p, at.wrapping_add_signed(step) & 0xFFFF));
                     }
                     _ => (known, last_indf) = (None, None),
                 }
@@ -5495,8 +5782,14 @@ fn fsr_pair(items: &[Item], i: usize) -> Option<(usize, String)> {
     let (s, d) = ops(i)?;
     let (s1, d1) = ops(i + 1)?;
     let n = d.strip_prefix("fsr")?.strip_suffix('l')?.parse::<usize>().ok().filter(|&n| n < 3)?;
-    let ok = d1 == format!("fsr{n}h") && s1 == format!("{s}+1") && !s.contains("fsr") && !s.contains('+') && !s.contains("ind")
-        && !s.contains("inc") && !s.contains("dec") && !s.contains("plusw");
+    let ok = d1 == format!("fsr{n}h")
+        && s1 == format!("{s}+1")
+        && !s.contains("fsr")
+        && !s.contains('+')
+        && !s.contains("ind")
+        && !s.contains("inc")
+        && !s.contains("dec")
+        && !s.contains("plusw");
     ok.then_some((n, s))
 }
 
@@ -5512,10 +5805,8 @@ fn may_write_sym(low: &str, s: &str) -> bool {
         "tstfsz" | "cpfseq" | "cpfsgt" | "cpfslt" | "btfsc" | "btfss" => false,
         // A byte instruction with a destination writes its file operand unless the result goes to W. (Not the bit
         // instructions: their second operand is a bit number, so `bcf s, 0` is a write.)
-        "addwf" | "addwfc" | "andwf" | "comf" | "decf" | "decfsz" | "dcfsnz" | "incf" | "incfsz" | "infsnz" | "iorwf"
-        | "movf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "subfwb" | "subwf" | "subwfb" | "swapf" | "xorwf" => {
-            !(o.len() >= 2 && matches!(o[1], "w" | "0"))
-        }
+        "addwf" | "addwfc" | "andwf" | "comf" | "decf" | "decfsz" | "dcfsnz" | "incf" | "incfsz" | "infsnz" | "iorwf" | "movf" | "rlcf"
+        | "rlncf" | "rrcf" | "rrncf" | "subfwb" | "subwf" | "subwfb" | "swapf" | "xorwf" => !(o.len() >= 2 && matches!(o[1], "w" | "0")),
         _ => true,
     }
 }
@@ -5529,7 +5820,12 @@ fn may_alias(env: &Env, a: &str, b: &str) -> bool {
     if env.addr(a).is_some() && env.addr(b).is_some() {
         return false;
     }
-    let ids = |t: &str| -> Vec<String> { t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|x| !x.is_empty() && !x.chars().all(|c| c.is_ascii_digit())).map(str::to_string).collect() };
+    let ids = |t: &str| -> Vec<String> {
+        t.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .filter(|x| !x.is_empty() && !x.chars().all(|c| c.is_ascii_digit()))
+            .map(str::to_string)
+            .collect()
+    };
     let (ia, ib) = (ids(a), ids(b));
     ia.iter().any(|x| ib.contains(x))
 }
@@ -5594,7 +5890,8 @@ fn pass_copy_back(items: &mut Vec<Item>, env: &Env, by_address: bool) -> bool {
                         from_call[*k as usize] = false;
                     }
                 }
-                let movff = parse(t).filter(|(m, o)| m == "movff" && o.len() == 2).map(|(_, o)| (o[0].trim().to_string(), o[1].trim().to_string()));
+                let movff =
+                    parse(t).filter(|(m, o)| m == "movff" && o.len() == 2).map(|(_, o)| (o[0].trim().to_string(), o[1].trim().to_string()));
                 let same = |a: &str, b: &str| if by_address { same_byte(env, a, b) } else { same_name(a, b) };
                 if let Some((s, d)) = &movff
                     && pairs.iter().any(|(a, b)| (same(a, s) && same(b, d)) || (same(a, d) && same(b, s)))
@@ -5707,7 +6004,8 @@ fn pass_copy_back16(items: &mut Vec<Item>, env: &Env, by_address: bool) -> bool 
                     wsrc = None;
                 }
                 let hit_by = |n: &str| {
-                    e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, n))) || scratch(n).is_some_and(|k| e.writes.contains(&Loc::S(k)))
+                    e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, n)))
+                        || scratch(n).is_some_and(|k| e.writes.contains(&Loc::S(k)))
                 };
                 pairs.retain(|(a, b)| !hit_by(a) && !hit_by(b));
                 carry.retain(|c| pairs.contains(c));
@@ -5728,7 +6026,8 @@ fn pass_copy_back16(items: &mut Vec<Item>, env: &Env, by_address: bool) -> bool 
                     pairs.push((s.clone(), d.clone()));
                 }
                 if e.writes.contains(&Loc::W) {
-                    wsrc = (mn == "movf" && ops.len() == 2 && matches!(ops[1].trim(), "w" | "0") && tracked(ops[0].trim())).then(|| ops[0].trim().to_string());
+                    wsrc = (mn == "movf" && ops.len() == 2 && matches!(ops[1].trim(), "w" | "0") && tracked(ops[0].trim()))
+                        .then(|| ops[0].trim().to_string());
                 }
             }
             _ => {
@@ -5830,7 +6129,8 @@ fn pass_forward16(items: &mut [Item], env: &Env) -> bool {
                     consts.clear();
                 }
                 let hit_by = |n: &str| {
-                    e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, n))) || scratch(n).is_some_and(|k| e.writes.contains(&Loc::S(k)))
+                    e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if may_alias(env, x, n)))
+                        || scratch(n).is_some_and(|k| e.writes.contains(&Loc::S(k)))
                 };
                 pairs.retain(|(a, b)| !hit_by(a) && !hit_by(b));
                 consts.retain(|(a, _)| !hit_by(a));
@@ -5906,7 +6206,8 @@ fn pass_retarget16(items: &mut Vec<Item>, env: &Env) -> bool {
             match &items[c] {
                 Item::Comment(_) => {}
                 Item::Ins(u) if !keep[c] => {
-                    found_load = parse(u).and_then(|(m, o)| (m == "movf" && o.len() == 2 && matches!(dest(o[1]), Some(Dest::W))).then(|| o[0].to_string()));
+                    found_load = parse(u)
+                        .and_then(|(m, o)| (m == "movf" && o.len() == 2 && matches!(dest(o[1]), Some(Dest::W))).then(|| o[0].to_string()));
                     break;
                 }
                 _ => break,
@@ -6000,26 +6301,35 @@ fn pass_retarget16(items: &mut Vec<Item>, env: &Env) -> bool {
 /// Retarget inlined PIC16 results, restoring the original bank after each
 /// changed access. The normal bank cleanup coalesces adjacent selections.
 fn pass_result_retarget16(items: &mut Vec<Item>, env: &Env) -> bool {
-    if env.keep_writes { return false; }
+    if env.keep_writes {
+        return false;
+    }
     let keep = protected(items);
     let taken = addr_taken(items, env);
     for j in 1..items.len() {
-        if keep[j] { continue; }
+        if keep[j] {
+            continue;
+        }
         let Item::Ins(t) = &items[j] else { continue };
         let Some((mn, ops)) = parse(t) else { continue };
-        if mn != "movwf" || ops.len() != 1 { continue; }
+        if mn != "movwf" || ops.len() != 1 {
+            continue;
+        }
         let d = ops[0].to_string();
-        if !env.is_plain(&d) || scratch(&d).is_some()
-            || split_off(&d).is_none_or(|(n, _)| env.shared.contains(n) || taken.contains(n)) { continue; }
+        if !env.is_plain(&d) || scratch(&d).is_some() || split_off(&d).is_none_or(|(n, _)| env.shared.contains(n) || taken.contains(n)) {
+            continue;
+        }
         let mut c = j;
         let mut source = None;
         while c > 0 {
             c -= 1;
             match &items[c] {
-                Item::Comment(_) => {},
+                Item::Comment(_) => {}
                 Item::Ins(u) if !keep[c] => {
                     let Some((m, o)) = parse(u) else { break };
-                    if m == "movlb" { continue; }
+                    if m == "movlb" {
+                        continue;
+                    }
                     if m == "movf" && o.len() == 2 && matches!(dest(o[1]), Some(Dest::W)) {
                         source = Some(o[0].to_string());
                     }
@@ -6029,48 +6339,65 @@ fn pass_result_retarget16(items: &mut Vec<Item>, env: &Env) -> bool {
             }
         }
         let Some(source) = source else { continue };
-        if !env.is_plain(&source) || split_off(&source).is_none_or(|(n, _)|
-            !n.ends_with("__RESULT") || env.shared.contains(n) || taken.contains(n))
+        if !env.is_plain(&source)
+            || split_off(&source).is_none_or(|(n, _)| !n.ends_with("__RESULT") || env.shared.contains(n) || taken.contains(n))
             || may_alias(env, &source, &d)
-            || !result_overwritten(items, j + 1, &source, env, &taken) { continue; }
+            || !result_overwritten(items, j + 1, &source, env, &taken)
+        {
+            continue;
+        }
         // Overlay names can expose the same physical byte to pointers or ISRs.
-        if env.shared.iter().chain(taken.iter()).any(|n| env.plain.get(n)
-            .is_some_and(|&(a, size)| [&source, &d].iter().any(|s|
-                env.addr(s).is_some_and(|b| b >= a && b - a < size)))) { continue; }
+        if env.shared.iter().chain(taken.iter()).any(|n| {
+            env.plain.get(n).is_some_and(|&(a, size)| [&source, &d].iter().any(|s| env.addr(s).is_some_and(|b| b >= a && b - a < size)))
+        }) {
+            continue;
+        }
         let mut window = vec![c];
         let mut def = None;
         for m in (c.saturating_sub(120)..c).rev() {
             match &items[m] {
-                Item::Comment(_) | Item::Fence => {},
+                Item::Comment(_) | Item::Fence => {}
                 Item::Ins(u) if !keep[m] => {
                     let Some((mn, ops)) = parse(u) else { break };
-                    if mn == "movlb" { continue; }
+                    if mn == "movlb" {
+                        continue;
+                    }
                     let Some(e) = effect(u) else { break };
                     // Numeric file operands and indirect accesses may alias either object.
                     if (!mn.ends_with("lw") && ops.first().is_some_and(|o| o.starts_with(|c: char| c.is_ascii_digit())))
-                        || e.rmem.iter().any(|r| is_indirect(r) || may_alias(env, r, &d)
-                            || (may_alias(env, r, &source) && r != &source))
+                        || e.rmem.iter().any(|r| is_indirect(r) || may_alias(env, r, &d) || (may_alias(env, r, &source) && r != &source))
                         || e.wmem.iter().any(|w| match w {
                             Mem::Unknown => true,
                             Mem::Sym(w) => may_alias(env, w, &d) || (may_alias(env, w, &source) && w != &source),
-                        }) { break; }
+                        })
+                    {
+                        break;
+                    }
                     let read = e.rmem.contains(&source);
                     let write = e.wmem.iter().any(|w| matches!(w, Mem::Sym(w) if w == &source));
-                    if read || write { window.push(m); }
+                    if read || write {
+                        window.push(m);
+                    }
                     if write && !read {
-                        if matches!(mn.as_str(), "movwf" | "clrf") { def = Some(m); }
+                        if matches!(mn.as_str(), "movwf" | "clrf") {
+                            def = Some(m);
+                        }
                         break;
                     }
                 }
                 _ => break,
             }
         }
-        if def.is_none() { continue; }
+        if def.is_none() {
+            continue;
+        }
         // Each original access selects source's bank. Common RAM has no such
         // guarantee; reject it when switching to a banked destination.
         let (Some(sa), Some(da)) = (env.addr(&source), env.addr(&d)) else { continue };
         let switch = !reach16(env, &d, &source);
-        if switch && sa & 0x7f >= 0x70 { continue; }
+        if switch && sa & 0x7f >= 0x70 {
+            continue;
+        }
         // The copy's movf stays: it preserves W and Z, which may be live.
         items.remove(j);
         window.sort_unstable();
@@ -6080,9 +6407,13 @@ fn pass_result_retarget16(items: &mut Vec<Item>, env: &Env) -> bool {
             let new: Vec<_> = ops.iter().map(|o| if *o == source { d.as_str() } else { *o }).collect();
             let replacement = Item::Ins(Ins::new(format!("{mn} {}", new.join(", "))));
             if switch {
-                items.splice(m..=m, [Item::Ins(Ins::new(format!("movlb {}", da >> 7))), replacement,
-                    Item::Ins(Ins::new(format!("movlb {}", sa >> 7)))]);
-            } else { items[m] = replacement; }
+                items.splice(
+                    m..=m,
+                    [Item::Ins(Ins::new(format!("movlb {}", da >> 7))), replacement, Item::Ins(Ins::new(format!("movlb {}", sa >> 7)))],
+                );
+            } else {
+                items[m] = replacement;
+            }
         }
         return true;
     }
@@ -6099,7 +6430,12 @@ fn pass_dead_temp_stores(items: &mut Vec<Item>, env: &Env) -> bool {
             continue;
         }
         let Some((m, o)) = parse(t) else { continue };
-        if m == "movwf" && o.len() == 1 && is_temp(o[0].trim()) && env.is_plain(o[0].trim()) && byte_dead_paths(items, i + 1, o[0].trim(), env) {
+        if m == "movwf"
+            && o.len() == 1
+            && is_temp(o[0].trim())
+            && env.is_plain(o[0].trim())
+            && byte_dead_paths(items, i + 1, o[0].trim(), env)
+        {
             dead[i] = true;
         }
     }
@@ -6170,7 +6506,9 @@ fn byte_dead_paths(items: &[Item], from: usize, sym: &str, env: &Env) -> bool {
                     }
                     // A skip instruction names one register and does not write a RAM byte other than `decfsz` / `incfsz`' own: `effect` does not describe
                     // them on every core (nor the bit test of STATUS), so a skip is judged by its operand alone.
-                    let skip_op = parse(t).filter(|(m, _)| matches!(m.as_str(), "btfsc" | "btfss" | "decfsz" | "incfsz" | "dcfsnz" | "infsnz")).map(|(_, o)| o);
+                    let skip_op = parse(t)
+                        .filter(|(m, _)| matches!(m.as_str(), "btfsc" | "btfss" | "decfsz" | "incfsz" | "dcfsnz" | "infsnz"))
+                        .map(|(_, o)| o);
                     if let Some(o) = &skip_op
                         && o.first().is_none_or(|o0| same_byte(env, o0.trim(), sym))
                     {
@@ -6206,7 +6544,9 @@ fn byte_dead_paths(items: &[Item], from: usize, sym: &str, env: &Env) -> bool {
                         }
                     } else {
                         let Some(e) = effect(ins) else { return false };
-                        if e.rmem.iter().any(|m| same_byte(env, m, sym)) || e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if same_byte(env, x, sym))) {
+                        if e.rmem.iter().any(|m| same_byte(env, m, sym))
+                            || e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if same_byte(env, x, sym)))
+                        {
                             return false;
                         }
                     }
@@ -6278,7 +6618,9 @@ fn pass_overwritten_store(items: &mut Vec<Item>, env: &Env) -> bool {
                     let Some(e) = effect(u) else { break };
                     // A read the address lookup cannot place (`X+1+1`, an absolute address) may be the byte itself.
                     let may_read = |m: &String| {
-                        is_indirect(m) || same_byte(env, m, &sym) || (env.addr(m).is_none() && (m.contains('+') || m.starts_with(|c: char| c.is_ascii_digit())))
+                        is_indirect(m)
+                            || same_byte(env, m, &sym)
+                            || (env.addr(m).is_none() && (m.contains('+') || m.starts_with(|c: char| c.is_ascii_digit())))
                     };
                     if is_skip(u) || e.wmem.contains(&Mem::Unknown) || e.rmem.iter().any(may_read) {
                         break;
@@ -6324,7 +6666,9 @@ fn pass_stage_store(items: &mut Vec<Item>, env: &Env) -> bool {
         };
         // The staging: (source, temporary, items it takes).
         let stage = match (ins(i), ins(i + 1)) {
-            (Some((m1, o1)), Some((m2, o2))) if m1 == "movf" && o1.len() >= 2 && o1[1] == "w" && m2 == "movwf" && !o2.is_empty() => Some((o1[0].clone(), o2[0].clone(), 2)),
+            (Some((m1, o1)), Some((m2, o2))) if m1 == "movf" && o1.len() >= 2 && o1[1] == "w" && m2 == "movwf" && !o2.is_empty() => {
+                Some((o1[0].clone(), o2[0].clone(), 2))
+            }
             (Some((m1, o1)), _) if m1 == "movff" && o1.len() == 2 => Some((o1[0].clone(), o1[1].clone(), 1)),
             _ => None,
         };
@@ -6352,8 +6696,12 @@ fn pass_stage_store(items: &mut Vec<Item>, env: &Env) -> bool {
             let Some(e) = effect(text) else { break };
             // A scratch byte's writes are tracked locations (`writes`), not untracked memory (`wmem`).
             let x_scratch_written = scratch(&x).is_some_and(|k| e.writes.contains(&Loc::S(k)));
-            if is_skip(text) || x_scratch_written || e.rmem.iter().any(|r| same_byte(env, r, &t))
-                || e.wmem.iter().any(|w| matches!(w, Mem::Unknown) || matches!(w, Mem::Sym(s) if same_byte(env, s, &t) || same_byte(env, s, &x)))
+            if is_skip(text)
+                || x_scratch_written
+                || e.rmem.iter().any(|r| same_byte(env, r, &t))
+                || e.wmem
+                    .iter()
+                    .any(|w| matches!(w, Mem::Unknown) || matches!(w, Mem::Sym(s) if same_byte(env, s, &t) || same_byte(env, s, &x)))
             {
                 break;
             }
@@ -6438,7 +6786,15 @@ fn pass_rotate3(items: &mut Vec<Item>, env: &Env) -> bool {
                     break;
                 };
                 let add = if k == 0 { "addwf" } else { "addwfc" };
-                if m1 != "movf" || o1.len() != 2 || o1[1] != "w" || m2 != add || o2.len() != 2 || o2[1] != "w" || m3 != "movwf" || o3.len() != 1 {
+                if m1 != "movf"
+                    || o1.len() != 2
+                    || o1[1] != "w"
+                    || m2 != add
+                    || o2.len() != 2
+                    || o2[1] != "w"
+                    || m3 != "movwf"
+                    || o3.len() != 1
+                {
                     ok = false;
                     break;
                 }
@@ -6495,7 +6851,16 @@ fn pass_rotate3(items: &mut Vec<Item>, env: &Env) -> bool {
                 })
                 .map(|s| s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|id| *id == t.0).count())
                 .sum::<usize>();
-            let skip_mentions: usize = items.iter().map(|it| if let Item::SkipBr(_, b) = it { b.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|id| *id == t.0).count() } else { 0 }).sum();
+            let skip_mentions: usize = items
+                .iter()
+                .map(|it| {
+                    if let Item::SkipBr(_, b) = it {
+                        b.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).filter(|id| *id == t.0).count()
+                    } else {
+                        0
+                    }
+                })
+                .sum();
             if mentions + skip_mentions != 2 * w_us || addr_taken(items, env).contains(&t.0) {
                 continue;
             }
@@ -6520,53 +6885,101 @@ fn pass_rotate3(items: &mut Vec<Item>, env: &Env) -> bool {
 /// Interleave the PIC16 Fibonacci copies byte by byte. Keep the sum in T and
 /// reload it last, preserving the final WREG and flags as well as all three objects.
 fn pass_rotate3_16(items: &mut Vec<Item>, env: &Env) -> bool {
-    if env.keep_writes { return false; }
+    if env.keep_writes {
+        return false;
+    }
     let keep = protected(items);
     let taken = addr_taken(items, env);
     let sym = |s: &str, k: usize| if k == 0 { s.to_string() } else { format!("{s}+{k}") };
     for i in 0..items.len() {
-        if items[..i].iter().rev().find(|it| !matches!(it, Item::Fence | Item::Comment(_)))
-            .is_some_and(|it| matches!(it, Item::Ins(s) if is_skip(s))) { continue; }
+        if items[..i]
+            .iter()
+            .rev()
+            .find(|it| !matches!(it, Item::Fence | Item::Comment(_)))
+            .is_some_and(|it| matches!(it, Item::Ins(s) if is_skip(s)))
+        {
+            continue;
+        }
         for w in [4usize, 2] {
             let at: Vec<usize> = (i..items.len()).filter(|&j| !matches!(items[j], Item::Fence)).take(8 * w).collect();
-            if at.len() != 8 * w || at.iter().any(|&j| keep[j]) { continue; }
+            if at.len() != 8 * w || at.iter().any(|&j| keep[j]) {
+                continue;
+            }
             let get = |n: usize| match &items[at[n]] {
                 Item::Ins(s) => Some(s.as_str()),
                 _ => None,
             };
             let Some((m, o)) = get(0).and_then(parse) else { continue };
-            if m != "movf" || o.len() != 2 || o[1] != "w" { continue; }
+            if m != "movf" || o.len() != 2 || o[1] != "w" {
+                continue;
+            }
             let a = o[0];
             let Some((m, o)) = get(1).and_then(parse) else { continue };
-            if m != "movwf" || o.len() != 1 { continue; }
+            if m != "movwf" || o.len() != 1 {
+                continue;
+            }
             let t = o[0];
             let Some((m, o)) = get(2 * w).and_then(parse) else { continue };
-            if m != "movf" || o.len() != 2 || o[1] != "w" { continue; }
+            if m != "movf" || o.len() != 2 || o[1] != "w" {
+                continue;
+            }
             let b = o[0];
             // Require whole named objects, disjoint storage, and one bank. No bank
             // selections, labels, calls, skips or opaque instructions may intervene.
             let names = [a, b, t];
-            if names.iter().any(|s| split_off(s).is_none_or(|(_, off)| off != 0) || !env.plain.contains_key(*s)) { continue; }
-            let ranges: Vec<_> = names.iter().map(|s| env.plain[*s]).collect();
-            if ranges.iter().any(|&(addr, size)| size < w as u32 || (addr >> 7 != (addr + w as u32 - 1) >> 7)) { continue; }
-            if (0..3).any(|x| (x+1..3).any(|y| ranges[x].0 < ranges[y].0 + w as u32 && ranges[y].0 < ranges[x].0 + w as u32)) { continue; }
-            let bank = ranges.iter().find(|&&(addr, _)| addr & 0x7f < 0x70).map(|&(addr, _)| addr >> 7);
-            if ranges.iter().any(|&(addr, _)| addr & 0x7f < 0x70 && Some(addr >> 7) != bank) { continue; }
-            if env.shared.iter().chain(taken.iter()).any(|s| env.plain.get(s).is_some_and(|&(addr, size)| ranges.iter().any(|&(r, _)| addr < r + w as u32 && r < addr + size))) { continue; }
-            let mut expected = Vec::new();
-            for k in 0..w { expected.extend([format!("movf {}, w", sym(a, k)), format!("movwf {}", sym(t, k))]); }
-            for k in 0..w { expected.extend([format!("movf {}, w", sym(b, k)), format!("{} {}, f", if k == 0 { "addwf" } else { "addwfc" }, sym(t, k))]); }
-            for (s, d) in [(b, a), (t, b)] {
-                for k in 0..w { expected.extend([format!("movf {}, w", sym(s, k)), format!("movwf {}", sym(d, k))]); }
+            if names.iter().any(|s| split_off(s).is_none_or(|(_, off)| off != 0) || !env.plain.contains_key(*s)) {
+                continue;
             }
-            if expected.iter().enumerate().any(|(n, s)| get(n) != Some(s.as_str())) { continue; }
+            let ranges: Vec<_> = names.iter().map(|s| env.plain[*s]).collect();
+            if ranges.iter().any(|&(addr, size)| size < w as u32 || (addr >> 7 != (addr + w as u32 - 1) >> 7)) {
+                continue;
+            }
+            if (0..3).any(|x| (x + 1..3).any(|y| ranges[x].0 < ranges[y].0 + w as u32 && ranges[y].0 < ranges[x].0 + w as u32)) {
+                continue;
+            }
+            let bank = ranges.iter().find(|&&(addr, _)| addr & 0x7f < 0x70).map(|&(addr, _)| addr >> 7);
+            if ranges.iter().any(|&(addr, _)| addr & 0x7f < 0x70 && Some(addr >> 7) != bank) {
+                continue;
+            }
+            if env
+                .shared
+                .iter()
+                .chain(taken.iter())
+                .any(|s| env.plain.get(s).is_some_and(|&(addr, size)| ranges.iter().any(|&(r, _)| addr < r + w as u32 && r < addr + size)))
+            {
+                continue;
+            }
+            let mut expected = Vec::new();
+            for k in 0..w {
+                expected.extend([format!("movf {}, w", sym(a, k)), format!("movwf {}", sym(t, k))]);
+            }
+            for k in 0..w {
+                expected
+                    .extend([format!("movf {}, w", sym(b, k)), format!("{} {}, f", if k == 0 { "addwf" } else { "addwfc" }, sym(t, k))]);
+            }
+            for (s, d) in [(b, a), (t, b)] {
+                for k in 0..w {
+                    expected.extend([format!("movf {}, w", sym(s, k)), format!("movwf {}", sym(d, k))]);
+                }
+            }
+            if expected.iter().enumerate().any(|(n, s)| get(n) != Some(s.as_str())) {
+                continue;
+            }
             let mut out = Vec::new();
             for k in 0..w {
-                for s in [format!("movf {}, w", sym(a, k)), format!("{} {}, w", if k == 0 { "addwf" } else { "addwfc" }, sym(b, k)), format!("movwf {}", sym(t, k)), format!("movf {}, w", sym(b, k)), format!("movwf {}", sym(a, k)), format!("movf {}, w", sym(t, k)), format!("movwf {}", sym(b, k))] {
+                for s in [
+                    format!("movf {}, w", sym(a, k)),
+                    format!("{} {}, w", if k == 0 { "addwf" } else { "addwfc" }, sym(b, k)),
+                    format!("movwf {}", sym(t, k)),
+                    format!("movf {}, w", sym(b, k)),
+                    format!("movwf {}", sym(a, k)),
+                    format!("movf {}, w", sym(t, k)),
+                    format!("movwf {}", sym(b, k)),
+                ] {
                     out.push(Item::Ins(Ins::new(s)));
                 }
             }
-            items.splice(i..at[8*w-1]+1, out);
+            items.splice(i..at[8 * w - 1] + 1, out);
             return true;
         }
     }
@@ -6592,7 +7005,15 @@ fn fsr0_dead_after(items: &[Item], from: usize) -> bool {
                 if low.starts_with("lfsr 0") {
                     return true;
                 }
-                if low.contains("plusw0") || low.contains("indf0") || low.contains("inc0") || low.contains("dec0") || low.contains("fsr0") || low.starts_with("addfsr 0") || low.starts_with("subfsr 0") || parse(t).is_none() {
+                if low.contains("plusw0")
+                    || low.contains("indf0")
+                    || low.contains("inc0")
+                    || low.contains("dec0")
+                    || low.contains("fsr0")
+                    || low.starts_with("addfsr 0")
+                    || low.starts_with("subfsr 0")
+                    || parse(t).is_none()
+                {
                     return false;
                 }
             }
@@ -6628,7 +7049,13 @@ fn pass_load_reuse(items: &mut Vec<Item>, env: &Env) -> bool {
         // Try to match a group starting here.
         let g = (|| {
             let (m0, o0) = ins_at(i)?;
-            if m0 != "movf" || o0.len() != 3 || !matches!(o0[1].as_str(), "w" | "0") || o0[2] != "c" || !env.is_plain(&o0[0]) || scratch(&o0[0]).is_some() {
+            if m0 != "movf"
+                || o0.len() != 3
+                || !matches!(o0[1].as_str(), "w" | "0")
+                || o0[2] != "c"
+                || !env.is_plain(&o0[0])
+                || scratch(&o0[0]).is_some()
+            {
                 return None;
             }
             let mut j = i + 1;
@@ -6652,7 +7079,9 @@ fn pass_load_reuse(items: &mut Vec<Item>, env: &Env) -> bool {
             }
             let rd = j + 1;
             let h = match ins_at(j + 2) {
-                Some((mw, ow)) if mw == "movwf" && ow.len() == 2 && ow[1] == "c" && env.is_plain(&ow[0]) && scratch(&ow[0]).is_none() => Some(ow[0].clone()),
+                Some((mw, ow)) if mw == "movwf" && ow.len() == 2 && ow[1] == "c" && env.is_plain(&ow[0]) && scratch(&ow[0]).is_none() => {
+                    Some(ow[0].clone())
+                }
                 _ => None,
             };
             Some((o0[0].clone(), add, arr, lf, rd, h))
@@ -6772,7 +7201,11 @@ fn pass_sum_share(items: &mut Vec<Item>, env: &Env) -> bool {
         while k > 0 && i - k < 80 {
             k -= 1;
             // An earlier copy ending at `k`, identical text.
-            if k + 1 >= len && (0..len).all(|j| matches!((&items[k + 1 - len + j], &items[i + j]), (Item::Ins(a), Item::Ins(b)) if a == b)) && !dead[k + 1 - len] && sum_group(items, k + 1 - len, &keep).is_some() {
+            if k + 1 >= len
+                && (0..len).all(|j| matches!((&items[k + 1 - len + j], &items[i + j]), (Item::Ins(a), Item::Ins(b)) if a == b))
+                && !dead[k + 1 - len]
+                && sum_group(items, k + 1 - len, &keep).is_some()
+            {
                 found = true;
                 break;
             }
@@ -6788,7 +7221,12 @@ fn pass_sum_share(items: &mut Vec<Item>, env: &Env) -> bool {
                         e.wmem.iter().any(|m| matches!(m, Mem::Unknown) || matches!(m, Mem::Sym(x) if same_byte(env, x, name)))
                             || scratch(name).is_some_and(|s| e.writes.contains(&Loc::S(s)))
                     };
-                    if syms.iter().any(|s| hits(s)) || (0..n).any(|b| e.writes.contains(&Loc::S(b as u8)) || e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if same_byte(env, x, &format!("__A{b}"))))) {
+                    if syms.iter().any(|s| hits(s))
+                        || (0..n).any(|b| {
+                            e.writes.contains(&Loc::S(b as u8))
+                                || e.wmem.iter().any(|m| matches!(m, Mem::Sym(x) if same_byte(env, x, &format!("__A{b}"))))
+                        })
+                    {
                         break;
                     }
                 }
@@ -6819,11 +7257,11 @@ fn pass_sum_share(items: &mut Vec<Item>, env: &Env) -> bool {
 fn keeps_w<T: Text + ?Sized>(t: &T) -> bool {
     let Some((mn, ops)) = parse(t) else { return false };
     match mn.as_str() {
-        "nop" | "movlb" | "movwf" | "movff" | "clrf" | "setf" | "bsf" | "bcf" | "btg" | "btfss" | "btfsc" | "tblrd*" | "tblrd*+" | "tblrd*-" | "tblrd+*" | "lfsr" | "bra" | "bz" | "bnz" | "bc" | "bnc" | "bn" | "bnn" | "bov" | "bnov" => true,
+        "nop" | "movlb" | "movwf" | "movff" | "clrf" | "setf" | "bsf" | "bcf" | "btg" | "btfss" | "btfsc" | "tblrd*" | "tblrd*+"
+        | "tblrd*-" | "tblrd+*" | "lfsr" | "bra" | "bz" | "bnz" | "bc" | "bnc" | "bn" | "bnn" | "bov" | "bnov" => true,
         // Byte instructions that put their result back in the file register.
-        "incf" | "decf" | "comf" | "swapf" | "rlcf" | "rrcf" | "rlncf" | "rrncf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf" | "iorwf" | "xorwf" | "movf" | "decfsz" | "incfsz" | "infsnz" | "dcfsnz" => {
-            ops.get(1).is_some_and(|d| matches!(*d, "f" | "1"))
-        }
+        "incf" | "decf" | "comf" | "swapf" | "rlcf" | "rrcf" | "rlncf" | "rrncf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "andwf"
+        | "iorwf" | "xorwf" | "movf" | "decfsz" | "incfsz" | "infsnz" | "dcfsnz" => ops.get(1).is_some_and(|d| matches!(*d, "f" | "1")),
         _ => false,
     }
 }
@@ -6840,7 +7278,10 @@ fn pass_warg(items: &mut Vec<Item>) -> bool {
         }
         // The marker names the parameter (`warg P`); a bare `warg` (unit tests) accepts the first store.
         let named = mark["warg".len()..].trim().to_string();
-        let Some(m) = (c + 1..items.len().min(c + 4)).find(|&k| matches!(&items[k], Item::Ins(t) if t.trim_start().starts_with("movwf "))) else { continue };
+        let Some(m) = (c + 1..items.len().min(c + 4)).find(|&k| matches!(&items[k], Item::Ins(t) if t.trim_start().starts_with("movwf ")))
+        else {
+            continue;
+        };
         if (c + 1..m).any(|k| !matches!(&items[k], Item::Ins(t) if t.trim_start().starts_with("movlb "))) || keep[m] {
             continue;
         }
@@ -6888,7 +7329,11 @@ fn pass_warg(items: &mut Vec<Item>) -> bool {
             for (k, it) in items.iter().enumerate() {
                 match it {
                     Item::Br(_, t) | Item::Call(t) if labels.contains(&t.as_str()) && !(m < k && k < r) => ok = false,
-                    Item::Ins(t) | Item::Raw(t) if labels.iter().any(|l| t.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).any(|tok| tok == *l)) => ok = false,
+                    Item::Ins(t) | Item::Raw(t)
+                        if labels.iter().any(|l| t.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_')).any(|tok| tok == *l)) =>
+                    {
+                        ok = false
+                    }
                     _ => {}
                 }
             }
@@ -6931,7 +7376,11 @@ fn pass_forward(items: &mut [Item], env: &Env) -> bool {
         // The forms that only read a file register: (operand to replace, needs the access bit).
         let (idx, needs_access) = match mn.as_str() {
             "movff" if ops.len() == 2 => (0, false),
-            "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf" if ops.len() == 3 && dest(ops[1]).is_some_and(|d| matches!(d, Dest::W)) && ops[2].eq_ignore_ascii_case("c") => (0, true),
+            "movf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf"
+                if ops.len() == 3 && dest(ops[1]).is_some_and(|d| matches!(d, Dest::W)) && ops[2].eq_ignore_ascii_case("c") =>
+            {
+                (0, true)
+            }
             _ => continue,
         };
         let Some(Loc::S(r)) = loc(ops[idx]) else { continue };
@@ -6963,7 +7412,13 @@ fn pass_forward(items: &mut [Item], env: &Env) -> bool {
                             let s = o[0].to_string();
                             let sloc = loc(&s);
                             let clobbered = items[k + 1..j].iter().any(|it| match it {
-                                Item::Ins(v) => effect(v).is_none_or(|ev| sloc.is_some_and(|l| ev.writes.contains(&l)) || ev.wmem.iter().any(|m| match m { Mem::Unknown => true, Mem::Sym(w) => may_alias(env, w, &s) })),
+                                Item::Ins(v) => effect(v).is_none_or(|ev| {
+                                    sloc.is_some_and(|l| ev.writes.contains(&l))
+                                        || ev.wmem.iter().any(|m| match m {
+                                            Mem::Unknown => true,
+                                            Mem::Sym(w) => may_alias(env, w, &s),
+                                        })
+                                }),
                                 Item::Comment(_) => false,
                                 _ => true,
                             });
@@ -7033,10 +7488,11 @@ fn pass_retarget(items: &mut Vec<Item>, env: &Env) -> bool {
                         }
                         break;
                     }
-                    let touches = e.rmem.iter().any(|m| same(m)) || e.wmem.iter().any(|m| match m {
-                        Mem::Unknown => false,
-                        Mem::Sym(m) => same(m),
-                    });
+                    let touches = e.rmem.iter().any(|m| same(m))
+                        || e.wmem.iter().any(|m| match m {
+                            Mem::Unknown => false,
+                            Mem::Sym(m) => same(m),
+                        });
                     if touches {
                         break;
                     }
@@ -7066,7 +7522,11 @@ fn pass_retarget(items: &mut Vec<Item>, env: &Env) -> bool {
 
 fn is_skip<T: Text + ?Sized>(t: &T) -> bool {
     // Only the mnemonic is needed (`protected` asks this of every item, in nearly every pass).
-    split_mn(t).is_some_and(|(m, _)| ["btfsc", "btfss", "decfsz", "dcfsnz", "incfsz", "infsnz", "tstfsz", "cpfseq", "cpfsgt", "cpfslt"].iter().any(|k| m.eq_ignore_ascii_case(k)))
+    split_mn(t).is_some_and(|(m, _)| {
+        ["btfsc", "btfss", "decfsz", "dcfsnz", "incfsz", "infsnz", "tstfsz", "cpfseq", "cpfsgt", "cpfslt"]
+            .iter()
+            .any(|k| m.eq_ignore_ascii_case(k))
+    })
 }
 
 /// The items no pass may delete, rewrite or rely on: those inside `Keep` regions, and the item
@@ -7177,7 +7637,9 @@ fn pass_div_share(items: &mut Vec<Item>, env: &Env) -> bool {
             Item::Comment(_) | Item::Fence => true,
             Item::Ins(t) => effect(t).is_some_and(|e| {
                 // A store through an FSR reaches an operand only when the program takes that variable's address.
-                let absolute = parse(t).is_some_and(|(mm, o)| !mm.ends_with("lw") && mm != "lfsr" && mm != "movlb" && o.iter().take(2).any(|x| x.starts_with("0x")));
+                let absolute = parse(t).is_some_and(|(mm, o)| {
+                    !mm.ends_with("lw") && mm != "lfsr" && mm != "movlb" && o.iter().take(2).any(|x| x.starts_with("0x"))
+                });
                 !absolute
                     && !e.writes.iter().any(|l| matches!(l, Loc::S(_)))
                     && e.wmem.iter().all(|m| match m {
@@ -7392,7 +7854,9 @@ fn pass_empty_banks16(items: &mut Vec<Item>) -> bool {
         match it {
             Item::Comment(_) | Item::Fence => {}
             Item::Ins(t) if !keep[i] && parse(t).is_some_and(|(m, _)| m == "movlb") => {
-                if let Some(p) = pending { gone[p] = true; }
+                if let Some(p) = pending {
+                    gone[p] = true;
+                }
                 pending = Some(i);
             }
             _ => pending = None,
@@ -7400,7 +7864,11 @@ fn pass_empty_banks16(items: &mut Vec<Item>) -> bool {
     }
     let changed = gone.iter().any(|&g| g);
     let mut i = 0;
-    items.retain(|_| { let keep = !gone[i]; i += 1; keep });
+    items.retain(|_| {
+        let keep = !gone[i];
+        i += 1;
+        keep
+    });
     changed
 }
 
@@ -7478,7 +7946,20 @@ mod tests {
 
     #[test]
     fn contains_ci_is_a_lower_case_contains() {
-        let texts = ["", "f", "movwf FSR0L, c", "MOVFF PCLATH, x", "lfsr 1, buf", "addwf PCL, f, c", "movf POSTINC0, w", "pc", "ffsr", "xFsR", "inc0inc1", "decf DEC2x"];
+        let texts = [
+            "",
+            "f",
+            "movwf FSR0L, c",
+            "MOVFF PCLATH, x",
+            "lfsr 1, buf",
+            "addwf PCL, f, c",
+            "movf POSTINC0, w",
+            "pc",
+            "ffsr",
+            "xFsR",
+            "inc0inc1",
+            "decf DEC2x",
+        ];
         for t in texts {
             for n in ["fsr", "pcl", "inc0", "dec0", "inc1", "dec1", "inc2", "dec2", "f", "pc"] {
                 assert_eq!(contains_ci(t, n), t.to_ascii_lowercase().contains(n), "{t:?} {n:?}");
@@ -7488,8 +7969,24 @@ mod tests {
 
     #[test]
     fn kept_splits_answer_as_the_text_does() {
-        let lines = ["movwf X, c", "  movf  A , w , c ", "nop", "return", "LABEL:", "; comment", "", "   ", "MOVWF X, c", "db 1, 2, 3, 4, 5",
-            "movff a,b", "bsf\tPORTA, 1, c", "movlw 'é'", "addwf PCL, f", "movlw  ,", "lfsr 1, buf+3"];
+        let lines = [
+            "movwf X, c",
+            "  movf  A , w , c ",
+            "nop",
+            "return",
+            "LABEL:",
+            "; comment",
+            "",
+            "   ",
+            "MOVWF X, c",
+            "db 1, 2, 3, 4, 5",
+            "movff a,b",
+            "bsf\tPORTA, 1, c",
+            "movlw 'é'",
+            "addwf PCL, f",
+            "movlw  ,",
+            "lfsr 1, buf+3",
+        ];
         for l in lines {
             let i = Ins::from(l);
             assert_eq!(split_mn(&i), split_mn_text(l), "{l:?}");
@@ -7508,7 +8005,21 @@ mod tests {
         plain.insert("X".to_string(), (0x10, 2));
         plain.insert("Y".to_string(), (0x12, 2));
         plain.insert("Z".to_string(), (0x14, 2));
-        Env { plain, access: (0x00, 0x60), access_sfr: (0x60, 0x100), keep_writes: false, reg_calls: vec!["REG".into()], byte_results: vec![], shared: Default::default(), zero_abs: false, speed: false, closed_entries: None, volatile: Default::default(), held: Default::default(), results: Default::default() }
+        Env {
+            plain,
+            access: (0x00, 0x60),
+            access_sfr: (0x60, 0x100),
+            keep_writes: false,
+            reg_calls: vec!["REG".into()],
+            byte_results: vec![],
+            shared: Default::default(),
+            zero_abs: false,
+            speed: false,
+            closed_entries: None,
+            volatile: Default::default(),
+            held: Default::default(),
+            results: Default::default(),
+        }
     }
 
     fn ins(t: &str) -> Item {
@@ -7523,11 +8034,20 @@ mod tests {
         }
         let sym = |s: &str, k| if k == 0 { s.to_string() } else { format!("{s}+{k}") };
         let mut v = Vec::new();
-        for k in 0..4 { v.extend([ins(&format!("movf {}, w", sym("A", k))), ins(&format!("movwf {}", sym("T", k)))]); }
-        for k in 0..4 { v.extend([ins(&format!("movf {}, w", sym("B", k))), ins(&format!("{} {}, f", if k == 0 { "addwf" } else { "addwfc" }, sym("T", k)))]); }
+        for k in 0..4 {
+            v.extend([ins(&format!("movf {}, w", sym("A", k))), ins(&format!("movwf {}", sym("T", k)))]);
+        }
+        for k in 0..4 {
+            v.extend([
+                ins(&format!("movf {}, w", sym("B", k))),
+                ins(&format!("{} {}, f", if k == 0 { "addwf" } else { "addwfc" }, sym("T", k))),
+            ]);
+        }
         for (s, d) in [("B", "A"), ("T", "B")] {
             v.push(Item::Fence);
-            for k in 0..4 { v.extend([ins(&format!("movf {}, w", sym(s, k))), ins(&format!("movwf {}", sym(d, k)))]); }
+            for k in 0..4 {
+                v.extend([ins(&format!("movf {}, w", sym(s, k))), ins(&format!("movwf {}", sym(d, k)))]);
+            }
         }
         let mut out = v.clone();
         assert!(pass_rotate3_16(&mut out, &e));
@@ -7539,16 +8059,26 @@ mod tests {
             let mut e = guarded;
             let mut out = v.clone();
             match mode {
-                "bank" => { e.plain.insert("B".into(), (0xa4, 4)); }
-                "overlap" => { e.plain.insert("T".into(), (0x22, 4)); }
+                "bank" => {
+                    e.plain.insert("B".into(), (0xa4, 4));
+                }
+                "overlap" => {
+                    e.plain.insert("T".into(), (0x22, 4));
+                }
                 "shared_alias" | "taken_alias" => {
                     e.plain.insert("ALIAS".into(), (0x25, 1));
-                    if mode == "shared_alias" { e.shared.insert("ALIAS".into()); }
-                    else { out.push(ins("movlw low ALIAS")); }
+                    if mode == "shared_alias" {
+                        e.shared.insert("ALIAS".into());
+                    } else {
+                        out.push(ins("movlw low ALIAS"));
+                    }
                 }
                 "kept" => e.keep_writes = true,
                 "label" => out.insert(4, Item::Label("entry".into())),
-                "skip" => { out.insert(0, Item::Fence); out.insert(0, ins("btfsc STATUS, 0")); }
+                "skip" => {
+                    out.insert(0, Item::Fence);
+                    out.insert(0, ins("btfsc STATUS, 0"));
+                }
                 "protected" => out.insert(0, Item::Keep(true)),
                 _ => unreachable!(),
             }
@@ -7668,9 +8198,14 @@ mod tests {
         let mut e = env();
         e.plain.insert("F__RESULT".into(), (0x20, 2));
         e.plain.insert("G__LOCAL".into(), (0x20, 2));
-        let original = vec![ins("movff __A0, F__RESULT"),
-            Item::Fence, ins("movff F__RESULT, X"), Item::Fence,
-            ins("clrf G__LOCAL, c"), ins("movf X, w, c")];
+        let original = vec![
+            ins("movff __A0, F__RESULT"),
+            Item::Fence,
+            ins("movff F__RESULT, X"),
+            Item::Fence,
+            ins("clrf G__LOCAL, c"),
+            ins("movf X, w, c"),
+        ];
         let mut v = original.clone();
         assert!(pass_retarget_build(&mut v, &e));
         assert!(matches!(&v[0], Item::Ins(t) if t == "movff __A0, X"));
@@ -7708,31 +8243,43 @@ mod tests {
         e.plain.insert("F__RESULT".into(), (0x20, 2));
         e.plain.insert("G__LOCAL".into(), (0x20, 2));
         let prefix = vec![ins("movff __A0, F__RESULT"), ins("movff F__RESULT, X")];
-        let tail = vec![ins("lfsr 0, Y"), ins("movf POSTINC0, w, c"),
-            Item::Br(Cc::Z, "other".into()), ins("clrf G__LOCAL, c"),
-            Item::Br(Cc::Always, "done".into()), Item::Label("other".into()),
-            ins("movwf G__LOCAL, c"), Item::Label("done".into()), ins("return 0")];
+        let tail = vec![
+            ins("lfsr 0, Y"),
+            ins("movf POSTINC0, w, c"),
+            Item::Br(Cc::Z, "other".into()),
+            ins("clrf G__LOCAL, c"),
+            Item::Br(Cc::Always, "done".into()),
+            Item::Label("other".into()),
+            ins("movwf G__LOCAL, c"),
+            Item::Label("done".into()),
+            ins("return 0"),
+        ];
         let mut original = prefix;
         original.extend(tail);
         let mut v = original.clone();
         assert!(pass_retarget_build(&mut v, &e));
         assert!(matches!(&v[0], Item::Ins(t) if t == "movff __A0, X"));
         let mut v = original.clone();
-        v.splice(2..2, [Item::Label("loop".into()), ins("decfsz __D0, f, c"),
-            Item::Br(Cc::Always, "loop".into())]);
+        v.splice(2..2, [Item::Label("loop".into()), ins("decfsz __D0, f, c"), Item::Br(Cc::Always, "loop".into())]);
         assert!(pass_retarget_build(&mut v, &e));
         let mut v = original.clone();
-        v.splice(2..2, [Item::Label("loop".into()), ins("decfsz __D0, f, c"),
-            Item::Br(Cc::Always, "loop".into()), ins("movf G__LOCAL, w, c")]);
+        v.splice(
+            2..2,
+            [Item::Label("loop".into()), ins("decfsz __D0, f, c"), Item::Br(Cc::Always, "loop".into()), ins("movf G__LOCAL, w, c")],
+        );
         assert!(!pass_retarget_build(&mut v, &e));
         // An address-taken alias exposes the physical result to indirect reads.
         let mut v = original.clone();
         v.insert(2, ins("lfsr 1, G__LOCAL"));
         assert!(!pass_retarget_build(&mut v, &e));
         // One branch reading, returning or targeting unknown code fails.
-        for bad in [ins("movf G__LOCAL, w, c"), ins("return 0"),
+        for bad in [
+            ins("movf G__LOCAL, w, c"),
+            ins("return 0"),
             Item::Br(Cc::Always, "missing".into()),
-            ins("movf 0x020, w, c"), ins("rcall external")] {
+            ins("movf 0x020, w, c"),
+            ins("rcall external"),
+        ] {
             let mut v = original.clone();
             v[8] = bad;
             assert!(!pass_retarget_build(&mut v, &e));
@@ -7807,7 +8354,14 @@ mod tests {
 
     #[test]
     fn forwarded_scratch_in_a_wide_copy() {
-        let r = run(&[ins("movff X, __A0"), ins("movff X+1, __A0+1"), ins("movf __A0, w, c"), ins("addwf __A1, w, c"), ins("movwf Y, c"), Item::Fence]);
+        let r = run(&[
+            ins("movff X, __A0"),
+            ins("movff X+1, __A0+1"),
+            ins("movf __A0, w, c"),
+            ins("addwf __A1, w, c"),
+            ins("movwf Y, c"),
+            Item::Fence,
+        ]);
         assert_eq!(r, vec!["movf X, w, c", "addwf X+1, w, c", "movwf Y, c", "--"]);
     }
 
@@ -7850,12 +8404,25 @@ mod tests {
 
     #[test]
     fn highword_set_becomes_a_clear() {
-        let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf TBLPTRU, c"), ins("movlw 0"), ins("addwfc TBLPTRU, f, c"), ins("tblrd*+")]);
+        let r = narrow_highword(vec![
+            ins("movlw highword(S)"),
+            ins("movwf TBLPTRU, c"),
+            ins("movlw 0"),
+            ins("addwfc TBLPTRU, f, c"),
+            ins("tblrd*+"),
+        ]);
         assert_eq!(r.len(), 2, "{r:?}");
         let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf __A2, c"), ins("clrf __A3, c")]);
         assert!(matches!(&r[0], Item::Ins(t) if t == "clrf __A2, c") && r.len() == 2, "{r:?}");
         // W was zero after the code replaced, and a later instruction reads it
-        let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf TBLPTRU, c"), ins("movlw 0"), ins("addwfc TBLPTRU, f, c"), ins("tblrd*+"), ins("addwfc X, f, c")]);
+        let r = narrow_highword(vec![
+            ins("movlw highword(S)"),
+            ins("movwf TBLPTRU, c"),
+            ins("movlw 0"),
+            ins("addwfc TBLPTRU, f, c"),
+            ins("tblrd*+"),
+            ins("addwfc X, f, c"),
+        ]);
         assert!(matches!(&r[1], Item::Ins(t) if t == "movlw 0") && r.len() == 4, "{r:?}");
         // the next instruction reads W or a flag: left alone
         let r = narrow_highword(vec![ins("movlw highword(S)"), ins("movwf __A2, c"), ins("movwf __A3, c")]);
@@ -7866,10 +8433,25 @@ mod tests {
 
     #[test]
     fn second_lfsr_of_the_same_array_goes() {
-        let r = run(&[ins("lfsr 0, A"), ins("movf K, w, c"), ins("movf PLUSW0, w, c"), ins("movwf Y, c"), ins("lfsr 0, A"), ins("movf K, w, c"), ins("movff Y, PLUSW0")]);
+        let r = run(&[
+            ins("lfsr 0, A"),
+            ins("movf K, w, c"),
+            ins("movf PLUSW0, w, c"),
+            ins("movwf Y, c"),
+            ins("lfsr 0, A"),
+            ins("movf K, w, c"),
+            ins("movff Y, PLUSW0"),
+        ]);
         assert_eq!(r.iter().filter(|t| t.starts_with("lfsr")).count(), 1);
         // an auto-increment, a different array, or a label forgets the pointer
-        let r = run(&[ins("lfsr 0, A"), ins("movf Y, w, c"), ins("movwf POSTINC0, c"), ins("lfsr 0, A"), ins("movf Y, w, c"), ins("movwf INDF0, c")]);
+        let r = run(&[
+            ins("lfsr 0, A"),
+            ins("movf Y, w, c"),
+            ins("movwf POSTINC0, c"),
+            ins("lfsr 0, A"),
+            ins("movf Y, w, c"),
+            ins("movwf INDF0, c"),
+        ]);
         assert_eq!(r.iter().filter(|t| t.starts_with("lfsr")).count(), 2);
         let r = run(&[ins("lfsr 0, A"), ins("lfsr 0, B"), ins("lfsr 0, A")]);
         assert_eq!(r.iter().filter(|t| t.starts_with("lfsr")).count(), 3);
@@ -7879,14 +8461,43 @@ mod tests {
 
     #[test]
     fn reload_of_a_scratch_byte_just_stored_from_w_goes() {
-        let r = run(&[ins("lfsr 0, A"), ins("movf K, w, c"), ins("movf PLUSW0, w, c"), ins("movwf __A0, c"), ins("movf __A0, w, c"), ins("xorwf Y, f, c")]);
+        let r = run(&[
+            ins("lfsr 0, A"),
+            ins("movf K, w, c"),
+            ins("movf PLUSW0, w, c"),
+            ins("movwf __A0, c"),
+            ins("movf __A0, w, c"),
+            ins("xorwf Y, f, c"),
+        ]);
         assert!(!r.contains(&"movf __A0, w, c".to_string()), "{r:?}");
         // flags read afterwards, W changed, or the scratch byte rewritten: the reload stays
-        let r = run(&[ins("movf Y, w, c"), ins("movwf __A0, c"), ins("movf __A0, w, c"), Item::Br(Cc::Z, "_L9".into()), Item::Label("_L9".into()), ins("movwf X, c")]);
+        let r = run(&[
+            ins("movf Y, w, c"),
+            ins("movwf __A0, c"),
+            ins("movf __A0, w, c"),
+            Item::Br(Cc::Z, "_L9".into()),
+            Item::Label("_L9".into()),
+            ins("movwf X, c"),
+        ]);
         assert!(r.contains(&"movf __A0, w, c".to_string()), "{r:?}");
-        let r = run(&[ins("movf Y, w, c"), ins("movwf __A0, c"), ins("movlw 0x05"), ins("addwf X, f, c"), ins("movf __A0, w, c"), ins("xorwf Y, f, c"), ins("movwf X, c")]);
+        let r = run(&[
+            ins("movf Y, w, c"),
+            ins("movwf __A0, c"),
+            ins("movlw 0x05"),
+            ins("addwf X, f, c"),
+            ins("movf __A0, w, c"),
+            ins("xorwf Y, f, c"),
+            ins("movwf X, c"),
+        ]);
         assert!(r.contains(&"movf __A0, w, c".to_string()), "{r:?}");
-        let r = run(&[ins("movf Y, w, c"), ins("movwf __A0, c"), ins("incf __A0, f, c"), ins("movf __A0, w, c"), ins("xorwf Y, f, c"), ins("movwf X, c")]);
+        let r = run(&[
+            ins("movf Y, w, c"),
+            ins("movwf __A0, c"),
+            ins("incf __A0, f, c"),
+            ins("movf __A0, w, c"),
+            ins("xorwf Y, f, c"),
+            ins("movwf X, c"),
+        ]);
         assert!(r.contains(&"movf __A0, w, c".to_string()), "{r:?}");
     }
 
@@ -7910,7 +8521,14 @@ mod tests {
         assert!(r.iter().any(|t| t == "movff X, __A0" || t == "movf X, w, c"), "{r:?}");
         let r = run(&[ins("movff __A0, X"), ins("movwf POSTINC0, c"), ins("movff X, __A0"), ins("movf __A0, w, c"), ins("movwf Y, c")]);
         assert!(r.iter().any(|t| t == "movff X, __A0" || t == "movf X, w, c"), "{r:?}");
-        let r = run(&[ins("movff __A0, X"), Item::Br(Cc::Z, "_L9".into()), Item::Label("_L9".into()), ins("movff X, __A0"), ins("movf __A0, w, c"), ins("movwf Y, c")]);
+        let r = run(&[
+            ins("movff __A0, X"),
+            Item::Br(Cc::Z, "_L9".into()),
+            Item::Label("_L9".into()),
+            ins("movff X, __A0"),
+            ins("movf __A0, w, c"),
+            ins("movwf Y, c"),
+        ]);
         // `pass_movff_reload` makes the copy back `movf X, w / movwf __A0`; once the branch and label go, `X` is `__A0`.
         assert!(r.iter().any(|t| t == "movff X, __A0" || t == "movf X, w, c" || t == "movwf __A0, c"), "{r:?}");
     }
@@ -7948,7 +8566,12 @@ mod tests {
         s.extend(load("0x01", "Y+1"));
         assert_eq!(reads(&run(&s)), 2);
         // holder, index or array written in between: loaded again
-        for mid in [vec![ins("movwf Y, c")], vec![ins("incf X, f, c")], vec![ins("movlw 1"), ins("movff Y+1, PLUSW0")], vec![ins("lfsr 0, A"), ins("movwf POSTINC0, c")]] {
+        for mid in [
+            vec![ins("movwf Y, c")],
+            vec![ins("incf X, f, c")],
+            vec![ins("movlw 1"), ins("movff Y+1, PLUSW0")],
+            vec![ins("lfsr 0, A"), ins("movwf POSTINC0, c")],
+        ] {
             let mut s = load("", "Y");
             s.extend(mid);
             s.extend(load("", "Y+1"));
@@ -7981,7 +8604,15 @@ mod tests {
             vec![ins("movff __A0, Y"), ins("movff X, __A0"), ins("movff Y, POSTINC0"), ins("return")],
             vec![ins("movff X, Y"), ins("clrf X, c"), ins("movff Y, POSTINC0"), ins("return")],
             vec![ins("movff X, Y"), ins("movff Y, POSTINC0"), ins("movf Y, w, c"), ins("return")],
-            vec![ins("movff X, Y"), ins("movff Y, POSTINC0"), Item::Br(Cc::Z, "_L1".into()), ins("return"), Item::Label("_L1".into()), ins("movf Y, w, c"), ins("return")],
+            vec![
+                ins("movff X, Y"),
+                ins("movff Y, POSTINC0"),
+                Item::Br(Cc::Z, "_L1".into()),
+                ins("return"),
+                Item::Label("_L1".into()),
+                ins("movf Y, w, c"),
+                ins("return"),
+            ],
             vec![ins("movf X, w, c"), ins("movwf Y, c"), ins("addlw 0x01"), ins("movff Y, PLUSW0"), ins("return")],
         ] {
             let before = text(&src);
@@ -8000,7 +8631,14 @@ mod tests {
     #[test]
     fn the_instruction_after_a_skip_is_left_alone() {
         // Sign extension: the second movlw runs on one path only.
-        let r = run(&[ins("movlw 0x00"), ins("btfsc __A0, 7, c"), ins("movlw 0xFF"), ins("addwf Y, f, c"), ins("movlw 0xFF"), ins("addwf Y, f, c")]);
+        let r = run(&[
+            ins("movlw 0x00"),
+            ins("btfsc __A0, 7, c"),
+            ins("movlw 0xFF"),
+            ins("addwf Y, f, c"),
+            ins("movlw 0xFF"),
+            ins("addwf Y, f, c"),
+        ]);
         assert_eq!(r.len(), 6, "{r:?}");
         // A branch to the next instruction after a skip is not redundant.
         let r = run(&[ins("btfss X, 0, c"), Item::Br(Cc::Always, "L".into()), Item::Label("L".into())]);
@@ -8013,7 +8651,20 @@ mod tests {
     #[test]
     fn bit_test_compare_becomes_skip_branch() {
         let seq = |x: &str, cc: Cc| {
-            vec![ins("movlw 0"), ins("movlb 14"), ins("btfsc R, 4, b"), ins("movlw 1"), ins(x), Item::Br(cc, "L".into()), ins("movlw 0"), ins("movwf X, c"), Item::Label("L".into()), ins("movlw 0"), ins("movwf Y, c"), Item::Fence]
+            vec![
+                ins("movlw 0"),
+                ins("movlb 14"),
+                ins("btfsc R, 4, b"),
+                ins("movlw 1"),
+                ins(x),
+                Item::Br(cc, "L".into()),
+                ins("movlw 0"),
+                ins("movwf X, c"),
+                Item::Label("L".into()),
+                ins("movlw 0"),
+                ins("movwf Y, c"),
+                Item::Fence,
+            ]
         };
         // Boolean = 0 is "bit clear": branch when W (the bit) is non-zero.
         let r = run(&seq("xorlw 0x00", Cc::Nz));
@@ -8043,7 +8694,15 @@ mod tests {
         // A read in between, a branch, a skip or an indirect access keeps it.
         let r = run(&[ins("clrf X, c"), ins("movf X, w, c"), ins("movwf Y, c"), ins("movff S, X"), Item::Fence]);
         assert_eq!(r[0], "clrf X, c", "{r:?}");
-        let r = run(&[ins("clrf X, c"), Item::Br(Cc::Z, "L".into()), ins("movff S, X"), Item::Label("L".into()), ins("movf X, w, c"), ins("movwf Y, c"), Item::Fence]);
+        let r = run(&[
+            ins("clrf X, c"),
+            Item::Br(Cc::Z, "L".into()),
+            ins("movff S, X"),
+            Item::Label("L".into()),
+            ins("movf X, w, c"),
+            ins("movwf Y, c"),
+            Item::Fence,
+        ]);
         assert_eq!(r[0], "clrf X, c", "{r:?}");
         let r = run(&[ins("clrf X, c"), ins("btfsc R, 1, c"), ins("movff S, X"), Item::Fence]);
         assert_eq!(r[0], "clrf X, c", "{r:?}");
@@ -8055,7 +8714,8 @@ mod tests {
         let r = run(&[ins("movff POSTINC0, X"), ins("movff S, X"), ins("movf X, w, c"), ins("movwf Y, c"), Item::Fence]);
         assert_eq!(r[0], "movff POSTINC0, X", "{r:?}");
         // `X+0+1` is the byte `X+1` spelled another way (an array element's word alias): a read of it keeps the store.
-        let r = run(&[ins("movwf X+1, c"), ins("movff X+0+1, Y"), ins("movff S, X+1"), ins("movf Y, w, c"), ins("movwf T, c"), Item::Fence]);
+        let r =
+            run(&[ins("movwf X+1, c"), ins("movff X+0+1, Y"), ins("movff S, X+1"), ins("movf Y, w, c"), ins("movwf T, c"), Item::Fence]);
         assert_eq!(r[0], "movwf X+1, c", "{r:?}");
     }
 
@@ -8100,11 +8760,18 @@ mod tests {
     #[test]
     fn byref_pointer_reload_is_dropped() {
         let pair = || [ins("movff P, FSR0L"), ins("movff P+1, FSR0H")];
-        let mut v: Vec<Item> = pair().into_iter().chain([ins("decf INDF0, f, c"), ins("movf P, w, c")]).chain(pair()).chain([ins("movf INDF0, w, c")]).collect();
+        let mut v: Vec<Item> = pair()
+            .into_iter()
+            .chain([ins("decf INDF0, f, c"), ins("movf P, w, c")])
+            .chain(pair())
+            .chain([ins("movf INDF0, w, c")])
+            .collect();
         pass_redundant_lfsr(&mut v);
         assert_eq!(texts(&v), ["movff P, FSR0L", "movff P+1, FSR0H", "decf INDF0, f, c", "movf P, w, c", "movf INDF0, w, c"]);
         // A write to the pointer (an inlined second call), a label or a call in between keeps the reload.
-        for mid in [ins("movwf P+1, c"), ins("movff Y, P"), ins("bcf P, 0, c"), ins("incf P+1, f, c"), Item::Label("L".into()), ins("rcall F")] {
+        for mid in
+            [ins("movwf P+1, c"), ins("movff Y, P"), ins("bcf P, 0, c"), ins("incf P+1, f, c"), Item::Label("L".into()), ins("rcall F")]
+        {
             let mut v: Vec<Item> = pair().into_iter().chain([mid]).chain(pair()).collect();
             pass_redundant_lfsr(&mut v);
             assert_eq!(v.len(), 5, "{:?}", texts(&v));
@@ -8128,7 +8795,8 @@ mod tests {
         pass_incdec_test(&mut v);
         assert_eq!(texts(&v)[..2], ["decf X, w, c", "brNz L"]);
         // A chain of compares that goes on with W (`xorlw` again) keeps the xor.
-        let mut v = vec![ins("movf X, w, c"), ins("xorlw 0xFF"), Item::Br(Cc::Z, "L".into()), ins("xorlw 0xFD"), Item::Br(Cc::Z, "L".into())];
+        let mut v =
+            vec![ins("movf X, w, c"), ins("xorlw 0xFF"), Item::Br(Cc::Z, "L".into()), ins("xorlw 0xFD"), Item::Br(Cc::Z, "L".into())];
         v.extend(tail());
         pass_incdec_test(&mut v);
         assert_eq!(texts(&v)[1], "xorlw 0xFF");
@@ -8138,9 +8806,19 @@ mod tests {
     fn bit_branch_sees_through_a_skip_over_a_branch() {
         // `(a Or b)`: the fall-through starts with another bit test; W and flags are dead on both paths.
         let s = vec![
-            ins("movlw 0"), ins("btfsc R, 4, b"), ins("movlw 1"), ins("xorlw 0x00"), Item::Br(Cc::Z, "T".into()),
-            ins("btfsc R, 6, b"), Item::Br(Cc::Always, "E".into()),
-            Item::Label("T".into()), ins("movlw 0x60"), ins("subwf X, w, c"), Item::Fence, Item::Label("E".into()), Item::Fence,
+            ins("movlw 0"),
+            ins("btfsc R, 4, b"),
+            ins("movlw 1"),
+            ins("xorlw 0x00"),
+            Item::Br(Cc::Z, "T".into()),
+            ins("btfsc R, 6, b"),
+            Item::Br(Cc::Always, "E".into()),
+            Item::Label("T".into()),
+            ins("movlw 0x60"),
+            ins("subwf X, w, c"),
+            Item::Fence,
+            Item::Label("E".into()),
+            Item::Fence,
         ];
         let r = run(&s);
         assert_eq!(&r[..2], ["btfss R, 4, b", "brAlways T"], "{r:?}");
@@ -8155,7 +8833,18 @@ mod tests {
         // `IsDigit(c)` in a `While`: the carry made a Boolean, stored to a result nobody else reads, and tested.
         let tail = vec![Item::Label("T".into()), ins("movlw 6"), ins("movwf POSTINC0, c"), Item::Fence];
         let mk = |b: &str, br: Cc| {
-            let mut v = vec![ins("movlw 0"), ins(b), ins("movlw 1"), ins("movwf Z, c"), Item::Fence, Item::Fence, ins("movf Z, w, c"), Item::Br(br, "T".into()), ins("movlw 5"), ins("movwf POSTINC0, c")];
+            let mut v = vec![
+                ins("movlw 0"),
+                ins(b),
+                ins("movlw 1"),
+                ins("movwf Z, c"),
+                Item::Fence,
+                Item::Fence,
+                ins("movf Z, w, c"),
+                Item::Br(br, "T".into()),
+                ins("movlw 5"),
+                ins("movwf POSTINC0, c"),
+            ];
             v.extend(tail.clone());
             v
         };
@@ -8172,10 +8861,17 @@ mod tests {
     /// `btfsc Q ; <A=1 / B=0 Boolean> ; movwf X ; movf X,w ; bz T ; <rest>`: the five lines of the Boolean build.
     fn bool_seq(before_t: Vec<Item>, at_t: Vec<Item>) -> Vec<Item> {
         let mut v = vec![
-            ins("btfsc Q, 1, b"), Item::Br(Cc::Always, "X1".into()),
-            ins("movlw 1"), Item::Br(Cc::Always, "J".into()),
-            Item::Label("X1".into()), ins("movlw 0"), Item::Label("J".into()),
-            ins("movwf X, c"), Item::Fence, ins("movf X, w, c"), Item::Br(Cc::Z, "T".into()),
+            ins("btfsc Q, 1, b"),
+            Item::Br(Cc::Always, "X1".into()),
+            ins("movlw 1"),
+            Item::Br(Cc::Always, "J".into()),
+            Item::Label("X1".into()),
+            ins("movlw 0"),
+            Item::Label("J".into()),
+            ins("movwf X, c"),
+            Item::Fence,
+            ins("movf X, w, c"),
+            Item::Br(Cc::Z, "T".into()),
         ];
         v.extend(before_t);
         v.push(Item::Label("T".into()));
@@ -8218,7 +8914,6 @@ mod tests {
         assert!(r.iter().any(|l| l == "movlw 1"), "{r:?}");
         assert!(!r.iter().any(|l| l == "movf X, w, c"), "{r:?}");
     }
-
 
     #[test]
     fn a_boolean_stored_in_one_byte_of_a_wider_object_keeps_its_store() {
@@ -8264,9 +8959,20 @@ mod tests {
     fn a_compare_made_twice_on_the_same_operands_subtracts_once() {
         // `If a = b ... ElseIf a < b`: the second test reads the carry of the first subtract.
         let s = vec![
-            ins("movf X, w, c"), ins("xorwf Y, w, c"), Item::Br(Cc::Nz, "_L1".into()), ins("clrf Q, c"), ins("movlw 0"), ins("return"),
-            Item::Label("_L1".into()), ins("movf X, w, c"), ins("cpfsgt Y, c"), Item::Br(Cc::Always, "_L3".into()), ins("setf Q, c"),
-            Item::Label("_L3".into()), ins("movlw 0"), ins("return"),
+            ins("movf X, w, c"),
+            ins("xorwf Y, w, c"),
+            Item::Br(Cc::Nz, "_L1".into()),
+            ins("clrf Q, c"),
+            ins("movlw 0"),
+            ins("return"),
+            Item::Label("_L1".into()),
+            ins("movf X, w, c"),
+            ins("cpfsgt Y, c"),
+            Item::Br(Cc::Always, "_L3".into()),
+            ins("setf Q, c"),
+            Item::Label("_L3".into()),
+            ins("movlw 0"),
+            ins("return"),
         ];
         let r = run(&s);
         assert!(!r.iter().any(|l| l.starts_with("cpfs")), "{r:?}");
@@ -8275,8 +8981,14 @@ mod tests {
     #[test]
     fn a_pointer_loaded_on_every_way_into_a_label_is_not_loaded_again() {
         let s = vec![
-            ins("lfsr 0, X"), Item::Label("_L1".into()), ins("lfsr 0, X"), ins("movf INDF0, w, c"), ins("movwf Q, c"),
-            ins("decfsz Q, f, c"), Item::Br(Cc::Always, "_L1".into()), ins("return"),
+            ins("lfsr 0, X"),
+            Item::Label("_L1".into()),
+            ins("lfsr 0, X"),
+            ins("movf INDF0, w, c"),
+            ins("movwf Q, c"),
+            ins("decfsz Q, f, c"),
+            Item::Br(Cc::Always, "_L1".into()),
+            ins("return"),
         ];
         let r = run(&s);
         assert_eq!(r.iter().filter(|l| l.starts_with("lfsr")).count(), 1, "{r:?}");
@@ -8285,8 +8997,14 @@ mod tests {
     #[test]
     fn a_pointer_changed_on_one_way_into_a_label_is_loaded_again() {
         let s = vec![
-            ins("lfsr 0, X"), Item::Label("_L1".into()), ins("lfsr 0, X"), ins("movf POSTINC0, w, c"), ins("movwf Q, c"),
-            ins("decfsz Q, f, c"), Item::Br(Cc::Always, "_L1".into()), ins("return"),
+            ins("lfsr 0, X"),
+            Item::Label("_L1".into()),
+            ins("lfsr 0, X"),
+            ins("movf POSTINC0, w, c"),
+            ins("movwf Q, c"),
+            ins("decfsz Q, f, c"),
+            Item::Br(Cc::Always, "_L1".into()),
+            ins("return"),
         ];
         let r = run(&s);
         assert_eq!(r.iter().filter(|l| l.starts_with("lfsr")).count(), 2, "{r:?}");
@@ -8296,8 +9014,16 @@ mod tests {
     fn a_compare_with_the_second_operand_held_in_wreg_is_a_cpfsgt() {
         // `movwf Y` leaves Y in WREG: `movf X, w; subwf Y, w; bc` -> `cpfsgt X; bra`.
         let s = vec![
-            ins("movlw 3"), ins("movwf Y, c"), ins("movf X, w, c"), ins("subwf Y, w, c"), Item::Br(Cc::C, "_L1".into()),
-            ins("movlw 0"), ins("return"), Item::Label("_L1".into()), ins("movlw 0"), ins("return"),
+            ins("movlw 3"),
+            ins("movwf Y, c"),
+            ins("movf X, w, c"),
+            ins("subwf Y, w, c"),
+            Item::Br(Cc::C, "_L1".into()),
+            ins("movlw 0"),
+            ins("return"),
+            Item::Label("_L1".into()),
+            ins("movlw 0"),
+            ins("return"),
         ];
         let r = run(&s);
         assert!(r.iter().any(|l| l.starts_with("cpfs")), "{r:?}");
@@ -8306,8 +9032,18 @@ mod tests {
     #[test]
     fn a_compare_whose_carry_is_read_later_stays_a_subtract() {
         let s = vec![
-            ins("movlw 3"), ins("movwf Y, c"), ins("movf X, w, c"), ins("subwf Y, w, c"), Item::Br(Cc::C, "_L1".into()),
-            ins("rlcf Q, f, c"), ins("movlw 0"), ins("return"), Item::Label("_L1".into()), ins("rlcf Q, f, c"), ins("movlw 0"), ins("return"),
+            ins("movlw 3"),
+            ins("movwf Y, c"),
+            ins("movf X, w, c"),
+            ins("subwf Y, w, c"),
+            Item::Br(Cc::C, "_L1".into()),
+            ins("rlcf Q, f, c"),
+            ins("movlw 0"),
+            ins("return"),
+            Item::Label("_L1".into()),
+            ins("rlcf Q, f, c"),
+            ins("movlw 0"),
+            ins("return"),
         ];
         let r = run(&s);
         assert!(!r.iter().any(|l| l.starts_with("cpfs")), "{r:?}");
@@ -8316,7 +9052,13 @@ mod tests {
     #[test]
     fn a_value_loaded_twice_by_the_same_instructions_is_loaded_once() {
         let s = vec![
-            ins("movf X, w, c"), ins("btfsc Q, 1, b"), ins("clrf Q, c"), ins("movf X, w, c"), ins("movwf Y, c"), ins("movlw 0"), ins("return"),
+            ins("movf X, w, c"),
+            ins("btfsc Q, 1, b"),
+            ins("clrf Q, c"),
+            ins("movf X, w, c"),
+            ins("movwf Y, c"),
+            ins("movlw 0"),
+            ins("return"),
         ];
         let r = run(&s);
         assert_eq!(r.iter().filter(|l| *l == "movf X, w, c").count(), 1, "{r:?}");
@@ -8324,9 +9066,7 @@ mod tests {
 
     #[test]
     fn a_value_loaded_twice_is_loaded_again_when_a_byte_it_reads_was_written() {
-        let s = vec![
-            ins("movf X, w, c"), ins("clrf X, c"), ins("movf X, w, c"), ins("movwf Y, c"), ins("movlw 0"), ins("return"),
-        ];
+        let s = vec![ins("movf X, w, c"), ins("clrf X, c"), ins("movf X, w, c"), ins("movwf Y, c"), ins("movlw 0"), ins("return")];
         let r = run(&s);
         assert_eq!(r.iter().filter(|l| *l == "movf X, w, c").count(), 1, "{r:?}");
         assert!(r.iter().any(|l| l == "movf X, w, c") && r.iter().any(|l| l.contains("clrf X")), "{r:?}");
@@ -8335,8 +9075,15 @@ mod tests {
     #[test]
     fn a_skip_that_moves_a_pointer_hands_the_moved_state_to_its_target() {
         let s = vec![
-            ins("lfsr 0, X"), ins("tstfsz POSTINC0, c"), Item::Br(Cc::Always, "_L1".into()), Item::Label("_L1".into()),
-            ins("lfsr 0, X"), ins("movf INDF0, w, c"), ins("movwf Q, c"), ins("movlw 0"), ins("return"),
+            ins("lfsr 0, X"),
+            ins("tstfsz POSTINC0, c"),
+            Item::Br(Cc::Always, "_L1".into()),
+            Item::Label("_L1".into()),
+            ins("lfsr 0, X"),
+            ins("movf INDF0, w, c"),
+            ins("movwf Q, c"),
+            ins("movlw 0"),
+            ins("return"),
         ];
         let r = run(&s);
         assert_eq!(r.iter().filter(|l| l.starts_with("lfsr")).count(), 2, "{r:?}");
@@ -8345,8 +9092,14 @@ mod tests {
     #[test]
     fn a_pointer_is_unknown_at_every_label_when_the_code_jumps_through_pcl() {
         let mut s = vec![
-            ins("lfsr 0, X"), ins("addwf PCL, f, c"), Item::Br(Cc::Always, "_L2".into()), Item::Label("_L1".into()), ins("lfsr 0, X"),
-            ins("movf INDF0, w, c"), Item::Label("_L2".into()), ins("return"),
+            ins("lfsr 0, X"),
+            ins("addwf PCL, f, c"),
+            Item::Br(Cc::Always, "_L2".into()),
+            Item::Label("_L1".into()),
+            ins("lfsr 0, X"),
+            ins("movf INDF0, w, c"),
+            Item::Label("_L2".into()),
+            ins("return"),
         ];
         assert!(!pass_lfsr_flow(&mut s));
     }
@@ -8355,8 +9108,17 @@ mod tests {
     fn a_bit_test_that_another_skip_passes_over_is_not_inverted() {
         // `tstfsz Y` skips the `btfsc`; inverting it would change where that skip lands.
         let s = vec![
-            ins("tstfsz Y, c"), ins("btfsc Q, 1, b"), Item::Br(Cc::Always, "L1".into()), Item::Br(Cc::Always, "L2".into()), Item::Label("L1".into()),
-            ins("movlw 1"), ins("movwf Y, c"), Item::Label("L2".into()), ins("movlw 2"), ins("movwf Y, c"), Item::Fence,
+            ins("tstfsz Y, c"),
+            ins("btfsc Q, 1, b"),
+            Item::Br(Cc::Always, "L1".into()),
+            Item::Br(Cc::Always, "L2".into()),
+            Item::Label("L1".into()),
+            ins("movlw 1"),
+            ins("movwf Y, c"),
+            Item::Label("L2".into()),
+            ins("movlw 2"),
+            ins("movwf Y, c"),
+            Item::Fence,
         ];
         let r = run(&s);
         assert!(r.iter().any(|l| l == "btfsc Q, 1, b") && !r.iter().any(|l| l == "btfss Q, 1, b"), "{r:?}");
@@ -8364,16 +9126,29 @@ mod tests {
 
     #[test]
     fn a_branch_to_a_branch_goes_to_the_final_target() {
-        let s = vec![Item::Br(Cc::Z, "A".into()), ins("movlw 1"), ins("movwf X, c"), Item::Label("A".into()), Item::Br(Cc::Always, "B".into()), ins("nop"), Item::Label("B".into()), ins("movlw 2"), ins("movwf Y, c"), Item::Fence];
+        let s = vec![
+            Item::Br(Cc::Z, "A".into()),
+            ins("movlw 1"),
+            ins("movwf X, c"),
+            Item::Label("A".into()),
+            Item::Br(Cc::Always, "B".into()),
+            ins("nop"),
+            Item::Label("B".into()),
+            ins("movlw 2"),
+            ins("movwf Y, c"),
+            Item::Fence,
+        ];
         let r = run(&s);
         assert_eq!(r[0], "brZ B", "{r:?}");
     }
 
-
     #[test]
     fn a_status_bit_test_at_a_destination_reads_the_flags_the_movf_set() {
         // `btfsc STATUS, 2` is a Z test: the `movf` must stay.
-        let s = bool_seq(vec![ins("btfsc STATUS, 2, c"), ins("movlw 5"), ins("movwf Y, c")], vec![ins("movlw 6"), ins("movwf Y, c"), Item::Fence]);
+        let s = bool_seq(
+            vec![ins("btfsc STATUS, 2, c"), ins("movlw 5"), ins("movwf Y, c")],
+            vec![ins("movlw 6"), ins("movwf Y, c"), Item::Fence],
+        );
         let r = run_alone(&s);
         assert!(r.iter().any(|l| l == "movf X, w, c"), "{r:?}");
     }
@@ -8416,7 +9191,8 @@ mod tests {
 
     #[test]
     fn test_of_a_value_just_stored_repeats_the_load_flags() {
-        let r = run(&[ins("movf TABLAT, w, c"), ins("movwf X, c"), ins("movf X, f, c"), Item::Br(Cc::Nz, "L".into()), Item::Label("L".into())]);
+        let r =
+            run(&[ins("movf TABLAT, w, c"), ins("movwf X, c"), ins("movf X, f, c"), Item::Br(Cc::Nz, "L".into()), Item::Label("L".into())]);
         assert!(!r.iter().any(|t| t == "movf X, f, c"));
     }
     #[test]
@@ -8426,7 +9202,14 @@ mod tests {
     }
     #[test]
     fn second_bank_select_is_dropped() {
-        let r = run(&[ins("movlb 15"), ins("clrf ANSELA, b"), ins("movlb 15"), ins("clrf ANSELB, b"), Item::Label("K".into()), ins("movlb 15")]);
+        let r = run(&[
+            ins("movlb 15"),
+            ins("clrf ANSELA, b"),
+            ins("movlb 15"),
+            ins("clrf ANSELB, b"),
+            Item::Label("K".into()),
+            ins("movlb 15"),
+        ]);
         assert_eq!(r, vec!["movlb 15", "clrf ANSELA, b", "clrf ANSELB, b", "K:", "movlb 15"]);
     }
     #[test]
@@ -8447,7 +9230,16 @@ mod tests {
 
     #[test]
     fn argument_in_w_is_stored_when_w_is_clobbered() {
-        let r = run(&[Item::Label("F".into()), Item::Comment("warg".into()), ins("movwf P, c"), ins("movlw 3"), ins("movwf Q, c"), ins("movf P, w, c"), ins("movwf TX1REG, c"), ins("return")]);
+        let r = run(&[
+            Item::Label("F".into()),
+            Item::Comment("warg".into()),
+            ins("movwf P, c"),
+            ins("movlw 3"),
+            ins("movwf Q, c"),
+            ins("movf P, w, c"),
+            ins("movwf TX1REG, c"),
+            ins("return"),
+        ]);
         assert!(r.iter().any(|t| t == "movwf P, c"), "{r:?}");
     }
 
@@ -8487,9 +9279,20 @@ mod tests {
         e.plain.insert("PARAM".into(), (0x20, 2));
         e.plain.insert("ALIAS".into(), (0xa0, 2));
         e.plain.insert("DEST_ALIAS".into(), (0x20, 2));
-        let original = vec![ins("movlb 1"), ins("movf SRC, w"), ins("movlb 0"), ins("movwf PARAM"),
-            Item::Fence, Item::Br(Cc::Z, "_Lcopy".into()), ins("nop"), Item::Label("_Lcopy".into()),
-            ins("movf PARAM, w"), ins("movwf Y"), ins("movf PARAM, w"), ins("movwf Z")];
+        let original = vec![
+            ins("movlb 1"),
+            ins("movf SRC, w"),
+            ins("movlb 0"),
+            ins("movwf PARAM"),
+            Item::Fence,
+            Item::Br(Cc::Z, "_Lcopy".into()),
+            ins("nop"),
+            Item::Label("_Lcopy".into()),
+            ins("movf PARAM, w"),
+            ins("movwf Y"),
+            ins("movf PARAM, w"),
+            ins("movwf Z"),
+        ];
         let check = |v: Vec<Item>, e: &Env| {
             CORE16.with(|c| c.set(true));
             let mut v = v;
@@ -8503,9 +9306,9 @@ mod tests {
         assert!(v.windows(3).any(|w| matches!(&w[0], Item::Ins(t) if t == "movlb 1")
             && matches!(&w[1], Item::Ins(t) if t == "movf SRC, w")
             && matches!(&w[2], Item::Ins(t) if t == "movlb 0")));
-        for barrier in [ins("clrf ALIAS"), ins("movf DEST_ALIAS, w"),
-            Item::Raw("nop".into()), Item::Call("user_function".into())] {
-            let mut v = original.clone(); v.insert(8, barrier);
+        for barrier in [ins("clrf ALIAS"), ins("movf DEST_ALIAS, w"), Item::Raw("nop".into()), Item::Call("user_function".into())] {
+            let mut v = original.clone();
+            v.insert(8, barrier);
             assert!(!check(v, &e).0);
         }
         for n in ["SRC", "ALIAS", "PARAM", "DEST_ALIAS"] {
@@ -8516,10 +9319,12 @@ mod tests {
         let mut v = original.clone();
         v.insert(0, Item::Br(Cc::Always, "_Lcopy".into()));
         assert!(!check(v, &e).0);
-        let mut v = original.clone(); v.insert(8, ins("movlw low(DEST_ALIAS)"));
+        let mut v = original.clone();
+        v.insert(8, ins("movlw low(DEST_ALIAS)"));
         assert!(!check(v, &e).0);
         for barrier in [ins("movf 0x020, w"), Item::Raw("movf 0x20, w".into())] {
-            let mut v = original.clone(); v.push(barrier);
+            let mut v = original.clone();
+            v.push(barrier);
             assert!(!check(v, &e).0);
         }
         let mut v = original.clone();
@@ -8539,8 +9344,8 @@ mod tests {
         let mut v = vec![ins("movlb 0"), Item::Fence, ins("movlb 1"), ins("movf X, w")];
         assert!(pass_empty_banks16(&mut v));
         assert!(!v.iter().any(|i| matches!(i, Item::Ins(t) if t == "movlb 0")));
-        for middle in [ins("movf X, w"), ins("btfsc Y, 0"), Item::Label("_L1".into()),
-            Item::Call("callee".into()), Item::Raw("nop".into())] {
+        for middle in [ins("movf X, w"), ins("btfsc Y, 0"), Item::Label("_L1".into()), Item::Call("callee".into()), Item::Raw("nop".into())]
+        {
             let mut v = vec![ins("movlb 0"), middle, ins("movlb 1")];
             assert!(!pass_empty_banks16(&mut v));
         }
@@ -8573,7 +9378,17 @@ mod tests {
     fn p16_scratch_byte_just_stored_is_not_reloaded() {
         // `movwf __A0` leaves W and `__A0` equal, so the reload goes; a later read of `__A0` is still a read. (The `incf X, f`
         // reads X, so its stores are not write-only.)
-        let r = run16(&[ins("moviw 0[FSR0]"), ins("movwf __A0"), ins("movf __A0, w"), ins("movwf X"), ins("clrf X+1"), ins("movf __A0, w"), ins("xorwf Y, f"), ins("incf X, f"), Item::Fence]);
+        let r = run16(&[
+            ins("moviw 0[FSR0]"),
+            ins("movwf __A0"),
+            ins("movf __A0, w"),
+            ins("movwf X"),
+            ins("clrf X+1"),
+            ins("movf __A0, w"),
+            ins("xorwf Y, f"),
+            ins("incf X, f"),
+            Item::Fence,
+        ]);
         assert_eq!(r.iter().position(|t| t == "movf __A0, w"), Some(4), "{r:?}");
         assert!(r.contains(&"movwf X".to_string()), "{r:?}");
         // Something that writes W in between makes the reload real.
@@ -8597,7 +9412,11 @@ mod tests {
         };
         assert_eq!((run(false), run(true)), (1, 0));
         // the whole optimiser leaves a store to the byte in front of what reads it
-        let all = [ins("movf Y, w"), ins("movwf P"), Item::Fence].into_iter().chain(code.iter().cloned()).chain([Item::Fence, ins("movf X1, w"), ins("addwf Z, f"), ins("return")]).collect::<Vec<_>>();
+        let all = [ins("movf Y, w"), ins("movwf P"), Item::Fence]
+            .into_iter()
+            .chain(code.iter().cloned())
+            .chain([Item::Fence, ins("movf X1, w"), ins("addwf Z, f"), ins("return")])
+            .collect::<Vec<_>>();
         let out = optimise16(all, &e);
         let at = |f: &dyn Fn(&str) -> bool| out.iter().position(|i| matches!(i, Item::Ins(t) if f(t)));
         let read = at(&|t| t == "movf X1, w" || t == "movf P, w");
@@ -8618,14 +9437,26 @@ mod tests {
         assert_eq!(run(&[vec![ins("movf X, w")], chain(vec![])].concat()), ["movf X, w", "xorlw 0x03", "xorlw 0x06"]);
         // a store of WREG, or of another variable, changes nothing
         assert_eq!(run(&chain(vec![ins("clrf Y")])), ["movlw 0x03", "xorwf X, w", "clrf Y", "xorlw 0x06"]);
-        for barrier in [ins("incf X, f"), ins("clrf X"), ins("movf Y, w"), ins("movlw 0x07"), ins("incf INDF0, f"), Item::Label("_L3".into()), Item::Call("F".into()), Item::Raw("nop".into())] {
+        for barrier in [
+            ins("incf X, f"),
+            ins("clrf X"),
+            ins("movf Y, w"),
+            ins("movlw 0x07"),
+            ins("incf INDF0, f"),
+            Item::Label("_L3".into()),
+            Item::Call("F".into()),
+            Item::Raw("nop".into()),
+        ] {
             assert!(!run(&chain(vec![barrier.clone()])).iter().any(|t| t.starts_with("xorlw")), "{barrier:?}");
         }
         // another variable
         let other = [ins("movlw 0x05"), ins("xorwf Y, w"), Item::Br(Cc::Z, "_L2".into())];
         assert_eq!(run(&[case("0x03", "_L1").to_vec(), other.to_vec()].concat()), ["movlw 0x03", "xorwf X, w", "movlw 0x05", "xorwf Y, w"]);
         // the difference is wanted, not whether there is one
-        assert_eq!(run(&[case("0x03", "_L1").to_vec(), vec![ins("movlw 0x05"), ins("xorwf X, w"), ins("movwf Y")]].concat()), ["movlw 0x03", "xorwf X, w", "movlw 0x05", "xorwf X, w", "movwf Y"]);
+        assert_eq!(
+            run(&[case("0x03", "_L1").to_vec(), vec![ins("movlw 0x05"), ins("xorwf X, w"), ins("movwf Y")]].concat()),
+            ["movlw 0x03", "xorwf X, w", "movlw 0x05", "xorwf X, w", "movwf Y"]
+        );
     }
 
     fn run16_keep(src: &[Item]) -> Vec<String> {
@@ -8644,7 +9475,15 @@ mod tests {
 
     #[test]
     fn p16_value_built_in_scratch_is_built_in_its_destination() {
-        let r = run16_keep(&[ins("movf X, w"), ins("movwf __A0"), ins("movf Y, w"), ins("addwf __A0, f"), ins("movf __A0, w"), ins("movwf T"), Item::Fence]);
+        let r = run16_keep(&[
+            ins("movf X, w"),
+            ins("movwf __A0"),
+            ins("movf Y, w"),
+            ins("addwf __A0, f"),
+            ins("movf __A0, w"),
+            ins("movwf T"),
+            Item::Fence,
+        ]);
         assert!(!r.iter().any(|t| t.contains("__A0")), "{r:?}");
         assert!(r.contains(&"addwf T, f".to_string()) && r.contains(&"movwf T".to_string()), "{r:?}");
     }
@@ -8654,14 +9493,26 @@ mod tests {
         let mut e = env();
         e.plain.insert("F__RESULT".into(), (0x20, 1));
         e.plain.insert("T".into(), (0xa0, 1));
-        let src = vec![ins("movf X, w"), ins("movwf F__RESULT"),
-            Item::Fence, ins("movf F__RESULT, w"), ins("movlb 1"), ins("movwf T"),
-            ins("movlb 0"), ins("clrf F__RESULT"), ins("movf T, w"), ins("movwf Y")];
+        let src = vec![
+            ins("movf X, w"),
+            ins("movwf F__RESULT"),
+            Item::Fence,
+            ins("movf F__RESULT, w"),
+            ins("movlb 1"),
+            ins("movwf T"),
+            ins("movlb 0"),
+            ins("clrf F__RESULT"),
+            ins("movf T, w"),
+            ins("movwf Y"),
+        ];
         let mut r = src.clone();
         assert!(pass_result_retarget16(&mut r, &e));
         assert!(!r.iter().any(|i| matches!(i, Item::Ins(t) if t == "movwf F__RESULT")), "{r:?}");
-        assert!(r.windows(3).any(|w| matches!((&w[0], &w[1], &w[2]),
-            (Item::Ins(a), Item::Ins(b), Item::Ins(c)) if a == "movlb 1" && b == "movwf T" && c == "movlb 0")), "{r:?}");
+        assert!(
+            r.windows(3).any(|w| matches!((&w[0], &w[1], &w[2]),
+            (Item::Ins(a), Item::Ins(b), Item::Ins(c)) if a == "movlb 1" && b == "movwf T" && c == "movlb 0")),
+            "{r:?}"
+        );
         for guard in ["keep", "shared", "read", "alias", "indirect", "destination"] {
             let mut guarded = env();
             guarded.plain = e.plain.clone();
@@ -8669,14 +9520,22 @@ mod tests {
             let mut v = src.clone();
             match guard {
                 "keep" => e.keep_writes = true,
-                "shared" => { e.shared.insert("T".into()); },
-                "read" => { v[7] = ins("movf F__RESULT, w"); },
+                "shared" => {
+                    e.shared.insert("T".into());
+                }
+                "read" => {
+                    v[7] = ins("movf F__RESULT, w");
+                }
                 "alias" => {
                     e.plain.insert("ALIAS".into(), (0x20, 1));
                     v.insert(2, ins("movf ALIAS, w"));
-                },
-                "indirect" => { v.insert(2, ins("moviw 0[FSR0]")); },
-                "destination" => { v.insert(2, ins("movf T, w")); },
+                }
+                "indirect" => {
+                    v.insert(2, ins("moviw 0[FSR0]"));
+                }
+                "destination" => {
+                    v.insert(2, ins("movf T, w"));
+                }
                 _ => unreachable!(),
             }
             assert!(!pass_result_retarget16(&mut v, &e), "{guard}");
@@ -8686,7 +9545,15 @@ mod tests {
     #[test]
     fn p16_retarget_keeps_scratch_when_the_destination_is_read_in_between() {
         // `T = T + X`-shaped: `T` is read after the scratch byte is first written.
-        let r = run16_keep(&[ins("movf X, w"), ins("movwf __A0"), ins("movf T, w"), ins("addwf __A0, f"), ins("movf __A0, w"), ins("movwf T"), Item::Fence]);
+        let r = run16_keep(&[
+            ins("movf X, w"),
+            ins("movwf __A0"),
+            ins("movf T, w"),
+            ins("addwf __A0, f"),
+            ins("movf __A0, w"),
+            ins("movwf T"),
+            Item::Fence,
+        ]);
         assert!(r.iter().any(|t| t.contains("__A0")), "{r:?}");
     }
 
@@ -8696,7 +9563,8 @@ mod tests {
         e.plain.insert("T".into(), (0x20, 2));
         e.keep_writes = true;
         e.shared.insert("T".into());
-        let src = [ins("movf X, w"), ins("movwf __A0"), ins("movf Y, w"), ins("addwf __A0, f"), ins("movf __A0, w"), ins("movwf T"), Item::Fence];
+        let src =
+            [ins("movf X, w"), ins("movwf __A0"), ins("movf Y, w"), ins("addwf __A0, f"), ins("movf __A0, w"), ins("movwf T"), Item::Fence];
         let r = optimise16(src.to_vec(), &e);
         assert!(r.iter().any(|i| matches!(i, Item::Ins(t) if t.contains("__A0"))), "{r:?}");
     }
@@ -8704,15 +9572,33 @@ mod tests {
     #[test]
     fn p16_retarget_keeps_scratch_across_a_bank_select() {
         // The destination is in another bank: its stores must stay after the `movlb`.
-        let r = run16_keep(&[ins("movf X, w"), ins("movwf __A0"), ins("movf Y, w"), ins("addwf __A0, f"), ins("movf __A0, w"), ins("movlb 2"), ins("movwf T"), Item::Fence]);
+        let r = run16_keep(&[
+            ins("movf X, w"),
+            ins("movwf __A0"),
+            ins("movf Y, w"),
+            ins("addwf __A0, f"),
+            ins("movf __A0, w"),
+            ins("movlb 2"),
+            ins("movwf T"),
+            Item::Fence,
+        ]);
         assert!(r.iter().any(|t| t.contains("__A0")), "{r:?}");
-        let r = run16_keep(&[ins("movf X, w"), ins("movwf __A0"), ins("movlb 2"), ins("addwf __A0, f"), ins("movf __A0, w"), ins("movwf T"), Item::Fence]);
+        let r = run16_keep(&[
+            ins("movf X, w"),
+            ins("movwf __A0"),
+            ins("movlb 2"),
+            ins("addwf __A0, f"),
+            ins("movf __A0, w"),
+            ins("movwf T"),
+            Item::Fence,
+        ]);
         assert!(r.iter().any(|t| t.contains("__A0")), "{r:?}");
     }
 
     #[test]
     fn p16_retarget_keeps_scratch_that_is_read_afterwards() {
-        let r = run16_keep(&[ins("movf X, w"), ins("movwf __A0"), ins("movf __A0, w"), ins("movwf T"), ins("movf __A0, w"), ins("movwf T+1")]);
+        let r =
+            run16_keep(&[ins("movf X, w"), ins("movwf __A0"), ins("movf __A0, w"), ins("movwf T"), ins("movf __A0, w"), ins("movwf T+1")]);
         assert!(r.iter().any(|t| t.contains("__A0")), "{r:?}");
     }
 
@@ -8723,13 +9609,34 @@ mod tests {
     #[test]
     fn bank_known_across_a_loop_and_a_join() {
         // The polling loop selects the bank once; the code after it needs no second selection.
-        let r = run(&[ins("movlb 2"), Item::Label("_L1".into()), ins("btfsc P, 4, b"), Item::Br(Cc::Always, "_L1".into()), ins("movlb 2"), ins("clrf Q, b")]);
+        let r = run(&[
+            ins("movlb 2"),
+            Item::Label("_L1".into()),
+            ins("btfsc P, 4, b"),
+            Item::Br(Cc::Always, "_L1".into()),
+            ins("movlb 2"),
+            ins("clrf Q, b"),
+        ]);
         assert_eq!(movlbs(&r), 1, "{r:?}");
         // Both paths into the join have bank 3.
-        let r = run(&[ins("movlb 3"), Item::Br(Cc::Z, "_L2".into()), ins("incf Q, f, b"), Item::Label("_L2".into()), ins("movlb 3"), ins("clrf P, b")]);
+        let r = run(&[
+            ins("movlb 3"),
+            Item::Br(Cc::Z, "_L2".into()),
+            ins("incf Q, f, b"),
+            Item::Label("_L2".into()),
+            ins("movlb 3"),
+            ins("clrf P, b"),
+        ]);
         assert_eq!(movlbs(&r), 1, "{r:?}");
         // Different banks on the two paths: the selection stays.
-        let r = run(&[ins("movlb 3"), Item::Br(Cc::Z, "_L2".into()), ins("movlb 4"), Item::Label("_L2".into()), ins("movlb 3"), ins("clrf P, b")]);
+        let r = run(&[
+            ins("movlb 3"),
+            Item::Br(Cc::Z, "_L2".into()),
+            ins("movlb 4"),
+            Item::Label("_L2".into()),
+            ins("movlb 3"),
+            ins("clrf P, b"),
+        ]);
         assert_eq!(movlbs(&r), 3, "{r:?}");
         // A label raw assembly may jump to has an unknown bank.
         let r = run(&[ins("movlb 3"), Item::Label("_L3".into()), ins("movlb 3"), ins("clrf P, b"), Item::Raw("goto _L3".into())]);
@@ -8788,10 +9695,18 @@ mod tests {
 
     #[test]
     fn port_bits_already_at_that_value_are_not_set_again() {
-        let r = run(&[ins("clrf ANSELC, b"), ins("bcf ANSELC, 5, b"), ins("bsf TRISC, 5, c"), ins("bcf TRISC, 4, c"), ins("bcf ANSELC, 4, b")]);
+        let r =
+            run(&[ins("clrf ANSELC, b"), ins("bcf ANSELC, 5, b"), ins("bsf TRISC, 5, c"), ins("bcf TRISC, 4, c"), ins("bcf ANSELC, 4, b")]);
         assert_eq!(r, vec!["clrf ANSELC, b", "bsf TRISC, 5, c", "bcf TRISC, 4, c"]);
         // A label can be entered with another value; a bit of the other value is a real change.
-        let r = run(&[ins("clrf LATB, b"), Item::Label("_L1".into()), ins("bcf LATB, 1, b"), ins("bsf LATB, 2, b"), ins("bsf LATB, 2, b"), Item::Br(Cc::Z, "_L1".into())]);
+        let r = run(&[
+            ins("clrf LATB, b"),
+            Item::Label("_L1".into()),
+            ins("bcf LATB, 1, b"),
+            ins("bsf LATB, 2, b"),
+            ins("bsf LATB, 2, b"),
+            Item::Br(Cc::Z, "_L1".into()),
+        ]);
         assert_eq!(r.len(), 6, "{r:?}");
         // A compiler variable named like a port register is not one.
         let r = run(&[ins("clrf X, c"), ins("bcf X, 0, c")]);
@@ -8830,7 +9745,15 @@ mod tests {
         let r = run_w(&src);
         assert_eq!(&r[..3], ["call F", "movwf Y, c", "--"], "{r:?}");
         // The flags the load set are read by the branch: it stays.
-        let mut src = vec![Item::Call("F".into()), ins("movf FR, w, c"), Item::Br(Cc::Z, "_L1".into()), ins("nop"), Item::Label("_L1".into()), Item::Fence, ins("return")];
+        let mut src = vec![
+            Item::Call("F".into()),
+            ins("movf FR, w, c"),
+            Item::Br(Cc::Z, "_L1".into()),
+            ins("nop"),
+            Item::Label("_L1".into()),
+            Item::Fence,
+            ins("return"),
+        ];
         src.extend(callee.iter().cloned());
         let r = run_w(&src);
         assert_eq!(&r[..2], ["call F", "movf FR, w, c"], "{r:?}");
@@ -8851,9 +9774,27 @@ mod tests {
             assert_eq!(texts(&s), before);
         };
         // `F` can leave by the `return` of `G`, where W is not its result.
-        unchanged(&[l("F"), ins("movwf FR, c"), Item::Br(Cc::Z, "_L1".into()), ins("return"), l("C_g"), ins("movlw 1"), l("_L1"), ins("return")]);
+        unchanged(&[
+            l("F"),
+            ins("movwf FR, c"),
+            Item::Br(Cc::Z, "_L1".into()),
+            ins("return"),
+            l("C_g"),
+            ins("movlw 1"),
+            l("_L1"),
+            ins("return"),
+        ]);
         // `G` leaves by a `return` of `F`: a load of `F`'s result there would replace what `G` has in W.
-        unchanged(&[l("F"), ins("movwf FR, c"), ins("clrf X, c"), l("_L1"), ins("return"), l("C_g"), ins("movlw 1"), Item::Br(Cc::Always, "_L1".into())]);
+        unchanged(&[
+            l("F"),
+            ins("movwf FR, c"),
+            ins("clrf X, c"),
+            l("_L1"),
+            ins("return"),
+            l("C_g"),
+            ins("movlw 1"),
+            Item::Br(Cc::Always, "_L1".into()),
+        ]);
         // The last `return` of `F` is skipped on one path, which runs on into `G`.
         unchanged(&[l("F"), ins("movwf FR, c"), ins("btfsc X, 0, c"), ins("return"), l("C_g"), ins("movlw 1"), ins("return")]);
         // The same with a label between the skip and the `return`.
@@ -8869,7 +9810,19 @@ mod tests {
         let r = run_w(&src);
         assert_eq!(&r[..2], ["call F", "movf FR, w, c"], "{r:?}");
         // Two calls do.
-        let mut src = vec![Item::Call("F".into()), ins("movf FR, w, c"), ins("movwf Y, c"), ins("incf Y, f, c"), Item::Fence, Item::Call("F".into()), ins("movf FR, w, c"), ins("movwf X, c"), ins("incf X, f, c"), Item::Fence, ins("return")];
+        let mut src = vec![
+            Item::Call("F".into()),
+            ins("movf FR, w, c"),
+            ins("movwf Y, c"),
+            ins("incf Y, f, c"),
+            Item::Fence,
+            Item::Call("F".into()),
+            ins("movf FR, w, c"),
+            ins("movwf X, c"),
+            ins("incf X, f, c"),
+            Item::Fence,
+            ins("return"),
+        ];
         src.extend(callee.iter().cloned());
         let r = run_w(&src);
         assert_eq!(&r[..2], ["call F", "movwf Y, c"], "{r:?}");
@@ -8903,8 +9856,19 @@ mod tests {
         e.plain.insert("T".into(), (0x20, 1));
         e.plain.insert("U".into(), (0x120, 1));
         e.keep_writes = true;
-        let src = [ins("movlb 2"), ins("movf U, w"), ins("movlb 0"), ins("movwf T"), ins("movlw 3"), ins("movwf X"), ins("movf T, w"), ins("addwf X, f"), Item::Fence];
-        let r: Vec<String> = optimise16(src.to_vec(), &e).iter().filter_map(|i| if let Item::Ins(t) = i { Some(t.to_string()) } else { None }).collect();
+        let src = [
+            ins("movlb 2"),
+            ins("movf U, w"),
+            ins("movlb 0"),
+            ins("movwf T"),
+            ins("movlw 3"),
+            ins("movwf X"),
+            ins("movf T, w"),
+            ins("addwf X, f"),
+            Item::Fence,
+        ];
+        let r: Vec<String> =
+            optimise16(src.to_vec(), &e).iter().filter_map(|i| if let Item::Ins(t) = i { Some(t.to_string()) } else { None }).collect();
         assert!(r.windows(4).any(|w| w == ["movlb 2", "movf U, w", "movlb 0", "addwf X, f"]), "{r:?}");
     }
 
@@ -8913,7 +9877,15 @@ mod tests {
         // movf/addlw 1 is incf into W; op into W then a store back is op into the byte; a self-copy goes.
         let r = run(&[ins("movf X, w, c"), ins("addlw 0x01"), ins("movwf Y, c"), Item::Fence]);
         assert_eq!(r, ["incf X, w, c", "movwf Y, c", "--"]);
-        let r = run(&[ins("movf Y, w, c"), ins("addwf X, w, c"), ins("movwf X, c"), Item::Fence, ins("movlw 1"), ins("movwf Y, c"), Item::Fence]);
+        let r = run(&[
+            ins("movf Y, w, c"),
+            ins("addwf X, w, c"),
+            ins("movwf X, c"),
+            Item::Fence,
+            ins("movlw 1"),
+            ins("movwf Y, c"),
+            Item::Fence,
+        ]);
         assert_eq!(r[..2], ["movf Y, w, c", "addwf X, f, c"]);
         // W is read afterwards: the pair stays.
         let r = run(&[ins("movf Y, w, c"), ins("addwf X, w, c"), ins("movwf X, c"), ins("movwf Y+1, c"), Item::Fence]);
@@ -8922,7 +9894,16 @@ mod tests {
 
     #[test]
     fn branch_to_a_return_is_a_return() {
-        let r = run(&[ins("movf X, f, c"), Item::Br(Cc::Z, "_L1".into()), ins("clrf Y, c"), Item::Br(Cc::Always, "_L2".into()), Item::Label("_L1".into()), ins("setf Y, c"), Item::Label("_L2".into()), ins("return")]);
+        let r = run(&[
+            ins("movf X, f, c"),
+            Item::Br(Cc::Z, "_L1".into()),
+            ins("clrf Y, c"),
+            Item::Br(Cc::Always, "_L2".into()),
+            Item::Label("_L1".into()),
+            ins("setf Y, c"),
+            Item::Label("_L2".into()),
+            ins("return"),
+        ]);
         assert_eq!(r.iter().filter(|t| *t == "return").count(), 2, "{r:?}");
     }
     fn env2() -> Env {
@@ -8967,25 +9948,73 @@ mod tests {
         let e = env2();
         let user = Item::Raw("lfsr 0, X+Y+R".into());
         // P is a copy of S (an inlined ByVal parameter): its reads take S, the copies go.
-        let src = [user.clone(), ins("movff S, P"), ins("movff S+1, P+1"), Item::Fence, ins("movf P, w, c"), ins("addwf R, f, c"), ins("movf P+1, w, c"), ins("addwfc R+1, f, c"), Item::Fence];
+        let src = [
+            user.clone(),
+            ins("movff S, P"),
+            ins("movff S+1, P+1"),
+            Item::Fence,
+            ins("movf P, w, c"),
+            ins("addwf R, f, c"),
+            ins("movf P+1, w, c"),
+            ins("addwfc R+1, f, c"),
+            Item::Fence,
+        ];
         let r = run2(&src, &e);
         assert_eq!(r[1..], ["--", "movf S, w, c", "addwf R, f, c", "movf S+1, w, c", "addwfc R+1, f, c", "--"]);
         // The source changes before the read: nothing moves.
-        let src = [user.clone(), ins("movff S, P"), Item::Fence, ins("incf S, f, c"), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
+        let src =
+            [user.clone(), ins("movff S, P"), Item::Fence, ins("incf S, f, c"), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
         assert!(run2(&src, &e).contains(&"movf P, w, c".to_string()));
         // A user routine is called in between (it may write S): nothing moves.
-        let src = [user.clone(), ins("movff S, P"), Item::Fence, Item::Call("K_F".into()), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
+        let src = [
+            user.clone(),
+            ins("movff S, P"),
+            Item::Fence,
+            Item::Call("K_F".into()),
+            ins("movf P, w, c"),
+            ins("addwf R, f, c"),
+            Item::Fence,
+        ];
         assert!(run2(&src, &e).contains(&"movf P, w, c".to_string()));
         // A store through an FSR reaches S only when its address is taken somewhere.
-        let src = [user.clone(), ins("movff S, P"), Item::Fence, ins("clrf INDF0, c"), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
+        let src =
+            [user.clone(), ins("movff S, P"), Item::Fence, ins("clrf INDF0, c"), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
         assert!(run2(&src, &e).contains(&"movf S, w, c".to_string()));
-        let src = [user.clone(), ins("lfsr 1, S"), ins("movff S, P"), Item::Fence, ins("clrf INDF1, c"), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
+        let src = [
+            user.clone(),
+            ins("lfsr 1, S"),
+            ins("movff S, P"),
+            Item::Fence,
+            ins("clrf INDF1, c"),
+            ins("movf P, w, c"),
+            ins("addwf R, f, c"),
+            Item::Fence,
+        ];
         assert!(run2(&src, &e).contains(&"movf P, w, c".to_string()));
         // P is written a second time: it is not a plain copy.
-        let src = [user.clone(), ins("movff S, P"), Item::Fence, ins("movf P, w, c"), ins("addwf R, f, c"), ins("clrf P, c"), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
+        let src = [
+            user.clone(),
+            ins("movff S, P"),
+            Item::Fence,
+            ins("movf P, w, c"),
+            ins("addwf R, f, c"),
+            ins("clrf P, c"),
+            ins("movf P, w, c"),
+            ins("addwf R, f, c"),
+            Item::Fence,
+        ];
         assert!(run2(&src, &e).contains(&"movff S, P".to_string()));
         // A label inside the region that code outside it branches to is another way in.
-        let src = [user, Item::Br(Cc::Z, "_L9".into()), ins("movff S, P"), Item::Fence, Item::Label("_L9".into()), ins("movf P, w, c"), ins("addwf R, f, c"), Item::Fence];
+        let src = [
+            user,
+            Item::Br(Cc::Z, "_L9".into()),
+            ins("movff S, P"),
+            Item::Fence,
+            Item::Label("_L9".into()),
+            ins("movf P, w, c"),
+            ins("addwf R, f, c"),
+            Item::Fence,
+        ];
         assert!(run2(&src, &e).contains(&"movf P, w, c".to_string()));
     }
     #[test]
@@ -8995,10 +10024,21 @@ mod tests {
         // Two arms that end with the same two instructions and the same branch.
         let src = [
             user.clone(),
-            ins("movf X, f, c"), Item::Br(Cc::Z, "_L1".into()),
-            ins("incf P, f, c"), ins("clrf S, c"), ins("setf R, c"), Item::Br(Cc::Always, "_L9".into()),
-            Item::Label("_L1".into()), ins("decf P, f, c"), ins("clrf S, c"), ins("setf R, c"), Item::Br(Cc::Always, "_L9".into()),
-            Item::Label("_L2".into()), ins("nop"), Item::Label("_L9".into()), ins("return"),
+            ins("movf X, f, c"),
+            Item::Br(Cc::Z, "_L1".into()),
+            ins("incf P, f, c"),
+            ins("clrf S, c"),
+            ins("setf R, c"),
+            Item::Br(Cc::Always, "_L9".into()),
+            Item::Label("_L1".into()),
+            ins("decf P, f, c"),
+            ins("clrf S, c"),
+            ins("setf R, c"),
+            Item::Br(Cc::Always, "_L9".into()),
+            Item::Label("_L2".into()),
+            ins("nop"),
+            Item::Label("_L9".into()),
+            ins("return"),
         ];
         let r = run2(&src, &e);
         assert_eq!(r.iter().filter(|t| *t == "clrf S, c").count(), 1, "{r:?}");
@@ -9011,10 +10051,19 @@ mod tests {
         // A run that starts right after a skip is not cut there.
         let src = [
             user,
-            ins("movf X, f, c"), Item::Br(Cc::Z, "_L1".into()),
-            ins("btfsc P, 0, c"), ins("clrf S, c"), Item::Br(Cc::Always, "_L9".into()),
-            Item::Label("_L1".into()), ins("btfsc P, 1, c"), ins("clrf S, c"), Item::Br(Cc::Always, "_L9".into()),
-            Item::Label("_L2".into()), ins("nop"), Item::Label("_L9".into()), ins("return"),
+            ins("movf X, f, c"),
+            Item::Br(Cc::Z, "_L1".into()),
+            ins("btfsc P, 0, c"),
+            ins("clrf S, c"),
+            Item::Br(Cc::Always, "_L9".into()),
+            Item::Label("_L1".into()),
+            ins("btfsc P, 1, c"),
+            ins("clrf S, c"),
+            Item::Br(Cc::Always, "_L9".into()),
+            Item::Label("_L2".into()),
+            ins("nop"),
+            Item::Label("_L9".into()),
+            ins("return"),
         ];
         let r = run2(&src, &e);
         assert_eq!(r.iter().filter(|t| *t == "clrf S, c").count(), 2, "{r:?}");
@@ -9027,7 +10076,15 @@ mod tests {
         let src = [user.clone(), ins("btfsc P, 0, c"), ins("clrf S, c"), ins("movff S, R"), Item::Fence];
         assert!(run2(&src, &e).contains(&"movff S, R".to_string()));
         // An access behind a skip does not take the pointer step.
-        let src = [user.clone(), ins("btfsc P, 0, c"), ins("clrf INDF0, c"), ins("movf POSTINC0, w, c"), ins("movlw 1"), ins("movwf R, c"), Item::Fence];
+        let src = [
+            user.clone(),
+            ins("btfsc P, 0, c"),
+            ins("clrf INDF0, c"),
+            ins("movf POSTINC0, w, c"),
+            ins("movlw 1"),
+            ins("movwf R, c"),
+            Item::Fence,
+        ];
         let r = run2(&src, &e);
         assert!(r.contains(&"clrf INDF0, c".to_string()) && r.contains(&"movf POSTINC0, w, c".to_string()), "{r:?}");
         // A pair whose first instruction is behind a skip is not merged, and a dead load there stays.
@@ -9043,8 +10100,15 @@ mod tests {
         let e = env2();
         let src = [
             Item::Raw("lfsr 0, X+Y+R+S+P".into()),
-            Item::Label("K_ONE".into()), ins("movlw 5"), ins("movwf S, c"), ins("return"),
-            Item::Label("K_TWO".into()), ins("incf P, f, c"), ins("movlw 5"), ins("movwf S, c"), ins("return"),
+            Item::Label("K_ONE".into()),
+            ins("movlw 5"),
+            ins("movwf S, c"),
+            ins("return"),
+            Item::Label("K_TWO".into()),
+            ins("incf P, f, c"),
+            ins("movlw 5"),
+            ins("movwf S, c"),
+            ins("return"),
         ];
         let r = run2(&src, &e);
         assert_eq!(r.iter().filter(|t| *t == "movwf S, c").count(), 2, "{r:?}");
@@ -9067,9 +10131,19 @@ mod tests {
         // `call C_b` is not known, and the `movlb 1` there stays.
         let l = |t: &str| Item::Label(t.into());
         let mut s = vec![
-            l("C_main"), Item::Call("C_b".into()), ins("movlb 1"), ins("movf X, w, b"), ins("return"),
-            l("C_b"), ins("movlb 1"), Item::Br(Cc::Z, "_L1".into()), ins("return"),
-            l("C_c"), ins("movlb 2"), l("_L1"), ins("return"),
+            l("C_main"),
+            Item::Call("C_b".into()),
+            ins("movlb 1"),
+            ins("movf X, w, b"),
+            ins("return"),
+            l("C_b"),
+            ins("movlb 1"),
+            Item::Br(Cc::Z, "_L1".into()),
+            ins("return"),
+            l("C_c"),
+            ins("movlb 2"),
+            l("_L1"),
+            ins("return"),
         ];
         pass_redundant_movlb_flow(&mut s);
         assert_eq!(s.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movlb 1")).count(), 2, "{:?}", texts(&s));
@@ -9081,10 +10155,20 @@ mod tests {
         // bank after `call C_a` is not known.
         let l = |t: &str| Item::Label(t.into());
         let mut s = vec![
-            l("C_main"), Item::Call("C_a".into()), ins("movlb 1"), ins("movf X, w, b"), ins("return"),
-            l("C_a"), ins("btfsc F, 0, c"), Item::Br(Cc::Always, "C_x".into()),
-            l("C_b"), ins("movlb 2"), ins("return"),
-            l("C_x"), ins("movlb 1"), ins("return"),
+            l("C_main"),
+            Item::Call("C_a".into()),
+            ins("movlb 1"),
+            ins("movf X, w, b"),
+            ins("return"),
+            l("C_a"),
+            ins("btfsc F, 0, c"),
+            Item::Br(Cc::Always, "C_x".into()),
+            l("C_b"),
+            ins("movlb 2"),
+            ins("return"),
+            l("C_x"),
+            ins("movlb 1"),
+            ins("return"),
         ];
         pass_redundant_movlb_flow(&mut s);
         assert_eq!(s.iter().filter(|i| matches!(i, Item::Ins(t) if t == "movlb 1")).count(), 2, "{:?}", texts(&s));
@@ -9117,7 +10201,8 @@ mod tests {
     }
 
     fn rotate_src(extra: &[Item]) -> Vec<Item> {
-        let mut v: Vec<Item> = ["movf X, w, c", "addwf Y, w, c", "movwf Z, c", "movf X+1, w, c", "addwfc Y+1, w, c", "movwf Z+1, c"].map(ins).to_vec();
+        let mut v: Vec<Item> =
+            ["movf X, w, c", "addwf Y, w, c", "movwf Z, c", "movf X+1, w, c", "addwfc Y+1, w, c", "movwf Z+1, c"].map(ins).to_vec();
         v.push(Item::Fence);
         v.extend(["movff Y, X", "movff Y+1, X+1"].map(ins));
         v.push(Item::Fence);
@@ -9131,7 +10216,20 @@ mod tests {
         let mut src = rotate_src(&[]);
         src.insert(0, Item::Label("L".into()));
         let got = run_alone(&src);
-        assert_eq!(got, ["L:", "movf X, w, c", "addwf Y, w, c", "movff Y, X", "movwf Y, c", "movf X+1, w, c", "addwfc Y+1, w, c", "movff Y+1, X+1", "movwf Y+1, c"]);
+        assert_eq!(
+            got,
+            [
+                "L:",
+                "movf X, w, c",
+                "addwf Y, w, c",
+                "movff Y, X",
+                "movwf Y, c",
+                "movf X+1, w, c",
+                "addwfc Y+1, w, c",
+                "movff Y+1, X+1",
+                "movwf Y+1, c"
+            ]
+        );
     }
 
     #[test]

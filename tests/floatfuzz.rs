@@ -136,9 +136,7 @@ int main(void)\n{{\n\
         N * OPS * 4,
         list(a.iter().map(|v| format!("0x{v:X}UL")).collect()),
         list(b.iter().map(|v| format!("0x{v:X}UL")).collect()),
-        list(iv.iter()
-                .map(|v| if *v == i32::MIN { "(-2147483647L - 1)".to_string() } else { format!("{v}L") })
-                .collect()),
+        list(iv.iter().map(|v| if *v == i32::MIN { "(-2147483647L - 1)".to_string() } else { format!("{v}L") }).collect()),
         N * OPS,
     )
 }
@@ -158,14 +156,8 @@ fn matches_the_host(device: &str) {
     if !common::require_sim("floatfuzz") {
         return;
     }
-    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(3);
-    let seed0: u64 = std::env::var("CPIC_FUZZ_SEED")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
+    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let seed0: u64 = std::env::var("CPIC_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     for round in 0..rounds {
         let seed = seed0 + round;
         let mut s = seed;

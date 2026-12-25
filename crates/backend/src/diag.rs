@@ -136,7 +136,7 @@ fn token_width(line: &str, col: u32) -> usize {
     if word(&c) {
         let n = rest.iter().take_while(|x| word(x)).count();
         // `a.b` underlines only `a`; a member is reported at its own column.
-        let first = rest.iter().take(n).position(|&x| x == '.' ).filter(|&p| p > 0 && !c.is_ascii_digit()).unwrap_or(n);
+        let first = rest.iter().take(n).position(|&x| x == '.').filter(|&p| p > 0 && !c.is_ascii_digit()).unwrap_or(n);
         return first;
     }
     1
@@ -194,7 +194,8 @@ pub fn demangle(text: &str) -> std::borrow::Cow<'_, str> {
             Some(b"__U") => 8,
             _ => 0,
         };
-        let hex = text.get(i + 3..i + 3 + digits).filter(|h| digits > 0 && h.bytes().all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c)));
+        let hex =
+            text.get(i + 3..i + 3 + digits).filter(|h| digits > 0 && h.bytes().all(|c| c.is_ascii_digit() || (b'A'..=b'F').contains(&c)));
         let ch = hex.and_then(|h| u32::from_str_radix(h, 16).ok()).and_then(char::from_u32).filter(|c| !c.is_ascii());
         match (ch, b.get(i + 3 + digits)) {
             (Some(c), Some(b'_')) => {

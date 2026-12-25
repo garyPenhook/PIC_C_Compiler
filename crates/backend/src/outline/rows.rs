@@ -17,9 +17,9 @@
 //! This is done before equal runs are looked for, so that the calls and the pointer loads can be shared in turn. As a call
 //! takes a level of the return stack, it is for programs with levels to spare, like the blocks that end in a `return`.
 
-use super::{is_skip, Core};
-use crate::asm::{words_of, Cc, Item};
-use crate::flow::{falls, BRANCHES, nothing, over, split, table, Flow};
+use super::{Core, is_skip};
+use crate::asm::{Cc, Item, words_of};
+use crate::flow::{BRANCHES, Flow, falls, nothing, over, split, table};
 use crate::fxhash::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,11 +48,10 @@ fn uses(t: &str) -> (u8, u8) {
     let (mut reads, mut sets) = match m.as_str() {
         "movlw" | "retlw" | "moviw" => (0, W),
         // these work on their operand alone; the result goes to it or to `WREG`
-        "movf" | "incf" | "decf" | "comf" | "swapf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf" | "incfsz" | "decfsz" | "infsnz" | "dcfsnz" => {
-            (0, if ops.get(1).is_some_and(|d| d == "W") { W } else { 0 })
-        }
-        "movff" | "movffl" | "clrf" | "setf" | "negf" | "bcf" | "bsf" | "btg" | "btfsc" | "btfss" | "tstfsz" | "movlb" | "movlp" | "nop" | "clrwdt" | "sleep" | "return" | "goto" | "bra" | "bz" | "bnz"
-        | "bc" | "bnc" | "bn" | "bnn" | "bov" | "bnov" => (0, 0),
+        "movf" | "incf" | "decf" | "comf" | "swapf" | "rlcf" | "rlncf" | "rrcf" | "rrncf" | "rlf" | "rrf" | "lslf" | "lsrf" | "asrf"
+        | "incfsz" | "decfsz" | "infsnz" | "dcfsnz" => (0, if ops.get(1).is_some_and(|d| d == "W") { W } else { 0 }),
+        "movff" | "movffl" | "clrf" | "setf" | "negf" | "bcf" | "bsf" | "btg" | "btfsc" | "btfss" | "tstfsz" | "movlb" | "movlp"
+        | "nop" | "clrwdt" | "sleep" | "return" | "goto" | "bra" | "bz" | "bnz" | "bc" | "bnc" | "bn" | "bnn" | "bov" | "bnov" => (0, 0),
         _ => (W, 0),
     };
     // What a skip passes over a `WREG` result with is not known here: only plain instructions set it for sure.
@@ -69,7 +68,10 @@ fn uses(t: &str) -> (u8, u8) {
                 _ => continue,
             };
             let plain = *o == name;
-            if plain && bits.count_ones() == 1 && (matches!(m.as_str(), "movff" | "movffl") && k == 1 || matches!(m.as_str(), "movwf" | "clrf" | "setf")) {
+            if plain
+                && bits.count_ones() == 1
+                && (matches!(m.as_str(), "movff" | "movffl") && k == 1 || matches!(m.as_str(), "movwf" | "clrf" | "setf"))
+            {
                 sets |= bits;
             } else if !plain && bits.count_ones() == 1 {
                 // `FSR0L+1` is another register
@@ -211,7 +213,9 @@ fn steps_at<'a>(items: &'a [Item], i: usize, core: Core, exact: &[bool]) -> Vec<
         let (op, more) = rest.split_once(',').map_or((rest, ""), |(o, _)| (o.trim(), &rest[o.len()..]));
         match (m.as_str(), loaded) {
             ("movlb", _) if core == Core::Pic16 && k > i => {}
-            ("movff" | "movffl", None) => out.push(Step { from: op, to: more[1..].trim(), does: None, end: k + 1, words: if m == "movff" { 2 } else { 3 } }),
+            ("movff" | "movffl", None) => {
+                out.push(Step { from: op, to: more[1..].trim(), does: None, end: k + 1, words: if m == "movff" { 2 } else { 3 } })
+            }
             ("movf", None) if more.trim_start_matches([',', ' ']).to_ascii_lowercase().starts_with('w') => loaded = Some(op),
             ("movwf" | "addwf" | "addwfc" | "subwf" | "subwfb" | "subfwb" | "andwf" | "iorwf" | "xorwf", Some(from)) => {
                 out.push(Step { from, to: op, does: Some((m, more)), end: k + 1, words: 2 });
@@ -231,12 +235,23 @@ fn sites_at(items: &[Item], i: usize, ram: &Ram, exact: &[bool]) -> Vec<Site> {
     let steps = steps_at(items, i, ram.core, exact);
     let Some(first) = steps.first() else { return Vec::new() };
     let (Some(a), Some(b)) = ((ram.addr)(first.from), (ram.addr)(first.to)) else { return Vec::new() };
-    let n = (0u32..).zip(&steps).take_while(|(k, s)| s.does.is_some() == first.does.is_some() && (ram.addr)(s.from) == Some(a + k) && (ram.addr)(s.to) == Some(b + k)).count();
+    let n = (0u32..)
+        .zip(&steps)
+        .take_while(|(k, s)| {
+            s.does.is_some() == first.does.is_some() && (ram.addr)(s.from) == Some(a + k) && (ram.addr)(s.to) == Some(b + k)
+        })
+        .count();
     let words = |n: usize| steps[..n].iter().map(|s| s.words).sum::<u32>();
     let mut out = Vec::new();
     let pic18 = ram.core == Core::Pic18;
     // One side stays where it is and the pointer goes along the other.
-    let along = if scratch(first.to) { Some((a, true)) } else if scratch(first.from) { Some((b, false)) } else { None };
+    let along = if scratch(first.to) {
+        Some((a, true))
+    } else if scratch(first.from) {
+        Some((b, false))
+    } else {
+        None
+    };
     if let Some((at, load)) = along {
         // (without the pointer registers in reach of `movff` the rows are no shorter)
         for n in (2..=n.min(4)).rev().filter(|_| !pic18 || ram.copy == "movff") {
@@ -250,8 +265,13 @@ fn sites_at(items: &[Item], i: usize, ram: &Ram, exact: &[bool]) -> Vec<Site> {
                     Some(match (&s.does, load) {
                         (None, true) => vec![format!("movff POSTINC0, {}", s.to)],
                         (None, false) => vec![format!("movff {}, POSTINC0", s.from)],
-                        (Some((m, more)), true) => vec![if pic18 { "movf POSTINC0, w, c" } else { "moviw FSR0++" }.to_string(), format!("{m} {}{more}", s.to)],
-                        (Some((m, more)), false) if pic18 => vec![format!("movf {}, w, c", s.from), format!("{m} POSTINC0{}, c", more.trim_end_matches(['b', 'c', ' ', ',']))],
+                        (Some((m, more)), true) => {
+                            vec![if pic18 { "movf POSTINC0, w, c" } else { "moviw FSR0++" }.to_string(), format!("{m} {}{more}", s.to)]
+                        }
+                        (Some((m, more)), false) if pic18 => vec![
+                            format!("movf {}, w, c", s.from),
+                            format!("{m} POSTINC0{}, c", more.trim_end_matches(['b', 'c', ' ', ','])),
+                        ],
                         (Some((m, _)), false) if m == "movwf" => vec![format!("movf {}, w", s.from), "movwi FSR0++".to_string()],
                         _ => return None,
                     })
@@ -269,14 +289,29 @@ fn sites_at(items: &[Item], i: usize, ram: &Ram, exact: &[bool]) -> Vec<Site> {
         let give = Give::Pointers(first.from.into(), first.to.into());
         let mut two = |each: usize, times: usize, body: Vec<String>| {
             let n = each * times;
-            out.push(Site { from: i, to: steps[n - 1].end, body, times, give: give.clone(), free: FSR0 | FSR1, now: words(n), then: 4 + times as u32 });
+            out.push(Site {
+                from: i,
+                to: steps[n - 1].end,
+                body,
+                times,
+                give: give.clone(),
+                free: FSR0 | FSR1,
+                now: words(n),
+                then: 4 + times as u32,
+            });
         };
         if first.does.is_none() {
             for each in [4, 3] {
                 (1..=n / each).for_each(|times| two(each, times, vec![format!("{} POSTINC0, POSTINC1", ram.copy); each]));
             }
         } else if n >= 4 {
-            let body = steps[..4].iter().filter_map(|s| s.does.as_ref()).flat_map(|(m, more)| ["movf POSTINC0, w, c".to_string(), format!("{m} POSTINC1{}, c", more.trim_end_matches(['b', 'c', ' ', ',']))]).collect();
+            let body = steps[..4]
+                .iter()
+                .filter_map(|s| s.does.as_ref())
+                .flat_map(|(m, more)| {
+                    ["movf POSTINC0, w, c".to_string(), format!("{m} POSTINC1{}, c", more.trim_end_matches(['b', 'c', ' ', ',']))]
+                })
+                .collect();
             two(4, 1, body);
         }
     }
@@ -328,7 +363,9 @@ fn with_calls(items: &[Item], ram: &Ram, found: &[Vec<Site>], low: bool) -> Opti
         let mut chosen: Vec<&Site> = Vec::new();
         let mut end = 0;
         for sites in found {
-            if let Some(s) = sites.iter().find(|s| s.from >= end && (low || matches!(s.give, Give::Pointers(..))) && !dear.contains(&s.body)) {
+            if let Some(s) =
+                sites.iter().find(|s| s.from >= end && (low || matches!(s.give, Give::Pointers(..))) && !dear.contains(&s.body))
+            {
                 chosen.push(s);
                 end = s.to;
             }
@@ -369,7 +406,11 @@ fn with_calls(items: &[Item], ram: &Ram, found: &[Vec<Site>], low: bool) -> Opti
     let mut sites = chosen.iter().peekable();
     // The code ends where the tables begin (a table of interrupt vectors has a fixed place in front of it).
     let code = items.iter().rposition(|it| matches!(it, Item::Org(_))).unwrap_or(0);
-    let tables = items.iter().enumerate().position(|(i, it)| i > code && matches!(it, Item::Data(_))).map(|d| (0..d).rev().take_while(|&k| nothing(&items[k]) || matches!(items[k], Item::Label(_))).last().unwrap_or(d));
+    let tables = items
+        .iter()
+        .enumerate()
+        .position(|(i, it)| i > code && matches!(it, Item::Data(_)))
+        .map(|d| (0..d).rev().take_while(|&k| nothing(&items[k]) || matches!(items[k], Item::Label(_))).last().unwrap_or(d));
     let rows = |out: &mut Vec<Item>| {
         for (body, (n, highs)) in &routines {
             let ins = |out: &mut Vec<Item>, t: &str| out.push(Item::Ins(t.into()));
@@ -493,7 +534,8 @@ mod tests {
 
     #[test]
     fn a_pointer_in_use_is_left_alone() {
-        let copies = |then: &str| [copy("v0", "v1", 4), copy("v2", "v3", 4), copy("v4", "v5", 4), copy("v6", "v7", 4), then.into()].join(" / ");
+        let copies =
+            |then: &str| [copy("v0", "v1", 4), copy("v2", "v3", 4), copy("v4", "v5", 4), copy("v6", "v7", 4), then.into()].join(" / ");
         let calls = |t: &str| rows(t, Core::Pic18).first().map_or(0, |p| p.matches("call __ROW").count());
         assert_eq!(calls(&copies("lfsr 0, v1 / lfsr 1, v2 / reset")), 4);
         // read after them, also behind a jump, a skip, a call, or where a routine comes back
@@ -511,7 +553,8 @@ mod tests {
 
     #[test]
     fn a_value_in_w_is_kept() {
-        let copies = |then: &str| (0..8).map(|k| copy(&format!("v{k}"), "__A0", 4)).chain([then.to_string()]).collect::<Vec<_>>().join(" / ");
+        let copies =
+            |then: &str| (0..8).map(|k| copy(&format!("v{k}"), "__A0", 4)).chain([then.to_string()]).collect::<Vec<_>>().join(" / ");
         let low = |t: &str| rows(t, Core::Pic18).last().is_some_and(|p| p.contains("movlw 0x20 / call __ROW0_0"));
         assert!(low(&copies("movlw 1 / lfsr 0, v1 / lfsr 1, v2 / reset")));
         assert!(!low(&copies("movwf v0 / lfsr 0, v1 / lfsr 1, v2 / reset")));
@@ -520,7 +563,14 @@ mod tests {
 
     #[test]
     fn a_row_on_the_scratch_bytes_has_an_entry_for_each_page() {
-        let text = [op("movwf", "v0", "__A0", ""), op("movwf", "v1", "__A0", ""), op("movwf", "v2", "__A0", ""), op("movwf", "far", "__A0", ""), "movlw 0 / movwf FSR0L / movwf FSR0H / reset".into()].join(" / ");
+        let text = [
+            op("movwf", "v0", "__A0", ""),
+            op("movwf", "v1", "__A0", ""),
+            op("movwf", "v2", "__A0", ""),
+            op("movwf", "far", "__A0", ""),
+            "movlw 0 / movwf FSR0L / movwf FSR0H / reset".into(),
+        ]
+        .join(" / ");
         let got = rows(&text, Core::Pic16);
         assert_eq!(got.len(), 1);
         let body: String = (0..4).map(|k| format!("moviw FSR0++ / movwf __A0+{k} / ")).collect();
@@ -543,7 +593,10 @@ mod tests {
         let got = rows(&[add("v0", "__A0"), add("v1", "__A0"), add("v2", "__A0"), end.into()].join(" / "), Core::Pic16);
         assert!(got[0].contains("moviw FSR0++ / addwf __A0+0, f / moviw FSR0++ / addwfc __A0+1, f"));
         // the first of these adds a carry in: another routine, and one place does not pay for it
-        let got = rows(&[add("v0", "__A0"), add("v1", "__A0"), op("addwfc", "v2", "__A0", ", f"), add("v3", "__A0"), end.into()].join(" / "), Core::Pic16);
+        let got = rows(
+            &[add("v0", "__A0"), add("v1", "__A0"), op("addwfc", "v2", "__A0", ", f"), add("v3", "__A0"), end.into()].join(" / "),
+            Core::Pic16,
+        );
         assert_eq!(got[0].matches("call __ROW0_0").count(), 3);
         // bytes that go down, or a side that does not move
         let down = (0..4).map(|k| format!("movf v0+{}, w / movwf __A0+{k}", 3 - k)).collect::<Vec<_>>().join(" / ");
@@ -555,7 +608,9 @@ mod tests {
         let end = "lfsr 0, v1 / lfsr 1, v2 / reset";
         let some = [copy("v0", "v1", 4), copy("v2", "v3", 4), copy("v4", "v5", 4), copy("v6", "v7", 4)].join(" / ");
         assert!(rows(&format!("keep on / {some} / keep off / {end}"), Core::Pic18).is_empty());
-        let skipped = [copy("v0", "v1", 4), copy("v2", "v3", 4), copy("v4", "v5", 4), copy("v6", "v7", 4)].map(|c| format!("btfsc v9, 0 / {c}")).join(" / ");
+        let skipped = [copy("v0", "v1", 4), copy("v2", "v3", 4), copy("v4", "v5", 4), copy("v6", "v7", 4)]
+            .map(|c| format!("btfsc v9, 0 / {c}"))
+            .join(" / ");
         // what a skip passes over is not the start of a row: three bytes are left of each
         assert!(rows(&format!("{skipped} / {end}"), Core::Pic18).iter().all(|p| p.contains("btfsc v9, 0 / movff v0+0, v1+0")));
     }

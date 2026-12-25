@@ -22,8 +22,8 @@
 use crate::asm::{Assembled, Cc, Item, assemble16};
 use crate::codegen::{Generated, Layout, Obj, Output, Target, independent};
 use crate::diag::Span;
-use crate::ir::*;
 use crate::fxhash::{HashMap, HashSet};
+use crate::ir::*;
 use std::collections::BTreeSet;
 
 const SCRATCH: [&str; 4] = ["A", "B", "C", "D"];
@@ -234,7 +234,14 @@ impl<'p> G<'p> {
 }
 
 /// Runs one generation pass over the whole program.
-fn run_pass<'p>(p: &'p Program, tgt: &'p Target, layout: Option<&'p Layout>, isr_scratch: [u32; 4], prev_calls: Vec<BTreeSet<FuncId>>, pow2_div: bool) -> (G<'p>, Vec<Item>) {
+fn run_pass<'p>(
+    p: &'p Program,
+    tgt: &'p Target,
+    layout: Option<&'p Layout>,
+    isr_scratch: [u32; 4],
+    prev_calls: Vec<BTreeSet<FuncId>>,
+    pow2_div: bool,
+) -> (G<'p>, Vec<Item>) {
     let mut g = G::new(p, tgt, layout, isr_scratch, prev_calls);
     g.pow2_div = pow2_div;
     // PIC16F13145 family, erratum 1.3.1 (DS80001115F p.3): above 16 MHz the first instruction fetched after a Reset, a wake-up or
@@ -403,7 +410,13 @@ fn stack_depth(g: &G, items: &[Item]) -> u32 {
         }
         hit.len() as u32
     }
-    fn depth(name: &str, items: &[Item], bodies: &HashMap<String, (usize, usize)>, memo: &mut HashMap<String, u32>, active: &mut Vec<String>) -> u32 {
+    fn depth(
+        name: &str,
+        items: &[Item],
+        bodies: &HashMap<String, (usize, usize)>,
+        memo: &mut HashMap<String, u32>,
+        active: &mut Vec<String>,
+    ) -> u32 {
         if let Some(&d) = memo.get(name) {
             return d;
         }
@@ -412,7 +425,8 @@ fn stack_depth(g: &G, items: &[Item]) -> u32 {
             return 0;
         }
         active.push(name.to_string());
-        let d = callees(items, s, e).iter().map(|c| 1 + depth(c, items, bodies, memo, active)).max().unwrap_or(0) + gosub_levels(items, s, e, bodies);
+        let d = callees(items, s, e).iter().map(|c| 1 + depth(c, items, bodies, memo, active)).max().unwrap_or(0)
+            + gosub_levels(items, s, e, bodies);
         active.pop();
         memo.insert(name.to_string(), d);
         d
@@ -420,13 +434,19 @@ fn stack_depth(g: &G, items: &[Item]) -> u32 {
     let mut memo = HashMap::default();
     let pos = |l: &str| items.iter().position(|i| matches!(i, Item::Label(x) if x == l));
     let main = match (pos("__reset"), pos("__halt")) {
-        (Some(s), Some(e)) if s < e => callees(items, s, e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0) + gosub_levels(items, s, e, &bodies),
+        (Some(s), Some(e)) if s < e => {
+            callees(items, s, e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0)
+                + gosub_levels(items, s, e, &bodies)
+        }
         _ => 0,
     };
     let mut isr = 0;
     for (f, s, e) in &g.ranges {
         if g.p.isrs.iter().any(|x| x.0 == *f) {
-            isr = isr.max(1 + callees(items, *s, *e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0) + gosub_levels(items, *s, *e, &bodies));
+            isr = isr.max(
+                1 + callees(items, *s, *e).iter().map(|c| 1 + depth(c, items, &bodies, &mut memo, &mut Vec::new())).max().unwrap_or(0)
+                    + gosub_levels(items, *s, *e, &bodies),
+            );
         }
     }
     main + isr
@@ -437,13 +457,22 @@ fn stack_depth(g: &G, items: &[Item]) -> u32 {
 /// program is generated again without those stores (kept only if it is not larger).
 pub fn generate(p: &Program, tgt: &Target) -> Generated {
     let mut g = generate_base(p, tgt);
-    if !g.errors.is_empty() || !tgt.opt || tgt.keep_vars { return g; }
+    if !g.errors.is_empty() || !tgt.opt || tgt.keep_vars {
+        return g;
+    }
     let mut storage = None;
-    for pass in [crate::opt::without_dead_updates as fn(&Program, &Target) -> Option<Program>, crate::opt::compact_storage, crate::opt::without_array_clears, crate::opt::coalesce_copies] {
+    for pass in [
+        crate::opt::without_dead_updates as fn(&Program, &Target) -> Option<Program>,
+        crate::opt::compact_storage,
+        crate::opt::without_array_clears,
+        crate::opt::coalesce_copies,
+    ] {
         if let Some(q) = pass(storage.as_ref().unwrap_or(p), tgt) {
             let candidate = generate_base(&q, tgt);
-            if candidate.errors.is_empty() && candidate.out.words <= g.out.words
-                && crate::codegen::occupied_ram(&candidate, true) <= crate::codegen::occupied_ram(&g, true) {
+            if candidate.errors.is_empty()
+                && candidate.out.words <= g.out.words
+                && crate::codegen::occupied_ram(&candidate, true) <= crate::codegen::occupied_ram(&g, true)
+            {
                 g = candidate;
                 storage = Some(q);
             }
@@ -469,13 +498,17 @@ fn generate_base(p: &Program, tgt: &Target) -> Generated {
 
 fn generate_inner(p: &Program, tgt: &Target) -> Generated {
     let (candidate, used) = generate_banked(p, tgt, tgt.opt);
-    if !used || p.speed { return candidate; }
+    if !used || p.speed {
+        return candidate;
+    }
     // A general divider may still be needed elsewhere. Keep the specialization
     // only when final layout, paging and scratch allocation do not grow.
     let (baseline, _) = generate_banked(p, tgt, false);
-    if candidate.errors.is_empty() && (!baseline.errors.is_empty()
-        || (candidate.out.words <= baseline.out.words
-            && crate::codegen::occupied_ram(&candidate, true) <= crate::codegen::occupied_ram(&baseline, true))) {
+    if candidate.errors.is_empty()
+        && (!baseline.errors.is_empty()
+            || (candidate.out.words <= baseline.out.words
+                && crate::codegen::occupied_ram(&candidate, true) <= crate::codegen::occupied_ram(&baseline, true)))
+    {
         candidate
     } else {
         baseline
@@ -484,19 +517,33 @@ fn generate_inner(p: &Program, tgt: &Target) -> Generated {
 
 fn generate_banked(p: &Program, tgt: &Target, pow2_div: bool) -> (Generated, bool) {
     let (baseline, used) = generate_placed(p, tgt, false, pow2_div);
-    if !tgt.opt || !baseline.errors.is_empty() || baseline.objs.len() > 512 { return (baseline, used); }
-    let banks: HashSet<u32> = baseline.objs.iter().zip(&baseline.layout.addr)
+    if !tgt.opt || !baseline.errors.is_empty() || baseline.objs.len() > 512 {
+        return (baseline, used);
+    }
+    let banks: HashSet<u32> = baseline
+        .objs
+        .iter()
+        .zip(&baseline.layout.addr)
         .filter(|(o, _)| !o.force_access && o.bytes <= 80)
-        .filter_map(|(_, a)| a.filter(|&a| layout::lin(a).is_some()).map(|a| a >> 7)).collect();
-    if banks.is_empty() { return (baseline, used); }
+        .filter_map(|(_, a)| a.filter(|&a| layout::lin(a).is_some()).map(|a| a >> 7))
+        .collect();
+    if banks.is_empty() {
+        return (baseline, used);
+    }
     let (candidate, _) = generate_placed(p, tgt, true, pow2_div);
     // Frames that share bytes in one bank may not in two: more RAM is taken only while the part has plenty, and never from
     // the software stack, which may be all that was left free.
-    let stack = |g: &Generated| g.objs.iter().position(|o| o.name == "__SWSTK").map_or(0, |k| if g.layout.addr[k].is_some() { g.objs[k].bytes as usize } else { 0 });
+    let stack = |g: &Generated| {
+        g.objs.iter().position(|o| o.name == "__SWSTK").map_or(0, |k| if g.layout.addr[k].is_some() { g.objs[k].bytes as usize } else { 0 })
+    };
     let taken = |g: &Generated| crate::codegen::occupied_ram(g, true) - stack(g);
     let (more, less) = (taken(&candidate), taken(&baseline));
     let ram: u32 = tgt.pic16.iter().flat_map(|m| &m.gpr).map(|&(s, e)| e - s).sum();
-    if candidate.errors.is_empty() && candidate.out.words < baseline.out.words && stack(&candidate) >= stack(&baseline) && (more <= less || 2 * more as u32 <= ram) {
+    if candidate.errors.is_empty()
+        && candidate.out.words < baseline.out.words
+        && stack(&candidate) >= stack(&baseline)
+        && (more <= less || 2 * more as u32 <= ram)
+    {
         (candidate, used)
     } else {
         (baseline, used)
@@ -510,7 +557,10 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
         return (g, used);
     }
     let (g2, used2, _) = generate_laid(p, tgt, affinity, pow2_div, &idle);
-    if g2.errors.is_empty() && g2.out.words <= g.out.words && crate::codegen::occupied_ram(&g2, true) < crate::codegen::occupied_ram(&g, true) {
+    if g2.errors.is_empty()
+        && g2.out.words <= g.out.words
+        && crate::codegen::occupied_ram(&g2, true) < crate::codegen::occupied_ram(&g, true)
+    {
         (g2, used2)
     } else {
         (g, used)
@@ -518,7 +568,13 @@ fn generate_placed(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool) ->
 }
 
 /// `idle`: the objects found unused (`codegen::drop_idle`), which the layout places last.
-fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle: &crate::fxhash::HashSet<usize>) -> (Generated, bool, crate::fxhash::HashSet<usize>) {
+fn generate_laid(
+    p: &Program,
+    tgt: &Target,
+    affinity: bool,
+    pow2_div: bool,
+    idle: &crate::fxhash::HashSet<usize>,
+) -> (Generated, bool, crate::fxhash::HashSet<usize>) {
     let mem = tgt.pic16.as_ref().expect("the PIC16 generator needs the enhanced mid-range memory description");
     // RAM taken by objects placed with `__at` is not for the compiler's own objects.
     let mem_with_reserved = crate::codegen::Pic16Mem { reserved: p.reserved.clone(), ..mem.clone() };
@@ -533,7 +589,10 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     let mut handlers: Vec<Span> = p.isrs.iter().map(|&(f, _)| at(f)).collect();
     handlers.sort_by_key(|s| (s.file, s.line, s.col));
     for &s in handlers.iter().skip(1) {
-        unsupported.push((s, "the enhanced mid-range core has a single interrupt vector, so a program can have one Interrupt handler".to_string()));
+        unsupported.push((
+            s,
+            "the enhanced mid-range core has a single interrupt vector, so a program can have one Interrupt handler".to_string(),
+        ));
     }
     for &(f, l) in &p.isrs {
         if l != Level::Single {
@@ -541,7 +600,18 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         }
     }
     if !unsupported.is_empty() {
-        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors: unsupported, debug: Default::default() }, false, Default::default());
+        return (
+            Generated {
+                out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] },
+                stack_levels: 0,
+                objs: vec![],
+                layout: Layout::default(),
+                errors: unsupported,
+                debug: Default::default(),
+            },
+            false,
+            Default::default(),
+        );
     }
     let (g1, items1) = run_pass(p, tgt, None, [0; 4], vec![BTreeSet::new(); nf + 1], pow2_div);
     let pow2_div_used = g1.pow2_div_used;
@@ -595,14 +665,38 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     for _round in 0..6 {
         let mut objs: Vec<Obj> = Vec::new();
         for (i, v) in p.vars.iter().enumerate() {
-            objs.push(Obj { name: v.asm.clone(), bytes: if uses[i] > 0 { v.bytes } else { 0 }, weight: if idle.contains(&i) { 0 } else { uses[i] }, force_access: false, zero: true, owner: v.owner, addressed: false });
+            objs.push(Obj {
+                name: v.asm.clone(),
+                bytes: if uses[i] > 0 { v.bytes } else { 0 },
+                weight: if idle.contains(&i) { 0 } else { uses[i] },
+                force_access: false,
+                zero: true,
+                owner: v.owner,
+                addressed: false,
+            });
         }
         for r in 0..4 {
-            objs.push(Obj { name: format!("__{}", SCRATCH[r]), bytes: scratch[r], weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
+            objs.push(Obj {
+                name: format!("__{}", SCRATCH[r]),
+                bytes: scratch[r],
+                weight: u64::MAX,
+                force_access: true,
+                zero: false,
+                owner: None,
+                addressed: false,
+            });
         }
         for f in 0..=nf {
             let asm = if f < nf { p.funcs[f].asm.clone() } else { p.main.asm.clone() };
-            objs.push(Obj { name: format!("{asm}__TMP"), bytes: temps[f], weight: if idle.contains(&(nvars + 4 + f)) { 0 } else { uses[nvars + 4 + f] }, force_access: false, zero: false, owner: if f < nf { Some(f) } else { None }, addressed: false });
+            objs.push(Obj {
+                name: format!("{asm}__TMP"),
+                bytes: temps[f],
+                weight: if idle.contains(&(nvars + 4 + f)) { 0 } else { uses[nvars + 4 + f] },
+                force_access: false,
+                zero: false,
+                owner: if f < nf { Some(f) } else { None },
+                addressed: false,
+            });
         }
         for (k, &n) in save_bytes.iter().enumerate() {
             let name = if k < p.n_saves { format!("__SAV{k}") } else { format!("__ISV{}", k - p.n_saves) };
@@ -616,8 +710,24 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             (true, Some(n)) => n,
             (true, None) => soft + 2,
         };
-        objs.push(Obj { name: "__SWSTK".into(), bytes: sw_bytes, weight: 0, force_access: false, zero: false, owner: None, addressed: false });
-        objs.push(Obj { name: "__SSP".into(), bytes: if swret { 2 } else { 0 }, weight: u64::MAX, force_access: true, zero: false, owner: None, addressed: false });
+        objs.push(Obj {
+            name: "__SWSTK".into(),
+            bytes: sw_bytes,
+            weight: 0,
+            force_access: false,
+            zero: false,
+            owner: None,
+            addressed: false,
+        });
+        objs.push(Obj {
+            name: "__SSP".into(),
+            bytes: if swret { 2 } else { 0 },
+            weight: u64::MAX,
+            force_access: true,
+            zero: false,
+            owner: None,
+            addressed: false,
+        });
         let grows = swret && tgt.soft_stack.is_none();
         let planned = match (affinity, grows) {
             (true, true) => layout::plan_affinity_below_stack(&mut objs, mem, &indep, &items1, &tgt.sfr),
@@ -637,7 +747,12 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             }
         };
         let (g2, items) = run_pass(p, tgt, Some(&layout), scratch, calls.clone(), pow2_div);
-        let grew = (0..4).any(|r| g2.scratch_max[r] > scratch[r]) || (0..temps.len()).any(|f| g2.temp_max[f] > temps[f]) || (0..nvars).any(|i| g2.uses[i] > 0 && uses[i] == 0) || (0..save_bytes.len()).any(|k| g2.save_max[k] > save_bytes[k]) || g2.soft_max > soft || (g2.swret_used && !swret);
+        let grew = (0..4).any(|r| g2.scratch_max[r] > scratch[r])
+            || (0..temps.len()).any(|f| g2.temp_max[f] > temps[f])
+            || (0..nvars).any(|i| g2.uses[i] > 0 && uses[i] == 0)
+            || (0..save_bytes.len()).any(|k| g2.save_max[k] > save_bytes[k])
+            || g2.soft_max > soft
+            || (g2.swret_used && !swret);
         let calls_changed = g2.calls != calls;
         if calls_changed {
             calls = g2.calls.clone();
@@ -677,13 +792,26 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     }
     let Some((objs, mut layout, items, helpers, stack_levels, ranges)) = result else {
         errors.push((Span::default(), "internal: data layout did not settle".into()));
-        return (Generated { out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] }, stack_levels: 0, objs: vec![], layout: Layout::default(), errors, debug: Default::default() }, pow2_div_used, Default::default());
+        return (
+            Generated {
+                out: Output { text: String::new(), words: 0, labels: HashMap::default(), func_words: vec![] },
+                stack_levels: 0,
+                objs: vec![],
+                layout: Layout::default(),
+                errors,
+                debug: Default::default(),
+            },
+            pow2_div_used,
+            Default::default(),
+        );
     };
     let items = if tgt.opt {
         let items = crate::codegen::inline_single_calls(items, ranges);
         let mut plain: HashMap<String, (u32, u32)> = HashMap::default();
         for (i, o) in objs.iter().enumerate() {
-            if let Some(a) = layout.addr[i] && !(i < nvars && p.vars[i].volatile) {
+            if let Some(a) = layout.addr[i]
+                && !(i < nvars && p.vars[i].volatile)
+            {
                 let name = if i >= nvars && i < nvars + 4 { format!("__{}0", SCRATCH[i - nvars]) } else { o.name.clone() };
                 plain.insert(name, (a, o.bytes));
             }
@@ -693,7 +821,33 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             Some(vs) => objs.iter().enumerate().filter(|(i, _)| *i < nvars && vs.contains(i)).map(|(_, o)| o.name.clone()).collect(),
             None => plain.keys().cloned().collect(),
         };
-        let items = crate::peephole::optimise16(items, &crate::peephole::Env { plain, access: (0, 0), access_sfr: (0, 0), keep_writes: tgt.keep_vars, reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(), byte_results: p.funcs.iter().filter(|f| !f.reg).filter_map(|f| f.result.filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref).map(|v| (f.asm.clone(), p.vars[v].asm.clone()))).collect(), shared, zero_abs: false, speed: p.speed, closed_entries: None, volatile: Default::default(), held: p.held_vars().into_iter().map(|v| p.vars[v].asm.clone()).collect(), results: p.funcs.iter().filter_map(|f| f.result).map(|v| p.vars[v].asm.clone()).collect() });
+        let items = crate::peephole::optimise16(
+            items,
+            &crate::peephole::Env {
+                plain,
+                access: (0, 0),
+                access_sfr: (0, 0),
+                keep_writes: tgt.keep_vars,
+                reg_calls: p.funcs.iter().filter(|f| f.reg).map(|f| f.asm.clone()).collect(),
+                byte_results: p
+                    .funcs
+                    .iter()
+                    .filter(|f| !f.reg)
+                    .filter_map(|f| {
+                        f.result
+                            .filter(|&v| p.vars[v].bytes == 1 && !p.vars[v].volatile && !p.vars[v].by_ref)
+                            .map(|v| (f.asm.clone(), p.vars[v].asm.clone()))
+                    })
+                    .collect(),
+                shared,
+                zero_abs: false,
+                speed: p.speed,
+                closed_entries: None,
+                volatile: Default::default(),
+                held: p.held_vars().into_iter().map(|v| p.vars[v].asm.clone()).collect(),
+                results: p.funcs.iter().filter_map(|f| f.result).map(|v| p.vars[v].asm.clone()).collect(),
+            },
+        );
         banks::tidy(items, tgt.linked_modules)
     } else {
         items
@@ -701,12 +855,13 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
     let idle_found = if tgt.opt { crate::codegen::drop_idle(p, &items, &objs, &mut layout, nvars + 4, nf + 1) } else { Default::default() };
     let build = |items: &[Item]| -> Assembled {
         let mut asmd: Assembled = assemble16(items, 0, false);
-        let multipage = asmd.words > 2048
-            && !(tgt.opt && paging::reset_page(items, &asmd, p, tgt, &objs, &layout));
+        let multipage = asmd.words > 2048 && !(tgt.opt && paging::reset_page(items, &asmd, p, tgt, &objs, &layout));
         if multipage {
             asmd = if tgt.opt && paging::trackable(items, p, tgt, &objs, &layout) {
                 crate::asm::assemble16_tracked(items, 0)
-            } else { assemble16(items, 0, true) };
+            } else {
+                assemble16(items, 0, true)
+            };
         }
         asmd
     };
@@ -716,7 +871,13 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         .iter()
         .enumerate()
         .filter_map(|(i, o)| Some((i, o, layout.addr[i]?)))
-        .flat_map(|(i, o, a)| if i >= nvars && i < nvars + 4 { (0..o.bytes).map(|k| (format!("__{}{k}", SCRATCH[i - nvars]), a + k)).collect() } else { vec![(o.name.clone(), a)] })
+        .flat_map(|(i, o, a)| {
+            if i >= nvars && i < nvars + 4 {
+                (0..o.bytes).map(|k| (format!("__{}{k}", SCRATCH[i - nvars]), a + k)).collect()
+            } else {
+                vec![(o.name.clone(), a)]
+            }
+        })
         .collect();
     let ram_addr = |o: &str| crate::codegen::operand_addr(o, &ram_at).filter(|_| !o.starts_with(|c: char| c.is_ascii_digit()));
     let ram = crate::outline::rows::Ram { core: crate::outline::Core::Pic16, addr: &ram_addr, copy: "", outside: tgt.linked_modules };
@@ -798,7 +959,11 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
                 }
                 continue;
             }
-            let note = if i < nvars { format!("  ; {} ({} byte{})", p.vars[i].name, o.bytes, if o.bytes == 1 { "" } else { "s" }) } else { String::new() };
+            let note = if i < nvars {
+                format!("  ; {} ({} byte{})", p.vars[i].name, o.bytes, if o.bytes == 1 { "" } else { "s" })
+            } else {
+                String::new()
+            };
             text.push_str(&format!("{} equ 0x{:03X}{}\n", o.name, a, note));
         }
     }
@@ -831,7 +996,12 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         }
     }
     // String literals and constant tables follow the code: one entry, not part of the routine before them.
-    let data_at = ["__STR0", stmt::INIT_TABLE].map(String::from).into_iter().chain(p.flash.iter().map(|f| f.asm.clone())).filter_map(|l| asmd.labels.get(&l).copied()).min();
+    let data_at = ["__STR0", stmt::INIT_TABLE]
+        .map(String::from)
+        .into_iter()
+        .chain(p.flash.iter().map(|f| f.asm.clone()))
+        .filter_map(|l| asmd.labels.get(&l).copied())
+        .min();
     if let Some(a) = data_at {
         starts.push(("(string literals and constant tables)".into(), a));
     }
@@ -850,7 +1020,10 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
         }
     }
     if asmd.words > mem.prog_words {
-        errors.push((Span::default(), format!("the program needs {} words of program memory but the device has {}", asmd.words, mem.prog_words)));
+        errors.push((
+            Span::default(),
+            format!("the program needs {} words of program memory but the device has {}", asmd.words, mem.prog_words),
+        ));
     }
     let mut debug = crate::dwarf::DebugInfo::default();
     {
@@ -871,7 +1044,8 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
             }
         }
         // an inlined `main`, as on the PIC18
-        if let (Some(m), Some(&low), Some(&halt)) = (p.funcs.iter().position(|f| f.name == "main"), asmd.labels.get("__reset"), asmd.labels.get("__halt"))
+        if let (Some(m), Some(&low), Some(&halt)) =
+            (p.funcs.iter().position(|f| f.name == "main"), asmd.labels.get("__reset"), asmd.labels.get("__halt"))
             && scope_of[m].is_none()
         {
             scope_of[m] = Some(debug.funcs.len());
@@ -901,8 +1075,20 @@ fn generate_laid(p: &Program, tgt: &Target, affinity: bool, pow2_div: bool, idle
                     }
                 },
             };
-            debug.vars.push(crate::dwarf::DVar { name, ctype: v.ctype.clone(), ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() }, bytes: v.bytes, addr, scope, param: matches!(v.kind, VarKind::Param) });
+            debug.vars.push(crate::dwarf::DVar {
+                name,
+                ctype: v.ctype.clone(),
+                ty: if v.by_ref { crate::types::WORD } else { v.ty.clone() },
+                bytes: v.bytes,
+                addr,
+                scope,
+                param: matches!(v.kind, VarKind::Param),
+            });
         }
     }
-    (Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug }, pow2_div_used, idle_found)
+    (
+        Generated { out: Output { text, words: asmd.words, labels: asmd.labels, func_words }, stack_levels, objs, layout, errors, debug },
+        pow2_div_used,
+        idle_found,
+    )
 }

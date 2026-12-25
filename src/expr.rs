@@ -1,8 +1,8 @@
 //! Expressions: typed values, conversions, lvalues, assignments and calls (C99 6.5).
 
-use crate::ctype::{Kind, distinct, names_of_difference};
 use crate::ast::*;
 use crate::ctype::*;
+use crate::ctype::{Kind, distinct, names_of_difference};
 use crate::lower::*;
 use backend::diag::{Severity, Span};
 use backend::ir::*;
@@ -146,9 +146,7 @@ fn names_an_object(ex: &Ex) -> bool {
     match &ex.k {
         ExK::Addr(_) | ExK::FlashAddr(..) => true,
         ExK::Conv(x) => names_an_object(x),
-        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::Or, a, b) => {
-            names_an_object(a) || names_an_object(b)
-        }
+        ExK::Bin(BinKind::Add | BinKind::Sub | BinKind::Or, a, b) => names_an_object(a) || names_an_object(b),
         _ => false,
     }
 }
@@ -170,26 +168,10 @@ fn generic_of_data(ex: Ex) -> Ex {
     let bit23 = if named {
         konst(0x80_0000, 24, false)
     } else {
-        let nz = Ex::boolean(ExK::Cmp(
-            CmpKind::Ne,
-            Box::new(ex.clone()),
-            Box::new(konst(0, 16, false)),
-        ));
-        Ex::new(
-            ExK::Bin(
-                BinKind::Shl,
-                Box::new(conv(nz, 24, false)),
-                Box::new(Ex::konst(23, 8, false)),
-            ),
-            24,
-            false,
-        )
+        let nz = Ex::boolean(ExK::Cmp(CmpKind::Ne, Box::new(ex.clone()), Box::new(konst(0, 16, false))));
+        Ex::new(ExK::Bin(BinKind::Shl, Box::new(conv(nz, 24, false)), Box::new(Ex::konst(23, 8, false))), 24, false)
     };
-    Ex::new(
-        ExK::Bin(BinKind::Or, Box::new(conv(ex, 24, false)), Box::new(bit23)),
-        24,
-        false,
-    )
+    Ex::new(ExK::Bin(BinKind::Or, Box::new(conv(ex, 24, false)), Box::new(bit23)), 24, false)
 }
 
 /// True when evaluating the expression has no effect: no call and no access to a volatile object or device register.
@@ -206,9 +188,7 @@ fn pure(ex: &Ex, vars: &[Var]) -> bool {
         ExK::Const(_) | ExK::FuncAddr(_) | ExK::FlashAddr(..) => true,
         ExK::Load(p) | ExK::Addr(p) => place_ok(p),
         ExK::Neg(x) | ExK::Abs(x) | ExK::Com(x) | ExK::Conv(x) | ExK::NotB(x) => pure(x, vars),
-        ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => {
-            pure(a, vars) && pure(b, vars)
-        }
+        ExK::Bin(_, a, b) | ExK::Cmp(_, a, b) | ExK::AndAlso(a, b) | ExK::OrElse(a, b) => pure(a, vars) && pure(b, vars),
         ExK::Call(..) | ExK::StrEq(..) => false,
     }
 }
@@ -231,62 +211,29 @@ impl Lower<'_> {
         if ty.is_wide() {
             // a 64-bit constant has no IR expression: it is stored into a temporary when something needs its bytes
             let k = wrap(k, 64, ty.signed());
-            return Val {
-                ex: Ex::konst(0, 8, false),
-                ty,
-                k: Some(k),
-                boolean: false,
-            };
+            return Val { ex: Ex::konst(0, 8, false), ty, k: Some(k), boolean: false };
         }
         let (w, s) = (ty.width(), ty.signed());
-        let k = if ty == CTy::Bool {
-            i128::from(k != 0)
-        } else {
-            wrap(k, ty.value_width(), s)
-        };
-        Val {
-            ex: konst(k, w, s),
-            ty,
-            k: Some(k),
-            boolean: false,
-        }
+        let k = if ty == CTy::Bool { i128::from(k != 0) } else { wrap(k, ty.value_width(), s) };
+        Val { ex: konst(k, w, s), ty, k: Some(k), boolean: false }
     }
     pub(crate) fn mk(&self, ty: CTy, ex: Ex) -> Val {
         let k = const_value(&ex);
-        Val {
-            ty,
-            ex,
-            k,
-            boolean: false,
-        }
+        Val { ty, ex, k, boolean: false }
     }
     /// A comparison or logical result: type `int`, held as a Boolean.
     pub(crate) fn bool_val(&self, ex: Ex) -> Val {
         match const_value(&ex) {
             Some(k) => self.cv(INT, k),
-            None => Val {
-                ty: INT,
-                ex,
-                k: None,
-                boolean: true,
-            },
+            None => Val { ty: INT, ex, k: None, boolean: true },
         }
     }
     pub(crate) fn void_val(&self) -> Val {
-        Val {
-            ty: CTy::Void,
-            ex: Ex::konst(0, 8, false),
-            k: None,
-            boolean: false,
-        }
+        Val { ty: CTy::Void, ex: Ex::konst(0, 8, false), k: None, boolean: false }
     }
     /// The value at the width of its type.
     pub(crate) fn full(&self, v: &Val) -> Ex {
-        if v.boolean {
-            conv(v.ex.clone(), v.ty.width(), v.ty.signed())
-        } else {
-            v.ex.clone()
-        }
+        if v.boolean { conv(v.ex.clone(), v.ty.width(), v.ty.signed()) } else { v.ex.clone() }
     }
     /// The value as a Boolean `Ex`: true when it is not zero.
     pub(crate) fn truth(&self, v: &Val) -> Ex {
@@ -304,15 +251,7 @@ impl Lower<'_> {
             if let Some(k) = v.k {
                 return Ex::konst(u32::from(k & 0x7FFF_FFFF != 0), 8, false);
             }
-            let m = Ex::new(
-                ExK::Bin(
-                    BinKind::And,
-                    Box::new(v.ex.clone()),
-                    Box::new(konst(0x7FFF_FFFF, 32, false)),
-                ),
-                32,
-                false,
-            );
+            let m = Ex::new(ExK::Bin(BinKind::And, Box::new(v.ex.clone()), Box::new(konst(0x7FFF_FFFF, 32, false))), 32, false);
             return compare(CmpKind::Ne, m, konst(0, 32, false));
         }
         if let Some(k) = v.k {
@@ -348,67 +287,34 @@ impl Lower<'_> {
         if !v.ty.is_integer() {
             match &v.ty {
                 CTy::Void => self.err("E-TYPE", span, "a value of type void is used here"),
-                t => self.err(
-                    "E-TYPE",
-                    span,
-                    format!("cannot convert '{}' to '{}'", t.name(), to.name()),
-                ),
+                t => self.err("E-TYPE", span, format!("cannot convert '{}' to '{}'", t.name(), to.name())),
             }
             return None;
         }
         if !to.is_integer() {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()),
-            );
+            self.err("E-TYPE", span, format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()));
             return None;
         }
         if let Some(k) = v.k {
-            let r = if *to == CTy::Bool {
-                i128::from(k != 0)
-            } else {
-                wrap(k, to.width(), to.signed())
-            };
+            let r = if *to == CTy::Bool { i128::from(k != 0) } else { wrap(k, to.width(), to.signed()) };
             if warn && r != k && *to != CTy::Bool {
-                self.diags.warn(
-                    "W-OVERFLOW",
-                    span,
-                    format!(
-                        "the constant {k} does not fit '{}' and becomes {r}",
-                        to.name()
-                    ),
-                );
+                self.diags.warn("W-OVERFLOW", span, format!("the constant {k} does not fit '{}' and becomes {r}", to.name()));
             }
             return Some(self.cv(to.clone(), r));
         }
         if *to == CTy::Bool {
-            return Some(Val {
-                ty: CTy::Bool,
-                ex: self.truth(&v),
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: CTy::Bool, ex: self.truth(&v), k: None, boolean: false });
         }
         let ex = if v.boolean { v.ex.clone() } else { v.ex };
         let ex = conv(ex, to.width(), to.signed());
-        Some(Val {
-            ty: to.clone(),
-            k: const_value(&ex),
-            ex,
-            boolean: false,
-        })
+        Some(Val { ty: to.clone(), k: const_value(&ex), ex, boolean: false })
     }
 
     /// A call of a routine of the floating-point library (`include/__float.h`) with arguments already at the width the routine
     /// takes; `ret` is the type of its result.
     pub(crate) fn fcall(&mut self, name: &str, args: Vec<Ex>, ret: CTy, span: Span) -> Option<Val> {
         let Some(Sym::Func(id)) = self.lookup(name).cloned() else {
-            self.err(
-                "E-DECL",
-                span,
-                format!("the floating-point routine '{name}' is missing"),
-            );
+            self.err("E-DECL", span, format!("the floating-point routine '{name}' is missing"));
             return None;
         };
         self.fsyms[id].called = true;
@@ -420,19 +326,7 @@ impl Lower<'_> {
         let out: Vec<(Place, Ex)> = args
             .into_iter()
             .enumerate()
-            .map(|(i, a)| {
-                (
-                    Place {
-                        base: Base::Var(params[i]),
-                        off: 0,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: ptys[i].ir(),
-                    },
-                    a,
-                )
-            })
+            .map(|(i, a)| (Place { base: Base::Var(params[i]), off: 0, bit: None, idx: None, dbit: None, ty: ptys[i].ir() }, a))
             .collect();
         self.span = span;
         if ret == CTy::Void {
@@ -440,23 +334,14 @@ impl Lower<'_> {
             return Some(self.void_val());
         }
         let ex = Ex::new(ExK::Call(id, out), ret.width(), ret.signed());
-        Some(Val {
-            ty: ret,
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: ret, ex, k: None, boolean: false })
     }
 
     /// Conversions to and from `float` (C99 6.3.1.4, 6.3.1.5), done at compile time for a constant.
     fn convert_float(&mut self, v: Val, to: &CTy, span: Span) -> Option<Val> {
         let from = v.ty.clone();
         let bad = |l: &mut Self| {
-            l.err(
-                "E-TYPE",
-                span,
-                format!("cannot convert '{}' to '{}'", from.name(), to.name()),
-            );
+            l.err("E-TYPE", span, format!("cannot convert '{}' to '{}'", from.name(), to.name()));
             None
         };
         if v.ty.is_float() && to.is_float() {
@@ -464,12 +349,7 @@ impl Lower<'_> {
         }
         if v.ty.is_float() {
             if *to == CTy::Bool {
-                return Some(Val {
-                    ty: CTy::Bool,
-                    ex: self.truth(&v),
-                    k: None,
-                    boolean: false,
-                });
+                return Some(Val { ty: CTy::Bool, ex: self.truth(&v), k: None, boolean: false });
             }
             let CTy::Int(w, s, _) = to else { return bad(self) };
             if let Some(k) = v.k {
@@ -486,11 +366,7 @@ impl Lower<'_> {
                 };
                 return Some(self.cv(to.clone(), r));
             }
-            let (name, rt) = if *s {
-                ("__ftol", CTy::Int(32, true, Kind::Std))
-            } else {
-                ("__ftoul", CTy::Int(32, false, Kind::Std))
-            };
+            let (name, rt) = if *s { ("__ftol", CTy::Int(32, true, Kind::Std)) } else { ("__ftoul", CTy::Int(32, false, Kind::Std)) };
             let r = self.fcall(name, vec![v.ex], rt, span)?;
             let ex = conv(r.ex, *w, *s);
             return Some(self.mk(to.clone(), ex));
@@ -510,12 +386,7 @@ impl Lower<'_> {
             return Some(self.cv(to.clone(), i128::from(flush(k as f32).to_bits())));
         }
         let ex = conv(self.full(&v), 32, s);
-        let r = self.fcall(
-            if s { "__itof" } else { "__utof" },
-            vec![ex],
-            to.clone(),
-            span,
-        )?;
+        let r = self.fcall(if s { "__itof" } else { "__utof" }, vec![ex], to.clone(), span)?;
         Some(r)
     }
 
@@ -525,16 +396,9 @@ impl Lower<'_> {
     }
 
     fn float_arith(&mut self, op: BinOp, a: Val, b: Val, span: Span) -> Option<Val> {
-        let cmp = matches!(
-            op,
-            BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne
-        );
+        let cmp = matches!(op, BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne);
         if !cmp && !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div) {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("'{}' needs integers, not 'float'", opname(op)),
-            );
+            self.err("E-TYPE", span, format!("'{}' needs integers, not 'float'", opname(op)));
             return None;
         }
         let ty = common(&a.ty, &b.ty);
@@ -650,7 +514,9 @@ impl Lower<'_> {
         }
         match &ex.k {
             ExK::Conv(x) => Self::rebased(x, base),
-            ExK::Bin(op, a, b) => Ex::new(ExK::Bin(*op, Box::new(Self::rebased(a, base)), Box::new(conv((**b).clone(), 16, b.signed))), 16, false),
+            ExK::Bin(op, a, b) => {
+                Ex::new(ExK::Bin(*op, Box::new(Self::rebased(a, base)), Box::new(conv((**b).clone(), 16, b.signed))), 16, false)
+            }
             _ => base.clone(),
         }
     }
@@ -729,18 +595,19 @@ impl Lower<'_> {
         match (&v.ty, to) {
             (CTy::Ptr(a, aq), CTy::Ptr(b, bq)) => {
                 // C23 6.2.7: the same tag defined again with the same members, in another scope, is the same type
-                let same_tag = self.opts.std == crate::pp::Std::C23 && matches!((&**a, &**b), (CTy::Agg(_), CTy::Agg(_))) && crate::ctype::compatible(a, b);
+                let same_tag = self.opts.std == crate::pp::Std::C23
+                    && matches!((&**a, &**b), (CTy::Agg(_), CTy::Agg(_)))
+                    && crate::ctype::compatible(a, b);
                 if a != b && !same_tag && **a != CTy::Void && **b != CTy::Void && implicit {
-                    let same_size_ints =
-                        matches!((&**a, &**b), (CTy::Int(x, _, _), CTy::Int(y, _, _)) if x == y);
+                    let same_size_ints = matches!((&**a, &**b), (CTy::Int(x, _, _), CTy::Int(y, _, _)) if x == y);
                     if same_size_ints {
-                        self.diags.warn(
-                            "W-PTR-SIGN",
-                            span,
-                            format!("'{}' and '{}' differ in signedness", v.ty.name(), to.name()),
-                        );
+                        self.diags.warn("W-PTR-SIGN", span, format!("'{}' and '{}' differ in signedness", v.ty.name(), to.name()));
                     } else {
-                        self.err("E-TYPE", span, format!("cannot convert '{}' to '{}': the pointers point to different types", v.ty.name(), to.name()));
+                        self.err(
+                            "E-TYPE",
+                            span,
+                            format!("cannot convert '{}' to '{}': the pointers point to different types", v.ty.name(), to.name()),
+                        );
                         return None;
                     }
                 } else if implicit && distinct(a, b) {
@@ -755,21 +622,16 @@ impl Lower<'_> {
                 let named = literal && self.literal_of(&v.ex).as_ref().is_some_and(is_name)
                     || chosen.as_ref().is_some_and(|c| c.iter().any(is_name));
                 let from_literal = (literal || chosen.is_some()) && !named;
-                if implicit
-                    && ((aq.is_const && !bq.is_const && !from_literal) || (aq.is_volatile && !bq.is_volatile))
-                {
-                    self.diags.warn(
-                        "W-PTR-QUAL",
-                        span,
-                        format!(
-                            "converting '{}' to '{}' discards a qualifier",
-                            v.ty.name(),
-                            to.name()
-                        ),
-                    );
+                if implicit && ((aq.is_const && !bq.is_const && !from_literal) || (aq.is_volatile && !bq.is_volatile)) {
+                    self.diags.warn("W-PTR-QUAL", span, format!("converting '{}' to '{}' discards a qualifier", v.ty.name(), to.name()));
                 }
                 // from here on the pointer reaches data memory only (`Lower::tables_wanted_in_ram`)
-                if v.ty.is_generic() && v.k != Some(0) && !literal && chosen.is_none() && (!to.is_generic() || bq.space == Space::Ram && aq.space != Space::Ram) {
+                if v.ty.is_generic()
+                    && v.k != Some(0)
+                    && !literal
+                    && chosen.is_none()
+                    && (!to.is_generic() || bq.space == Space::Ram && aq.space != Space::Ram)
+                {
                     self.const_lost.insert(self.fid);
                 }
                 // `__rom` and `__ram`: refuse a target that is certainly in the other memory (a `const T *` that says nothing
@@ -781,7 +643,11 @@ impl Lower<'_> {
                     };
                     if wrong {
                         let (word, memory) = if bq.space == Space::Rom { ("__rom", "program") } else { ("__ram", "data") };
-                        self.err("E-TYPE", span, format!("'{word}': the pointer may only point into {memory} memory, and this address is not known to be there"));
+                        self.err(
+                            "E-TYPE",
+                            span,
+                            format!("'{word}': the pointer may only point into {memory} memory, and this address is not known to be there"),
+                        );
                         return None;
                     }
                 }
@@ -794,14 +660,7 @@ impl Lower<'_> {
                             v.ex.clone()
                         } else {
                             let t = self.temp(16, false);
-                            let place = Place {
-                                base: Base::Var(t),
-                                off: 0,
-                                bit: None,
-                                idx: None,
-                                dbit: None,
-                                ty: Ty::Int(16, false),
-                            };
+                            let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
                             self.emit(St::Assign(place.clone(), v.ex.clone()));
                             Ex::new(ExK::Load(place), 16, false)
                         };
@@ -811,83 +670,51 @@ impl Lower<'_> {
                     (true, false) if chosen.is_some() => self.chosen_in_ram(&v.ex, chosen.unwrap_or_default()),
                     (true, false) => {
                         if is_flash_address(&v.ex) {
-                            self.err("E-TYPE", span, format!("cannot convert '{}' to '{}': the address is in program memory, which a data pointer cannot reach", v.ty.name(), to.name()));
+                            self.err(
+                                "E-TYPE",
+                                span,
+                                format!(
+                                    "cannot convert '{}' to '{}': the address is in program memory, which a data pointer cannot reach",
+                                    v.ty.name(),
+                                    to.name()
+                                ),
+                            );
                             return None;
                         }
                         conv(v.ex.clone(), 16, false)
                     }
                     _ => v.ex.clone(),
                 };
-                Some(Val {
-                    ty: to.clone(),
-                    ex,
-                    ..v
-                })
+                Some(Val { ty: to.clone(), ex, ..v })
             }
             (t, CTy::Ptr(..)) if t.is_integer() => {
                 if v.k == Some(0) {
-                    return Some(Val {
-                        ty: to.clone(),
-                        ex: Ex::konst(0, to.width(), false),
-                        k: Some(0),
-                        boolean: false,
-                    });
+                    return Some(Val { ty: to.clone(), ex: Ex::konst(0, to.width(), false), k: Some(0), boolean: false });
                 }
                 if implicit {
-                    self.diags.warn(
-                        "W-PTR-INT",
-                        span,
-                        format!("an integer is converted to '{}' without a cast", to.name()),
-                    );
+                    self.diags.warn("W-PTR-INT", span, format!("an integer is converted to '{}' without a cast", to.name()));
                 }
                 // an integer made into a pointer is a data address, whatever the pointer's kind (as before generic pointers existed)
                 let ex = conv(self.full(&v), 16, false);
                 self.core_pointers |= const_value(&ex).is_none_or(|a| a & 0xFFFF < 0x2000);
-                let ex = if to.is_generic() {
-                    generic_of_data(ex)
-                } else {
-                    ex
-                };
-                Some(Val {
-                    ty: to.clone(),
-                    k: const_value(&ex),
-                    ex,
-                    boolean: false,
-                })
+                let ex = if to.is_generic() { generic_of_data(ex) } else { ex };
+                Some(Val { ty: to.clone(), k: const_value(&ex), ex, boolean: false })
             }
             (CTy::Ptr(..), t) if t.is_integer() => {
                 if *t == CTy::Bool {
-                    return Some(Val {
-                        ty: CTy::Bool,
-                        ex: self.truth(&v),
-                        k: None,
-                        boolean: false,
-                    });
+                    return Some(Val { ty: CTy::Bool, ex: self.truth(&v), k: None, boolean: false });
                 }
                 if implicit {
-                    self.diags.warn(
-                        "W-PTR-INT",
-                        span,
-                        format!("a pointer is converted to '{}' without a cast", to.name()),
-                    );
+                    self.diags.warn("W-PTR-INT", span, format!("a pointer is converted to '{}' without a cast", to.name()));
                 }
                 if v.ty.is_generic() {
                     self.const_lost.insert(self.fid);
                 }
                 let ex = conv(v.ex, to.width(), to.signed());
-                Some(Val {
-                    ty: to.clone(),
-                    k: const_value(&ex),
-                    ex,
-                    boolean: false,
-                })
+                Some(Val { ty: to.clone(), k: const_value(&ex), ex, boolean: false })
             }
             _ => {
-                self.err(
-                    "E-TYPE",
-                    span,
-                    format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()),
-                );
+                self.err("E-TYPE", span, format!("cannot convert '{}' to '{}'", v.ty.name(), to.name()));
                 None
             }
         }
@@ -918,35 +745,31 @@ impl Lower<'_> {
                     self.err(
                         "E-TYPE",
                         span,
-                        format!(
-                            "cannot convert '{}' to '{}' without a cast: the functions have different types",
-                            v.ty.name(),
-                            to.name()
-                        ),
+                        format!("cannot convert '{}' to '{}' without a cast: the functions have different types", v.ty.name(), to.name()),
                     );
                     return None;
                 }
                 if implicit && distinct(a, b) {
                     self.warn_distinct(&v.ty, to, span);
                 }
-                Some(Val {
-                    ty: to.clone(),
-                    ..v
-                })
+                Some(Val { ty: to.clone(), ..v })
             }
             (t, CTy::Ptr(..)) if t.is_integer() && v.k == Some(0) => Some(self.cv(to.clone(), 0)),
             // `(void *)0`, as `NULL` and C23's `nullptr` are, is a null pointer constant too (6.3.2.3p3)
             (CTy::Ptr(a, _), CTy::Ptr(..)) if matches!(**a, CTy::Void) && !v.ty.is_fnptr() && v.k == Some(0) => {
                 Some(self.cv(to.clone(), 0))
             }
-            (CTy::Ptr(..), CTy::Bool) => Some(Val {
-                ty: CTy::Bool,
-                ex: self.truth(&v),
-                k: None,
-                boolean: false,
-            }),
+            (CTy::Ptr(..), CTy::Bool) => Some(Val { ty: CTy::Bool, ex: self.truth(&v), k: None, boolean: false }),
             _ => {
-                self.err("E-TYPE", span, format!("cannot convert '{}' to '{}' (a function pointer is only a null or a pointer to a function)", v.ty.name(), to.name()));
+                self.err(
+                    "E-TYPE",
+                    span,
+                    format!(
+                        "cannot convert '{}' to '{}' (a function pointer is only a null or a pointer to a function)",
+                        v.ty.name(),
+                        to.name()
+                    ),
+                );
                 None
             }
         }
@@ -974,28 +797,18 @@ impl Lower<'_> {
         if has_comma(e)
             && let Some(sp) = self.evaluated_comma(e)
         {
-            self.err(
-                "E-CONST",
-                sp,
-                "a comma operator is not allowed in a constant expression",
-            );
+            self.err("E-CONST", sp, "a comma operator is not allowed in a constant expression");
             return None;
         }
         let mark = self.cur.len();
         let v = self.rv(e)?;
         if self.cur.len() != mark {
             self.cur.truncate(mark);
-            self.err(
-                "E-CONST",
-                e.span,
-                "this expression has side effects, so it is not a constant",
-            );
+            self.err("E-CONST", e.span, "this expression has side effects, so it is not a constant");
             return None;
         }
         if v.k.is_none() || !(v.ty.is_integer() || v.ty.is_bitint() || v.ty.is_ll() || floats && (v.ty.is_float() || v.ty.is_complex())) {
-            let d = self
-                .diags
-                .error_with("E-CONST", e.span, "this expression is not a constant");
+            let d = self.diags.error_with("E-CONST", e.span, "this expression is not a constant");
             d.help("a constant expression uses only literals, sizeof and operators");
             return None;
         }
@@ -1064,9 +877,7 @@ impl Lower<'_> {
             ExprK::Binary(_, a, b) | ExprK::Assign(_, a, b) | ExprK::Index(a, b) => {
                 self.evaluated_comma(a).or_else(|| self.evaluated_comma(b))
             }
-            ExprK::Call(f, args) => std::iter::once(&**f)
-                .chain(args)
-                .find_map(|x| self.evaluated_comma(x)),
+            ExprK::Call(f, args) => std::iter::once(&**f).chain(args).find_map(|x| self.evaluated_comma(x)),
         }
     }
 
@@ -1105,19 +916,10 @@ impl Lower<'_> {
         let va_marks = self.va_ptrs.len();
         // an object is looked at as an lvalue (an array stays an array); an enumeration constant is an `int` value
         let enum_const = matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(..))));
-        let t = if !enum_const
-            && matches!(
-                e.k,
-                ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _)
-            )
-        {
+        let t = if !enum_const && matches!(e.k, ExprK::Ident(_) | ExprK::Index(..) | ExprK::Member(..) | ExprK::Unary(UnOp::Deref, _)) {
             self.lval(e).and_then(|l| {
                 if l.bits.is_some() {
-                    self.err(
-                        "E-TYPE",
-                        e.span,
-                        format!("'sizeof' of the bit-field '{}'", l.name),
-                    );
+                    self.err("E-TYPE", e.span, format!("'sizeof' of the bit-field '{}'", l.name));
                     None
                 } else {
                     Some(l.ty)
@@ -1244,18 +1046,8 @@ impl Lower<'_> {
         }
         let (w, s) = (ex.w, ex.signed);
         let t = self.temp(w, s);
-        let place = Place {
-            base: Base::Var(t),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(w, s),
-        };
-        let st = S {
-            st: St::Assign(place.clone(), ex.clone()),
-            span: self.span,
-        };
+        let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
+        let st = S { st: St::Assign(place.clone(), ex.clone()), span: self.span };
         self.cur.insert(*at, st);
         *at += 1;
         *ex = Ex::new(ExK::Load(place), w, s);
@@ -1267,18 +1059,8 @@ impl Lower<'_> {
             && const_value(i).is_none()
         {
             let t = self.temp(16, false);
-            let place = Place {
-                base: Base::Var(t),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(16, false),
-            };
-            let st = S {
-                st: St::Assign(place.clone(), i.clone()),
-                span: self.span,
-            };
+            let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
+            let st = S { st: St::Assign(place.clone(), i.clone()), span: self.span };
             self.cur.insert(at, st);
             lv.idx = Some(Ex::new(ExK::Load(place), 16, false));
         }
@@ -1298,10 +1080,7 @@ impl Lower<'_> {
         let base = match &lv.loc {
             Loc::Var(v) => Base::Var(*v),
             Loc::Flash(f) => Base::Flash(*f),
-            Loc::Abs(a, n) => Base::Abs {
-                addr: *a,
-                name: n.clone(),
-            },
+            Loc::Abs(a, n) => Base::Abs { addr: *a, name: n.clone() },
             Loc::Deref(v) => Base::Ptr(*v),
             // reads of these go through `read`; they are const, so nothing is stored through them
             Loc::DerefGen(_) => {
@@ -1314,14 +1093,7 @@ impl Lower<'_> {
                 Base::Abs { addr: 0, name: "__eeprom".into() }
             }
         };
-        Place {
-            base,
-            off: lv.off,
-            bit: None,
-            idx: lv.idx.clone().map(Box::new),
-            dbit: None,
-            ty: lv.ty.ir(),
-        }
+        Place { base, off: lv.off, bit: None, idx: lv.idx.clone().map(Box::new), dbit: None, ty: lv.ty.ir() }
     }
 
     pub(crate) fn read(&mut self, lv: &LVal, span: Span) -> Option<Val> {
@@ -1332,18 +1104,7 @@ impl Lower<'_> {
         if let CTy::Array(el, _) = &lv.ty {
             // C99 6.3.2.1p3: an array used as a value is the address of its first element
             let ex = self.addr_of(lv, span)?;
-            return Some(Val {
-                ty: CTy::Ptr(
-                    el.clone(),
-                    Quals {
-                        is_restrict: false,
-                        ..lv.q
-                    },
-                ),
-                ex,
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: CTy::Ptr(el.clone(), Quals { is_restrict: false, ..lv.q }), ex, k: None, boolean: false });
         }
         if lv.ty.is_wide() && lv.bits.is_none() {
             if let Loc::DerefGen(v) = lv.loc {
@@ -1362,11 +1123,7 @@ impl Lower<'_> {
             // a bit-field of a structure in either kind of memory: its bytes are read whole, then cut
             let mut val = self.read_generic(
                 v,
-                &LVal {
-                    bits: None,
-                    ty: CTy::Int(field_storage(shift, width), false, Kind::Std),
-                    ..lv.clone()
-                },
+                &LVal { bits: None, ty: CTy::Int(field_storage(shift, width), false, Kind::Std), ..lv.clone() },
                 span,
             )?;
             val.ex = cut_bits(val.ex, shift, width, lv.ty.signed());
@@ -1378,12 +1135,7 @@ impl Lower<'_> {
         }
         let place = self.place_of(lv);
         let ex = Ex::new(ExK::Load(place), lv.ty.width(), lv.ty.signed());
-        Some(Val {
-            ty: lv.ty.clone(),
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: lv.ty.clone(), ex, k: None, boolean: false })
     }
 
     /// A single bit of a byte the back end addresses directly (`bsf`, `bcf`, `btfsc`): not one reached through a pointer or
@@ -1396,23 +1148,14 @@ impl Lower<'_> {
         if p.indirect() {
             return None;
         }
-        Some(Place {
-            bit: Some(shift),
-            ty: Ty::Int(8, false),
-            ..p
-        })
+        Some(Place { bit: Some(shift), ty: Ty::Int(8, false), ..p })
     }
 
     /// The value read from a bit-field, `ex` (as `cut_bits` gives it), in the type such a value has.
     fn field_value(&self, lv: &LVal, width: u8, ex: Ex) -> Val {
         let ty = field_value_ty(&lv.ty, width);
         let ex = if ty == CTy::Bool { ex } else { conv(ex, ty.width(), ty.signed()) };
-        Val {
-            ty,
-            ex,
-            k: None,
-            boolean: false,
-        }
+        Val { ty, ex, k: None, boolean: false }
     }
 
     /// The bits of a bit-field: its bytes shifted down, cut to the width and, for a signed field, extended.
@@ -1457,11 +1200,7 @@ impl Lower<'_> {
             Some(k) => konst((k & m) << shift, sw, false),
             None => {
                 let v = bin(BinKind::And, val, konst(m, sw, false));
-                if shift > 0 {
-                    bin(BinKind::Shl, v, konst(i128::from(shift), 8, false))
-                } else {
-                    v
-                }
+                if shift > 0 { bin(BinKind::Shl, v, konst(i128::from(shift), 8, false)) } else { v }
             }
         };
         self.emit(St::Assign(p, bin(BinKind::Or, keep, put)));
@@ -1475,63 +1214,26 @@ impl Lower<'_> {
         self.span = span;
         let addr = self.addr_of(lv, span)?;
         let at = self.temp(24, false);
-        let at_place = Place {
-            base: Base::Var(at),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(24, false),
-        };
+        let at_place = Place { base: Base::Var(at), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(24, false) };
         self.emit(St::Assign(at_place.clone(), addr));
         let at_ex = Ex::new(ExK::Load(at_place), 24, false);
         let ll = lv.ty.is_wide();
         let out = if ll {
-            let Loc::Var(t) = self.ll_temp(&lv.ty).loc else {
-                unreachable!()
-            };
+            let Loc::Var(t) = self.ll_temp(&lv.ty).loc else { unreachable!() };
             t
         } else {
             self.temp(w, s)
         };
-        let out_place = |off: u32, ty: Ty| Place {
-            base: Base::Var(out),
-            off,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty,
-        };
+        let out_place = |off: u32, ty: Ty| Place { base: Base::Var(out), off, bit: None, idx: None, dbit: None, ty };
         // data memory: the low 16 bits are the address
         let lo = self.temp(16, false);
-        let lo_place = Place {
-            base: Base::Var(lo),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(16, false),
-        };
-        let from = Place {
-            base: Base::Ptr(lo),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: lv.ty.ir(),
-        };
+        let lo_place = Place { base: Base::Var(lo), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
+        let from = Place { base: Base::Ptr(lo), off: 0, bit: None, idx: None, dbit: None, ty: lv.ty.ir() };
         let data = vec![
-            S {
-                st: St::Assign(lo_place.clone(), conv(at_ex.clone(), 16, false)),
-                span,
-            },
+            S { st: St::Assign(lo_place.clone(), conv(at_ex.clone(), 16, false)), span },
             S {
                 st: if ll {
-                    St::Copy {
-                        dst: out_place(0, lv.ty.ir()),
-                        src: from,
-                        bytes: 8,
-                    }
+                    St::Copy { dst: out_place(0, lv.ty.ir()), src: from, bytes: 8 }
                 } else {
                     St::Assign(out_place(0, lv.ty.ir()), Ex::new(ExK::Load(from), w, s))
                 },
@@ -1539,27 +1241,14 @@ impl Lower<'_> {
             },
         ];
         // program memory
-        let mut flash = vec![S {
-            st: St::FlashSeekAt(at_ex.clone()),
-            span,
-        }];
+        let mut flash = vec![S { st: St::FlashSeekAt(at_ex.clone()), span }];
         for i in 0..n {
             let byte = Ex::new(
-                ExK::Load(Place {
-                    base: Base::FlashNext(0),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(8, false),
-                }),
+                ExK::Load(Place { base: Base::FlashNext(0), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }),
                 8,
                 false,
             );
-            flash.push(S {
-                st: St::Assign(out_place(i, Ty::Int(8, false)), byte),
-                span,
-            });
+            flash.push(S { st: St::Assign(out_place(i, Ty::Int(8, false)), byte), span });
         }
         if self.rom_ptrs.contains(&v) {
             // an object placed in program memory with `__at`: the address is known to be there
@@ -1567,29 +1256,15 @@ impl Lower<'_> {
                 self.emit(s.st);
             }
         } else {
-            let is_data = Ex::boolean(ExK::Cmp(
-                CmpKind::Ge,
-                Box::new(at_ex),
-                Box::new(konst(0x80_0000, 24, false)),
-            ));
+            let is_data = Ex::boolean(ExK::Cmp(CmpKind::Ge, Box::new(at_ex), Box::new(konst(0x80_0000, 24, false))));
             self.emit(St::If(vec![(is_data, data)], flash));
         }
         if ll {
             let p = out_place(0, Ty::Int(8, false));
-            return Some(Val {
-                ty: lv.ty.clone(),
-                ex: Ex::new(ExK::Addr(p), 16, false),
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: lv.ty.clone(), ex: Ex::new(ExK::Addr(p), 16, false), k: None, boolean: false });
         }
         let ex = Ex::new(ExK::Load(out_place(0, lv.ty.ir())), w, s);
-        Some(Val {
-            ty: lv.ty.clone(),
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: lv.ty.clone(), ex, k: None, boolean: false })
     }
 
     /// The address of an object named from a constant pointer, as `offsetof` writes it: `((T *)0)->member`, with further
@@ -1643,65 +1318,35 @@ impl Lower<'_> {
     /// problem).
     pub(crate) fn addr_of(&mut self, lv: &LVal, span: Span) -> Option<Ex> {
         if matches!(lv.loc, Loc::Eeprom(_)) {
-            self.err("E-UNSUPPORTED", span, format!("'{}' is in EEPROM: its address cannot be taken, and an array of it is used an element at a time", lv.name));
+            self.err(
+                "E-UNSUPPORTED",
+                span,
+                format!("'{}' is in EEPROM: its address cannot be taken, and an array of it is used an element at a time", lv.name),
+            );
             return None;
         }
         if lv.bits.is_some() {
-            self.err(
-                "E-LVALUE",
-                span,
-                format!(
-                    "the address of the bit-field '{}' is not defined (it is not a whole byte)",
-                    lv.name
-                ),
-            );
+            self.err("E-LVALUE", span, format!("the address of the bit-field '{}' is not defined (it is not a whole byte)", lv.name));
             return None;
         }
         // an object with a const type is pointed at by a `const T *`, which is 24 bits wide
         let generic = lv.q.is_const;
-        let add = |a: Ex, b: Ex, w: u8| {
-            Ex::new(ExK::Bin(BinKind::Add, Box::new(a), Box::new(b)), w, false)
-        };
+        let add = |a: Ex, b: Ex, w: u8| Ex::new(ExK::Bin(BinKind::Add, Box::new(a), Box::new(b)), w, false);
         let base = match &lv.loc {
             Loc::Eeprom(_) => unreachable!("refused above"),
             Loc::Var(v) => {
                 self.vars[*v].volatile = true;
-                let place = Place {
-                    base: Base::Var(*v),
-                    off: lv.off,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(8, false),
-                };
+                let place = Place { base: Base::Var(*v), off: lv.off, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
                 Ex::new(ExK::Addr(place), 16, false)
             }
             Loc::Deref(v) => {
-                let place = Place {
-                    base: Base::Var(*v),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(16, false),
-                };
+                let place = Place { base: Base::Var(*v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
                 let p = Ex::new(ExK::Load(place), 16, false);
-                if lv.off == 0 {
-                    p
-                } else {
-                    add(p, konst(i128::from(lv.off), 16, false), 16)
-                }
+                if lv.off == 0 { p } else { add(p, konst(i128::from(lv.off), 16, false), 16) }
             }
             Loc::DerefGen(v) => {
                 // already a generic address: the pointer plus the offsets
-                let place = Place {
-                    base: Base::Var(*v),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(24, false),
-                };
+                let place = Place { base: Base::Var(*v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(24, false) };
                 let mut p = Ex::new(ExK::Load(place), 24, false);
                 if lv.off != 0 {
                     p = add(p, konst(i128::from(lv.off), 24, false), 24);
@@ -1752,22 +1397,14 @@ impl Lower<'_> {
         };
         let (Ok(addr), Some(size)) = (u32::try_from(addr), pointee.size()) else { return };
         if known && q.space != Space::Rom && !self.in_data_memory(addr, size.max(1)) {
-            self.diags.warn(
-                "W-AT",
-                span,
-                format!("address {addr:#X} is used, where the {} has no RAM or register", self.dev.device.name),
-            );
+            self.diags.warn("W-AT", span, format!("address {addr:#X} is used, where the {} has no RAM or register", self.dev.device.name));
         }
     }
 
     /// The object a pointer value points to. A pointer variable is used in place; any other value goes through a temporary.
     fn deref_lval(&mut self, v: Val, span: Span) -> Option<LVal> {
         let CTy::Ptr(pointee, q) = v.ty.clone() else {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("cannot dereference '{}': it is not a pointer", v.ty.name()),
-            );
+            self.err("E-TYPE", span, format!("cannot dereference '{}': it is not a pointer", v.ty.name()));
             return None;
         };
         if *pointee == CTy::Void {
@@ -1783,16 +1420,10 @@ impl Lower<'_> {
         }
         self.note_number_address(&v);
         let direct = match &v.ex.k {
-            ExK::Load(p)
-                if p.off == 0 && p.idx.is_none() && p.bit.is_none() && p.dbit.is_none() =>
-            {
+            ExK::Load(p) if p.off == 0 && p.idx.is_none() && p.bit.is_none() && p.dbit.is_none() => {
                 match p.base {
                     // only a variable that nothing else can change while the access is being made: not a global, not address-taken
-                    Base::Var(x)
-                        if !self.vars[x].volatile
-                            && !self.vars[x].by_ref
-                            && !matches!(self.vars[x].kind, VarKind::Global) =>
-                    {
+                    Base::Var(x) if !self.vars[x].volatile && !self.vars[x].by_ref && !matches!(self.vars[x].kind, VarKind::Global) => {
                         Some(x)
                     }
                     _ => None,
@@ -1805,33 +1436,14 @@ impl Lower<'_> {
             None => {
                 let w = v.ty.width();
                 let t = self.temp(w, false);
-                let place = Place {
-                    base: Base::Var(t),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(w, false),
-                };
+                let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, false) };
                 self.span = span;
                 self.emit(St::Assign(place, v.ex.clone()));
                 t
             }
         };
-        let loc = if v.ty.is_generic() {
-            Loc::DerefGen(var)
-        } else {
-            Loc::Deref(var)
-        };
-        Some(LVal {
-            loc,
-            off: 0,
-            idx: None,
-            ty: *pointee,
-            q,
-            name: "*".into(),
-            bits: None,
-        })
+        let loc = if v.ty.is_generic() { Loc::DerefGen(var) } else { Loc::Deref(var) };
+        Some(LVal { loc, off: 0, idx: None, ty: *pointee, q, name: "*".into(), bits: None })
     }
 
     /// A pointer that is moved, indexed or read through while its value is a number, `((volatile uint8_t *)0)[x]`: it names no
@@ -1861,37 +1473,18 @@ impl Lower<'_> {
             }
             Some(Sym::Obj(o)) => {
                 self.use_of_obj(&o, name, span);
-                Some(LVal {
-                loc: o.loc,
-                off: 0,
-                idx: None,
-                ty: o.ty,
-                q: o.q,
-                name: name.to_string(),
-                bits: o.bits,
-                })
+                Some(LVal { loc: o.loc, off: 0, idx: None, ty: o.ty, q: o.q, name: name.to_string(), bits: o.bits })
             }
             Some(Sym::Func(_)) => {
-                self.unsupported(
-                    span,
-                    &format!("using the function '{name}' as a value")
-                );
+                self.unsupported(span, &format!("using the function '{name}' as a value"));
                 None
             }
             Some(Sym::Typedef(..)) => {
-                self.err(
-                    "E-DECL",
-                    span,
-                    format!("'{name}' is a type, not a variable"),
-                );
+                self.err("E-DECL", span, format!("'{name}' is a type, not a variable"));
                 None
             }
             Some(Sym::EnumConst(..)) => {
-                self.err(
-                    "E-LVALUE",
-                    span,
-                    format!("'{name}' is an enumeration constant, not a variable"),
-                );
+                self.err("E-LVALUE", span, format!("'{name}' is an enumeration constant, not a variable"));
                 None
             }
             Some(Sym::Tag(_)) => None,
@@ -1905,29 +1498,18 @@ impl Lower<'_> {
                             off: 0,
                             idx: None,
                             ty: CTy::Int(s.width, false, Kind::Std),
-                            q: Quals {
-                                is_volatile: true,
-                                ..Quals::default()
-                            },
+                            q: Quals { is_volatile: true, ..Quals::default() },
                             name: name.to_string(),
                             bits: None,
                         });
                     }
-                    if let Some(j) = self
-                        .dev
-                        .joined
-                        .iter()
-                        .find(|j| j.name == name && j.bytes == 2)
-                    {
+                    if let Some(j) = self.dev.joined.iter().find(|j| j.name == name && j.bytes == 2) {
                         return Some(LVal {
                             loc: Loc::Abs(j.addr, j.name.clone()),
                             off: 0,
                             idx: None,
                             ty: CTy::Int(16, false, Kind::Std),
-                            q: Quals {
-                                is_volatile: true,
-                                ..Quals::default()
-                            },
+                            q: Quals { is_volatile: true, ..Quals::default() },
                             name: name.to_string(),
                             bits: None,
                         });
@@ -1947,9 +1529,7 @@ impl Lower<'_> {
                     return None;
                 }
                 let near = self.nearest(name);
-                let d = self
-                    .diags
-                    .error_with("E-DECL", span, format!("'{name}' is not declared"));
+                let d = self.diags.error_with("E-DECL", span, format!("'{name}' is not declared"));
                 if let Some(near) = near {
                     d.help(format!("did you mean '{near}'?"));
                 }
@@ -1975,7 +1555,8 @@ impl Lower<'_> {
     /// written whole then.
     fn sfr_field_lval(&mut self, reg: &devdesc::Sfr, field: &str, span: Span) -> Option<LVal> {
         let Some(f) = reg.fields.iter().find(|f| f.name == field) else {
-            let near = reg.fields.iter().map(|f| (edit_distance(field, &f.name), &f.name)).filter(|(d, _)| *d <= 2 && *d < field.len()).min();
+            let near =
+                reg.fields.iter().map(|f| (edit_distance(field, &f.name), &f.name)).filter(|(d, _)| *d <= 2 && *d < field.len()).min();
             let d = self.diags.error_with("E-TYPE", span, format!("the register '{}' has no bit or field '{field}'", reg.name));
             if let Some((_, n)) = near {
                 d.help(format!("did you mean '{n}'?"));
@@ -1984,7 +1565,13 @@ impl Lower<'_> {
             return None;
         };
         if f.width > 8 || f.pos / 8 != (f.pos + f.width - 1) / 8 {
-            self.unsupported(span, &format!("'{}bits.{field}' ({} bits from bit {}, not inside one byte): write the register, '{}'", reg.name, f.width, f.pos, reg.name));
+            self.unsupported(
+                span,
+                &format!(
+                    "'{}bits.{field}' ({} bits from bit {}, not inside one byte): write the register, '{}'",
+                    reg.name, f.width, f.pos, reg.name
+                ),
+            );
             return None;
         }
         Some(LVal {
@@ -1992,10 +1579,7 @@ impl Lower<'_> {
             off: u32::from(f.pos / 8),
             idx: None,
             ty: CTy::Int(8, false, Kind::Std),
-            q: Quals {
-                is_volatile: true,
-                ..Quals::default()
-            },
+            q: Quals { is_volatile: true, ..Quals::default() },
             name: format!("{}bits.{field}", reg.name),
             bits: Some((f.pos % 8, f.width)),
         })
@@ -2071,40 +1655,22 @@ impl Lower<'_> {
                 if self.diags.error_count() > errors {
                     return None;
                 }
-                let (arr, idx) = if !indexable(first) && indexable(second) {
-                    (&**i, &**a)
-                } else {
-                    (&**a, &**i)
-                };
+                let (arr, idx) = if !indexable(first) && indexable(second) { (&**i, &**a) } else { (&**a, &**i) };
                 let arr_is_array = matches!(self.lvalue_type(arr), Some(CTy::Array(..)))
-                    || matches!(arr.k, ExprK::CompoundLit(..) | ExprK::Generic(..))
-                        && matches!(self.type_of(arr), Some(CTy::Array(..)));
+                    || matches!(arr.k, ExprK::CompoundLit(..) | ExprK::Generic(..)) && matches!(self.type_of(arr), Some(CTy::Array(..)));
                 let (mut base, elem, n) = if arr_is_array {
                     let base = self.lval(arr)?;
-                    let CTy::Array(elem, n) = base.ty.clone() else {
-                        unreachable!()
-                    };
+                    let CTy::Array(elem, n) = base.ty.clone() else { unreachable!() };
                     (base, elem, n)
                 } else {
                     // a pointer: `p[i]` is `*(p + i)`; the element count is not known
                     let pv = self.rv(arr)?;
                     let CTy::Ptr(elem, _) = pv.ty.clone() else {
-                        self.err(
-                            "E-TYPE",
-                            e.span,
-                            format!(
-                                "'{}' is not an array or a pointer and cannot be indexed",
-                                pv.ty.name()
-                            ),
-                        );
+                        self.err("E-TYPE", e.span, format!("'{}' is not an array or a pointer and cannot be indexed", pv.ty.name()));
                         return None;
                     };
                     if matches!(*elem, CTy::Void | CTy::Func(_)) {
-                        self.err(
-                            "E-TYPE",
-                            e.span,
-                            format!("cannot index a pointer to '{}'", elem.name()),
-                        );
+                        self.err("E-TYPE", e.span, format!("cannot index a pointer to '{}'", elem.name()));
                         return None;
                     }
                     (self.deref_lval(pv, arr.span)?, elem, Len::Unknown)
@@ -2123,17 +1689,11 @@ impl Lower<'_> {
                     self.freeze_lval(&mut base, mark);
                 }
                 if !iv.ty.is_integer() {
-                    self.err(
-                        "E-TYPE",
-                        idx.span,
-                        format!("an array index must be an integer, not '{}'", iv.ty.name()),
-                    );
+                    self.err("E-TYPE", idx.span, format!("an array index must be an integer, not '{}'", iv.ty.name()));
                     return None;
                 }
-                if let Some((k, step)) = iv
-                    .k
-                    .zip(fixed)
-                    .filter(|&(k, step)| !through_ptr || (0..=0x7FFF / i128::from(step.max(1))).contains(&k))
+                if let Some((k, step)) =
+                    iv.k.zip(fixed).filter(|&(k, step)| !through_ptr || (0..=0x7FFF / i128::from(step.max(1))).contains(&k))
                 {
                     if k < 0 {
                         self.err("E-INDEX", idx.span, format!("the index {k} is negative"));
@@ -2156,11 +1716,7 @@ impl Lower<'_> {
                     }
                     let off = k * i128::from(step) + i128::from(base.off);
                     if off > 0xFFFF {
-                        self.err(
-                            "E-INDEX",
-                            idx.span,
-                            format!("the index {k} is far outside the array '{}'", base.name),
-                        );
+                        self.err("E-INDEX", idx.span, format!("the index {k} is far outside the array '{}'", base.name));
                         return None;
                     }
                     base.off = off as u32;
@@ -2169,11 +1725,7 @@ impl Lower<'_> {
                     let scaled = crate::vla::scaled(i16, esz, 16);
                     base.idx = Some(match base.idx.take() {
                         None => scaled,
-                        Some(prev) => Ex::new(
-                            ExK::Bin(BinKind::Add, Box::new(prev), Box::new(scaled)),
-                            16,
-                            false,
-                        ),
+                        Some(prev) => Ex::new(ExK::Bin(BinKind::Add, Box::new(prev), Box::new(scaled)), 16, false),
                     });
                 }
                 base.ty = *elem;
@@ -2181,14 +1733,7 @@ impl Lower<'_> {
                 if base.idx.as_ref().is_some_and(|i| i.has_call()) {
                     let ix = base.idx.take().unwrap();
                     let t = self.temp(16, false);
-                    let place = Place {
-                        base: Base::Var(t),
-                        off: 0,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: Ty::Int(16, false),
-                    };
+                    let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
                     self.emit(St::Assign(place.clone(), ix));
                     base.idx = Some(Ex::new(ExK::Load(place), 16, false));
                 }
@@ -2200,26 +1745,12 @@ impl Lower<'_> {
                 }
                 let mut lv = if *arrow {
                     if let Some(t @ CTy::Agg(_)) = self.lvalue_type(base) {
-                        self.err(
-                            "E-TYPE",
-                            e.span,
-                            format!(
-                                "'->' needs a pointer to a structure or union, not '{}' (use '.')",
-                                t.name()
-                            ),
-                        );
+                        self.err("E-TYPE", e.span, format!("'->' needs a pointer to a structure or union, not '{}' (use '.')", t.name()));
                         return None;
                     }
                     let pv = self.rv(base)?;
                     if !matches!(&pv.ty, CTy::Ptr(t, _) if matches!(**t, CTy::Agg(_))) {
-                        self.err(
-                            "E-TYPE",
-                            e.span,
-                            format!(
-                                "'->' needs a pointer to a structure or union, not '{}'",
-                                pv.ty.name()
-                            ),
-                        );
+                        self.err("E-TYPE", e.span, format!("'->' needs a pointer to a structure or union, not '{}'", pv.ty.name()));
                         return None;
                     }
                     self.deref_lval(pv, e.span)?
@@ -2230,22 +1761,12 @@ impl Lower<'_> {
                     self.err(
                         "E-TYPE",
                         e.span,
-                        format!(
-                            "'.{name}': '{}' is not a structure or union (use '->' for a pointer)",
-                            lv.ty.name()
-                        ),
+                        format!("'.{name}': '{}' is not a structure or union (use '->' for a pointer)", lv.ty.name()),
                     );
                     return None;
                 };
                 if agg.def.borrow().is_none() {
-                    self.err(
-                        "E-TYPE",
-                        e.span,
-                        format!(
-                            "'{}' is incomplete, so it has no member '{name}'",
-                            lv.ty.name()
-                        ),
-                    );
+                    self.err("E-TYPE", e.span, format!("'{}' is incomplete, so it has no member '{name}'", lv.ty.name()));
                     return None;
                 }
                 let Some((off, mty, mq, mbits)) = agg.find(name) else {
@@ -2253,11 +1774,7 @@ impl Lower<'_> {
                         self.fail();
                         return None;
                     }
-                    self.err(
-                        "E-TYPE",
-                        e.span,
-                        format!("'{}' has no member '{name}'", lv.ty.name()),
-                    );
+                    self.err("E-TYPE", e.span, format!("'{}' has no member '{name}'", lv.ty.name()));
                     return None;
                 };
                 // a member inherits the qualifiers of the object it is in
@@ -2324,11 +1841,7 @@ impl Lower<'_> {
     pub(crate) fn rv(&mut self, e: &Expr) -> Option<Val> {
         self.rdepth += 1;
         let r = if self.rdepth > MAX_EXPR_DEPTH {
-            self.err(
-                "E-DEPTH",
-                e.span,
-                format!("this expression is nested more than {MAX_EXPR_DEPTH} levels deep"),
-            );
+            self.err("E-DEPTH", e.span, format!("this expression is nested more than {MAX_EXPR_DEPTH} levels deep"));
             None
         } else {
             self.rv_inner(e)
@@ -2341,18 +1854,12 @@ impl Lower<'_> {
         let span = e.span;
         match &e.k {
             ExprK::BitIntLit(v, n, s) => Some(self.cv(CTy::BitInt(*n, *s), i128::from(*v))),
-            ExprK::Int(v, unsigned, longs, decimal) => {
-                self.int_literal(*v, *unsigned, *longs, *decimal, span)
-            }
+            ExprK::Int(v, unsigned, longs, decimal) => self.int_literal(*v, *unsigned, *longs, *decimal, span),
             ExprK::Float(v, kind) => Some(self.cv(CTy::Float(*kind), i128::from(flush(*v).to_bits()))),
             ExprK::Char(v) => {
                 // a one-character constant has the value of that character as a `char`, which then has type int (C99 6.4.4.4p10)
                 let k = if (0..=255).contains(v) && *v < 256 {
-                    if self.opts.unsigned_char {
-                        *v as i128
-                    } else {
-                        wrap(*v as i128, 8, true)
-                    }
+                    if self.opts.unsigned_char { *v as i128 } else { wrap(*v as i128, 8, true) }
                 } else {
                     i128::from(*v)
                 };
@@ -2381,16 +1888,12 @@ impl Lower<'_> {
                 Some(self.flash_string(data, el))
             }
             ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::EnumConst(..))) => {
-                let Some(Sym::EnumConst(k, ty)) = self.lookup(n).cloned() else {
-                    unreachable!()
-                };
+                let Some(Sym::EnumConst(k, ty)) = self.lookup(n).cloned() else { unreachable!() };
                 Some(self.cv(ty, k))
             }
             // a `constexpr` object (C23) read as a value is its constant
             ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Obj(o)) if self.constexprs.contains_key(&o.span)) => {
-                let Some(Sym::Obj(o)) = self.lookup(n) else {
-                    unreachable!()
-                };
+                let Some(Sym::Obj(o)) = self.lookup(n) else { unreachable!() };
                 let (ty, k) = self.constexprs[&o.span].clone();
                 Some(self.cv(ty, k))
             }
@@ -2400,9 +1903,7 @@ impl Lower<'_> {
                 Some(self.cv(ty, k))
             }
             ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_))) => {
-                let Some(Sym::Func(id)) = self.lookup(n) else {
-                    unreachable!()
-                };
+                let Some(Sym::Func(id)) = self.lookup(n) else { unreachable!() };
                 let id = *id;
                 self.use_of_func(id, n, e.span, false);
                 Some(self.fn_value(id))
@@ -2527,10 +2028,7 @@ impl Lower<'_> {
                 Quals { is_const: matches!(e.k, ExprK::FuncName(_)), ..Quals::default() },
             ))
         } else if let ExprK::WStr(u, k) = &e.k {
-            Some((
-                CTy::Array(Box::new(wide_ty(*k)), Len::Known(u.len() as u32 + 1)),
-                Quals::default(),
-            ))
+            Some((CTy::Array(Box::new(wide_ty(*k)), Len::Known(u.len() as u32 + 1)), Quals::default()))
         } else if let ExprK::CompoundLit(..) = &e.k {
             self.type_of(e).map(|t| (t, Quals::default()))
         } else if matches!(&e.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) {
@@ -2570,12 +2068,7 @@ impl Lower<'_> {
 
     /// The expression a `_Generic` selects (C11 6.5.1.1). Types that share a representation, such as `short` and `int`, are
     /// told apart (`distinct`).
-    fn generic_pick<'a>(
-        &mut self,
-        ctl: &Expr,
-        assocs: &'a [GenericAssoc],
-        span: Span,
-    ) -> Option<&'a Expr> {
+    fn generic_pick<'a>(&mut self, ctl: &Expr, assocs: &'a [GenericAssoc], span: Span) -> Option<&'a Expr> {
         fn norm(t: CTy) -> CTy {
             match t {
                 CTy::Ptr(p, q) => CTy::Ptr(p, Quals { is_restrict: false, ..q }),
@@ -2601,11 +2094,7 @@ impl Lower<'_> {
                 continue;
             };
             if matches!(ty, CTy::Func(_)) || ty.size().is_none() && !ty.is_array() || ty.is_vm() {
-                self.err(
-                    "E-GENERIC",
-                    a.span,
-                    format!("an association of _Generic needs a complete object type, not '{}'", ty.name()),
-                );
+                self.err("E-GENERIC", a.span, format!("an association of _Generic needs a complete object type, not '{}'", ty.name()));
                 ok = false;
                 continue;
             }
@@ -2615,11 +2104,8 @@ impl Lower<'_> {
             }
             let ty = norm(ty);
             if let Some((_, first, _)) = seen.iter().find(|(t, _, _)| *t == ty && !distinct(t, &ty)) {
-                let d = self.diags.error_with(
-                    "E-GENERIC",
-                    a.span,
-                    format!("two associations of _Generic name the same type '{}'", ty.name()),
-                );
+                let d =
+                    self.diags.error_with("E-GENERIC", a.span, format!("two associations of _Generic name the same type '{}'", ty.name()));
                 d.note(*first, "the first one is here");
                 self.failed = true;
                 ok = false;
@@ -2636,11 +2122,7 @@ impl Lower<'_> {
         match chosen.or(default) {
             Some(e) => Some(e),
             None => {
-                self.err(
-                    "E-GENERIC",
-                    span,
-                    format!("no association of _Generic matches '{}' and there is no 'default'", ctl_ty.name()),
-                );
+                self.err("E-GENERIC", span, format!("no association of _Generic matches '{}' and there is no 'default'", ctl_ty.name()));
                 None
             }
         }
@@ -2651,11 +2133,7 @@ impl Lower<'_> {
     fn compound_lval(&mut self, t: &TypeName, init: &Init, span: Span) -> Option<LVal> {
         let (ty, q) = self.resolve(&t.spec, &t.decl)?;
         if matches!(ty, CTy::Void | CTy::Func(_)) {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("a compound literal cannot have type '{}'", ty.name()),
-            );
+            self.err("E-TYPE", span, format!("a compound literal cannot have type '{}'", ty.name()));
             return None;
         }
         if self.is_broken(&ty) {
@@ -2675,10 +2153,16 @@ impl Lower<'_> {
             if matches!(ty, CTy::Array(..) | CTy::Agg(_)) {
                 constant = Some((None, self.constexpr_aggregate("a compound literal", span, &ty, q, Some(init))?));
             } else {
-                let v = self.constexpr_value("a compound literal", span, &ty, q, Some(match init {
-                    Init::List(items, _) if items.len() == 1 => &items[0].init,
-                    i => i,
-                }))?;
+                let v = self.constexpr_value(
+                    "a compound literal",
+                    span,
+                    &ty,
+                    q,
+                    Some(match init {
+                        Init::List(items, _) if items.len() == 1 => &items[0].init,
+                        i => i,
+                    }),
+                )?;
                 constant = Some((Some((ty.clone(), v)), Vec::new()));
             }
         }
@@ -2720,32 +2204,14 @@ impl Lower<'_> {
     fn flash_object(&mut self, bytes: Vec<u8>) -> usize {
         let asm = self.unique("C_STR".to_string());
         self.literals.insert(self.flash.len());
-        self.flash.push(FlashObj {
-            asm,
-            bytes,
-            alias: None,
-            relocs: Vec::new(),
-            held: Vec::new(),
-            packed: false,
-        });
+        self.flash.push(FlashObj { asm, bytes, alias: None, relocs: Vec::new(), held: Vec::new(), packed: false });
         self.flash.len() - 1
     }
 
     /// The pointer to `const` that program-memory object `f` is used as.
     fn flash_pointer(&mut self, f: usize, elem: CTy) -> Val {
         let ex = conv(Ex::new(ExK::FlashAddr(f, 0), 32, false), 24, false);
-        Val {
-            ty: CTy::Ptr(
-                Box::new(elem),
-                Quals {
-                    is_const: true,
-                    ..Quals::default()
-                },
-            ),
-            ex,
-            k: None,
-            boolean: false,
-        }
+        Val { ty: CTy::Ptr(Box::new(elem), Quals { is_const: true, ..Quals::default() }), ex, k: None, boolean: false }
     }
 
     /// `__func__`: a `static const char` array of its own (C99 6.4.2.2), apart from a literal of the same text, so that
@@ -2768,39 +2234,18 @@ impl Lower<'_> {
         match t.bytes() {
             Some(Bytes::Const(n)) => Some(self.cv(UINT, i128::from(n))),
             Some(Bytes::Var(v)) => {
-                let place = Place {
-                    base: Base::Var(v),
-                    off: 0,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: Ty::Int(16, false),
-                };
+                let place = Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
                 let ex = Ex::new(ExK::Load(place), 16, false);
                 Some(self.mk(UINT, ex))
             }
             None => {
-                self.err(
-                    "E-TYPE",
-                    span,
-                    format!(
-                        "sizeof applied to the incomplete or function type '{}'",
-                        t.name()
-                    ),
-                );
+                self.err("E-TYPE", span, format!("sizeof applied to the incomplete or function type '{}'", t.name()));
                 None
             }
         }
     }
 
-    fn int_literal(
-        &mut self,
-        v: u64,
-        unsigned: bool,
-        longs: u8,
-        decimal: bool,
-        span: Span,
-    ) -> Option<Val> {
+    fn int_literal(&mut self, v: u64, unsigned: bool, longs: u8, decimal: bool, span: Span) -> Option<Val> {
         // C99 6.4.4.1: the first type in the list that holds the value
         let (ll, ull) = (CTy::ll(true), CTy::ll(false));
         let list: Vec<CTy> = match (unsigned, longs, decimal) {
@@ -2858,15 +2303,9 @@ impl Lower<'_> {
         }
         self.fsyms[id].called = true;
         if self.fsyms[id].ty.ret_or_param_is_agg() {
-            self.unsupported(
-                self.span,
-                "the address of a function that takes or returns a structure"
-            );
+            self.unsupported(self.span, "the address of a function that takes or returns a structure");
         }
-        let ty = CTy::Ptr(
-            Box::new(CTy::Func(self.fsyms[id].ty.clone())),
-            Quals::default(),
-        );
+        let ty = CTy::Ptr(Box::new(CTy::Func(self.fsyms[id].ty.clone())), Quals::default());
         self.cv(ty, k as i128)
     }
 
@@ -2881,16 +2320,15 @@ impl Lower<'_> {
                 let lv = self.deref_lval(pv, span)?;
                 self.read(&lv, span)
             }
-            UnOp::AddrOf if matches!(&x.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) => {
-                self.rv(x)
-            }
+            UnOp::AddrOf if matches!(&x.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)))) => self.rv(x),
             UnOp::AddrOf if matches!(x.k, ExprK::Str(_) | ExprK::Str8(_) | ExprK::FuncName(_) | ExprK::WStr(..)) => {
                 // `&"ab"`, and so `&__func__`: a pointer to the whole array
                 let n = match &x.k {
                     ExprK::Str(b) | ExprK::Str8(b) | ExprK::FuncName(b) => b.len(),
                     ExprK::WStr(u, _) => u.len(),
                     _ => unreachable!(),
-                } as u32 + 1;
+                } as u32
+                    + 1;
                 let v = self.rv(x)?;
                 let CTy::Ptr(el, q) = v.ty.clone() else { unreachable!() };
                 Some(Val { ty: CTy::Ptr(Box::new(CTy::Array(el, Len::Known(n))), q), ..v })
@@ -2913,21 +2351,12 @@ impl Lower<'_> {
                     return None;
                 }
                 let ex = self.addr_of(&lv, span)?;
-                Some(Val {
-                    ty: CTy::Ptr(Box::new(lv.ty.clone()), lv.q),
-                    ex,
-                    k: None,
-                    boolean: false,
-                })
+                Some(Val { ty: CTy::Ptr(Box::new(lv.ty.clone()), lv.q), ex, k: None, boolean: false })
             }
             UnOp::Not => {
                 let v = self.rv(x)?;
                 if !v.ty.is_scalar() {
-                    self.err(
-                        "E-TYPE",
-                        span,
-                        format!("'!' needs a number, not '{}'", v.ty.name()),
-                    );
+                    self.err("E-TYPE", span, format!("'!' needs a number, not '{}'", v.ty.name()));
                     return None;
                 }
                 let t = self.truth(&v);
@@ -2942,15 +2371,7 @@ impl Lower<'_> {
                     if let Some(k) = v.k {
                         return Some(self.cv(v.ty, i128::from(k as u32 ^ 0x8000_0000)));
                     }
-                    let ex = Ex::new(
-                        ExK::Bin(
-                            BinKind::Xor,
-                            Box::new(v.ex),
-                            Box::new(konst(0x8000_0000, 32, false)),
-                        ),
-                        32,
-                        false,
-                    );
+                    let ex = Ex::new(ExK::Bin(BinKind::Xor, Box::new(v.ex), Box::new(konst(0x8000_0000, 32, false))), 32, false);
                     return Some(self.mk(v.ty, ex));
                 }
                 if v.ty.is_complex() && op != UnOp::BitNot {
@@ -2966,11 +2387,7 @@ impl Lower<'_> {
                     return self.ll_unary(op == UnOp::Neg, v, span);
                 }
                 if !v.ty.is_integer() {
-                    self.err(
-                        "E-TYPE",
-                        span,
-                        format!("this operator needs a number, not '{}'", v.ty.name()),
-                    );
+                    self.err("E-TYPE", span, format!("this operator needs a number, not '{}'", v.ty.name()));
                     return None;
                 }
                 let pt = promote(&v.ty);
@@ -2982,15 +2399,7 @@ impl Lower<'_> {
                     return Some(self.cv(pt, if op == UnOp::Neg { -k } else { !k }));
                 }
                 let e = Box::new(v.ex);
-                let ex = Ex::new(
-                    if op == UnOp::Neg {
-                        ExK::Neg(e)
-                    } else {
-                        ExK::Com(e)
-                    },
-                    pt.width(),
-                    pt.signed(),
-                );
+                let ex = Ex::new(if op == UnOp::Neg { ExK::Neg(e) } else { ExK::Com(e) }, pt.width(), pt.signed());
                 Some(self.mk(pt, ex))
             }
         }
@@ -3030,25 +2439,14 @@ impl Lower<'_> {
         }
         if !a.ty.is_integer() || !b.ty.is_integer() {
             let t = if a.ty.is_integer() { &b.ty } else { &a.ty };
-            self.err(
-                "E-TYPE",
-                span,
-                format!(
-                    "the operands of '{}' must be numbers, not '{}'",
-                    opname(op),
-                    t.name()
-                ),
-            );
+            self.err("E-TYPE", span, format!("the operands of '{}' must be numbers, not '{}'", opname(op), t.name()));
             return None;
         }
         match op {
             BinOp::Shl | BinOp::Shr => self.shift(op, a, b, span),
             BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                 let ct = common(&a.ty, &b.ty);
-                let (a, b) = (
-                    self.convert(a, &ct, span, false)?,
-                    self.convert(b, &ct, span, false)?,
-                );
+                let (a, b) = (self.convert(a, &ct, span, false)?, self.convert(b, &ct, span, false)?);
                 if let (Some(x), Some(y)) = (a.k, b.k) {
                     let r = match op {
                         BinOp::Lt => x < y,
@@ -3065,10 +2463,7 @@ impl Lower<'_> {
             }
             _ => {
                 let ct = common(&a.ty, &b.ty);
-                let (a, b) = (
-                    self.convert(a, &ct, span, false)?,
-                    self.convert(b, &ct, span, false)?,
-                );
+                let (a, b) = (self.convert(a, &ct, span, false)?, self.convert(b, &ct, span, false)?);
                 if let (Some(x), Some(y)) = (a.k, b.k) {
                     let r = match op {
                         BinOp::Add => Some(x + y),
@@ -3078,11 +2473,7 @@ impl Lower<'_> {
                         BinOp::BitOr => Some(x | y),
                         BinOp::BitXor => Some(x ^ y),
                         BinOp::Div | BinOp::Mod if y == 0 => {
-                            self.diags.warn(
-                                "W-DIV0",
-                                span,
-                                "division by zero (the result is all ones, DIALECT.md)",
-                            );
+                            self.diags.warn("W-DIV0", span, "division by zero (the result is all ones, DIALECT.md)");
                             None
                         }
                         BinOp::Div => Some(x / y),
@@ -3093,17 +2484,8 @@ impl Lower<'_> {
                         return Some(self.cv(ct, r));
                     }
                 }
-                let ex = Ex::new(
-                    ExK::Bin(binkind(op), Box::new(a.ex), Box::new(b.ex)),
-                    ct.width(),
-                    ct.signed(),
-                );
-                Some(Val {
-                    ty: ct,
-                    ex,
-                    k: None,
-                    boolean: false,
-                })
+                let ex = Ex::new(ExK::Bin(binkind(op), Box::new(a.ex), Box::new(b.ex)), ct.width(), ct.signed());
+                Some(Val { ty: ct, ex, k: None, boolean: false })
             }
         }
     }
@@ -3112,16 +2494,7 @@ impl Lower<'_> {
     /// pointee, in 16 bits; addresses compare as unsigned numbers.
     fn ptr_arith(&mut self, op: BinOp, a: Val, b: Val, span: Span) -> Option<Val> {
         let bad = |l: &mut Self, a: &Val, b: &Val| {
-            l.err(
-                "E-TYPE",
-                span,
-                format!(
-                    "invalid operands to '{}': '{}' and '{}'",
-                    opname(op),
-                    a.ty.name(),
-                    b.ty.name()
-                ),
-            );
+            l.err("E-TYPE", span, format!("invalid operands to '{}': '{}' and '{}'", opname(op), a.ty.name(), b.ty.name()));
             None
         };
         let elem_size = |l: &mut Self, t: &CTy| -> Option<Bytes> {
@@ -3129,24 +2502,13 @@ impl Lower<'_> {
             match e.bytes() {
                 Some(n) => Some(n),
                 None => {
-                    l.err(
-                        "E-TYPE",
-                        span,
-                        format!(
-                            "arithmetic on a pointer to the incomplete or function type '{}'",
-                            e.name()
-                        ),
-                    );
+                    l.err("E-TYPE", span, format!("arithmetic on a pointer to the incomplete or function type '{}'", e.name()));
                     None
                 }
             }
         };
         // the width of the address arithmetic: 16 bits, or 24 for a generic pointer
-        let pw = if a.ty.is_pointer() {
-            a.ty.width()
-        } else {
-            b.ty.width()
-        };
+        let pw = if a.ty.is_pointer() { a.ty.width() } else { b.ty.width() };
         let scaled = |l: &mut Self, n: &Val, size: Bytes| -> Ex {
             if let (Some(k), Bytes::Const(size)) = (n.k, size) {
                 // a constant count is folded: `p + 1` over `int`s is `p + 2`
@@ -3164,61 +2526,30 @@ impl Lower<'_> {
                     let size = elem_size(self, &a.ty)?;
                     let d = scaled(self, &b, size);
                     let ex = Ex::new(
-                        ExK::Bin(
-                            if op == BinOp::Add {
-                                BinKind::Add
-                            } else {
-                                BinKind::Sub
-                            },
-                            Box::new(a.ex),
-                            Box::new(d),
-                        ),
+                        ExK::Bin(if op == BinOp::Add { BinKind::Add } else { BinKind::Sub }, Box::new(a.ex), Box::new(d)),
                         pw,
                         false,
                     );
-                    return Some(Val {
-                        ty: a.ty,
-                        ex,
-                        k: None,
-                        boolean: false,
-                    });
+                    return Some(Val { ty: a.ty, ex, k: None, boolean: false });
                 }
                 if op == BinOp::Add && a.ty.is_integer() && b.ty.is_pointer() {
                     let size = elem_size(self, &b.ty)?;
                     let d = scaled(self, &a, size);
                     // `n + "abc"`: the pointer goes on the left, where `pointer_base` looks (a literal has no effects)
-                    let (l, r) = if self.literal_of(&b.ex).is_some() || self.literals_chosen(&b.ex).is_some() { (b.ex, d) } else { (d, b.ex) };
-                    let ex = Ex::new(
-                        ExK::Bin(BinKind::Add, Box::new(l), Box::new(r)),
-                        pw,
-                        false,
-                    );
-                    return Some(Val {
-                        ty: b.ty,
-                        ex,
-                        k: None,
-                        boolean: false,
-                    });
+                    let (l, r) =
+                        if self.literal_of(&b.ex).is_some() || self.literals_chosen(&b.ex).is_some() { (b.ex, d) } else { (d, b.ex) };
+                    let ex = Ex::new(ExK::Bin(BinKind::Add, Box::new(l), Box::new(r)), pw, false);
+                    return Some(Val { ty: b.ty, ex, k: None, boolean: false });
                 }
                 if op == BinOp::Sub && a.ty.is_pointer() && b.ty.is_pointer() {
-                    if a.ty != b.ty
-                        && !matches!((&a.ty, &b.ty), (CTy::Ptr(x, _), CTy::Ptr(y, _)) if x == y)
-                    {
+                    if a.ty != b.ty && !matches!((&a.ty, &b.ty), (CTy::Ptr(x, _), CTy::Ptr(y, _)) if x == y) {
                         return bad(self, &a, &b);
                     }
                     if distinct(&a.ty, &b.ty) {
                         self.warn_distinct(&a.ty, &b.ty, span);
                     }
                     let size = elem_size(self, &a.ty)?;
-                    let diff = conv(
-                        Ex::new(
-                            ExK::Bin(BinKind::Sub, Box::new(a.ex), Box::new(b.ex)),
-                            pw,
-                            false,
-                        ),
-                        16,
-                        true,
-                    );
+                    let diff = conv(Ex::new(ExK::Bin(BinKind::Sub, Box::new(a.ex), Box::new(b.ex)), pw, false), 16, true);
                     let ex = if size == Bytes::Const(1) {
                         diff
                     } else {
@@ -3239,18 +2570,12 @@ impl Lower<'_> {
                 // two pointers of one type (or `void *`), or a pointer and a null pointer constant
                 let (a, b) = match (a.ty.is_pointer(), b.ty.is_pointer()) {
                     (true, true) => {
-                        let (CTy::Ptr(x, _), CTy::Ptr(y, _)) = (&a.ty, &b.ty) else {
-                            unreachable!()
-                        };
+                        let (CTy::Ptr(x, _), CTy::Ptr(y, _)) = (&a.ty, &b.ty) else { unreachable!() };
                         if (x != y || distinct(x, y)) && **x != CTy::Void && **y != CTy::Void && !a.ty.is_nullptr() && !b.ty.is_nullptr() {
                             self.diags.warn(
                                 "W-PTR-CMP",
                                 span,
-                                format!(
-                                    "comparison of distinct pointer types '{}' and '{}'",
-                                    a.ty.name(),
-                                    b.ty.name()
-                                ),
+                                format!("comparison of distinct pointer types '{}' and '{}'", a.ty.name(), b.ty.name()),
                             );
                         }
                         (a, b)
@@ -3267,11 +2592,7 @@ impl Lower<'_> {
                         if !matches!(op, BinOp::Eq | BinOp::Ne) {
                             return bad(self, &a, &b);
                         }
-                        self.diags.warn(
-                            "W-PTR-INT",
-                            span,
-                            "a pointer is compared with an integer other than 0",
-                        );
+                        self.diags.warn("W-PTR-INT", span, "a pointer is compared with an integer other than 0");
                         if a.ty.is_pointer() {
                             let t = a.ty.clone();
                             let o = self.convert(b, &t, span, false)?;
@@ -3285,7 +2606,8 @@ impl Lower<'_> {
                 };
                 // a generic pointer (24 bits, bit 23 set for data memory) against a data pointer (16 bits): compare both as
                 // generic, or the data pointer would lack the bit and always be the smaller
-                let widen = |from: &Val, other: &Val| from.ty.is_pointer() && !from.ty.is_generic() && !from.ty.is_fnptr() && other.ty.is_generic();
+                let widen =
+                    |from: &Val, other: &Val| from.ty.is_pointer() && !from.ty.is_generic() && !from.ty.is_fnptr() && other.ty.is_generic();
                 let (ea, eb) = match (widen(&a, &b), widen(&b, &a)) {
                     (true, _) => (generic_of_data(a.ex.clone()), b.ex.clone()),
                     (_, true) => (a.ex.clone(), generic_of_data(b.ex.clone())),
@@ -3304,15 +2626,7 @@ impl Lower<'_> {
         if let Some(c) = b.k
             && (c < 0 || c >= i128::from(pt.width()))
         {
-            self.diags.warn(
-                "W-SHIFT",
-                span,
-                format!(
-                    "the shift count {c} is outside 0..{} for '{}'",
-                    pt.width() - 1,
-                    pt.name()
-                ),
-            );
+            self.diags.warn("W-SHIFT", span, format!("the shift count {c} is outside 0..{} for '{}'", pt.width() - 1, pt.name()));
         }
         if let (Some(x), Some(c)) = (a.k, b.k) {
             // the same result the generated code gives: counts are taken as 8-bit unsigned values; shifting everything out gives 0 (or the sign)
@@ -3327,47 +2641,22 @@ impl Lower<'_> {
             return Some(self.cv(pt, r));
         }
         let count = conv(self.full(&b), 8, false);
-        let ex = Ex::new(
-            ExK::Bin(binkind(op), Box::new(a.ex), Box::new(count)),
-            pt.width(),
-            pt.signed(),
-        );
-        Some(Val {
-            ty: pt,
-            ex,
-            k: None,
-            boolean: false,
-        })
+        let ex = Ex::new(ExK::Bin(binkind(op), Box::new(a.ex), Box::new(count)), pt.width(), pt.signed());
+        Some(Val { ty: pt, ex, k: None, boolean: false })
     }
 
     /// `&&` (`and`) and `||`: the right operand runs only when the left does not decide.
     fn logical(&mut self, and: bool, a: &Expr, b: &Expr, span: Span) -> Option<Val> {
         let av = self.rv(a)?;
         if !av.ty.is_scalar() {
-            self.err(
-                "E-TYPE",
-                a.span,
-                format!(
-                    "'{}' needs numbers, not '{}'",
-                    if and { "&&" } else { "||" },
-                    av.ty.name()
-                ),
-            );
+            self.err("E-TYPE", a.span, format!("'{}' needs numbers, not '{}'", if and { "&&" } else { "||" }, av.ty.name()));
             return None;
         }
         let ac = self.truth(&av);
         let (bv, bpre) = self.capture(|l| l.rv(b));
         let bv = bv?;
         if !bv.ty.is_scalar() {
-            self.err(
-                "E-TYPE",
-                b.span,
-                format!(
-                    "'{}' needs numbers, not '{}'",
-                    if and { "&&" } else { "||" },
-                    bv.ty.name()
-                ),
-            );
+            self.err("E-TYPE", b.span, format!("'{}' needs numbers, not '{}'", if and { "&&" } else { "||" }, bv.ty.name()));
             return None;
         }
         let bc = self.truth(&bv);
@@ -3381,35 +2670,17 @@ impl Lower<'_> {
             return Some(self.bool_val(bc));
         }
         if bpre.is_empty() {
-            let ex = if and {
-                ExK::AndAlso(Box::new(ac), Box::new(bc))
-            } else {
-                ExK::OrElse(Box::new(ac), Box::new(bc))
-            };
+            let ex = if and { ExK::AndAlso(Box::new(ac), Box::new(bc)) } else { ExK::OrElse(Box::new(ac), Box::new(bc)) };
             return Some(self.bool_val(Ex::boolean(ex)));
         }
         // the right operand has side effects: it runs inside an `If`
         let t = self.temp(8, false);
-        let place = Place {
-            base: Base::Var(t),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(8, false),
-        };
+        let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) };
         self.span = span;
         self.emit(St::Assign(place.clone(), ac.clone()));
         let mut run = bpre;
-        run.push(S {
-            st: St::Assign(place.clone(), bc),
-            span,
-        });
-        let guard = if and {
-            Ex::new(ExK::Load(place.clone()), 8, false)
-        } else {
-            not_b(Ex::new(ExK::Load(place.clone()), 8, false))
-        };
+        run.push(S { st: St::Assign(place.clone(), bc), span });
+        let guard = if and { Ex::new(ExK::Load(place.clone()), 8, false) } else { not_b(Ex::new(ExK::Load(place.clone()), 8, false)) };
         self.emit(St::If(vec![(guard, run)], vec![]));
         Some(self.bool_val(Ex::new(ExK::Load(place), 8, false)))
     }
@@ -3417,14 +2688,7 @@ impl Lower<'_> {
     fn conditional(&mut self, c: &Expr, a: &Expr, b: &Expr, span: Span) -> Option<Val> {
         let cv = self.rv(c)?;
         if !cv.ty.is_scalar() {
-            self.err(
-                "E-TYPE",
-                c.span,
-                format!(
-                    "the condition of '?:' must be a number, not '{}'",
-                    cv.ty.name()
-                ),
-            );
+            self.err("E-TYPE", c.span, format!("the condition of '?:' must be a number, not '{}'", cv.ty.name()));
             return None;
         }
         let cond = self.truth(&cv);
@@ -3441,9 +2705,7 @@ impl Lower<'_> {
                 // `nullptr_t` with a pointer type gives that pointer type (6.5.16)
                 (a, b) if a.is_nullptr() && !b.is_nullptr() => b.clone(),
                 (a, b) if b.is_nullptr() && !a.is_nullptr() => a.clone(),
-                (CTy::Ptr(x, xq), CTy::Ptr(y, yq))
-                    if x == y || **x == CTy::Void || **y == CTy::Void =>
-                {
+                (CTy::Ptr(x, xq), CTy::Ptr(y, yq)) if x == y || **x == CTy::Void || **y == CTy::Void => {
                     if distinct(x, y) {
                         self.warn_distinct(&va.ty, &vb.ty, span);
                     }
@@ -3465,15 +2727,7 @@ impl Lower<'_> {
                     )
                 }
                 _ => {
-                    self.err(
-                        "E-TYPE",
-                        span,
-                        format!(
-                            "the arms of '?:' have types '{}' and '{}'",
-                            va.ty.name(),
-                            vb.ty.name()
-                        ),
-                    );
+                    self.err("E-TYPE", span, format!("the arms of '?:' have types '{}' and '{}'", va.ty.name(), vb.ty.name()));
                     return None;
                 }
             }
@@ -3482,15 +2736,7 @@ impl Lower<'_> {
         } else if vb.ty.is_pointer() && va.k == Some(0) {
             vb.ty.clone()
         } else {
-            self.err(
-                "E-TYPE",
-                span,
-                format!(
-                    "the arms of '?:' have types '{}' and '{}'",
-                    va.ty.name(),
-                    vb.ty.name()
-                ),
-            );
+            self.err("E-TYPE", span, format!("the arms of '?:' have types '{}' and '{}'", va.ty.name(), vb.ty.name()));
             return None;
         };
         // a variably sized level of the result takes its size from the arm that is taken
@@ -3505,11 +2751,7 @@ impl Lower<'_> {
         if let Some(k) = const_value(&cond) {
             let (v, s) = if k != 0 { (va, sa) } else { (vb, sb) };
             self.cur.extend(s);
-            return if rt == CTy::Void {
-                Some(v)
-            } else {
-                self.convert(v, &rt, span, false)
-            };
+            return if rt == CTy::Void { Some(v) } else { self.convert(v, &rt, span, false) };
         }
         if rt == CTy::Void {
             self.emit(St::If(vec![(cond, sa)], sb));
@@ -3524,11 +2766,7 @@ impl Lower<'_> {
                 let (done, st) = self.capture(|l| {
                     let v = l.convert(v, &rt, span, false)?;
                     let src = l.ll_place(&v, span);
-                    l.emit(St::Copy {
-                        dst: tp.clone(),
-                        src,
-                        bytes: 8,
-                    });
+                    l.emit(St::Copy { dst: tp.clone(), src, bytes: 8 });
                     Some(())
                 });
                 done?;
@@ -3552,58 +2790,29 @@ impl Lower<'_> {
                 only_literals &= v.k == Some(0) || !v.ty.is_generic();
             }
         }
-        let (va, vb) = (
-            self.convert(va, &rt, span, false)?,
-            self.convert(vb, &rt, span, false)?,
-        );
+        let (va, vb) = (self.convert(va, &rt, span, false)?, self.convert(vb, &rt, span, false)?);
         let t = self.temp(rt.width(), rt.signed());
         if only_literals && !literals.is_empty() {
             self.lit_temps.insert(t, literals);
         }
-        let place = Place {
-            base: Base::Var(t),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(rt.width(), rt.signed()),
-        };
+        let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(rt.width(), rt.signed()) };
         let (mut sa, mut sb) = (sa, sb);
-        sa.push(S {
-            st: St::Assign(place.clone(), va.ex),
-            span,
-        });
-        sb.push(S {
-            st: St::Assign(place.clone(), vb.ex),
-            span,
-        });
+        sa.push(S { st: St::Assign(place.clone(), va.ex), span });
+        sb.push(S { st: St::Assign(place.clone(), vb.ex), span });
         self.emit(St::If(vec![(cond, sa)], sb));
         let ex = Ex::new(ExK::Load(place), rt.width(), rt.signed());
-        Some(Val {
-            ty: rt,
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: rt, ex, k: None, boolean: false })
     }
 
     // ---- assignment and increment ---------------------------------------------------------------
 
     pub(crate) fn modifiable(&mut self, lv: &LVal, span: Span) -> bool {
         if lv.ty.is_array() {
-            self.err(
-                "E-LVALUE",
-                span,
-                format!("cannot assign to the array '{}'", lv.name),
-            );
+            self.err("E-LVALUE", span, format!("cannot assign to the array '{}'", lv.name));
             return false;
         }
         if lv.q.is_const || matches!(lv.loc, Loc::Flash(_)) {
-            self.err(
-                "E-LVALUE",
-                span,
-                format!("cannot assign to '{}': it is const", lv.name),
-            );
+            self.err("E-LVALUE", span, format!("cannot assign to '{}': it is const", lv.name));
             return false;
         }
         true
@@ -3611,14 +2820,7 @@ impl Lower<'_> {
 
     /// `a = b` for structures and unions of one type: a block copy. Its value is not given here: where one is wanted, as in
     /// `x = (a = b)`, `lval` reaches the assignment and gives a copy of the value assigned.
-    fn assign_agg(
-        &mut self,
-        span: Span,
-        dst: LVal,
-        l: &Expr,
-        r: &Expr,
-        want: bool,
-    ) -> Option<Val> {
+    fn assign_agg(&mut self, span: Span, dst: LVal, l: &Expr, r: &Expr, want: bool) -> Option<Val> {
         if !self.modifiable(&dst, l.span) {
             return None;
         }
@@ -3646,11 +2848,7 @@ impl Lower<'_> {
         let mark = self.cur.len();
         let src = self.lval(r)?;
         if src.ty != dst.ty {
-            self.err(
-                "E-TYPE",
-                r.span,
-                format!("cannot assign '{}' to '{}'", src.ty.name(), dst.ty.name()),
-            );
+            self.err("E-TYPE", r.span, format!("cannot assign '{}' to '{}'", src.ty.name(), dst.ty.name()));
             return None;
         }
         if self.cur.len() > mark {
@@ -3766,14 +2964,7 @@ impl Lower<'_> {
         Some(t)
     }
 
-    pub(crate) fn assign(
-        &mut self,
-        span: Span,
-        op: Option<BinOp>,
-        l: &Expr,
-        r: &Expr,
-        want: bool,
-    ) -> Option<Val> {
+    pub(crate) fn assign(&mut self, span: Span, op: Option<BinOp>, l: &Expr, r: &Expr, want: bool) -> Option<Val> {
         let lv = self.assign_target(l)?;
         if matches!(lv.loc, Loc::Eeprom(_)) {
             // the new value is made in RAM, then written
@@ -3812,16 +3003,7 @@ impl Lower<'_> {
             self.settle_index(&mut lv);
         }
         if let Some((shift, width)) = lv.bits {
-            return self.assign_bits(
-                span,
-                op,
-                lv,
-                (shift, width),
-                rhs,
-                (emitted, at),
-                want,
-                r.span,
-            );
+            return self.assign_bits(span, op, lv, (shift, width), rhs, (emitted, at), want, r.span);
         }
         let place = self.place_of(&lv);
         let (w, s) = (lv.ty.width(), lv.ty.signed());
@@ -3845,18 +3027,8 @@ impl Lower<'_> {
                 let mut old = self.read(&lv, span)?;
                 if emitted && old.k.is_none() {
                     let t = self.temp(w, s);
-                    let tp = Place {
-                        base: Base::Var(t),
-                        off: 0,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: Ty::Int(w, s),
-                    };
-                    let st = S {
-                        st: St::Assign(tp.clone(), old.ex.clone()),
-                        span,
-                    };
+                    let tp = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
+                    let st = S { st: St::Assign(tp.clone(), old.ex.clone()), span };
                     self.cur.insert(at, st);
                     old.ex = Ex::new(ExK::Load(tp), w, s);
                 }
@@ -3880,23 +3052,11 @@ impl Lower<'_> {
         if want && (lv.idx.is_some() || lv.q.is_volatile || stepped) {
             // the value of the expression is what was stored, so keep it in a temporary
             let t = self.temp(w, s);
-            let tp = Place {
-                base: Base::Var(t),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(w, s),
-            };
+            let tp = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
             self.emit(St::Assign(tp.clone(), ex));
             let tl = Ex::new(ExK::Load(tp), w, s);
             self.emit(St::Assign(place, tl.clone()));
-            return Some(Val {
-                ty: lv.ty.clone(),
-                ex: tl,
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: lv.ty.clone(), ex: tl, k: None, boolean: false });
         }
         self.emit(St::Assign(place, ex));
         self.after_update(&lv, want, span)
@@ -3939,18 +3099,8 @@ impl Lower<'_> {
                 if emitted && old.k.is_none() {
                     let (w, s) = (old.ex.w, old.ex.signed);
                     let t = self.temp(w, s);
-                    let tp = Place {
-                        base: Base::Var(t),
-                        off: 0,
-                        bit: None,
-                        idx: None,
-                        dbit: None,
-                        ty: Ty::Int(w, s),
-                    };
-                    let st = S {
-                        st: St::Assign(tp.clone(), old.ex.clone()),
-                        span,
-                    };
+                    let tp = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
+                    let st = S { st: St::Assign(tp.clone(), old.ex.clone()), span };
                     self.cur.insert(at, st);
                     old.ex = Ex::new(ExK::Load(tp), w, s);
                 }
@@ -3973,33 +3123,15 @@ impl Lower<'_> {
     }
 
     /// `++` and `--` on a bit-field: read, add one, store (the field wraps within its width).
-    fn incdec_bits(
-        &mut self,
-        span: Span,
-        lv: LVal,
-        (shift, width): (u8, u8),
-        delta: i32,
-        post: bool,
-        want: bool,
-    ) -> Option<Val> {
+    fn incdec_bits(&mut self, span: Span, lv: LVal, (shift, width): (u8, u8), delta: i32, post: bool, want: bool) -> Option<Val> {
         self.span = span;
         let old = if post && want {
             let v = self.read(&lv, span)?;
             let (w, s) = (v.ex.w, v.ex.signed);
             let t = self.temp(w, s);
-            let tp = Place {
-                base: Base::Var(t),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(w, s),
-            };
+            let tp = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
             self.emit(St::Assign(tp.clone(), v.ex));
-            Some(Val {
-                ex: Ex::new(ExK::Load(tp), w, s),
-                ..v
-            })
+            Some(Val { ex: Ex::new(ExK::Load(tp), w, s), ..v })
         } else {
             None
         };
@@ -4018,14 +3150,7 @@ impl Lower<'_> {
         }
     }
 
-    pub(crate) fn incdec(
-        &mut self,
-        span: Span,
-        x: &Expr,
-        delta: i32,
-        post: bool,
-        want: bool,
-    ) -> Option<Val> {
+    pub(crate) fn incdec(&mut self, span: Span, x: &Expr, delta: i32, post: bool, want: bool) -> Option<Val> {
         let lv = self.lval(x)?;
         if matches!(lv.loc, Loc::Eeprom(_)) {
             let (ram, at) = self.ee_begin(&lv, true, span)?;
@@ -4040,14 +3165,8 @@ impl Lower<'_> {
         if !self.modifiable(&lv, x.span) {
             return None;
         }
-        if !lv.ty.is_scalar()
-            || lv.ty.is_pointer() && matches!(&lv.ty, CTy::Ptr(e, _) if e.bytes().is_none())
-        {
-            self.err(
-                "E-TYPE",
-                span,
-                format!("'++' and '--' need a number, not '{}'", lv.ty.name()),
-            );
+        if !lv.ty.is_scalar() || lv.ty.is_pointer() && matches!(&lv.ty, CTy::Ptr(e, _) if e.bytes().is_none()) {
+            self.err("E-TYPE", span, format!("'++' and '--' need a number, not '{}'", lv.ty.name()));
             return None;
         }
         if lv.ty.is_complex() {
@@ -4076,24 +3195,9 @@ impl Lower<'_> {
         self.span = span;
         let old = if post && want {
             let t = self.temp(w, s);
-            let tp = Place {
-                base: Base::Var(t),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(w, s),
-            };
-            self.emit(St::Assign(
-                tp.clone(),
-                Ex::new(ExK::Load(place.clone()), w, s),
-            ));
-            Some(Val {
-                ty: lv.ty.clone(),
-                ex: Ex::new(ExK::Load(tp), w, s),
-                k: None,
-                boolean: false,
-            })
+            let tp = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(w, s) };
+            self.emit(St::Assign(tp.clone(), Ex::new(ExK::Load(place.clone()), w, s)));
+            Some(Val { ty: lv.ty.clone(), ex: Ex::new(ExK::Load(tp), w, s), k: None, boolean: false })
         } else {
             None
         };
@@ -4146,11 +3250,7 @@ impl Lower<'_> {
             && (n == "__builtin_va_start" || n == "__builtin_va_arg")
             && self.lookup(n).is_none()
         {
-            return if n == "__builtin_va_start" {
-                self.va_start(args, span)
-            } else {
-                self.va_arg(args, span)
-            };
+            return if n == "__builtin_va_start" { self.va_start(args, span) } else { self.va_arg(args, span) };
         }
         if let ExprK::Ident(n) = &f.k
             && (n == "printf" || n == "sprintf" || n == "snprintf")
@@ -4159,14 +3259,11 @@ impl Lower<'_> {
         {
             return self.call_printf(n != "printf", n == "snprintf", args, span, value);
         }
-        let direct =
-            matches!(&f.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)) | None));
+        let direct = matches!(&f.k, ExprK::Ident(n) if matches!(self.lookup(n), Some(Sym::Func(_)) | None));
         if !direct {
             return self.call_indirect(f, args, span, value);
         }
-        let ExprK::Ident(name) = &f.k else {
-            unreachable!()
-        };
+        let ExprK::Ident(name) = &f.k else { unreachable!() };
         let id = match self.lookup(name) {
             Some(Sym::Func(id)) => *id,
             Some(_) => {
@@ -4180,9 +3277,7 @@ impl Lower<'_> {
                 let d = self.diags.error_with(
                     "E-DECL",
                     f.span,
-                    format!(
-                        "the function '{name}' is not declared (C99 has no implicit declaration)"
-                    ),
+                    format!("the function '{name}' is not declared (C99 has no implicit declaration)"),
                 );
                 d.help("declare it with a prototype before the call");
                 self.fail();
@@ -4194,11 +3289,7 @@ impl Lower<'_> {
         self.use_of_func(id, name, f.span, !value && !deliberate);
         let (fty, params) = (self.fsyms[id].ty.clone(), self.fsyms[id].params.clone());
         if fty.unspecified && !args.is_empty() {
-            let d = self.diags.error_with(
-                "E-ARGS",
-                span,
-                format!("'{name}' is declared with `()`, so its parameters are not known here"),
-            );
+            let d = self.diags.error_with("E-ARGS", span, format!("'{name}' is declared with `()`, so its parameters are not known here"));
             d.note(self.fsyms[id].span, format!("'{name}' is declared here"));
             d.help("give the function a prototype before the call");
             self.fail();
@@ -4289,14 +3380,15 @@ impl Lower<'_> {
                     // an object pointer goes as a generic pointer, which holds any address, so that `va_arg` reads it the
                     // same way whatever the qualifiers on either side (ADR 0006); see `check_va_pointers`
                     if let CTy::Ptr(p, q) = ty.clone()
-                        && !ty.is_fnptr() {
-                            if q.is_const {
-                                let literal = self.is_literal_value(&v.ex);
-                                self.va_ptrs.push((id, a.span, VaPtr::Passed { flash: is_flash_address(&v.ex), literal }));
-                            } else {
-                                ty = CTy::Ptr(p, Quals { is_const: true, ..q });
-                            }
+                        && !ty.is_fnptr()
+                    {
+                        if q.is_const {
+                            let literal = self.is_literal_value(&v.ex);
+                            self.va_ptrs.push((id, a.span, VaPtr::Passed { flash: is_flash_address(&v.ex), literal }));
+                        } else {
+                            ty = CTy::Ptr(p, Quals { is_const: true, ..q });
                         }
+                    }
                     val = Some(v);
                 }
                 for (p, _) in &mut own {
@@ -4332,26 +3424,12 @@ impl Lower<'_> {
             let Some(v) = v else { continue };
             let pt = fty.params[i].clone();
             let v = self.assign_conv(v, &pt, args[i].span)?;
-            let place = Place {
-                base: Base::Var(params[i]),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: pt.ir(),
-            };
+            let place = Place { base: Base::Var(params[i]), off: 0, bit: None, idx: None, dbit: None, ty: pt.ir() };
             out.push((place, self.full(&v)));
         }
         if let Some(va) = self.fsyms[id].va {
             for (off, v, _) in va_vals {
-                let place = Place {
-                    base: Base::Var(va),
-                    off,
-                    bit: None,
-                    idx: None,
-                    dbit: None,
-                    ty: v.ty.ir(),
-                };
+                let place = Place { base: Base::Var(va), off, bit: None, idx: None, dbit: None, ty: v.ty.ir() };
                 out.push((place, self.full(&v)));
             }
         }
@@ -4363,15 +3441,8 @@ impl Lower<'_> {
                 self.unsupported(span, "a result structure larger than 255 bytes");
                 return None;
             }
-            let lv = LVal {
-                loc: Loc::Var(t),
-                off: 0,
-                idx: None,
-                ty: fty.ret.clone(),
-                q: Quals::default(),
-                name: "(result)".into(),
-                bits: None,
-            };
+            let lv =
+                LVal { loc: Loc::Var(t), off: 0, idx: None, ty: fty.ret.clone(), q: Quals::default(), name: "(result)".into(), bits: None };
             let a = self.addr_of(&lv, span)?;
             out.push((self.param_place(rp, &fty.ret), a));
             self.emit(St::Call(id, out));
@@ -4405,12 +3476,7 @@ impl Lower<'_> {
         }
         let rt = fty.ret.clone();
         let ex = Ex::new(ExK::Call(id, out), rt.width(), rt.signed());
-        Some(Val {
-            ty: rt,
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: rt, ex, k: None, boolean: false })
     }
 
     /// A hidden variable holding a structure or union (the copy a by-value argument is made from, or a result).
@@ -4422,35 +3488,14 @@ impl Lower<'_> {
 
     /// The place of the pointer parameter `v` that carries the address a result structure is copied to.
     fn param_place(&self, v: VarId, agg: &CTy) -> Place {
-        Place {
-            base: Base::Var(v),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: crate::lower::abi_ty(agg).ir(),
-        }
+        Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: crate::lower::abi_ty(agg).ir() }
     }
 
     /// The arguments for a parameter of structure or union type: the object `e` in pieces of four, two and one byte.
-    fn agg_arg(
-        &mut self,
-        e: &Expr,
-        pt: &CTy,
-        param: VarId,
-        out: &mut Vec<(Place, Ex)>,
-    ) -> Option<()> {
+    fn agg_arg(&mut self, e: &Expr, pt: &CTy, param: VarId, out: &mut Vec<(Place, Ex)>) -> Option<()> {
         let src = self.lval(e)?;
         if src.ty != *pt {
-            self.err(
-                "E-TYPE",
-                e.span,
-                format!(
-                    "cannot pass '{}' for a parameter of type '{}'",
-                    src.ty.name(),
-                    pt.name()
-                ),
-            );
+            self.err("E-TYPE", e.span, format!("cannot pass '{}' for a parameter of type '{}'", src.ty.name(), pt.name()));
             return None;
         }
         let bytes = pt.size()?;
@@ -4471,19 +3516,8 @@ impl Lower<'_> {
                 _ => 4,
             };
             let ty = Ty::Int(n as u8 * 8, false);
-            let to = Place {
-                base: Base::Var(param),
-                off,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: ty.clone(),
-            };
-            let piece = Place {
-                off: from.off + off,
-                ty,
-                ..from.clone()
-            };
+            let to = Place { base: Base::Var(param), off, bit: None, idx: None, dbit: None, ty: ty.clone() };
+            let piece = Place { off: from.off + off, ty, ..from.clone() };
             out.push((to, Ex::new(ExK::Load(piece), n as u8 * 8, false)));
             off += n;
         }
@@ -4522,14 +3556,7 @@ impl Lower<'_> {
         for (i, v) in vals.into_iter().enumerate() {
             let pt = fty.params[i].clone();
             let v = self.assign_conv(v, &pt, span)?;
-            let place = Place {
-                base: Base::Var(params[i]),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: pt.ir(),
-            };
+            let place = Place { base: Base::Var(params[i]), off: 0, bit: None, idx: None, dbit: None, ty: pt.ir() };
             out.push((place, self.full(&v)));
         }
         self.span = span;
@@ -4537,11 +3564,7 @@ impl Lower<'_> {
             self.emit(St::Call(id, out));
             Some(None)
         } else {
-            Some(Some(Ex::new(
-                ExK::Call(id, out),
-                fty.ret.width(),
-                fty.ret.signed(),
-            )))
+            Some(Some(Ex::new(ExK::Call(id, out), fty.ret.width(), fty.ret.signed())))
         }
     }
 
@@ -4551,7 +3574,11 @@ impl Lower<'_> {
         let Loc::Eeprom(start) = lv.loc else { return None };
         self.ee_used.insert(start);
         if lv.bits.is_some() || !(lv.ty.is_scalar() || lv.ty.is_wide()) {
-            self.err("E-UNSUPPORTED", span, format!("'{}' is in EEPROM: it is read and written a number at a time, not a bit-field or a whole structure", lv.name));
+            self.err(
+                "E-UNSUPPORTED",
+                span,
+                format!("'{}' is in EEPROM: it is read and written a number at a time, not a bit-field or a whole structure", lv.name),
+            );
             return None;
         }
         let base = konst(i128::from(start + lv.off), 8, false);
@@ -4639,12 +3666,7 @@ impl Lower<'_> {
             bits: None,
         };
         let ex = self.addr_of(&lv, span)?;
-        Some(Val {
-            ty: CTy::Ptr(Box::new(CTy::Int(8, false, Kind::Std)), Quals::default()),
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: CTy::Ptr(Box::new(CTy::Int(8, false, Kind::Std)), Quals::default()), ex, k: None, boolean: false })
     }
 
     /// `va_arg(ap, T)` is `*__builtin_va_arg(&ap, (T *)0)`: the address of the next variable argument, as a `T *`, with `ap`
@@ -4697,14 +3719,7 @@ impl Lower<'_> {
         self.span = span;
         let old = self.read(&lv, span)?;
         let t16 = self.temp(16, false);
-        let tplace = Place {
-            base: Base::Var(t16),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(16, false),
-        };
+        let tplace = Place { base: Base::Var(t16), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(16, false) };
         let at = self.full(&old);
         self.emit(St::Assign(tplace.clone(), at));
         let cur = Ex::new(ExK::Load(tplace), 16, false);
@@ -4717,49 +3732,20 @@ impl Lower<'_> {
         self.emit(St::Assign(place, next));
         if slot != t {
             // the data pointer, converted from the generic one, in a variable whose address is the result
-            let at = Val {
-                ty: CTy::Ptr(Box::new(slot), Quals::default()),
-                ex: cur,
-                k: None,
-                boolean: false,
-            };
+            let at = Val { ty: CTy::Ptr(Box::new(slot), Quals::default()), ex: cur, k: None, boolean: false };
             let g = self.deref_lval(at, span)?;
             let g = self.read(&g, span)?;
             let d = self.convert(g, &t, span, false)?;
             let held = self.temp_agg(&t);
-            let place = Place {
-                base: Base::Var(held),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: t.ir(),
-            };
+            let place = Place { base: Base::Var(held), off: 0, bit: None, idx: None, dbit: None, ty: t.ir() };
             let d = self.full(&d);
             self.emit(St::Assign(place, d));
-            let lv = LVal {
-                loc: Loc::Var(held),
-                off: 0,
-                idx: None,
-                ty: t.clone(),
-                q: Quals::default(),
-                name: "(va_arg)".into(),
-                bits: None,
-            };
+            let lv =
+                LVal { loc: Loc::Var(held), off: 0, idx: None, ty: t.clone(), q: Quals::default(), name: "(va_arg)".into(), bits: None };
             let ex = self.addr_of(&lv, span)?;
-            return Some(Val {
-                ty: CTy::Ptr(Box::new(t), Quals::default()),
-                ex,
-                k: None,
-                boolean: false,
-            });
+            return Some(Val { ty: CTy::Ptr(Box::new(t), Quals::default()), ex, k: None, boolean: false });
         }
-        Some(Val {
-            ty: CTy::Ptr(Box::new(t), Quals::default()),
-            ex: cur,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: CTy::Ptr(Box::new(t), Quals::default()), ex: cur, k: None, boolean: false })
     }
 
     fn call_delay(&mut self, ms: bool, args: &[Expr], span: Span) -> Option<Val> {
@@ -4787,22 +3773,12 @@ impl Lower<'_> {
         }
         let hz = self.const_expr(freq)?.k?;
         if !(1_000_000..=100_000_000).contains(&hz) {
-            self.err(
-                "E-DELAY",
-                freq.span,
-                format!(
-                    "_XTAL_FREQ is {hz} Hz: it must be a whole number of Hz from 1 MHz to 100 MHz"
-                ),
-            );
+            self.err("E-DELAY", freq.span, format!("_XTAL_FREQ is {hz} Hz: it must be a whole number of Hz from 1 MHz to 100 MHz"));
             return None;
         }
         let hz = hz as u64;
         if self.clock_hz.is_some_and(|c| c != hz) {
-            self.err(
-                "E-DELAY",
-                freq.span,
-                "_XTAL_FREQ changes within the program",
-            );
+            self.err("E-DELAY", freq.span, "_XTAL_FREQ changes within the program");
             return None;
         }
         self.clock_hz = Some(hz);
@@ -4836,11 +3812,7 @@ impl Lower<'_> {
             return None;
         }
         self.span = span;
-        self.emit(if ms {
-            St::DelayMs(v.ex)
-        } else {
-            St::DelayUs(v.ex)
-        });
+        self.emit(if ms { St::DelayMs(v.ex) } else { St::DelayUs(v.ex) });
         Some(self.void_val())
     }
 
@@ -4863,7 +3835,13 @@ impl Lower<'_> {
     /// `printf(fmt, ...)` and `sprintf(buf, fmt, ...)` with a literal format (ADR 0006): a call of `__pf_begin`, then one call
     /// for each piece of the format and each conversion, then `__pf_end`, which gives the count. The routines are in `<stdio.h>`.
     fn call_printf(&mut self, to_buf: bool, bounded: bool, args: &[Expr], span: Span, value: bool) -> Option<Val> {
-        let name = if bounded { "snprintf" } else if to_buf { "sprintf" } else { "printf" };
+        let name = if bounded {
+            "snprintf"
+        } else if to_buf {
+            "sprintf"
+        } else {
+            "printf"
+        };
         self.printf_bounded |= bounded;
         if !to_buf {
             self.printf_to_putch = true;
@@ -4877,11 +3855,7 @@ impl Lower<'_> {
             return None;
         };
         let (ExprK::Str(fmt) | ExprK::Str8(fmt) | ExprK::FuncName(fmt)) = &fe.k else {
-            let d = self.diags.error_with(
-                "E-PRINTF",
-                fe.span,
-                format!("the format of '{name}' must be a string literal (ADR 0006)"),
-            );
+            let d = self.diags.error_with("E-PRINTF", fe.span, format!("the format of '{name}' must be a string literal (ADR 0006)"));
             d.help("print the pieces with several calls, or build the text with itoa and puts");
             self.fail();
             return None;
@@ -4936,11 +3910,7 @@ impl Lower<'_> {
                 i += 1;
             }
             if width > 255 {
-                self.err(
-                    "E-PRINTF",
-                    fe.span,
-                    "a field width over 255 is not supported",
-                );
+                self.err("E-PRINTF", fe.span, "a field width over 255 is not supported");
                 return None;
             }
             let mut prec = None;
@@ -4996,18 +3966,11 @@ impl Lower<'_> {
             i += 1;
             let floating = matches!(conv, b'f' | b'F' | b'e' | b'E' | b'g' | b'G');
             if prec.is_some() && !floating {
-                self.unsupported(
-                    fe.span,
-                    "a precision in a printf conversion other than %f, %e and %g"
-                );
+                self.unsupported(fe.span, "a precision in a printf conversion other than %f, %e and %g");
                 return None;
             }
             if prec.is_some_and(|p| p > 9) {
-                self.err(
-                    "E-PRINTF",
-                    fe.span,
-                    "the precision of %f, %e and %g is at most 9 digits (a float holds about 7)",
-                );
+                self.err("E-PRINTF", fe.span, "the precision of %f, %e and %g is at most 9 digits (a float holds about 7)");
                 return None;
             }
             match conv {
@@ -5036,30 +3999,17 @@ impl Lower<'_> {
                     if !lit.is_empty() {
                         pieces.push(Piece::Lit(std::mem::take(&mut lit)));
                     }
-                    pieces.push(Piece::Conv {
-                        flags,
-                        width: width as u8,
-                        prec: 0,
-                        long,
-                        ll,
-                        hs,
-                        conv,
-                        stars,
-                        span: fe.span,
-                    });
+                    pieces.push(Piece::Conv { flags, width: width as u8, prec: 0, long, ll, hs, conv, stars, span: fe.span });
                 }
                 b'a' | b'A' => {
                     self.unsupported(
                         fe.span,
-                        &format!("the conversion '%{}' in a printf format (%f, %e and %g are provided)", conv as char)
+                        &format!("the conversion '%{}' in a printf format (%f, %e and %g are provided)", conv as char),
                     );
                     return None;
                 }
                 other => {
-                    self.unsupported(
-                        fe.span,
-                        &format!("the conversion '%{}' in a printf format", other as char)
-                    );
+                    self.unsupported(fe.span, &format!("the conversion '%{}' in a printf format", other as char));
                     return None;
                 }
             }
@@ -5097,15 +4047,8 @@ impl Lower<'_> {
         // pieces of the output: a call in it may print (and move the sink), and the output or `putch` may change what it reads.
         self.freeze_args(&mut vals);
         let mut vals = vals.into_iter();
-        let chp = CTy::Ptr(
-            Box::new(CTy::plain_char(!self.opts.unsigned_char)),
-            Quals::default(),
-        );
-        let begin = if to_buf {
-            vals.next()?
-        } else {
-            self.cv(chp.clone(), 0)
-        };
+        let chp = CTy::Ptr(Box::new(CTy::plain_char(!self.opts.unsigned_char)), Quals::default());
+        let begin = if to_buf { vals.next()? } else { self.cv(chp.clone(), 0) };
         if bounded {
             let size = vals.next()?;
             self.pf_call("__pf_begin_n", vec![begin, size], span)?;
@@ -5124,31 +4067,30 @@ impl Lower<'_> {
                     }
                 }
                 Piece::Lit(bytes) => {
-                    let e = Expr {
-                        k: ExprK::Str(bytes),
-                        span: fe.span,
-                    };
+                    let e = Expr { k: ExprK::Str(bytes), span: fe.span };
                     let s = self.rv(&e)?;
                     self.pf_call("__pf_lit", vec![s], span)?;
                 }
-                Piece::Conv {
-                    flags,
-                    width,
-                    prec,
-                    long,
-                    ll,
-                    hs,
-                    conv,
-                    stars,
-                    span: cs,
-                } => {
+                Piece::Conv { flags, width, prec, long, ll, hs, conv, stars, span: cs } => {
                     let hh = hs == 2;
                     let width_arg = if stars.0 { Some(vals.next()?) } else { None };
                     let prec_arg = if stars.1 { Some(vals.next()?) } else { None };
                     let v = vals.next()?;
                     if matches!(conv, b'd' | b'i' | b'u' | b'o' | b'x' | b'X') {
-                        let takes = if ll { 64 } else if long { 32 } else { 16 };
-                        let length = if ll { "ll" } else if long { "l" } else { ["", "h", "hh"][usize::from(hs)] };
+                        let takes = if ll {
+                            64
+                        } else if long {
+                            32
+                        } else {
+                            16
+                        };
+                        let length = if ll {
+                            "ll"
+                        } else if long {
+                            "l"
+                        } else {
+                            ["", "h", "hh"][usize::from(hs)]
+                        };
                         // `%hh` takes an `int`, as every conversion narrower does, and prints its low 8 bits
                         let printed = if hh { 8 } else { takes };
                         let c = conv as char;
@@ -5204,18 +4146,30 @@ impl Lower<'_> {
                             }
                             b'd' | b'i' => {
                                 self.printf_decimal[usize::from(long)] = true;
-                                let (t, h) = if long { (CTy::Int(32, true, Kind::Std), "__pf_pld") } else { (CTy::Int(16, true, Kind::Std), "__pf_pd") };
+                                let (t, h) = if long {
+                                    (CTy::Int(32, true, Kind::Std), "__pf_pld")
+                                } else {
+                                    (CTy::Int(16, true, Kind::Std), "__pf_pd")
+                                };
                                 let v = self.convert(v, &t, cs, false)?;
                                 self.pf_call(h, vec![v], span)?;
                             }
                             b'u' => {
                                 self.printf_decimal[usize::from(long)] = true;
-                                let (t, h) = if long { (CTy::Int(32, false, Kind::Std), "__pf_pul") } else { (CTy::Int(16, false, Kind::Std), "__pf_pu") };
+                                let (t, h) = if long {
+                                    (CTy::Int(32, false, Kind::Std), "__pf_pul")
+                                } else {
+                                    (CTy::Int(16, false, Kind::Std), "__pf_pu")
+                                };
                                 let v = self.convert(v, &t, cs, false)?;
                                 self.pf_call(h, vec![v, min], span)?;
                             }
                             _ => {
-                                let (t, h) = if long { (CTy::Int(32, false, Kind::Std), "__pf_pxl") } else { (CTy::Int(16, false, Kind::Std), "__pf_px") };
+                                let (t, h) = if long {
+                                    (CTy::Int(32, false, Kind::Std), "__pf_pxl")
+                                } else {
+                                    (CTy::Int(16, false, Kind::Std), "__pf_px")
+                                };
                                 let v = self.convert(v, &t, cs, false)?;
                                 let a = k8(self, if conv == b'X' { b'A' - 10 } else { b'a' - 10 });
                                 self.pf_call(h, vec![v, a, min], span)?;
@@ -5259,11 +4213,7 @@ impl Lower<'_> {
                                 b'o' => 8,
                                 _ => 16,
                             };
-                            let (neg, b, up) = (
-                                k8(self, 0),
-                                k8(self, base),
-                                k8(self, u8::from(conv == b'X')),
-                            );
+                            let (neg, b, up) = (k8(self, 0), k8(self, base), k8(self, u8::from(conv == b'X')));
                             let (neg, b, up) = (self.full(&neg), self.full(&b), self.full(&up));
                             self.fcall("__pf_u64", vec![a, neg, b, up, w, f], CTy::Void, span)?;
                         }
@@ -5279,10 +4229,7 @@ impl Lower<'_> {
                                 );
                                 return None;
                             }
-                            let bits = Val {
-                                ty: CTy::Int(32, false, Kind::Std),
-                                ..v
-                            };
+                            let bits = Val { ty: CTy::Int(32, false, Kind::Std), ..v };
                             if conv == b'f' {
                                 self.pf_call("__pf_f", vec![bits, precision, w, f], span)?;
                             } else {
@@ -5319,11 +4266,7 @@ impl Lower<'_> {
                                 _ => 16,
                             };
                             let v = self.convert(v, &t, cs, false)?;
-                            let (neg, b, up) = (
-                                k8(self, 0),
-                                k8(self, base),
-                                k8(self, u8::from(conv == b'X')),
-                            );
+                            let (neg, b, up) = (k8(self, 0), k8(self, base), k8(self, u8::from(conv == b'X')));
                             self.pf_call(h, vec![v, neg, b, up, w, f], span)?;
                         }
                         b'c' => {
@@ -5343,12 +4286,7 @@ impl Lower<'_> {
         }
         let end = self.pf_call(if bounded { "__pf_end_n" } else { "__pf_end" }, vec![], span)?;
         match end {
-            Some(ex) if value => Some(Val {
-                ty: INT,
-                ex,
-                k: None,
-                boolean: false,
-            }),
+            Some(ex) if value => Some(Val { ty: INT, ex, k: None, boolean: false }),
             Some(ex) => {
                 self.discard(ex, span, true);
                 Some(self.void_val())
@@ -5387,19 +4325,11 @@ impl Lower<'_> {
     fn call_indirect(&mut self, f: &Expr, args: &[Expr], span: Span, value: bool) -> Option<Val> {
         let fv = self.rv(f)?;
         let CTy::Ptr(pointee, _) = &fv.ty else {
-            self.err(
-                "E-TYPE",
-                f.span,
-                format!("'{}' is not a function or a function pointer", fv.ty.name()),
-            );
+            self.err("E-TYPE", f.span, format!("'{}' is not a function or a function pointer", fv.ty.name()));
             return None;
         };
         let CTy::Func(fty) = &**pointee else {
-            self.err(
-                "E-TYPE",
-                f.span,
-                format!("'{}' is not a function or a function pointer", fv.ty.name()),
-            );
+            self.err("E-TYPE", f.span, format!("'{}' is not a function or a function pointer", fv.ty.name()));
             return None;
         };
         let fty = fty.clone();
@@ -5408,18 +4338,12 @@ impl Lower<'_> {
             return None;
         }
         if fty.ret_or_param_is_agg() {
-            self.unsupported(
-                span,
-                "a call through a pointer to a function that takes or returns a structure"
-            );
+            self.unsupported(span, "a call through a pointer to a function that takes or returns a structure");
             return None;
         }
         if fty.unspecified && !args.is_empty() {
-            let d = self.diags.error_with(
-                "E-ARGS",
-                span,
-                "the function pointer is declared with `()`, so its parameters are not known here",
-            );
+            let d =
+                self.diags.error_with("E-ARGS", span, "the function pointer is declared with `()`, so its parameters are not known here");
             d.help("give the pointer's type a prototype");
             self.fail();
             return None;
@@ -5447,28 +4371,12 @@ impl Lower<'_> {
         let _ = refs;
         let argrefs: Vec<&Expr> = args.iter().collect();
         let vals = self.ordered(&argrefs)?;
-        let mut out = vec![(
-            Place {
-                base: Base::Var(params[0]),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: Ty::Int(8, false),
-            },
-            fv.ex.clone(),
-        )];
+        let mut out =
+            vec![(Place { base: Base::Var(params[0]), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }, fv.ex.clone())];
         for (i, v) in vals.into_iter().enumerate() {
             let pt = fty.params[i].clone();
             let v = self.assign_conv(v, &pt, args[i].span)?;
-            let place = Place {
-                base: Base::Var(params[i + 1]),
-                off: 0,
-                bit: None,
-                idx: None,
-                dbit: None,
-                ty: pt.ir(),
-            };
+            let place = Place { base: Base::Var(params[i + 1]), off: 0, bit: None, idx: None, dbit: None, ty: pt.ir() };
             out.push((place, self.full(&v)));
         }
         self.span = span;
@@ -5478,12 +4386,7 @@ impl Lower<'_> {
         }
         let rt = fty.ret.clone();
         let ex = Ex::new(ExK::Call(did, out), rt.width(), rt.signed());
-        Some(Val {
-            ty: rt,
-            ex,
-            k: None,
-            boolean: false,
-        })
+        Some(Val { ty: rt, ex, k: None, boolean: false })
     }
 
     // ---- expression statements ------------------------------------------------------------------
@@ -5515,9 +4418,7 @@ impl Lower<'_> {
                 self.effect_of(b, warn);
             }
             // `(void)x;` (decided from the syntax so a bad type is reported once, by the general path below)
-            ExprK::Cast(t, x)
-                if matches!(t.spec.base, BaseTy::Void) && t.decl.derive.is_empty() =>
-            {
+            ExprK::Cast(t, x) if matches!(t.spec.base, BaseTy::Void) && t.decl.derive.is_empty() => {
                 // `(void)f();` says the result is thrown away on purpose, which `nodiscard` allows (6.7.13.4)
                 self.deliberate = matches!(x.k, ExprK::Call(..));
                 self.effect_of(x, false);
@@ -5569,20 +4470,12 @@ impl Lower<'_> {
         }
         if pure(&ex, &self.vars) {
             if warn {
-                self.diags
-                    .warn("W-UNUSED", span, "the value of this expression is not used");
+                self.diags.warn("W-UNUSED", span, "the value of this expression is not used");
             }
             return;
         }
         let t = self.temp(ex.w, ex.signed);
-        let place = Place {
-            base: Base::Var(t),
-            off: 0,
-            bit: None,
-            idx: None,
-            dbit: None,
-            ty: Ty::Int(ex.w, ex.signed),
-        };
+        let place = Place { base: Base::Var(t), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(ex.w, ex.signed) };
         self.span = span;
         self.emit(St::Assign(place, ex));
     }

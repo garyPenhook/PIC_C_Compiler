@@ -77,12 +77,7 @@ fn expected(a: u64, b: u64, n: u32) -> [u64; OPS] {
 }
 
 fn program(a: &[u64], b: &[u64], n: &[u32]) -> String {
-    let hex = |v: &[u64]| {
-        v.iter()
-            .map(|v| format!("0x{v:X}ULL"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    let hex = |v: &[u64]| v.iter().map(|v| format!("0x{v:X}ULL")).collect::<Vec<_>>().join(", ");
     format!(
         "// results: r:{}/8\n\
 volatile unsigned long long a[{N}] = {{ {} }};\n\
@@ -135,14 +130,8 @@ fn long_long_matches_the_host() {
     if !common::require_sim("llfuzz") {
         return;
     }
-    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(3);
-    let seed0: u64 = std::env::var("CPIC_FUZZ_SEED")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
+    let rounds: u64 = std::env::var("CPIC_FUZZ_ROUNDS").ok().and_then(|v| v.parse().ok()).unwrap_or(3);
+    let seed0: u64 = std::env::var("CPIC_FUZZ_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
     for round in 0..rounds {
         let seed = seed0 + round;
         let mut s = seed;
@@ -161,8 +150,7 @@ fn long_long_matches_the_host() {
         let path = dir.join("f.c");
         std::fs::write(&path, &src).unwrap();
         let spec = common::spec_of(&src);
-        let got = common::run_cpic(&path, &spec, &format!("llfuzz{seed}"))
-            .unwrap_or_else(|e| panic!("seed {seed}: cpic failed:\n{e}"));
+        let got = common::run_cpic(&path, &spec, &format!("llfuzz{seed}")).unwrap_or_else(|e| panic!("seed {seed}: cpic failed:\n{e}"));
         let mut bad = Vec::new();
         for k in 0..N {
             let want = expected(a[k], b[k], n[k]);

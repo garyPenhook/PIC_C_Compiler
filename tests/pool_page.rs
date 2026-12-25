@@ -53,10 +53,14 @@ fn the_tables_never_cross_a_page() {
         assert_eq!(at.len(), 3, "filler {filler}: {at:?}");
         let lo = *at.iter().min().unwrap();
         // the three strings with their Null, each to a whole word
-        let total: u32 = ["alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa", "lambda-mu-nu-xi-omicron-pi-rho-sigma-tau-upsilon-phi-chi", "psi-omega"]
-            .iter()
-            .map(|t| (t.len() as u32 + 2) & !1)
-            .sum();
+        let total: u32 = [
+            "alpha-beta-gamma-delta-epsilon-zeta-eta-theta-iota-kappa",
+            "lambda-mu-nu-xi-omicron-pi-rho-sigma-tau-upsilon-phi-chi",
+            "psi-omega",
+        ]
+        .iter()
+        .map(|t| (t.len() as u32 + 2) & !1)
+        .sum();
         assert_eq!(lo >> 8, (lo + total - 1) >> 8, "filler {filler}: tables at {at:x?} ({total} bytes) cross a page");
         if lo & 0xFF == 0 {
             padded += 1;

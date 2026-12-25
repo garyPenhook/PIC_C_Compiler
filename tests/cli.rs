@@ -6,27 +6,14 @@ mod common;
 use common::{root, scratch};
 
 fn cpic(args: &[&str]) -> (bool, String) {
-    let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
-        .args(args)
-        .output()
-        .expect("run cpic");
-    (
-        r.status.success(),
-        String::from_utf8_lossy(&r.stderr).into_owned(),
-    )
+    let r = Command::new(env!("CARGO_BIN_EXE_cpic")).args(args).output().expect("run cpic");
+    (r.status.success(), String::from_utf8_lossy(&r.stderr).into_owned())
 }
 
 #[test]
 fn empty_main_writes_assembly() {
     let out = scratch("asm").join("empty.hex");
-    let (ok, err) = cpic(&[
-        root().join("examples/empty.c").to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-S",
-        "-o",
-        out.to_str().unwrap(),
-    ]);
+    let (ok, err) = cpic(&[root().join("examples/empty.c").to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
     assert!(ok, "{err}");
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
     assert!(asm.contains("bra __halt"), "{asm}");
@@ -35,27 +22,12 @@ fn empty_main_writes_assembly() {
 #[test]
 fn unsupported_c_is_rejected_not_ignored() {
     let out = scratch("rej").join("x.hex");
-    let (ok, err) = cpic(&[
-        root().join("tests/c/reject_alignas.c").to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-S",
-        "-o",
-        out.to_str().unwrap(),
-    ]);
+    let (ok, err) =
+        cpic(&[root().join("tests/c/reject_alignas.c").to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
     assert!(!ok);
-    assert!(
-        err.contains("error[E-UNSUPPORTED]") && err.contains("_Alignas(4)"),
-        "{err}"
-    );
-    assert!(
-        err.contains("reject_alignas.c:1:"),
-        "the message names the file and line: {err}"
-    );
-    assert!(
-        !out.with_extension("S").exists(),
-        "nothing is written after an error"
-    );
+    assert!(err.contains("error[E-UNSUPPORTED]") && err.contains("_Alignas(4)"), "{err}");
+    assert!(err.contains("reject_alignas.c:1:"), "the message names the file and line: {err}");
+    assert!(!out.with_extension("S").exists(), "nothing is written after an error");
 }
 
 #[test]
@@ -64,14 +36,7 @@ fn a_program_with_globals_and_calls_writes_assembly() {
     let src = dir.join("g.c");
     std::fs::write(&src, "volatile int x; int twice(int v) { return v + v; } int main(void) { x = twice(21); return 0; }").unwrap();
     let out = dir.join("g.hex");
-    let (ok, err) = cpic(&[
-        src.to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-S",
-        "-o",
-        out.to_str().unwrap(),
-    ]);
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
     assert!(ok, "{err}");
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
     assert!(asm.contains("C_x equ"), "{asm}");
@@ -85,26 +50,9 @@ fn include_paths_defines_and_the_standard_are_options() {
     let src = dir.join("o.c");
     std::fs::write(&src, "#include \"size.h\"\n_Static_assert(SIZE * SCALE == 12, \"-I and -D\");\n_Static_assert(__STDC_VERSION__ == 199901L, \"-std\");\nint main(void) { return 0; }\n").unwrap();
     let out = dir.join("o.hex");
-    let args = [
-        src.to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-S",
-        "-o",
-        out.to_str().unwrap(),
-    ];
+    let args = [src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()];
     let inc = format!("-I{}", dir.join("inc").display());
-    let (ok, err) = cpic(&[
-        args[0],
-        args[1],
-        args[2],
-        args[3],
-        args[4],
-        args[5],
-        &inc,
-        "-DSCALE=3",
-        "-std=c99",
-    ]);
+    let (ok, err) = cpic(&[args[0], args[1], args[2], args[3], args[4], args[5], &inc, "-DSCALE=3", "-std=c99"]);
     assert!(ok, "{err}");
     // without them the same file is rejected
     let (ok, err) = cpic(&args);
@@ -145,7 +93,10 @@ fn each_family_defines_its_own_macros() {
     ] {
         let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", part, "-S", "-o", out.to_str().unwrap()]);
         if extended {
-            assert!(!ok && err.contains("#error extended") && !err.contains("E-PP-ERROR]: #error _") && err.contains("1 error"), "{part}: {err}");
+            assert!(
+                !ok && err.contains("#error extended") && !err.contains("E-PP-ERROR]: #error _") && err.contains("1 error"),
+                "{part}: {err}"
+            );
         } else {
             assert!(ok, "{part}: {err}");
         }
@@ -186,14 +137,7 @@ fn a_syntax_error_is_reported_at_its_place() {
     let dir = scratch("syntax");
     let src = dir.join("s.c");
     std::fs::write(&src, "int main(void)\n{\n    int x = ;\n    return x;\n}\n").unwrap();
-    let (ok, err) = cpic(&[
-        src.to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-S",
-        "-o",
-        dir.join("s.hex").to_str().unwrap(),
-    ]);
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", dir.join("s.hex").to_str().unwrap()]);
     assert!(!ok);
     assert!(err.contains("s.c:3:13: error[E-SYNTAX]"), "{err}");
     assert!(err.contains("1 error;"), "{err}");
@@ -214,11 +158,7 @@ fn the_ir_can_be_printed() {
 
 #[test]
 fn unknown_options_are_refused() {
-    assert!(
-        cpic(&["--frobnicate", "--device", "18F27Q10"])
-            .1
-            .contains("unknown option")
-    );
+    assert!(cpic(&["--frobnicate", "--device", "18F27Q10"]).1.contains("unknown option"));
 }
 
 #[test]
@@ -227,9 +167,7 @@ fn several_source_files_make_one_program() {
     let (a, b) = (dir.join("a.c"), dir.join("b.c"));
     std::fs::write(&a, "int twice(int); volatile int x; int main(void) { x = twice(x); return 0; }").unwrap();
     std::fs::write(&b, "int twice(int v) { return v + v; }").unwrap();
-    let args = |out: &str| {
-        [a.to_str().unwrap(), b.to_str().unwrap(), "--device", "18F27Q10", "-S", out].map(String::from)
-    };
+    let args = |out: &str| [a.to_str().unwrap(), b.to_str().unwrap(), "--device", "18F27Q10", "-S", out].map(String::from);
     let (ok, err) = cpic(&args("--report").iter().map(String::as_str).collect::<Vec<_>>());
     assert!(ok, "{err}");
     // without `-o` the output is named after the first file
@@ -241,7 +179,8 @@ fn several_source_files_make_one_program() {
 #[test]
 fn the_dspic33_is_accepted() {
     let out = scratch("core").join("y.hex");
-    let (ok, err) = cpic(&[root().join("examples/empty.c").to_str().unwrap(), "--device", "DSPIC33CK64MC105", "-S", "-o", out.to_str().unwrap()]);
+    let (ok, err) =
+        cpic(&[root().join("examples/empty.c").to_str().unwrap(), "--device", "DSPIC33CK64MC105", "-S", "-o", out.to_str().unwrap()]);
     assert!(ok, "{err}");
     assert!(out.with_extension("S").exists());
 }
@@ -249,11 +188,7 @@ fn the_dspic33_is_accepted() {
 #[test]
 fn missing_device_and_file_are_reported() {
     assert!(cpic(&["examples/empty.c"]).1.contains("no --device"));
-    assert!(
-        cpic(&["--device", "18F27Q10"])
-            .1
-            .contains("no source file")
-    );
+    assert!(cpic(&["--device", "18F27Q10"]).1.contains("no source file"));
 }
 
 #[test]
@@ -261,22 +196,9 @@ fn a_very_long_expression_builds_and_a_longer_one_is_refused() {
     let dir = scratch("chain");
     let build = |terms: usize, name: &str| {
         let src = dir.join(format!("{name}.c"));
-        std::fs::write(
-            &src,
-            format!(
-                "volatile int r; int main(void) {{ int c = r; r = c{}; return 0; }}\n",
-                " + c".repeat(terms)
-            ),
-        )
-        .unwrap();
-        cpic(&[
-            src.to_str().unwrap(),
-            "--device",
-            "18F27Q10",
-            "-S",
-            "-o",
-            dir.join(format!("{name}.hex")).to_str().unwrap(),
-        ])
+        std::fs::write(&src, format!("volatile int r; int main(void) {{ int c = r; r = c{}; return 0; }}\n", " + c".repeat(terms)))
+            .unwrap();
+        cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", dir.join(format!("{name}.hex")).to_str().unwrap()])
     };
     let (ok, err) = build(1500, "ok");
     assert!(ok, "{err}");
@@ -292,24 +214,10 @@ fn stack_size_sets_the_software_stack() {
     let src = root().join("tests/c/recursion.c");
     let asm = |name: &str, extra: &[&str]| {
         let out = dir.join(format!("{name}.hex"));
-        let mut args = vec![
-            src.to_str().unwrap(),
-            "--device",
-            "18F27Q10",
-            "-S",
-            "--report",
-            "-o",
-            out.to_str().unwrap(),
-        ];
+        let mut args = vec![src.to_str().unwrap(), "--device", "18F27Q10", "-S", "--report", "-o", out.to_str().unwrap()];
         args.extend_from_slice(extra);
-        let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
-            .args(&args)
-            .output()
-            .expect("run cpic");
-        (
-            r.status.success(),
-            String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr),
-        )
+        let r = Command::new(env!("CARGO_BIN_EXE_cpic")).args(&args).output().expect("run cpic");
+        (r.status.success(), String::from_utf8_lossy(&r.stdout).into_owned() + &String::from_utf8_lossy(&r.stderr))
     };
     let swstk = |report: &str| {
         report
@@ -321,20 +229,14 @@ fn stack_size_sets_the_software_stack() {
     let (ok, text) = asm("free", &[]);
     assert!(ok, "{text}");
     let free = swstk(&text).expect("the report lists __SWSTK");
-    assert!(
-        free > 1000,
-        "the stack takes the free RAM of the 27Q10: {text}"
-    );
+    assert!(free > 1000, "the stack takes the free RAM of the 27Q10: {text}");
     let (ok, text) = asm("fixed", &["--stack-size", "300"]);
     assert!(ok, "{text}");
     assert_eq!(swstk(&text), Some(300), "{text}");
     let (ok, text) = asm("small", &["--stack-size", "4"]);
     assert!(!ok && text.contains("has no room for one level"), "{text}");
     let (ok, text) = asm("bad", &["--stack-size", "lots"]);
-    assert!(
-        !ok && text.contains("--stack-size needs a positive number"),
-        "{text}"
-    );
+    assert!(!ok && text.contains("--stack-size needs a positive number"), "{text}");
 }
 
 /// A function that an interrupt routine and the main line both run is written once for each (tests/c/isr_shared.c runs them);
@@ -348,21 +250,29 @@ fn a_function_used_by_an_interrupt_routine_and_the_main_line_is_copied() {
         std::fs::write(&src, text).unwrap();
         cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-O0", "-o", out.to_str().unwrap()])
     };
-    let (ok, err) = build("volatile unsigned char t;\nstatic void bump(void) { t++; }\nvoid __interrupt() isr(void) { bump(); }\nint main(void) { for (;;) bump(); }\n");
+    let (ok, err) = build(
+        "volatile unsigned char t;\nstatic void bump(void) { t++; }\nvoid __interrupt() isr(void) { bump(); }\nint main(void) { for (;;) bump(); }\n",
+    );
     assert!(ok, "{err}");
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
     assert!(asm.contains("C_bump_I0:") && asm.contains("C_bump:"), "{asm}");
 
     // `sprintf` on both sides gets its own formatting state as well as its own routines
-    let (ok, err) = build("#include <stdio.h>\nchar a[8], b[8];\nvolatile int v = 5;\nvoid __interrupt() isr(void) { sprintf(a, \"%d\", v); }\nint main(void) { sprintf(b, \"%d\", v); for (;;) ; }\n");
+    let (ok, err) = build(
+        "#include <stdio.h>\nchar a[8], b[8];\nvolatile int v = 5;\nvoid __interrupt() isr(void) { sprintf(a, \"%d\", v); }\nint main(void) { sprintf(b, \"%d\", v); for (;;) ; }\n",
+    );
     assert!(ok, "{err}");
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
     assert!(asm.contains("C___pf_sink_I0 equ"), "{asm}");
 
     // a colon that is not after a label
-    let (ok, err) = build("static void sep(void) { asm(\"movlw ':'\"); }\nvoid __interrupt() isr(void) { sep(); }\nint main(void) { for (;;) sep(); }\n");
+    let (ok, err) = build(
+        "static void sep(void) { asm(\"movlw ':'\"); }\nvoid __interrupt() isr(void) { sep(); }\nint main(void) { for (;;) sep(); }\n",
+    );
     assert!(ok, "{err}");
-    let (ok, err) = build("static void spin(void) { asm(\"here: nop\"); }\nvoid __interrupt() isr(void) { spin(); }\nint main(void) { for (;;) spin(); }\n");
+    let (ok, err) = build(
+        "static void spin(void) { asm(\"here: nop\"); }\nvoid __interrupt() isr(void) { spin(); }\nint main(void) { for (;;) spin(); }\n",
+    );
     assert!(!ok && err.contains("E-UNSUPPORTED") && err.contains("cannot be written twice"), "{err}");
 }
 
@@ -370,19 +280,9 @@ fn a_function_used_by_an_interrupt_routine_and_the_main_line_is_copied() {
 fn id_locations_reach_the_hex_file() {
     let d = scratch("idloc");
     let src = d.join("x.c");
-    std::fs::write(
-        &src,
-        "#pragma config IDLOC0 = 0x15, IDLOC1 = 0x1234\nint main(void) { return 0; }\n",
-    )
-    .unwrap();
+    std::fs::write(&src, "#pragma config IDLOC0 = 0x15, IDLOC1 = 0x1234\nint main(void) { return 0; }\n").unwrap();
     let hex = d.join("x.hex");
-    let (ok, err) = cpic(&[
-        src.to_str().unwrap(),
-        "--device",
-        "18F27Q10",
-        "-o",
-        hex.to_str().unwrap(),
-    ]);
+    let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-o", hex.to_str().unwrap()]);
     assert!(ok, "{err}");
     let text = std::fs::read_to_string(&hex).unwrap();
     // extended linear address 0x0020, then 15 00 34 12 at offset 0
@@ -431,7 +331,11 @@ fn source_date_epoch_fixes_the_date() {
     let a = dir.join("a.c");
     let b = dir.join("b.c");
     std::fs::write(&a, "int f(void);\nint main(void) { return f(); }\n").unwrap();
-    std::fs::write(&b, "const char when[] = __DATE__ \" \" __TIME__;\n_Static_assert(sizeof when == 21, \"\");\nint f(void) { return when[0]; }\n").unwrap();
+    std::fs::write(
+        &b,
+        "const char when[] = __DATE__ \" \" __TIME__;\n_Static_assert(sizeof when == 21, \"\");\nint f(void) { return when[0]; }\n",
+    )
+    .unwrap();
     let run = |epoch: &str| {
         let r = Command::new(env!("CARGO_BIN_EXE_cpic"))
             .args([a.to_str().unwrap(), b.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o"])
@@ -534,11 +438,7 @@ fn program_symbols_are_global() {
     let (ok, err) = cpic(&[src.to_str().unwrap(), "--device", "18F27Q10", "-S", "-o", out.to_str().unwrap()]);
     assert!(ok, "{err}");
     let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
-    let globals: Vec<&str> = asm
-        .lines()
-        .filter_map(|l| l.strip_prefix("GLOBAL "))
-        .flat_map(|l| l.split(", "))
-        .collect();
+    let globals: Vec<&str> = asm.lines().filter_map(|l| l.strip_prefix("GLOBAL ")).flat_map(|l| l.split(", ")).collect();
     for want in ["C_get", "C_tab", "C_i", "C_v", "__reset", "__halt"] {
         assert!(globals.contains(&want), "{want} is not global: {globals:?}");
     }
@@ -570,7 +470,11 @@ fn assembly_modules_are_checked() {
     for (name, text, want) in [
         ("p.c", "void go(int);\nint main(void) { go(1); return 0; }\n", "takes no parameters"),
         ("r.c", "char go(void);\nint main(void) { return go(); }\n", "takes no parameters"),
-        ("i.c", "void go(void);\nvoid __interrupt() isr(void) { go(); }\nint main(void) { return 0; }\n", "reached from an interrupt routine"),
+        (
+            "i.c",
+            "void go(void);\nvoid __interrupt() isr(void) { go(); }\nint main(void) { return 0; }\n",
+            "reached from an interrupt routine",
+        ),
         ("u.c", "void gone(void);\nint main(void) { gone(); return 0; }\n", "E-UNDEF"),
     ] {
         let c = file(name, text);
@@ -587,7 +491,8 @@ fn assembly_modules_are_checked() {
     assert!(!ok && err.contains("same name"), "{err}");
     assert!(std::fs::read_to_string(&clash).unwrap().starts_with("_go:"));
     // comments are no code: neither a C function nor a routine is named by one
-    let said = file("k.S", "/* do not call C_helper from here:\n   _gone: */\n#if 0\n    call C_helper\n#endif\n_go:\n    return // C_helper\n");
+    let said =
+        file("k.S", "/* do not call C_helper from here:\n   _gone: */\n#if 0\n    call C_helper\n#endif\n_go:\n    return // C_helper\n");
     let (ok, err) = run(&[&helper, &said]);
     assert!(ok, "{err}");
     // what a module includes is part of it
@@ -601,7 +506,8 @@ fn assembly_modules_are_checked() {
     let raw = file("raw.c", "void go(void);\nvoid __interrupt() isr(void) { asm(\"call _go\"); }\nint main(void) { return 0; }\n");
     let (ok, err) = run(&[&raw, &module]);
     assert!(!ok && err.contains("cannot be reached from an interrupt routine"), "{err}");
-    let through = file("via.c", "void go(void);\nvoid __interrupt() isr(void) { asm(\"call C_go\"); }\nint main(void) { go(); return 0; }\n");
+    let through =
+        file("via.c", "void go(void);\nvoid __interrupt() isr(void) { asm(\"call C_go\"); }\nint main(void) { go(); return 0; }\n");
     let (ok, err) = run(&[&through, &module]);
     assert!(!ok && err.contains("cannot be reached from an interrupt routine"), "{err}");
     let inc = file("defs.inc", "\n");
@@ -670,10 +576,7 @@ fn a_volatile_data_pointer_made_generic_is_read_once() {
     let d = scratch("volgeneric");
     let src = d.join("x.c");
     let out = d.join("x.hex");
-    for body in [
-        "const char *g = vp; r = g[0];",
-        "r = f(0, vp);",
-    ] {
+    for body in ["const char *g = vp; r = g[0];", "r = f(0, vp);"] {
         let text = format!(
             "#include <stdarg.h>\nchar buf[2];\nchar * volatile vp = buf;\nvolatile char r;\n\
              char f(int n, ...) {{ va_list a; const char *p; va_start(a, n); p = va_arg(a, const char *); va_end(a); return p[0]; }}\n\
@@ -686,8 +589,14 @@ fn a_volatile_data_pointer_made_generic_is_read_once() {
         // reads of the low byte: everything naming C_vp but its definition, its initialisation (movwf) and the symbol lines
         let reads = asm
             .lines()
-            .filter(|l| l.contains("C_vp") && !l.contains("C_vp+1") && !l.contains("equ") && !l.contains("GLOBAL")
-                && !l.starts_with(";") && !l.contains("movwf C_vp"))
+            .filter(|l| {
+                l.contains("C_vp")
+                    && !l.contains("C_vp+1")
+                    && !l.contains("equ")
+                    && !l.contains("GLOBAL")
+                    && !l.starts_with(";")
+                    && !l.contains("movwf C_vp")
+            })
             .count();
         assert_eq!(reads, 1, "{body}\n{asm}");
     }
@@ -739,15 +648,28 @@ fn xc8_extensions_across_parts_and_files() {
         assert!(!ok && err.contains(code), "{name}: {err}");
     }
     // a program's own `eeprom_read` beside <cpic.h>
-    let (ok, err) = one("own", "16F18076", "#include <cpic.h>\nunsigned char eeprom_read(unsigned char a){return a;}\nint main(void){return eeprom_read(1);}");
+    let (ok, err) = one(
+        "own",
+        "16F18076",
+        "#include <cpic.h>\nunsigned char eeprom_read(unsigned char a){return a;}\nint main(void){return eeprom_read(1);}",
+    );
     assert!(ok, "{err}");
     // two files, each with a `static` table of one name
     let table = |at: &str, rest: &str| format!("static const char t[] __at({at}) = \"a\";\n{rest}");
-    let (ok, err) = build("tables", "18F27Q10", &[("a.c", table("0x600", "char f(void){return t[0];}")), ("b.c", table("0x700", "char f(void); int main(void){return f() + t[0];}"))]);
+    let (ok, err) = build(
+        "tables",
+        "18F27Q10",
+        &[
+            ("a.c", table("0x600", "char f(void){return t[0];}")),
+            ("b.c", table("0x700", "char f(void); int main(void){return f() + t[0];}")),
+        ],
+    );
     assert!(ok, "{err}");
     // `powerup` with the fetch NOP, an interrupt and more than a page of code still fits below the vector
     let sums: String = (1..=90).map(|i| format!("a = b * {i} + c / {};\n", i + 1)).collect();
-    let big = format!("#include <xc.h>\n#define _XTAL_FREQ 32000000\nvolatile long a, b, c; volatile char n;\nvoid __interrupt() isr(void){{ n++; }}\nint main(void){{ __delay_us(1);\n{sums}return n; }}");
+    let big = format!(
+        "#include <xc.h>\n#define _XTAL_FREQ 32000000\nvolatile long a, b, c; volatile char n;\nvoid __interrupt() isr(void){{ n++; }}\nint main(void){{ __delay_us(1);\n{sums}return n; }}"
+    );
     let module = std::fs::read_to_string(root().join("tests/c16/xc8_powerup_boot.S")).unwrap();
     let (ok, err) = build("big", "16F13145", &[("a.c", big), ("boot.S", module)]);
     assert!(ok, "{err}");
@@ -758,13 +680,20 @@ fn xc8_extensions_across_parts_and_files() {
 fn lst_lists_source_over_instructions() {
     let d = scratch("lst");
     let source = d.join("l.c");
-    std::fs::write(&source, "const char t[] __at(0x800) = { 1, 2 };\nvolatile int n;\nint main(void) {\n    n = n + t[0];\n    return 0;\n}\n").unwrap();
+    std::fs::write(
+        &source,
+        "const char t[] __at(0x800) = { 1, 2 };\nvolatile int n;\nint main(void) {\n    n = n + t[0];\n    return 0;\n}\n",
+    )
+    .unwrap();
     for device in ["18F27Q10", "16F18076"] {
         let out = d.join(format!("{device}.hex"));
         let (ok, err) = cpic(&[source.to_str().unwrap(), "--device", device, "-S", "-o", out.to_str().unwrap()]);
         assert!(ok, "{err}");
         let lst = std::fs::read_to_string(out.with_extension("lst")).unwrap();
-        assert!(lst.contains("l.c:4  n = n + t[0];") && lst.contains("0000  __reset:") && lst.contains("0800      DB      0x01,0x02"), "{lst}");
+        assert!(
+            lst.contains("l.c:4  n = n + t[0];") && lst.contains("0000  __reset:") && lst.contains("0800      DB      0x01,0x02"),
+            "{lst}"
+        );
         let asm = std::fs::read_to_string(out.with_extension("S")).unwrap();
         assert!(!asm.contains("#line") && asm.contains(";SYM __halt "), "{asm}");
     }
@@ -814,7 +743,13 @@ fn data_nothing_reads_is_left_out() {
     .unwrap();
     let build = |name: &str, extra: &[&str]| {
         let asm = dir.join(name);
-        let out = Command::new(env!("CARGO_BIN_EXE_cpic")).arg(&source).args(["--device", "18F27Q10", "-S", "-o"]).arg(&asm).args(extra).output().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_cpic"))
+            .arg(&source)
+            .args(["--device", "18F27Q10", "-S", "-o"])
+            .arg(&asm)
+            .args(extra)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         std::fs::read_to_string(&asm).unwrap()
     };
@@ -849,7 +784,9 @@ fn data_nothing_reads_is_left_out() {
     .unwrap();
     let kept = build("k.S", &[]);
     for name in ["C_main__arg", "C_main__idx"] {
-        let stored = kept.lines().any(|l| l.contains("movwf") && l.contains(name) || l.contains("movff") && l.split(',').nth(1).is_some_and(|to| to.contains(name)));
+        let stored = kept.lines().any(|l| {
+            l.contains("movwf") && l.contains(name) || l.contains("movff") && l.split(',').nth(1).is_some_and(|to| to.contains(name))
+        });
         assert!(stored, "{name}: {kept}");
     }
     assert!(kept.contains("movff C_e,") && kept.contains("movff C_g__s,"), "{kept}");

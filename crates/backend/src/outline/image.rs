@@ -1,7 +1,7 @@
 //! The size of a PIC18 image without its text: `asm::assemble` with every item reduced to what its size and reach depend
 //! on, so that hundreds of arrangements of the same code can be measured. It must give the words `assemble` gives.
 
-use crate::asm::{words_of, Cc, Item, FIT_BLOCK};
+use crate::asm::{Cc, FIT_BLOCK, Item, words_of};
 use crate::fxhash::HashMap;
 
 /// A label's number in [`Names`].

@@ -240,13 +240,25 @@ fn size_of(it: &Item, f: Form) -> u32 {
         Item::Label(_) | Item::Comment(_) | Item::Fence | Item::Keep(_) => 0,
         Item::Ins(t) => words_of(t),
         Item::Raw(t) => words_of(t),
-        Item::Br(Cc::Always, _) => if f == Form::Short { 1 } else { 2 },
+        Item::Br(Cc::Always, _) => {
+            if f == Form::Short {
+                1
+            } else {
+                2
+            }
+        }
         Item::Br(_, _) => match f {
             Form::Short => 1,
             Form::Medium => 2,
             Form::Long => 3,
         },
-        Item::Call(_) => if f == Form::Short { 1 } else { 2 },
+        Item::Call(_) => {
+            if f == Form::Short {
+                1
+            } else {
+                2
+            }
+        }
         Item::SkipBr(..) => unreachable!("SkipBr is for the enhanced mid-range core"),
         Item::Data(b) => b.len().div_ceil(2) as u32,
         Item::Org(_) | Item::Fit(_) => 0,
@@ -425,7 +437,13 @@ fn size16(it: &Item, long: bool, multipage: bool) -> u32 {
             (false, _) | (true, false) => 2,
             (true, true) => 5,
         },
-        Item::Call(_) => if multipage { 2 } else { 1 },
+        Item::Call(_) => {
+            if multipage {
+                2
+            } else {
+                1
+            }
+        }
         Item::Data(b) => b.len() as u32,
     }
 }
@@ -435,18 +453,30 @@ fn size16(it: &Item, long: bool, multipage: bool) -> u32 {
 /// that typed source and raw instructions cannot change or observe PCLATH (including aliases,
 /// pointers and macros). Raw directives with unknown size must also be excluded by the caller.
 pub(crate) fn code_in_first_page16(items: &[Item], start: u32, assembled: &Assembled) -> bool {
-    if start != 0 { return false; }
+    if start != 0 {
+        return false;
+    }
     let mut pc = start;
     for it in items {
         match it {
-            Item::Org(at) => { pc = *at; continue; }
-            Item::Data(bytes) => { pc += bytes.len() as u32; continue; }
+            Item::Org(at) => {
+                pc = *at;
+                continue;
+            }
+            Item::Data(bytes) => {
+                pc += bytes.len() as u32;
+                continue;
+            }
             Item::Label(_) | Item::Comment(_) | Item::Fence | Item::Keep(_) | Item::Fit(_) => continue,
             _ => {}
         }
         let n = size16(it, false, false);
-        if n == 0 { continue; }
-        if pc + n > 2048 { return false; }
+        if n == 0 {
+            continue;
+        }
+        if pc + n > 2048 {
+            return false;
+        }
         let target = match it {
             Item::Call(t) | Item::Br(_, t) | Item::SkipBr(_, t) => Some(t.as_str()),
             Item::Ins(t) | Item::Raw(t) => {
@@ -454,14 +484,19 @@ pub(crate) fn code_in_first_page16(items: &[Item], start: u32, assembled: &Assem
                 let mut words = text.split_whitespace();
                 let op = words.next().unwrap_or("").to_ascii_lowercase();
                 if matches!(op.as_str(), "callw" | "movlp" | "fcall" | "ljmp")
-                    || text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w.eq_ignore_ascii_case("PCL") || w.eq_ignore_ascii_case("PCLATH") || w.eq_ignore_ascii_case("PCLATH_SHAD")) {
+                    || text
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .any(|w| w.eq_ignore_ascii_case("PCL") || w.eq_ignore_ascii_case("PCLATH") || w.eq_ignore_ascii_case("PCLATH_SHAD"))
+                {
                     return false;
                 }
                 if matches!(op.as_str(), "call" | "goto" | "bra") { words.next() } else { None }
             }
             _ => None,
         };
-        if target.is_some_and(|t| assembled.labels.get(t).is_none_or(|&a| a >= 2048)) { return false; }
+        if target.is_some_and(|t| assembled.labels.get(t).is_none_or(|&a| a >= 2048)) {
+            return false;
+        }
         pc += n;
     }
     // This proof is for the unpaged layout, where short and long branches have equal size.
@@ -491,7 +526,9 @@ fn assemble16_inner(items: &[Item], start: u32, multipage: bool, tracking: bool)
     let mut labels: HashMap<String, u32> = HashMap::default();
     loop {
         rounds += 1;
-        if tracking && rounds > 256 { return assemble16_inner(items, start, multipage, false); }
+        if tracking && rounds > 256 {
+            return assemble16_inner(items, start, multipage, false);
+        }
         labels.clear();
         let mut pc = start;
         let mut at = vec![0u32; items.len()];
@@ -543,7 +580,10 @@ fn assemble16_inner(items: &[Item], start: u32, multipage: bool, tracking: bool)
             if rounds > 16 {
                 next.iter_mut().zip(&pages).for_each(|(n, p)| *n |= *p);
             }
-            if next != pages { pages = next; continue; }
+            if next != pages {
+                pages = next;
+                continue;
+            }
         }
         let words = pc - start;
         let mut lines = Vec::new();
@@ -641,9 +681,16 @@ mod tests {
 
     #[test]
     fn pic16_data_in_later_pages_does_not_make_executable_code_multipage() {
-        let items = vec![Item::Call("FUNC".into()), Item::Br(Cc::Always, "HALT".into()),
-            Item::Label("FUNC".into()), Item::Ins("return".into()), Item::Label("HALT".into()), Item::Br(Cc::Always, "HALT".into()),
-            Item::Label("TABLE".into()), Item::Data(vec![42; 3000])];
+        let items = vec![
+            Item::Call("FUNC".into()),
+            Item::Br(Cc::Always, "HALT".into()),
+            Item::Label("FUNC".into()),
+            Item::Ins("return".into()),
+            Item::Label("HALT".into()),
+            Item::Br(Cc::Always, "HALT".into()),
+            Item::Label("TABLE".into()),
+            Item::Data(vec![42; 3000]),
+        ];
         let a = assemble16(&items, 0, false);
         assert!(a.words > 2048 && code_in_first_page16(&items, 0, &a));
         assert_eq!(a.words, 3004);

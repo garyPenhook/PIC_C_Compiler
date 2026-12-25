@@ -113,7 +113,15 @@ mod tests {
     use crate::types::Ty;
 
     fn var(v: usize) -> Ex {
-        Ex::new(ExK::Conv(Box::new(Ex::new(ExK::Load(Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }), 8, false))), 16, false)
+        Ex::new(
+            ExK::Conv(Box::new(Ex::new(
+                ExK::Load(Place { base: Base::Var(v), off: 0, bit: None, idx: None, dbit: None, ty: Ty::Int(8, false) }),
+                8,
+                false,
+            ))),
+            16,
+            false,
+        )
     }
 
     fn times(k: u32) -> Ex {
@@ -131,7 +139,14 @@ mod tests {
             bytes[7 * k + 5] = 0x80;
             bytes[7 * k + 6] = 9;
         }
-        vec![FlashObj { asm: "T".into(), bytes, alias: None, relocs: vec![(0, 1, 0), (7, 1, 4), (14, 1, 8)], held: vec![3, 10, 17], packed: true }]
+        vec![FlashObj {
+            asm: "T".into(),
+            bytes,
+            alias: None,
+            relocs: vec![(0, 1, 0), (7, 1, 4), (14, 1, 8)],
+            held: vec![3, 10, 17],
+            packed: true,
+        }]
     }
 
     #[test]

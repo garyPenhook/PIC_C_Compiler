@@ -43,7 +43,13 @@ pub(crate) struct Links {
 impl Links {
     /// The variables the files share: those with external linkage.
     pub(crate) fn external_vars(&self) -> std::collections::HashSet<VarId> {
-        self.external.values().filter_map(|l| match l { Linked::Obj(Obj { loc: Loc::Var(v), .. }, _) => Some(*v), _ => None }).collect()
+        self.external
+            .values()
+            .filter_map(|l| match l {
+                Linked::Obj(Obj { loc: Loc::Var(v), .. }, _) => Some(*v),
+                _ => None,
+            })
+            .collect()
     }
 
     fn table(&mut self, l: Linkage) -> Option<&mut HashMap<String, Linked>> {
@@ -70,11 +76,7 @@ impl Links {
 
 /// The type of `f` as an `()` declaration shows it.
 fn no_prototype(f: &Rc<FnTy>) -> Rc<FnTy> {
-    Rc::new(FnTy {
-        unspecified: true,
-        params: vec![],
-        ..(**f).clone()
-    })
+    Rc::new(FnTy { unspecified: true, params: vec![], ..(**f).clone() })
 }
 
 /// One declaration of a name: its type, its qualifiers and where it is.
@@ -143,13 +145,7 @@ impl Lower<'_> {
 
     /// Before a function is declared: when this file has not declared it yet and another has, brings it into the file scope
     /// with the type spelled here. `false` when the two declarations do not agree (reported).
-    pub(crate) fn import_func(
-        &mut self,
-        name: &str,
-        fty: &Rc<FnTy>,
-        span: Span,
-        link: Linkage,
-    ) -> bool {
+    pub(crate) fn import_func(&mut self, name: &str, fty: &Rc<FnTy>, span: Span, link: Linkage) -> bool {
         if self.scopes[0].contains_key(name) {
             // C99 6.2.2p7: internal and external linkage for one name in one file
             if link == Linkage::Internal
@@ -157,11 +153,7 @@ impl Lower<'_> {
                 && let Some(Sym::Func(id)) = self.scopes[0].get(name)
                 && matches!(self.links.get(Linkage::External, name), Some(Linked::Func(x)) if x == *id)
             {
-                self.err(
-                    "E-REDECL",
-                    span,
-                    format!("'{name}' is declared 'static' after a declaration without it"),
-                );
+                self.err("E-REDECL", span, format!("'{name}' is declared 'static' after a declaration without it"));
                 return false;
             }
             return true;
@@ -178,11 +170,7 @@ impl Lower<'_> {
                 let whole = proto.clone().unwrap_or_else(|| f.ty.clone());
                 if !compatible(&CTy::Func(whole), &CTy::Func(fty.clone())) {
                     let prev = f.span;
-                    let d = self.diags.error_with(
-                        "E-REDECL",
-                        span,
-                        format!("conflicting types for function '{name}'"),
-                    );
+                    let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for function '{name}'"));
                     d.note(prev, "previous declaration is here");
                     self.fail();
                     return false;
@@ -200,11 +188,7 @@ impl Lower<'_> {
     }
 
     fn clash(&mut self, name: &str, span: Span, prev: Span) {
-        let d = self.diags.error_with(
-            "E-REDECL",
-            span,
-            format!("'{name}' redeclared as a different kind of symbol"),
-        );
+        let d = self.diags.error_with("E-REDECL", span, format!("'{name}' redeclared as a different kind of symbol"));
         d.note(prev, "previous declaration is here");
         self.fail();
     }
@@ -212,15 +196,7 @@ impl Lower<'_> {
     /// Before an object with linkage is declared: when this file has not declared it yet and another has, brings it into
     /// the file scope. `false` when there is nothing left to do: the declarations do not agree (reported), or this defines
     /// what another file has defined.
-    pub(crate) fn import_object(
-        &mut self,
-        name: &str,
-        span: Span,
-        ty: &CTy,
-        q: Quals,
-        link: Linkage,
-        defines: bool,
-    ) -> bool {
+    pub(crate) fn import_object(&mut self, name: &str, span: Span, ty: &CTy, q: Quals, link: Linkage, defines: bool) -> bool {
         if let Some(sym) = self.scopes[0].get(name) {
             // this file has declared it already, perhaps only `extern`; a definition may still be the program's second
             return !(defines && matches!(sym, Sym::Obj(_)) && self.defined_elsewhere(name, span, link));
@@ -235,11 +211,7 @@ impl Lower<'_> {
             Some(Linked::Obj(o, _)) => o,
         };
         if !compatible(&o.ty, ty) || !same_quals(o.q, q) {
-            let d = self.diags.error_with(
-                "E-REDECL",
-                span,
-                format!("conflicting types for '{name}'"),
-            );
+            let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for '{name}'"));
             d.note(o.span, "previous declaration is here");
             self.fail();
             return false;
@@ -261,11 +233,7 @@ impl Lower<'_> {
             _ => return false,
         };
         if link != Linkage::Library {
-            let d = self.diags.error_with(
-                "E-REDECL",
-                span,
-                format!("'{name}' is defined in two source files"),
-            );
+            let d = self.diags.error_with("E-REDECL", span, format!("'{name}' is defined in two source files"));
             d.note(prev, "first defined here");
             d.help("define it in one file and declare it 'extern' in the others");
             self.fail();
@@ -283,11 +251,7 @@ impl Lower<'_> {
             _ => (o.clone(), None),
         };
         if !compatible(&known.ty, &o.ty) {
-            let d = self.diags.error_with(
-                "E-REDECL",
-                span,
-                format!("conflicting types for '{name}'"),
-            );
+            let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for '{name}'"));
             d.note(known.span, "previous declaration is here");
             self.fail();
             return;
@@ -317,10 +281,7 @@ impl Lower<'_> {
             if kept.iter().any(|(t, p, _)| equivalent(t, ty) && same_quals(*p, *q)) {
                 continue;
             }
-            match kept
-                .iter()
-                .find(|(t, p, _)| !compatible(t, ty) || !same_quals(*p, *q))
-            {
+            match kept.iter().find(|(t, p, _)| !compatible(t, ty) || !same_quals(*p, *q)) {
                 Some((_, _, prev)) => clashes.push((name.clone(), *span, *prev)),
                 None => kept.push((ty, *q, *span)),
             }
@@ -328,11 +289,7 @@ impl Lower<'_> {
         let mut told = std::collections::HashSet::new();
         for (name, span, prev) in clashes {
             if told.insert(name.clone()) {
-                let d = self.diags.error_with(
-                    "E-REDECL",
-                    span,
-                    format!("conflicting types for '{name}'"),
-                );
+                let d = self.diags.error_with("E-REDECL", span, format!("conflicting types for '{name}'"));
                 d.note(prev, "previous declaration is here");
                 self.fail();
             }
@@ -341,12 +298,7 @@ impl Lower<'_> {
 
     /// An object that is declared and used but that no file defines.
     pub(crate) fn check_undefined_objects(&mut self) {
-        let blocks = self
-            .funcs
-            .iter()
-            .flatten()
-            .map(|f| f.body.as_slice())
-            .chain(std::iter::once(self.startup.as_slice()));
+        let blocks = self.funcs.iter().flatten().map(|f| f.body.as_slice()).chain(std::iter::once(self.startup.as_slice()));
         let (vars, tables) = backend::opt::referenced(blocks);
         let mut missing: Vec<(Span, String)> = self
             .links
@@ -365,11 +317,7 @@ impl Lower<'_> {
             .collect();
         missing.sort_by_key(|(s, n)| (s.file, s.line, n.clone()));
         for (span, name) in missing {
-            let d = self.diags.error_with(
-                "E-UNDEF",
-                span,
-                format!("'{name}' is used but never defined"),
-            );
+            let d = self.diags.error_with("E-UNDEF", span, format!("'{name}' is used but never defined"));
             d.help("define it, or add the source file that does to the command line");
             self.fail();
         }

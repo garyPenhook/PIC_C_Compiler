@@ -2,10 +2,7 @@
 
 use crate::ast::*;
 use crate::ctype::{BITINT_MAX, Kind};
-use crate::lex::{
-    Number, Tk, Token, body_of, char_value, parse_number, prefix_of, unescape, unescape_wide,
-    wide_kind,
-};
+use crate::lex::{Number, Tk, Token, body_of, char_value, parse_number, prefix_of, unescape, unescape_wide, wide_kind};
 use crate::pp::Std;
 use backend::diag::{Diagnostics, Span};
 use std::collections::HashMap;
@@ -53,19 +50,29 @@ const NOT_PROVIDED: &[&str] = &["__attribute__", "_Atomic", "_Imaginary"];
 const PLACE_KW: &[&str] = &["__persistent", "__near", "__far", "__bank", "__section"];
 
 const TYPE_KW: &[&str] = &[
-    "void", "char", "short", "int", "long", "float", "double", "signed", "unsigned", "_Bool",
-    "_Complex", "_Atomic", "_Imaginary", "__cpic_nullptr_t", "struct", "union", "enum", "__bit", "__int24", "__uint24",
+    "void",
+    "char",
+    "short",
+    "int",
+    "long",
+    "float",
+    "double",
+    "signed",
+    "unsigned",
+    "_Bool",
+    "_Complex",
+    "_Atomic",
+    "_Imaginary",
+    "__cpic_nullptr_t",
+    "struct",
+    "union",
+    "enum",
+    "__bit",
+    "__int24",
+    "__uint24",
 ];
 const QUAL_KW: &[&str] = &["const", "volatile", "restrict", "__restrict", "__rom", "__ram"];
-const STORAGE_KW: &[&str] = &[
-    "typedef",
-    "extern",
-    "static",
-    "auto",
-    "register",
-    "_Thread_local",
-    "__cpic_constexpr",
-];
+const STORAGE_KW: &[&str] = &["typedef", "extern", "static", "auto", "register", "_Thread_local", "__cpic_constexpr"];
 const FN_KW: &[&str] = &["inline", "__inline", "__inline__", "_Noreturn"];
 
 /// The C23 keywords that are another spelling of one read already (6.4.1p2).
@@ -104,7 +111,9 @@ fn c23_keywords(toks: Vec<Token>, diags: &mut Diagnostics) -> Option<Vec<Token>>
         } else if t.text == "true" || t.text == "false" {
             // a constant of type `bool` (6.4.4.5)
             let value = if t.text == "true" { "1" } else { "0" };
-            for (k, text) in [(Tk::Punct, "("), (Tk::Punct, "("), (Tk::Ident, "_Bool"), (Tk::Punct, ")"), (Tk::Num, value), (Tk::Punct, ")")] {
+            for (k, text) in
+                [(Tk::Punct, "("), (Tk::Punct, "("), (Tk::Ident, "_Bool"), (Tk::Punct, ")"), (Tk::Num, value), (Tk::Punct, ")")]
+            {
                 let mut part = t.clone();
                 (part.k, part.text) = (k, text.to_string());
                 out.push(part);
@@ -191,11 +200,7 @@ impl Parser<'_> {
         Err(())
     }
     fn unsupported<T>(&mut self, span: Span, what: &str) -> R<T> {
-        self.diags.error_with(
-            "E-UNSUPPORTED",
-            span,
-            format!("{what} is not supported"),
-        );
+        self.diags.error_with("E-UNSUPPORTED", span, format!("{what} is not supported"));
         Err(())
     }
     fn expect(&mut self, p: &str) -> R<Token> {
@@ -203,11 +208,7 @@ impl Parser<'_> {
             Ok(self.next())
         } else {
             let t = self.peek().clone();
-            let found = if t.k == Tk::Eof {
-                "end of file".to_string()
-            } else {
-                format!("'{}'", t.text)
-            };
+            let found = if t.k == Tk::Eof { "end of file".to_string() } else { format!("'{}'", t.text) };
             self.err(t.span, format!("expected '{p}' but found {found}"))
         }
     }
@@ -226,10 +227,7 @@ impl Parser<'_> {
         self.depth += 1;
         if self.depth > MAX_DEPTH {
             let sp = self.peek().span;
-            return self.err(
-                sp,
-                "this is nested too deeply (the limit is about 200 parentheses or blocks)",
-            );
+            return self.err(sp, "this is nested too deeply (the limit is about 200 parentheses or blocks)");
         }
         Ok(())
     }
@@ -245,10 +243,7 @@ impl Parser<'_> {
         false
     }
     fn declare(&mut self, name: &str, typedef: bool) {
-        self.scopes
-            .last_mut()
-            .unwrap()
-            .insert(name.to_string(), typedef);
+        self.scopes.last_mut().unwrap().insert(name.to_string(), typedef);
     }
 
     fn is_type_start(&self, n: usize) -> bool {
@@ -294,25 +289,14 @@ impl Parser<'_> {
             let text = String::from_utf8_lossy(&self.string_literal()?).into_owned();
             self.expect(")")?;
             self.expect(";")?;
-            if !text
-                .split_whitespace()
-                .nth(1)
-                .is_some_and(|w| w.eq_ignore_ascii_case("equ"))
-            {
-                return self.unsupported(
-                    t.span,
-                    "assembly text outside a function (only 'NAME equ VALUE' is read)"
-                );
+            if !text.split_whitespace().nth(1).is_some_and(|w| w.eq_ignore_ascii_case("equ")) {
+                return self.unsupported(t.span, "assembly text outside a function (only 'NAME equ VALUE' is read)");
             }
             return Ok(vec![]);
         }
         let spec = self.decl_specs()?;
         if self.eat(";") {
-            return Ok(vec![Item::Decl(Decl {
-                span: spec.span,
-                spec,
-                items: vec![],
-            })]);
+            return Ok(vec![Item::Decl(Decl { span: spec.span, spec, items: vec![] })]);
         }
         let first = self.declarator(false)?;
         if self.is("{") && matches!(first.derive.first(), Some(Derive::Func { .. })) {
@@ -321,12 +305,7 @@ impl Parser<'_> {
                 self.declare(n, false);
             }
             let body = self.function_body(&first)?;
-            return Ok(vec![Item::Func(FuncDef {
-                spec,
-                decl: first,
-                body,
-                span,
-            })]);
+            return Ok(vec![Item::Func(FuncDef { spec, decl: first, body, span })]);
         }
         let d = self.decl_rest(spec, first)?;
         Ok(vec![Item::Decl(d)])
@@ -359,11 +338,7 @@ impl Parser<'_> {
                 let td = spec.storage == Storage::Typedef;
                 self.declare(n, td);
             }
-            let init = if self.eat("=") {
-                Some(self.initializer()?)
-            } else {
-                None
-            };
+            let init = if self.eat("=") { Some(self.initializer()?) } else { None };
             if infer {
                 // `auto x = e;` (6.7.10): the type is that of the initialiser, for a plain name and nothing else
                 let at = decl.name.as_ref().map_or(spec.span, |n| n.1);
@@ -391,11 +366,7 @@ impl Parser<'_> {
         }
         self.expect(";")?;
         self.pending_attrs = Attrs::default();
-        Ok(Decl {
-            span: spec.span,
-            spec,
-            items,
-        })
+        Ok(Decl { span: spec.span, spec, items })
     }
 
     fn initializer(&mut self) -> R<Init> {
@@ -454,11 +425,7 @@ impl Parser<'_> {
         let id = self.next_tag;
         self.next_tag += 1;
         self.attributes()?;
-        let tag = if self.peek().k == Tk::Ident && !self.is("{") {
-            Some(self.ident()?.0)
-        } else {
-            None
-        };
+        let tag = if self.peek().k == Tk::Ident && !self.is("{") { Some(self.ident()?.0) } else { None };
         self.attributes()?;
         let mut body = None;
         let mut asserts = Vec::new();
@@ -481,16 +448,8 @@ impl Parser<'_> {
                 let mut items = Vec::new();
                 if !self.is(";") {
                     loop {
-                        let decl = if self.is(":") {
-                            Declarator::default()
-                        } else {
-                            self.declarator(false)?
-                        };
-                        let bits = if self.eat(":") {
-                            Some(self.assign_expr()?)
-                        } else {
-                            None
-                        };
+                        let decl = if self.is(":") { Declarator::default() } else { self.declarator(false)? };
+                        let bits = if self.eat(":") { Some(self.assign_expr()?) } else { None };
                         items.push(MemberItem { decl, bits });
                         if !self.eat(",") {
                             break;
@@ -498,11 +457,7 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(";")?;
-                members.push(MemberDecl {
-                    spec,
-                    items,
-                    span: mspan,
-                });
+                members.push(MemberDecl { spec, items, span: mspan });
             }
             self.expect("}")?;
             self.depth -= 1;
@@ -514,14 +469,7 @@ impl Parser<'_> {
             let kw = if is_union { "union" } else { "struct" };
             return self.err(span, format!("expected a tag or '{{' after '{kw}'"));
         }
-        Ok(AggSpec {
-            id,
-            is_union,
-            tag,
-            asserts,
-            body,
-            span,
-        })
+        Ok(AggSpec { id, is_union, tag, asserts, body, span })
     }
 
     /// After `enum`: an optional tag and an optional `{ name [= value], ... }`.
@@ -536,11 +484,7 @@ impl Parser<'_> {
         let id = self.next_tag;
         self.next_tag += 1;
         self.attributes()?;
-        let tag = if self.peek().k == Tk::Ident && !self.is("{") {
-            Some(self.ident()?.0)
-        } else {
-            None
-        };
+        let tag = if self.peek().k == Tk::Ident && !self.is("{") { Some(self.ident()?.0) } else { None };
         self.attributes()?;
         // C23 6.7.3.3: `enum e : unsigned char { ... }`; a width after a colon is a bit-field, which no type name is
         let mut fixed = None;
@@ -556,16 +500,8 @@ impl Parser<'_> {
                 let (name, nspan) = self.ident()?;
                 self.attributes()?;
                 self.declare(&name, false);
-                let value = if self.eat("=") {
-                    Some(self.assign_expr()?)
-                } else {
-                    None
-                };
-                list.push(Enumerator {
-                    name,
-                    value,
-                    span: nspan,
-                });
+                let value = if self.eat("=") { Some(self.assign_expr()?) } else { None };
+                list.push(Enumerator { name, value, span: nspan });
                 if !self.eat(",") {
                     break;
                 }
@@ -578,13 +514,7 @@ impl Parser<'_> {
         } else if tag.is_none() {
             return self.err(span, "expected a tag or '{' after 'enum'");
         }
-        Ok(EnumSpec {
-            id,
-            tag,
-            body,
-            fixed,
-            span,
-        })
+        Ok(EnumSpec { id, tag, body, fixed, span })
     }
 
     fn decl_specs(&mut self) -> R<DeclSpec> {
@@ -601,8 +531,7 @@ impl Parser<'_> {
         let mut bitint: Option<std::rc::Rc<TypeofArg>> = None;
         let mut eeprom: Option<Span> = None;
         let (mut signed, mut unsigned, mut short, mut longs) = (false, false, false, 0u8);
-        let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) =
-            (false, false, false, false, false, false);
+        let (mut kw_char, mut kw_int, mut kw_float, mut kw_double, mut kw_void, mut kw_bool) = (false, false, false, false, false, false);
         let mut kw_complex = false;
         let mut named: Option<BaseTy> = None;
         // XC8 `__bit`, `__int24`, `__uint24` (None, or Some(signed) for the 24-bit ones)
@@ -656,10 +585,7 @@ impl Parser<'_> {
                     };
                 }
                 "_Thread_local" => {
-                    return self.unsupported(
-                        t.span,
-                        "_Thread_local"
-                    );
+                    return self.unsupported(t.span, "_Thread_local");
                 }
                 "const" => quals.is_const = true,
                 "volatile" => quals.is_volatile = true,
@@ -727,11 +653,7 @@ impl Parser<'_> {
                 "__cpic_typeof" | "__cpic_typeof_unqual" if named.is_none() => {
                     self.next();
                     self.expect("(")?;
-                    let arg = if self.is_type_start(0) {
-                        TypeofArg::Type(self.type_name()?)
-                    } else {
-                        TypeofArg::Expr(self.expr()?)
-                    };
+                    let arg = if self.is_type_start(0) { TypeofArg::Type(self.type_name()?) } else { TypeofArg::Expr(self.expr()?) };
                     self.expect(")")?;
                     named = Some(BaseTy::Typeof(std::rc::Rc::new(arg), s == "__cpic_typeof_unqual"));
                     any = true;
@@ -786,17 +708,7 @@ impl Parser<'_> {
         }
         let base = if let Some(w) = bitint {
             // `unsigned _BitInt(5)`, `signed _BitInt(5)`, `_BitInt(5)`: nothing else names the type
-            if named.is_some() || short || longs > 0 || kw_char || kw_int || kw_float || kw_double || kw_void || kw_bit
-                || kw_24.is_some() || kw_bool || kw_complex || (signed && unsigned)
-            {
-                return self.err(span, "'_BitInt' is combined with no other type specifier but 'signed' or 'unsigned'");
-            }
-            BaseTy::BitInt(w, !unsigned)
-        } else if let Some(b) = named {
-            b
-        } else if kw_bit || kw_24.is_some() {
-            let others = signed
-                || unsigned
+            if named.is_some()
                 || short
                 || longs > 0
                 || kw_char
@@ -804,8 +716,20 @@ impl Parser<'_> {
                 || kw_float
                 || kw_double
                 || kw_void
+                || kw_bit
+                || kw_24.is_some()
                 || kw_bool
-                || kw_complex;
+                || kw_complex
+                || (signed && unsigned)
+            {
+                return self.err(span, "'_BitInt' is combined with no other type specifier but 'signed' or 'unsigned'");
+            }
+            BaseTy::BitInt(w, !unsigned)
+        } else if let Some(b) = named {
+            b
+        } else if kw_bit || kw_24.is_some() {
+            let others =
+                signed || unsigned || short || longs > 0 || kw_char || kw_int || kw_float || kw_double || kw_void || kw_bool || kw_complex;
             if others || kw_bit && kw_24.is_some() {
                 return self.err(span, "invalid combination of type specifiers");
             }
@@ -814,17 +738,7 @@ impl Parser<'_> {
                 None => BaseTy::Bit,
             }
         } else {
-            let count = [
-                kw_char,
-                kw_int && !(short || longs > 0),
-                kw_float,
-                kw_double,
-                kw_void,
-                kw_bool,
-            ]
-            .iter()
-            .filter(|b| **b)
-            .count();
+            let count = [kw_char, kw_int && !(short || longs > 0), kw_float, kw_double, kw_void, kw_bool].iter().filter(|b| **b).count();
             if signed && unsigned
                 || kw_complex && (signed || unsigned || short || longs > 1 || kw_char || kw_int || kw_void || kw_bool)
                 || count > 1
@@ -853,11 +767,7 @@ impl Parser<'_> {
             } else if kw_float {
                 BaseTy::Float
             } else if kw_double {
-                if longs == 1 {
-                    BaseTy::LongDouble
-                } else {
-                    BaseTy::Double
-                }
+                if longs == 1 { BaseTy::LongDouble } else { BaseTy::Double }
             } else if kw_char {
                 BaseTy::Char(if signed {
                     Some(true)
@@ -877,10 +787,7 @@ impl Parser<'_> {
             } else if self.c23 && auto_seen {
                 BaseTy::Infer
             } else {
-                return self.err(
-                    span,
-                    "a declaration needs a type (implicit int is not allowed in C99)",
-                );
+                return self.err(span, "a declaration needs a type (implicit int is not allowed in C99)");
             }
         };
         if constexpr && matches!(storage, Storage::Typedef | Storage::Extern) {
@@ -1125,11 +1032,7 @@ impl Parser<'_> {
     fn direct_declarator(&mut self, abstract_ok: bool) -> R<Declarator> {
         let mut d = Declarator::default();
         let t = self.peek().clone();
-        if self.is("(")
-            && !self.is_type_start(1)
-            && !self.peek_at(1).is(")")
-            && !self.peek_at(1).is("...")
-        {
+        if self.is("(") && !self.is_type_start(1) && !self.peek_at(1).is(")") && !self.peek_at(1).is("...") {
             self.next();
             d = self.declarator(abstract_ok)?;
             self.expect(")")?;
@@ -1205,20 +1108,12 @@ impl Parser<'_> {
     fn param_list(&mut self) -> R<Derive> {
         if self.eat(")") {
             // `()` is `(void)` in C23 (6.7.7.4)
-            return Ok(Derive::Func {
-                params: vec![],
-                variadic: false,
-                unspecified: !self.c23,
-            });
+            return Ok(Derive::Func { params: vec![], variadic: false, unspecified: !self.c23 });
         }
         if self.is_kw("void") && self.peek_at(1).is(")") {
             self.next();
             self.next();
-            return Ok(Derive::Func {
-                params: vec![],
-                variadic: false,
-                unspecified: false,
-            });
+            return Ok(Derive::Func { params: vec![], variadic: false, unspecified: false });
         }
         let mut params = Vec::new();
         let mut variadic = false;
@@ -1238,11 +1133,7 @@ impl Parser<'_> {
             }
         }
         self.expect(")")?;
-        Ok(Derive::Func {
-            params,
-            variadic,
-            unspecified: false,
-        })
+        Ok(Derive::Func { params, variadic, unspecified: false })
     }
 
     /// `[[` under C23: an attribute specifier sequence begins (6.7.13.2).
@@ -1332,7 +1223,8 @@ impl Parser<'_> {
 
     /// After `(`: `static` or `register` that begins the type of a compound literal (C23 6.5.3.6).
     fn cl_storage_ahead(&self) -> bool {
-        self.c23 && (self.peek_at(1).is_ident("static") || self.peek_at(1).is_ident("register") || self.peek_at(1).is_ident("__cpic_constexpr"))
+        self.c23
+            && (self.peek_at(1).is_ident("static") || self.peek_at(1).is_ident("register") || self.peek_at(1).is_ident("__cpic_constexpr"))
     }
 
     /// A type name that may begin with the storage class of a compound literal, which `)` and a `{` show it is.
@@ -1435,11 +1327,7 @@ impl Parser<'_> {
         if self.is_type_start(0) {
             let spec = self.decl_specs()?;
             if self.eat(";") {
-                return Ok(BlockItem::Decl(Decl {
-                    span: spec.span,
-                    spec,
-                    items: vec![],
-                }));
+                return Ok(BlockItem::Decl(Decl { span: spec.span, spec, items: vec![] }));
             }
             let first = self.declarator(false)?;
             if self.is("{") && matches!(first.derive.first(), Some(Derive::Func { .. })) {
@@ -1480,8 +1368,7 @@ impl Parser<'_> {
                             self.ladder += 1;
                             if self.ladder > 20_000 {
                                 let sp = self.peek().span;
-                                return self
-                                    .err(sp, "this `else if` ladder is longer than 20000 rungs");
+                                return self.err(sp, "this `else if` ladder is longer than 20000 rungs");
                             }
                             Some(Box::new(self.statement_inner()?))
                         } else {
@@ -1565,11 +1452,7 @@ impl Parser<'_> {
                 }
                 "return" => {
                     self.next();
-                    let e = if self.is(";") {
-                        None
-                    } else {
-                        Some(self.expr()?)
-                    };
+                    let e = if self.is(";") { None } else { Some(self.expr()?) };
                     self.expect(";")?;
                     return mk(StmtK::Return(e));
                 }
@@ -1593,14 +1476,7 @@ impl Parser<'_> {
                     self.next();
                     // a label may stand before a declaration in C23 (6.8.2): it labels a null statement
                     let before_decl = self.c23 && (self.is_type_start(0) || self.is_kw("_Static_assert"));
-                    let inner = Box::new(if self.is("}") || before_decl {
-                        Stmt {
-                            k: StmtK::Expr(None),
-                            span,
-                        }
-                    } else {
-                        self.statement()?
-                    });
+                    let inner = Box::new(if self.is("}") || before_decl { Stmt { k: StmtK::Expr(None), span } } else { self.statement()? });
                     return mk(StmtK::Label(s.to_string(), inner));
                 }
                 _ => {}
@@ -1632,23 +1508,12 @@ impl Parser<'_> {
             self.expect(";")?;
             ForInit::Expr(e)
         };
-        let cond = if self.is(";") {
-            None
-        } else {
-            Some(self.expr()?)
-        };
+        let cond = if self.is(";") { None } else { Some(self.expr()?) };
         self.expect(";")?;
-        let step = if self.is(")") {
-            None
-        } else {
-            Some(self.expr()?)
-        };
+        let step = if self.is(")") { None } else { Some(self.expr()?) };
         self.expect(")")?;
         let body = Box::new(self.statement()?);
-        Ok(Stmt {
-            k: StmtK::For(init, cond, step, body),
-            span,
-        })
+        Ok(Stmt { k: StmtK::For(init, cond, step, body), span })
     }
 
     // ---- expressions -------------------------------------------------------------------------
@@ -1658,10 +1523,7 @@ impl Parser<'_> {
         while self.is(",") {
             let sp = self.next().span;
             let r = self.assign_expr()?;
-            e = Expr {
-                k: ExprK::Comma(Box::new(e), Box::new(r)),
-                span: sp,
-            };
+            e = Expr { k: ExprK::Comma(Box::new(e), Box::new(r)), span: sp };
         }
         Ok(e)
     }
@@ -1694,10 +1556,7 @@ impl Parser<'_> {
             if let Some(op) = op {
                 self.next();
                 let rhs = self.assign_expr()?;
-                return Ok(Expr {
-                    k: ExprK::Assign(op, Box::new(lhs), Box::new(rhs)),
-                    span: t.span,
-                });
+                return Ok(Expr { k: ExprK::Assign(op, Box::new(lhs), Box::new(rhs)), span: t.span });
             }
         }
         Ok(lhs)
@@ -1710,10 +1569,7 @@ impl Parser<'_> {
             let a = self.expr()?;
             self.expect(":")?;
             let b = self.cond_expr()?;
-            return Ok(Expr {
-                k: ExprK::Cond(Box::new(c), Box::new(a), Box::new(b)),
-                span: sp,
-            });
+            return Ok(Expr { k: ExprK::Cond(Box::new(c), Box::new(a), Box::new(b)), span: sp });
         }
         Ok(c)
     }
@@ -1753,10 +1609,7 @@ impl Parser<'_> {
             }
             let sp = self.next().span;
             let r = self.binary(p + 1)?;
-            l = Expr {
-                k: ExprK::Binary(op, Box::new(l), Box::new(r)),
-                span: sp,
-            };
+            l = Expr { k: ExprK::Binary(op, Box::new(l), Box::new(r)), span: sp };
         }
         Ok(l)
     }
@@ -1771,23 +1624,13 @@ impl Parser<'_> {
     fn unary_inner(&mut self) -> R<Expr> {
         let t = self.peek().clone();
         let span = t.span;
-        let un = |op, e: Expr| Expr {
-            k: ExprK::Unary(op, Box::new(e)),
-            span,
-        };
+        let un = |op, e: Expr| Expr { k: ExprK::Unary(op, Box::new(e)), span };
         if t.k == Tk::Punct {
             match t.text.as_str() {
                 "++" | "--" => {
                     self.next();
                     let e = Box::new(self.unary()?);
-                    return Ok(Expr {
-                        k: if t.text == "++" {
-                            ExprK::PreInc(e)
-                        } else {
-                            ExprK::PreDec(e)
-                        },
-                        span,
-                    });
+                    return Ok(Expr { k: if t.text == "++" { ExprK::PreInc(e) } else { ExprK::PreDec(e) }, span });
                 }
                 "-" | "+" | "!" | "~" | "*" | "&" => {
                     self.next();
@@ -1817,32 +1660,20 @@ impl Parser<'_> {
                     // `sizeof (int[]){1, 2}`: the operand is a compound literal
                     let lit = self.compound_literal(span, ty)?;
                     let e = self.postfix_rest(lit)?;
-                    return Ok(Expr {
-                        k: ExprK::SizeofExpr(Box::new(e)),
-                        span,
-                    });
+                    return Ok(Expr { k: ExprK::SizeofExpr(Box::new(e)), span });
                 }
                 self.no_storage(&ty)?;
-                return Ok(Expr {
-                    k: ExprK::SizeofType(Box::new(ty)),
-                    span,
-                });
+                return Ok(Expr { k: ExprK::SizeofType(Box::new(ty)), span });
             }
             let e = self.unary()?;
-            return Ok(Expr {
-                k: ExprK::SizeofExpr(Box::new(e)),
-                span,
-            });
+            return Ok(Expr { k: ExprK::SizeofExpr(Box::new(e)), span });
         }
         if t.is_ident("_Alignof") {
             self.next();
             self.expect("(")?;
             let ty = self.type_name()?;
             self.expect(")")?;
-            return Ok(Expr {
-                k: ExprK::AlignofType(Box::new(ty)),
-                span,
-            });
+            return Ok(Expr { k: ExprK::AlignofType(Box::new(ty)), span });
         }
         self.postfix()
     }
@@ -1859,10 +1690,7 @@ impl Parser<'_> {
             }
             self.no_storage(&ty)?;
             let e = self.cast_expr()?;
-            return Ok(Expr {
-                k: ExprK::Cast(Box::new(ty), Box::new(e)),
-                span,
-            });
+            return Ok(Expr { k: ExprK::Cast(Box::new(ty), Box::new(e)), span });
         }
         self.unary()
     }
@@ -1870,10 +1698,7 @@ impl Parser<'_> {
     /// After `( type-name )` with a `{` next: the initialiser list of a compound literal.
     fn compound_literal(&mut self, span: Span, ty: TypeName) -> R<Expr> {
         let init = self.initializer()?;
-        Ok(Expr {
-            k: ExprK::CompoundLit(Box::new(ty), Box::new(init)),
-            span,
-        })
+        Ok(Expr { k: ExprK::CompoundLit(Box::new(ty), Box::new(init)), span })
     }
 
     fn postfix(&mut self) -> R<Expr> {
@@ -1890,10 +1715,7 @@ impl Parser<'_> {
                 self.next();
                 let i = self.expr()?;
                 self.expect("]")?;
-                e = Expr {
-                    k: ExprK::Index(Box::new(e), Box::new(i)),
-                    span,
-                };
+                e = Expr { k: ExprK::Index(Box::new(e), Box::new(i)), span };
             } else if t.is("(") {
                 self.next();
                 let mut args = Vec::new();
@@ -1906,29 +1728,17 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
-                e = Expr {
-                    k: ExprK::Call(Box::new(e), args),
-                    span,
-                };
+                e = Expr { k: ExprK::Call(Box::new(e), args), span };
             } else if t.is(".") || t.is("->") {
                 self.next();
                 let (n, _) = self.ident()?;
-                e = Expr {
-                    k: ExprK::Member(Box::new(e), n, t.text == "->"),
-                    span,
-                };
+                e = Expr { k: ExprK::Member(Box::new(e), n, t.text == "->"), span };
             } else if t.is("++") {
                 self.next();
-                e = Expr {
-                    k: ExprK::PostInc(Box::new(e)),
-                    span,
-                };
+                e = Expr { k: ExprK::PostInc(Box::new(e)), span };
             } else if t.is("--") {
                 self.next();
-                e = Expr {
-                    k: ExprK::PostDec(Box::new(e)),
-                    span,
-                };
+                e = Expr { k: ExprK::PostDec(Box::new(e)), span };
             } else {
                 return Ok(e);
             }
@@ -2002,20 +1812,13 @@ impl Parser<'_> {
             };
             self.expect(":")?;
             let expr = self.assign_expr()?;
-            assocs.push(GenericAssoc {
-                ty,
-                expr,
-                span: aspan,
-            });
+            assocs.push(GenericAssoc { ty, expr, span: aspan });
         }
         self.expect(")")?;
         if assocs.is_empty() {
             return self.err(span, "_Generic needs at least one association");
         }
-        Ok(Expr {
-            k: ExprK::Generic(Box::new(ctl), assocs),
-            span,
-        })
+        Ok(Expr { k: ExprK::Generic(Box::new(ctl), assocs), span })
     }
 
     fn primary(&mut self) -> R<Expr> {
@@ -2040,7 +1843,8 @@ impl Parser<'_> {
                             let bits = (64 - i.value.leading_zeros()) as u8;
                             let n = if unsigned { bits.max(1) } else { (bits + 1).max(2) };
                             if n > BITINT_MAX {
-                                return self.err(span, format!("'{}' needs {n} bits, and the widest _BitInt here has {BITINT_MAX}", t.text));
+                                return self
+                                    .err(span, format!("'{}' needs {n} bits, and the widest _BitInt here has {BITINT_MAX}", t.text));
                             }
                             Ok(Expr { k: ExprK::BitIntLit(i.value, n, !unsigned), span })
                         }
@@ -2048,14 +1852,8 @@ impl Parser<'_> {
                     };
                 }
                 match parse_number(&t.text) {
-                    Ok(Number::Int(i)) => Ok(Expr {
-                        k: ExprK::Int(i.value, i.unsigned, i.longs, i.decimal),
-                        span,
-                    }),
-                    Ok(Number::Float(v, kind)) => Ok(Expr {
-                        k: ExprK::Float(v, kind),
-                        span,
-                    }),
+                    Ok(Number::Int(i)) => Ok(Expr { k: ExprK::Int(i.value, i.unsigned, i.longs, i.decimal), span }),
+                    Ok(Number::Float(v, kind)) => Ok(Expr { k: ExprK::Float(v, kind), span }),
                     Err(m) => self.err(span, m),
                 }
             }
@@ -2090,10 +1888,7 @@ impl Parser<'_> {
                     return Ok(Expr { k: ExprK::Nullptr, span });
                 }
                 if is_keyword(&t.text) {
-                    return self.err(
-                        span,
-                        format!("expected an expression but found '{}'", t.text),
-                    );
+                    return self.err(span, format!("expected an expression but found '{}'", t.text));
                 }
                 self.next();
                 // `__func__` is a `char` array holding the name of the function (C99 6.4.2.2)
@@ -2109,14 +1904,8 @@ impl Parser<'_> {
                 self.expect(")")?;
                 Ok(e)
             }
-            Tk::Eof => self.err(
-                span,
-                "expected an expression but reached the end of the file",
-            ),
-            _ => self.err(
-                span,
-                format!("expected an expression but found '{}'", t.text),
-            ),
+            Tk::Eof => self.err(span, "expected an expression but reached the end of the file"),
+            _ => self.err(span, format!("expected an expression but found '{}'", t.text)),
         }
     }
 }
@@ -2192,11 +1981,7 @@ mod tests {
     }
     pub(super) fn ok(src: &str) -> Vec<Item> {
         let (r, d) = parse_src(src);
-        assert!(
-            !d.has_errors(),
-            "{:?}",
-            d.items.iter().map(|x| x.msg.clone()).collect::<Vec<_>>()
-        );
+        assert!(!d.has_errors(), "{:?}", d.items.iter().map(|x| x.msg.clone()).collect::<Vec<_>>());
         r.unwrap()
     }
 
@@ -2219,20 +2004,11 @@ mod tests {
             _ => panic!(),
         };
         // a: array of 3, of pointers
-        assert!(matches!(
-            get(0).as_slice(),
-            [Derive::Array(..), Derive::Ptr(_)]
-        ));
+        assert!(matches!(get(0).as_slice(), [Derive::Array(..), Derive::Ptr(_)]));
         // f: pointer to function
-        assert!(matches!(
-            get(1).as_slice(),
-            [Derive::Ptr(_), Derive::Func { .. }]
-        ));
+        assert!(matches!(get(1).as_slice(), [Derive::Ptr(_), Derive::Func { .. }]));
         // m[2][3]: array 2 of array 3
-        assert!(matches!(
-            get(2).as_slice(),
-            [Derive::Array(Some(_), _), Derive::Array(Some(_), _)]
-        ));
+        assert!(matches!(get(2).as_slice(), [Derive::Array(Some(_), _), Derive::Array(Some(_), _)]));
     }
 
     #[test]
@@ -2257,13 +2033,7 @@ mod tests {
     fn expressions_bind_correctly() {
         let items = ok("int x = 1 + 2 * 3 - 4 / 2 << 1 == 3 && 0 || 1 ? 2 : 3;");
         let Item::Decl(d) = &items[0] else { panic!() };
-        assert!(matches!(
-            d.items[0].init,
-            Some(Init::Expr(Expr {
-                k: ExprK::Cond(..),
-                ..
-            }))
-        ));
+        assert!(matches!(d.items[0].init, Some(Init::Expr(Expr { k: ExprK::Cond(..), .. }))));
         let items = ok("int y = sizeof(int) + sizeof y + (char)3 + -x++;");
         assert_eq!(items.len(), 1);
     }
@@ -2281,16 +2051,7 @@ mod tests {
 
     #[test]
     fn syntax_errors() {
-        for bad in [
-            "int",
-            "int x = ;",
-            "int f( { }",
-            "x y;",
-            "int a[;",
-            "void f(void) { if }",
-            "int x = 1 +;",
-            "void f(void) { int }",
-        ] {
+        for bad in ["int", "int x = ;", "int f( { }", "x y;", "int a[;", "void f(void) { if }", "int x = 1 +;", "void f(void) { int }"] {
             let (r, d) = parse_src(bad);
             assert!(r.is_none() && d.has_errors(), "{bad}");
         }
@@ -2310,16 +2071,14 @@ mod tests {
     fn adjacent_strings_join() {
         let items = ok("int f(void) { asm(\"movlw 1\\n\" \"nop\"); }");
         let Item::Func(f) = &items[0] else { panic!() };
-        assert!(
-            matches!(&f.body[0], BlockItem::Stmt(Stmt { k: StmtK::Asm(s), .. }) if s == "movlw 1\nnop")
-        );
+        assert!(matches!(&f.body[0], BlockItem::Stmt(Stmt { k: StmtK::Asm(s), .. }) if s == "movlw 1\nnop"));
     }
 }
 
 #[cfg(test)]
 mod tests_m6b {
-    use super::*;
     use super::tests::ok as items;
+    use super::*;
 
     fn init_of(src: &str) -> ExprK {
         let Item::Decl(d) = &items(src)[0] else { panic!() };
@@ -2329,9 +2088,7 @@ mod tests_m6b {
 
     #[test]
     fn generic_selection_and_compound_literal_parse() {
-        let ExprK::Generic(c, a) = init_of("int x = _Generic(1, int: 2, char *: 3, default: 4);") else {
-            panic!()
-        };
+        let ExprK::Generic(c, a) = init_of("int x = _Generic(1, int: 2, char *: 3, default: 4);") else { panic!() };
         assert!(matches!(c.k, ExprK::Int(..)));
         assert_eq!(a.len(), 3);
         assert!(a[0].ty.is_some() && a[1].ty.is_some() && a[2].ty.is_none());

@@ -8,24 +8,26 @@ include!(concat!(env!("OUT_DIR"), "/devices.rs"));
 /// The description of `part` (`18F27Q10`, with or without `PIC`), from `dir` when given, else from the compiler.
 pub fn load(part: &str, dir: Option<&Path>) -> Result<Device, String> {
     // a leading `PIC` may be written in either case, as the rest of the name may
-    let bare = match part.get(..3) { Some(p) if part.len() > 3 && p.eq_ignore_ascii_case("PIC") => &part[3..], _ => part };
+    let bare = match part.get(..3) {
+        Some(p) if part.len() > 3 && p.eq_ignore_ascii_case("PIC") => &part[3..],
+        _ => part,
+    };
     let (from, loaded) = match dir {
         Some(d) => {
             let path = d.join(format!("{bare}.toml"));
             (path.display().to_string(), Device::load(&path))
         }
         None => {
-            let (name, text) = DEVICES
-                .iter()
-                .find(|(n, _)| n.eq_ignore_ascii_case(bare))
-                .ok_or_else(|| {
-                    let known: Vec<&str> = DEVICES
-                        .iter()
-                        .filter(|(_, text)| Device::from_toml(text).is_ok_and(|d| matches!(d.device.family.as_str(), "pic18" | "pic16e" | "dspic33")))
-                        .map(|(n, _)| *n)
-                        .collect();
-                    format!("unknown device {part}; the PIC18, PIC16 and dsPIC33 parts described are {}", known.join(", "))
-                })?;
+            let (name, text) = DEVICES.iter().find(|(n, _)| n.eq_ignore_ascii_case(bare)).ok_or_else(|| {
+                let known: Vec<&str> = DEVICES
+                    .iter()
+                    .filter(|(_, text)| {
+                        Device::from_toml(text).is_ok_and(|d| matches!(d.device.family.as_str(), "pic18" | "pic16e" | "dspic33"))
+                    })
+                    .map(|(n, _)| *n)
+                    .collect();
+                format!("unknown device {part}; the PIC18, PIC16 and dsPIC33 parts described are {}", known.join(", "))
+            })?;
             (format!("the built-in {name}"), Device::from_toml(text))
         }
     };

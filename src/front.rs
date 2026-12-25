@@ -46,17 +46,12 @@ pub struct Output {
 
 /// Runs `f` on a thread with a large stack: the front end is recursive, and the caller's stack may be small.
 fn on_big_stack<T: Send>(f: impl FnOnce() -> T + Send) -> T {
-    std::thread::scope(|s| {
-        match std::thread::Builder::new()
-            .stack_size(256 << 20)
-            .spawn_scoped(s, f)
-        {
-            Ok(h) => match h.join() {
-                Ok(v) => v,
-                Err(e) => std::panic::resume_unwind(e),
-            },
-            Err(e) => panic!("cannot start the compiler thread: {e}"),
-        }
+    std::thread::scope(|s| match std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, f) {
+        Ok(h) => match h.join() {
+            Ok(v) => v,
+            Err(e) => std::panic::resume_unwind(e),
+        },
+        Err(e) => panic!("cannot start the compiler thread: {e}"),
     })
 }
 
@@ -133,8 +128,8 @@ fn names_long_long(toks: &[crate::lex::Token]) -> bool {
         Tk::Ident => {
             match t.text.as_str() {
                 "long" => longs += 1,
-                "int" | "signed" | "unsigned" | "const" | "volatile" | "restrict" | "static" | "extern" | "register"
-                | "auto" | "inline" | "typedef" | "_Atomic" | "_Noreturn" | "_Thread_local" => {}
+                "int" | "signed" | "unsigned" | "const" | "volatile" | "restrict" | "static" | "extern" | "register" | "auto"
+                | "inline" | "typedef" | "_Atomic" | "_Noreturn" | "_Thread_local" => {}
                 _ => longs = 0,
             }
             longs >= 2
@@ -165,13 +160,7 @@ fn preprocess(
     use crate::lex::{Number, Tk, parse_number};
     let device_header = crate::devheader::header(dev);
     let pass = |floats: bool, longs: bool, complexes: bool| {
-        let mut all = Pre {
-            units: vec![],
-            sm: SourceMap::default(),
-            diags: Diagnostics::default(),
-            pragmas: vec![],
-            pragma_ends: vec![],
-        };
+        let mut all = Pre { units: vec![], sm: SourceMap::default(), diags: Diagnostics::default(), pragmas: vec![], pragma_ends: vec![] };
         for i in 0..n {
             let sm = std::mem::take(&mut all.sm);
             let mut pp = Pp::with_sources(sm, fo.std, fo.include_dirs.clone(), defines);
@@ -205,39 +194,20 @@ fn preprocess(
         _ => false,
     });
     let longs = plain.units.iter().any(|u| names_long_long(u));
-    let complexes = plain
-        .units
-        .iter()
-        .flatten()
-        .any(|t| t.k == Tk::Ident && matches!(t.text.as_str(), "_Complex" | "__builtin_complex"));
+    let complexes = plain.units.iter().flatten().any(|t| t.k == Tk::Ident && matches!(t.text.as_str(), "_Complex" | "__builtin_complex"));
     // the complex library is written with `float`
     let floats = floats || complexes;
-    if (floats || longs) && !plain.diags.has_errors() {
-        pass(floats, longs, complexes)
-    } else {
-        plain
-    }
+    if (floats || longs) && !plain.diags.has_errors() { pass(floats, longs, complexes) } else { plain }
 }
 
 fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
-    let Pre {
-        units,
-        sm,
-        mut diags,
-        pragmas,
-        pragma_ends,
-    } = pre;
+    let Pre { units, sm, mut diags, pragmas, pragma_ends } = pre;
     let mut program = None;
     if !diags.has_errors() {
         // every file is parsed, so that a syntax error in one does not hide those of the others
         let parsed: Vec<_> = units.into_iter().map(|u| parse(u, fo.std, &mut diags)).collect();
         if let Some(files) = parsed.into_iter().collect::<Option<Vec<_>>>() {
-            let opts = Options {
-                std: fo.std,
-                unsigned_char: fo.unsigned_char,
-                sfr_fallback: fo.sfr_fallback,
-                vla_size: fo.vla_size,
-            };
+            let opts = Options { std: fo.std, unsigned_char: fo.unsigned_char, sfr_fallback: fo.sfr_fallback, vla_size: fo.vla_size };
             // lowered a second time when the first finds string literals that need a copy in RAM (`va_copy`) or tables of
             // addresses that have to stay there (`ram_tables`)
             let mut va_copy = std::collections::HashSet::new();
@@ -251,12 +221,7 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
                 lower.va_copy = va_copy.clone();
                 lower.ram_tables = ram_tables;
                 // the headers built into the compiler are named `<...>`
-                lower.builtin_files = sm
-                    .names()
-                    .enumerate()
-                    .filter(|(_, n)| n.starts_with('<'))
-                    .map(|(i, _)| i as u32)
-                    .collect();
+                lower.builtin_files = sm.names().enumerate().filter(|(_, n)| n.starts_with('<')).map(|(i, _)| i as u32).collect();
                 for items in &files {
                     lower.begin_unit();
                     lower.run(items);
@@ -285,11 +250,5 @@ fn finish(pre: Pre, dev: &devdesc::Device, fo: &FrontOptions) -> Output {
     }
     let codes = diags.codes();
     let files = sm.names().zip(sm.texts()).map(|(n, t)| (n.to_string(), t.to_string())).collect();
-    Output {
-        files,
-        program,
-        report,
-        errors,
-        codes,
-    }
+    Output { files, program, report, errors, codes }
 }

@@ -66,8 +66,8 @@ fn build_host(dir: &Path) -> PathBuf {
 /// The largest error allowed, in units of the last place of the exact result.
 fn limit(name: &str) -> f64 {
     match name {
-        "trunc" | "floor" | "ceil" | "round" | "rint" | "logb" | "fmod" | "remainder" | "fmax" | "fmin" | "copysign"
-        | "nextafter" | "fma" => 0.0,
+        "trunc" | "floor" | "ceil" | "round" | "rint" | "logb" | "fmod" | "remainder" | "fmax" | "fmin" | "copysign" | "nextafter"
+        | "fma" => 0.0,
         "sqrt" | "cbrt" | "hypot" | "fdim" => 0.5,
         "exp" | "exp2" | "log" | "log2" | "log10" | "log1p" | "pow" => 1.0,
         "erfc" => 6.0,
@@ -145,12 +145,7 @@ fn simulate_on(device: &str, group: &str, calls: &[Call]) {
     }
     let dir = common::scratch(group);
     let exe = build_host(&dir);
-    let mut host = Command::new(exe)
-        .arg("eval")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("run the harness");
+    let mut host = Command::new(exe).arg("eval").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().expect("run the harness");
     let mut input = String::new();
     for (n, a, b, c) in calls {
         // the second argument of scalbn and ldexp is an integer, not a float
@@ -160,8 +155,7 @@ fn simulate_on(device: &str, group: &str, calls: &[Call]) {
     host.stdin.take().unwrap().write_all(input.as_bytes()).unwrap();
     let want = host.wait_with_output().unwrap();
     assert!(want.status.success(), "the harness failed on {group}");
-    let want: Vec<u32> =
-        String::from_utf8(want.stdout).unwrap().lines().map(|l| u32::from_str_radix(l, 16).unwrap()).collect();
+    let want: Vec<u32> = String::from_utf8(want.stdout).unwrap().lines().map(|l| u32::from_str_radix(l, 16).unwrap()).collect();
     assert_eq!(want.len(), calls.len());
 
     let mut src = format!("// results: r:{}/4 done:1\n// cycles: 400000000\n#include <math.h>\n", calls.len() * 4);

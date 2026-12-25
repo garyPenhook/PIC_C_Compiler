@@ -116,21 +116,12 @@ fn examples(path: &Path) -> Vec<(Example, Vec<(String, String)>)> {
                     let with = e
                         .with
                         .iter()
-                        .map(|n| {
-                            stored
-                                .iter()
-                                .find(|(s, _)| s == n)
-                                .unwrap_or_else(|| panic!("{doc}:{start}: no stored file {n}"))
-                                .clone()
-                        })
+                        .map(|n| stored.iter().find(|(s, _)| s == n).unwrap_or_else(|| panic!("{doc}:{start}: no stored file {n}")).clone())
                         .collect();
                     out.push((e, with));
                 }
             } else if !directives.is_empty() {
-                let last = &mut out
-                    .last_mut()
-                    .unwrap_or_else(|| panic!("{doc}:{start}: a check of output with no example before it"))
-                    .0;
+                let last = &mut out.last_mut().unwrap_or_else(|| panic!("{doc}:{start}: a check of output with no example before it")).0;
                 for d in &directives {
                     match d.as_str() {
                         "output" => last.output.extend(lines[start..j].iter().map(|l| (start, l.trim_end().to_string()))),
@@ -202,8 +193,8 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
             Some(d) => common::check_path_on(&label, &path, d),
             None => common::check_path(&label, &path),
         })
-            .err()
-            .map(|p| p.downcast_ref::<String>().cloned().unwrap_or_else(|| "the run failed".into()));
+        .err()
+        .map(|p| p.downcast_ref::<String>().cloned().unwrap_or_else(|| "the run failed".into()));
     }
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_cpic"));
     cmd.current_dir(&dir).env("CPIC_JOBS", "1").arg(&name);
@@ -239,10 +230,8 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
     }
     if !e.listing.is_empty() {
         let asm = std::fs::read_to_string(dir.join("example.S")).unwrap_or_default();
-        let mut have = asm
-            .lines()
-            .map(|l| l.split(';').next().unwrap().split_whitespace().collect::<Vec<_>>().join(" "))
-            .filter(|l| !l.is_empty());
+        let mut have =
+            asm.lines().map(|l| l.split(';').next().unwrap().split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty());
         for (at, want) in &e.listing {
             if !have.any(|l| &l == want) {
                 problems.push(format!("the listing at line {at} has `{want}`, which the assembly file does not have there"));
@@ -250,11 +239,7 @@ fn check(e: &Example, with: &[(String, String)], n: usize) -> Option<String> {
             }
         }
     }
-    if problems.is_empty() {
-        None
-    } else {
-        Some(format!("{}\n--- the compiler said:\n{said}", problems.join("; ")))
-    }
+    if problems.is_empty() { None } else { Some(format!("{}\n--- the compiler said:\n{said}", problems.join("; "))) }
 }
 
 /// An example and the other files it is built with, as (name, text).

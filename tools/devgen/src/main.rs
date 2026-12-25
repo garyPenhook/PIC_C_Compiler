@@ -118,7 +118,9 @@ fn family_facts(arch: &str) -> Res<FamilyFacts> {
 /// PIR/PIE/IPR, DACx): picsim's corrected files match the `access` mask in most of those, but not all (OPA1CON0, PWM2ERSPPS, IVTADU).
 fn implemented_of(width: u8, access: Option<&str>, imp: Option<u32>) -> Option<u32> {
     match access {
-        Some(a) if width == 8 && a.len() == 8 => Some(a.bytes().enumerate().filter(|&(_, c)| c != b'-').map(|(i, _)| 1u32 << (7 - i)).sum()),
+        Some(a) if width == 8 && a.len() == 8 => {
+            Some(a.bytes().enumerate().filter(|&(_, c)| c != b'-').map(|(i, _)| 1u32 << (7 - i)).sum())
+        }
         _ => imp,
     }
 }
@@ -212,7 +214,10 @@ fn region(root: roxmltree::Node, tag: &'static str, what: &str) -> Res<Region> {
     parts.sort();
     for w in parts.windows(2) {
         if w[0].1 != w[1].0 {
-            return Err(format!("{what}: sectors are not contiguous ({:#x}-{:#x} then {:#x}-{:#x}); extend devgen before using this device", w[0].0, w[0].1, w[1].0, w[1].1));
+            return Err(format!(
+                "{what}: sectors are not contiguous ({:#x}-{:#x} then {:#x}-{:#x}); extend devgen before using this device",
+                w[0].0, w[0].1, w[1].0, w[1].1
+            ));
         }
     }
     let (start, end) = (parts[0].0, parts[parts.len() - 1].1);
@@ -230,7 +235,9 @@ fn memory(root: roxmltree::Node, family: &str) -> Res<Memory> {
     }
     // The PIC16F13145 family has no data EEPROM (DS40002519D Table 1, p.1): the region is empty.
     let eeprom = match region(root, "EEDataSector", "data EEPROM") {
-        Err(_) if (family == "pic16e" || family == "dspic33") && descendants(root, "EEDataSector").next().is_none() => Region { start: 0, size: 0 },
+        Err(_) if (family == "pic16e" || family == "dspic33") && descendants(root, "EEDataSector").next().is_none() => {
+            Region { start: 0, size: 0 }
+        }
         r => r?,
     };
     let dspic = family == "dspic33";
@@ -392,7 +399,11 @@ fn sfrs(root: roxmltree::Node, access_mask: bool) -> Res<Vec<Sfr>> {
             por: text("por"),
             mclr: text("mclr"),
             access: text("access"),
-            implemented: if access_mask { implemented_of(width, attr(reg, "access"), attr(reg, "impl").map(num).transpose()?) } else { attr(reg, "impl").map(num).transpose()? },
+            implemented: if access_mask {
+                implemented_of(width, attr(reg, "access"), attr(reg, "impl").map(num).transpose()?)
+            } else {
+                attr(reg, "impl").map(num).transpose()?
+            },
             module: module.strip_suffix(".Module").unwrap_or(&module).to_string(),
             aliases,
             fields,
@@ -417,7 +428,11 @@ fn sfrs(root: roxmltree::Node, access_mask: bool) -> Res<Vec<Sfr>> {
 
 /// The text of the pack's C header for the part, beside the `.PIC` file.
 fn header_of(pic: &Path, name: &str) -> Res<String> {
-    let path = pic.parent().and_then(Path::parent).ok_or("cannot find the pack folder")?.join(format!("xc8/pic/include/proc/{}.h", name.to_ascii_lowercase()));
+    let path = pic
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("cannot find the pack folder")?
+        .join(format!("xc8/pic/include/proc/{}.h", name.to_ascii_lowercase()));
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -484,7 +499,12 @@ fn header_macros(text: &str) -> Vec<Macro> {
 
 /// The other names the pack gives a register.
 fn aliases_of(reg: roxmltree::Node) -> Vec<String> {
-    children(reg, "AliasList").flat_map(|l| l.children()).filter(|a| a.is_element() && matches!(a.tag_name().name(), "LegacyAlias" | "MigrationAlias" | "HITECHAlias")).filter_map(|a| attr(a, "cname")).map(String::from).collect()
+    children(reg, "AliasList")
+        .flat_map(|l| l.children())
+        .filter(|a| a.is_element() && matches!(a.tag_name().name(), "LegacyAlias" | "MigrationAlias" | "HITECHAlias"))
+        .filter_map(|a| attr(a, "cname"))
+        .map(String::from)
+        .collect()
 }
 
 /// Joined (multi-byte) registers. The pack's declared width is not reliable (a 22-bit address
@@ -580,7 +600,9 @@ fn check(dev: &Path, expect: &Path) -> Res<()> {
         compared += 1;
         let key = what.split(" (").next().unwrap_or(what);
         match accepted.get(key) {
-            Some(a) if got == a.pack && got != want => println!("note: {key}: pack says {got}, data sheet says {want}; accepted ({})", a.reason),
+            Some(a) if got == a.pack && got != want => {
+                println!("note: {key}: pack says {got}, data sheet says {want}; accepted ({})", a.reason)
+            }
             _ if got != want => bad.push(format!("{what}: description says {got}, data sheet says {want}")),
             _ => {}
         }

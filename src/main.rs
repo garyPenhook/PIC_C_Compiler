@@ -228,7 +228,13 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
             Err(e) => return fail(e),
         };
         if !pack.exact {
-            eprintln!("cpic: warning: device pack {} {} is not installed; using {} ({})", dev.device.pack, dev.device.pack_version, pack.version, pack.dir.display());
+            eprintln!(
+                "cpic: warning: device pack {} {} is not installed; using {} ({})",
+                dev.device.pack,
+                dev.device.pack_version,
+                pack.version,
+                pack.dir.display()
+            );
         }
         modules.options.extend(fo.include_dirs.iter().map(|d| format!("-I{}", d.display())));
         modules.options.extend(fo.defines.iter().map(|(n, v)| format!("-D{n}={v}")));
@@ -246,13 +252,14 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
         }
     } else {
         let linked: Result<Vec<_>, _> = modules.files.iter().map(|m| cpic::asmpp::module(m, &fo.include_dirs, &fo.defines, dev)).collect();
-        let mut program = match linked.and_then(|linked| backend::hexasm::link("", &linked, &[], &o.pins, dev).map_err(|e| e.join("\ncpic: error: "))) {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("cpic: error: {e}");
-                return fail("the built-in assembler failed; --pic-as PATH assembles with MPLAB XC8's pic-as instead");
-            }
-        };
+        let mut program =
+            match linked.and_then(|linked| backend::hexasm::link("", &linked, &[], &o.pins, dev).map_err(|e| e.join("\ncpic: error: "))) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("cpic: error: {e}");
+                    return fail("the built-in assembler failed; --pic-as PATH assembles with MPLAB XC8's pic-as instead");
+                }
+            };
         // the debugger files name their sources in full
         let full = |name: &str| std::path::absolute(name).map_or_else(|_| name.to_string(), |p| p.display().to_string());
         program.files.iter_mut().skip(1).for_each(|f| *f = full(f));
@@ -293,10 +300,7 @@ fn assembly_only(dev: &devdesc::Device, mut modules: Modules, fo: &front::FrontO
 
 fn main() -> ExitCode {
     // the front end and the back end walk expression trees recursively: a large stack keeps deep (but legal) input from overflowing it
-    match std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(real_main)
-    {
+    match std::thread::Builder::new().stack_size(256 << 20).spawn(real_main) {
         Ok(h) => h.join().unwrap_or(ExitCode::from(101)),
         Err(_) => real_main(),
     }
@@ -304,14 +308,8 @@ fn main() -> ExitCode {
 
 fn real_main() -> ExitCode {
     let mut args = std::env::args().skip(1);
-    let (mut files, mut out, mut device, mut devices, mut pic_as, mut dfp) = (
-        Vec::<PathBuf>::new(),
-        None::<PathBuf>,
-        None::<String>,
-        None::<PathBuf>,
-        None::<PathBuf>,
-        None::<PathBuf>,
-    );
+    let (mut files, mut out, mut device, mut devices, mut pic_as, mut dfp) =
+        (Vec::<PathBuf>::new(), None::<PathBuf>, None::<String>, None::<PathBuf>, None::<PathBuf>, None::<PathBuf>);
     let mut builtin = false;
     let mut listing = false;
     let mut save_temps = false;
@@ -384,9 +382,7 @@ fn real_main() -> ExitCode {
             }
             "-I" => value("a folder").map(|v| fo.include_dirs.push(v.into())),
             "-D" => value("NAME[=VAL]").map(|v| {
-                let (n, val) = v
-                    .split_once('=')
-                    .map_or((v.as_str(), "1"), |(n, val)| (n, val));
+                let (n, val) = v.split_once('=').map_or((v.as_str(), "1"), |(n, val)| (n, val));
                 fo.defines.push((n.to_string(), val.to_string()));
             }),
             s if s.starts_with("-I") && s.len() > 2 => {
@@ -425,27 +421,23 @@ fn real_main() -> ExitCode {
                     stack_size = Some(n);
                     Ok(())
                 }
-                _ => Err(format!(
-                    "--stack-size needs a positive number of bytes, not `{v}`"
-                )),
+                _ => Err(format!("--stack-size needs a positive number of bytes, not `{v}`")),
             }),
             "--vla-size" => value("a number of bytes").and_then(|v| match v.parse::<u32>() {
                 Ok(n) if (1..=0xFFFF).contains(&n) => {
                     fo.vla_size = n;
                     Ok(())
                 }
-                _ => Err(format!(
-                    "--vla-size needs a number of bytes from 1 to 65535, not `{v}`"
-                )),
+                _ => Err(format!("--vla-size needs a number of bytes from 1 to 65535, not `{v}`")),
             }),
             s if s.starts_with('-') => Err(format!("unknown option {s}\n{USAGE}")),
             _ if matches!(Path::new(&a).extension().and_then(|e| e.to_str()), Some("s" | "S" | "asm" | "as")) => {
                 modules.files.push(a.into());
                 Ok(())
             }
-            _ if Path::new(&a).extension().is_some_and(|e| e == "inc") => Err(format!(
-                "{a} is an assembly include file: name the modules that include it"
-            )),
+            _ if Path::new(&a).extension().is_some_and(|e| e == "inc") => {
+                Err(format!("{a} is an assembly include file: name the modules that include it"))
+            }
             _ => {
                 files.push(a.into());
                 Ok(())
@@ -493,12 +485,7 @@ fn real_main() -> ExitCode {
     let user_includes = fo.include_dirs.len();
     // the device pack's headers, for a program that includes one by name, searched after the user's -I folders; a missing
     // pack is only an error when the program then includes one of them
-    if let Ok(d) = toolchain::resolve_dfp(
-        dfp.as_deref(),
-        &[],
-        &dev.device.pack,
-        &dev.device.pack_version,
-    ) {
+    if let Ok(d) = toolchain::resolve_dfp(dfp.as_deref(), &[], &dev.device.pack, &dev.device.pack_version) {
         for sub in ["pic/include", "pic/include/proc"] {
             let p = d.dir.join(sub);
             if p.is_dir() {
@@ -527,11 +514,7 @@ fn real_main() -> ExitCode {
     let compiled = front::compile_files(&files, &dev, &fo);
     eprint!("{}", compiled.report);
     let Some(mut program) = compiled.program else {
-        return fail(format!(
-            "{} error{}; nothing was written",
-            compiled.errors,
-            if compiled.errors == 1 { "" } else { "s" }
-        ));
+        return fail(format!("{} error{}; nothing was written", compiled.errors, if compiled.errors == 1 { "" } else { "s" }));
     };
     // an enhanced mid-range part reads program memory through a 16-bit FSR value (the word address and bit 15)
     let pic18 = dev.device.family == "pic18";
@@ -590,7 +573,11 @@ fn real_main() -> ExitCode {
     if let Some(mut alt) = unoptimised
         && generated.errors.is_empty()
         && generated.out.words * 2 <= 0x1_0000
-        && !generated.out.text.lines().any(|l| l.trim().to_ascii_uppercase().strip_prefix("ORG ").is_some_and(|a| parse_addr(a).is_none_or(|a| a >= 0x1_0000)))
+        && !generated
+            .out
+            .text
+            .lines()
+            .any(|l| l.trim().to_ascii_uppercase().strip_prefix("ORG ").is_some_and(|a| parse_addr(a).is_none_or(|a| a >= 0x1_0000)))
     {
         alt.flash_small = true;
         prepare(&mut alt);
@@ -635,7 +622,13 @@ fn real_main() -> ExitCode {
     target.debug_files = compiled
         .files
         .iter()
-        .map(|(name, _)| if name.starts_with('<') { name.clone() } else { std::path::absolute(name).map_or_else(|_| name.clone(), |p| p.display().to_string()) })
+        .map(|(name, _)| {
+            if name.starts_with('<') {
+                name.clone()
+            } else {
+                std::path::absolute(name).map_or_else(|_| name.clone(), |p| p.display().to_string())
+            }
+        })
         .collect();
     let marked = generate(&program, &target).out.text;
     if marked.is_empty() {
@@ -697,11 +690,7 @@ fn real_main() -> ExitCode {
         if listing && dspic {
             return fail("--lst on the dsPIC33 is made from the linked program: it cannot be given with -S");
         }
-        eprintln!(
-            "cpic: wrote {} ({} words)",
-            asm_path.display(),
-            generated.out.words
-        );
+        eprintln!("cpic: wrote {} ({} words)", asm_path.display(), generated.out.words);
         return ExitCode::SUCCESS;
     }
     if dev.device.family == "dspic33" {
@@ -806,9 +795,7 @@ fn real_main() -> ExitCode {
                 warn(&program.warnings, Some(&asm_path));
                 // a warning gives a line of the text the assembler was given, which is then kept
                 warned = program.warnings.iter().any(|w| w.starts_with("line "));
-                if warned
-                    && let Err(e) = write_asm(&generated.out.text)
-                {
+                if warned && let Err(e) = write_asm(&generated.out.text) {
                     return fail(e);
                 }
                 // the debugger files name the assembly file by its full path, as `pic-as`'s do
@@ -859,12 +846,7 @@ fn real_main() -> ExitCode {
         eprint!("{}", usage_summary(&dev, &generated, color));
         return ExitCode::SUCCESS;
     };
-    let pack = match toolchain::resolve_dfp(
-        dfp.as_deref(),
-        &[],
-        &dev.device.pack,
-        &dev.device.pack_version,
-    ) {
+    let pack = match toolchain::resolve_dfp(dfp.as_deref(), &[], &dev.device.pack, &dev.device.pack_version) {
         Ok(d) => {
             if !d.exact {
                 eprintln!(
@@ -891,18 +873,11 @@ fn real_main() -> ExitCode {
     }
     match run_pic_as_with(&pic_as, &dev, &asm_path, &modules, &pack, &hex, &map_path) {
         Ok(run) => {
-            for line in run
-                .output
-                .lines()
-                .filter(|l| !run.ok || l.contains("error") || l.contains("warning"))
-            {
+            for line in run.output.lines().filter(|l| !run.ok || l.contains("error") || l.contains("warning")) {
                 eprintln!("pic-as: {line}");
             }
             if !run.ok {
-                return fail(format!(
-                    "the assembler or linker failed; see {}",
-                    asm_path.display()
-                ));
+                return fail(format!("the assembler or linker failed; see {}", asm_path.display()));
             }
         }
         Err(e) => return fail(e),
@@ -916,16 +891,11 @@ fn real_main() -> ExitCode {
     }
     eprintln!(
         "cpic: {} -> {} ({} words)",
-        files
-            .iter()
-            .map(|f| f.display().to_string())
-            .collect::<Vec<_>>()
-            .join(" "),
+        files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "),
         hex.display(),
         generated.out.words
     );
-    let color = std::io::IsTerminal::is_terminal(&std::io::stderr())
-        && std::env::var_os("NO_COLOR").is_none();
+    let color = std::io::IsTerminal::is_terminal(&std::io::stderr()) && std::env::var_os("NO_COLOR").is_none();
     eprint!("{}", usage_summary(&dev, &generated, color));
     ExitCode::SUCCESS
 }

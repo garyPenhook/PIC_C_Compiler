@@ -8,10 +8,10 @@
 //! operands the one that is wider decides the type of the result, the standard type when the widths are the same (6.3.1.8).
 //! The widest is `BITINT_MAX`, 32 bits.
 
+use crate::ast::BinOp;
 use crate::ctype::Kind;
 use crate::ctype::*;
 use crate::expr::Val;
-use crate::ast::BinOp;
 use crate::lower::*;
 use backend::diag::Span;
 use backend::ir::*;
@@ -62,11 +62,7 @@ impl Lower<'_> {
         {
             let r = wrap(k, n, s);
             if warn && r != k {
-                self.diags.warn(
-                    "W-OVERFLOW",
-                    span,
-                    format!("the constant {k} does not fit '{}' and becomes {r}", to.name()),
-                );
+                self.diags.warn("W-OVERFLOW", span, format!("the constant {k} does not fit '{}' and becomes {r}", to.name()));
             }
             return Some(self.cv(to.clone(), r));
         }

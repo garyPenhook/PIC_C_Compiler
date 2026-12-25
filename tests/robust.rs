@@ -19,10 +19,8 @@ impl Rng {
     }
 }
 
-const JUNK: [&str; 24] = [
-    "(", ")", "{", "}", "[", "]", ";", ",", "*", "&", "?", ":", "=", "#", "##", "\"", "'", "/*",
-    "\\", "int", "if", "0x", "...", "->",
-];
+const JUNK: [&str; 24] =
+    ["(", ")", "{", "}", "[", "]", ";", ",", "*", "&", "?", ":", "=", "#", "##", "\"", "'", "/*", "\\", "int", "if", "0x", "...", "->"];
 
 fn mutate(src: &str, r: &mut Rng) -> String {
     let chars: Vec<char> = src.chars().collect();
@@ -84,67 +82,40 @@ fn damaged_programs_never_panic() {
         .unwrap()
         .filter_map(|e| e.ok())
         .filter(|e| e.path().extension().is_some_and(|x| x == "c"))
-        .map(|e| {
-            (
-                e.file_name().to_string_lossy().into_owned(),
-                std::fs::read_to_string(e.path()).unwrap(),
-            )
-        })
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read_to_string(e.path()).unwrap()))
         .collect();
     files.sort();
-    let rounds: usize = std::env::var("CPIC_ROBUST_ROUNDS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(60);
+    let rounds: usize = std::env::var("CPIC_ROBUST_ROUNDS").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
     let mut r = Rng(0x5EED);
     let mut worst = Duration::ZERO;
     for (name, src) in &files {
         for round in 0..rounds {
             let bad = mutate(src, &mut r);
             let started = Instant::now();
-            let result = std::panic::catch_unwind(|| {
-                compile_text("m.c", &bad, &dev, &FrontOptions::default())
-            });
+            let result = std::panic::catch_unwind(|| compile_text("m.c", &bad, &dev, &FrontOptions::default()));
             let took = started.elapsed();
             worst = worst.max(took);
             if let Err(e) = result {
-                let msg = e
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_default();
+                let msg =
+                    e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
                 let keep = std::env::temp_dir().join(format!("cpic-robust-{name}-{round}.c"));
                 std::fs::write(&keep, &bad).unwrap();
-                panic!(
-                    "the front end panicked on a damaged {name} (round {round}, kept in {}): {msg}",
-                    keep.display()
-                );
+                panic!("the front end panicked on a damaged {name} (round {round}, kept in {}): {msg}", keep.display());
             }
-            assert!(
-                took < Duration::from_secs(5),
-                "{name} round {round} took {took:?}"
-            );
+            assert!(took < Duration::from_secs(5), "{name} round {round} took {took:?}");
         }
     }
-    eprintln!(
-        "robust: {} programs x {rounds} mutations, slowest {worst:?}",
-        files.len()
-    );
+    eprintln!("robust: {} programs x {rounds} mutations, slowest {worst:?}", files.len());
 }
 
 #[test]
 fn nasty_inputs() {
     let dev = device();
-    let deep = format!(
-        "int main(void) {{ return {}1{}; }}",
-        "(".repeat(300),
-        ")".repeat(300)
-    );
-    let many = format!(
-        "int main(void) {{ int x = 0; {} return x; }}",
-        "x += 1;".repeat(5000)
-    );
-    let long_macro = "#define A 1\n#define B A+A+A+A+A+A+A+A\n#define C B+B+B+B+B+B+B+B\n#define D C+C+C+C+C+C+C+C\nint main(void) { return D; }".to_string();
+    let deep = format!("int main(void) {{ return {}1{}; }}", "(".repeat(300), ")".repeat(300));
+    let many = format!("int main(void) {{ int x = 0; {} return x; }}", "x += 1;".repeat(5000));
+    let long_macro =
+        "#define A 1\n#define B A+A+A+A+A+A+A+A\n#define C B+B+B+B+B+B+B+B\n#define D C+C+C+C+C+C+C+C\nint main(void) { return D; }"
+            .to_string();
     for src in [
         "".to_string(),
         "\0".to_string(),

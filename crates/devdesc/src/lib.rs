@@ -260,9 +260,7 @@ impl Device {
     }
 
     pub fn find_sfr(&self, name: &str) -> Option<&Sfr> {
-        self.sfr
-            .iter()
-            .find(|s| s.name.eq_ignore_ascii_case(name) || s.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+        self.sfr.iter().find(|s| s.name.eq_ignore_ascii_case(name) || s.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
     }
 
     /// Number of SFRs whose name matches `pattern`, where `#` stands for one digit and every
@@ -326,12 +324,8 @@ impl Device {
                 errs.push(format!("duplicate SFR name {}", s.name));
             }
             let bytes = u32::from(s.width).div_ceil(8).max(1);
-            let in_sfr = m
-                .data
-                .sfr
-                .iter()
-                .chain(std::iter::once(&m.data.access_sfr))
-                .any(|r| r.contains(s.addr) && r.contains(s.addr + bytes - 1));
+            let in_sfr =
+                m.data.sfr.iter().chain(std::iter::once(&m.data.access_sfr)).any(|r| r.contains(s.addr) && r.contains(s.addr + bytes - 1));
             if !in_sfr {
                 errs.push(format!("SFR {} at {:#x} is outside every SFR range", s.name, s.addr));
             }
@@ -387,7 +381,10 @@ impl Device {
                 let max = (1u64 << f.width) - 1;
                 for s in &f.settings {
                     if u64::from(s.value) > max {
-                        errs.push(format!("config {}.{} setting {} value {} does not fit {} bits", c.name, f.name, s.name, s.value, f.width));
+                        errs.push(format!(
+                            "config {}.{} setting {} value {} does not fit {} bits",
+                            c.name, f.name, s.name, s.value, f.width
+                        ));
                     }
                 }
             }

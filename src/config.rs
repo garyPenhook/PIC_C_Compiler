@@ -63,11 +63,7 @@ struct Settings {
 
 impl Settings {
     fn new(registers: usize) -> Settings {
-        Settings {
-            vals: vec![None; registers],
-            masks: vec![0; registers],
-            ids: Default::default(),
-        }
+        Settings { vals: vec![None; registers], masks: vec![0; registers], ids: Default::default() }
     }
 }
 
@@ -75,12 +71,7 @@ impl Lower<'_> {
     /// The configuration words named by the program's `#pragma config` lines, as `(register, address, value)`. `ends` is the
     /// number of pragmas up to the end of each source file: within a file a later line wins, and two files may not give one
     /// bit different values. `interrupts` is `None` without an interrupt routine, else whether the routines use vector tables.
-    pub(crate) fn config_words(
-        &mut self,
-        pragmas: &[(Span, String)],
-        ends: &[usize],
-        interrupts: Option<bool>,
-    ) -> Vec<(String, u32, u16)> {
+    pub(crate) fn config_words(&mut self, pragmas: &[(Span, String)], ends: &[usize], interrupts: Option<bool>) -> Vec<(String, u32, u16)> {
         let dev = self.dev;
         let mut all = Settings::new(dev.config.len());
         // the fields the code depends on: register, bit mask, the needed value in place, and why
@@ -112,11 +103,7 @@ impl Lower<'_> {
                 let plain: String = rest.chars().filter(|c| *c != '"' && *c != '\'').collect();
                 for item in plain.split(',') {
                     let Some((name, value)) = item.split_once('=') else {
-                        self.err(
-                            "E-CONFIG",
-                            *span,
-                            format!("'{}' is not 'setting = value'", item.trim()),
-                        );
+                        self.err("E-CONFIG", *span, format!("'{}' is not 'setting = value'", item.trim()));
                         continue;
                     };
                     let (name, value) = (name.trim(), value.trim());
@@ -140,10 +127,7 @@ impl Lower<'_> {
                     self.err(
                         "E-CONFIG",
                         last,
-                        format!(
-                            "two source files set the configuration register {} differently",
-                            dev.config[i].name
-                        ),
+                        format!("two source files set the configuration register {} differently", dev.config[i].name),
                     );
                 }
                 all.vals[i] = Some((old & !m) | (v & m));
@@ -151,17 +135,15 @@ impl Lower<'_> {
             }
             for (n, v) in file.ids {
                 if all.ids.insert(n, v).is_some_and(|old| old != v) {
-                    self.err(
-                        "E-CONFIG",
-                        last,
-                        format!("two source files set IDLOC{n} differently"),
-                    );
+                    self.err("E-CONFIG", last, format!("two source files set IDLOC{n} differently"));
                 }
             }
         }
         for &(i, mask, want, _) in &needed {
             // unprogrammed it may be otherwise; a program with vector tables says so in the image even where it is the default
-            if all.masks[i] & mask == 0 && (dev.config[i].default & mask != want || interrupts == Some(true) && mask & dev.config[i].default == want) {
+            if all.masks[i] & mask == 0
+                && (dev.config[i].default & mask != want || interrupts == Some(true) && mask & dev.config[i].default == want)
+            {
                 let v = all.vals[i].unwrap_or(dev.config[i].default);
                 all.vals[i] = Some((v & !mask) | want);
             }
@@ -182,21 +164,11 @@ impl Lower<'_> {
             .collect();
         // ID location n is at 200000h + n times its width (XC8 DS-50002737L 5.2.6)
         let step = if dev.device.family == "pic18" { dev.id_location_bytes() } else { 2 };
-        words.extend(
-            all.ids
-                .into_iter()
-                .map(|(n, v)| (format!("IDLOC{n}"), 0x20_0000 + step * n, v as u16)),
-        );
+        words.extend(all.ids.into_iter().map(|(n, v)| (format!("IDLOC{n}"), 0x20_0000 + step * n, v as u16)));
         words
     }
 
-    fn config_item(
-        &mut self,
-        set: &mut Settings,
-        span: Span,
-        name: &str,
-        value: &str,
-    ) {
+    fn config_item(&mut self, set: &mut Settings, span: Span, name: &str, value: &str) {
         let dev = self.dev;
         if name.len() > 5 && name[..5].eq_ignore_ascii_case("IDLOC") {
             // `IDLOCn = value`: decimal or 0x hexadecimal, never binary (DS-50002737L 5.2.5). A PIC18 has as many as its
@@ -206,91 +178,41 @@ impl Lower<'_> {
                 _ => (128, 0xFFFF),
             };
             let Ok(n) = name[5..].parse::<u32>() else {
-                self.err(
-                    "E-CONFIG",
-                    span,
-                    format!("'{name}' is not an ID location (IDLOC0 to IDLOC{})", count.saturating_sub(1)),
-                );
+                self.err("E-CONFIG", span, format!("'{name}' is not an ID location (IDLOC0 to IDLOC{})", count.saturating_sub(1)));
                 return;
             };
             if n >= count {
-                self.err(
-                    "E-CONFIG",
-                    span,
-                    format!("'{name}' is outside the {count} ID locations of the part"),
-                );
+                self.err("E-CONFIG", span, format!("'{name}' is outside the {count} ID locations of the part"));
                 return;
             }
             let Some(v) = number(value) else {
-                self.err(
-                    "E-CONFIG",
-                    span,
-                    format!("an ID location takes a decimal or 0x number, not '{value}'"),
-                );
+                self.err("E-CONFIG", span, format!("an ID location takes a decimal or 0x number, not '{value}'"));
                 return;
             };
             if v > mask {
-                self.diags.warn(
-                    "W-CONFIG",
-                    span,
-                    format!(
-                        "{v:#X} does not fit an ID location and is truncated to {:#X}",
-                        v & mask
-                    ),
-                );
+                self.diags.warn("W-CONFIG", span, format!("{v:#X} does not fit an ID location and is truncated to {:#X}", v & mask));
             }
             set.ids.insert(n, v & mask);
             return;
         }
-        if let Some(i) = dev
-            .config
-            .iter()
-            .position(|r| r.name.eq_ignore_ascii_case(name))
-        {
+        if let Some(i) = dev.config.iter().position(|r| r.name.eq_ignore_ascii_case(name)) {
             let Some(v) = number(value) else {
-                self.err(
-                    "E-CONFIG",
-                    span,
-                    format!("a whole register takes a number, not '{value}'"),
-                );
+                self.err("E-CONFIG", span, format!("a whole register takes a number, not '{value}'"));
                 return;
             };
             if v > 0xFF {
-                self.err(
-                    "E-CONFIG",
-                    span,
-                    format!(
-                        "{v:#X} does not fit the 8-bit register {}",
-                        dev.config[i].name
-                    ),
-                );
+                self.err("E-CONFIG", span, format!("{v:#X} does not fit the 8-bit register {}", dev.config[i].name));
                 return;
             }
             set.vals[i] = Some(v);
             set.masks[i] = 0xFF;
             return;
         }
-        let found = dev.config.iter().enumerate().find_map(|(i, r)| {
-            r.fields
-                .iter()
-                .find(|f| f.name.eq_ignore_ascii_case(name))
-                .map(|f| (i, f))
-        });
+        let found =
+            dev.config.iter().enumerate().find_map(|(i, r)| r.fields.iter().find(|f| f.name.eq_ignore_ascii_case(name)).map(|f| (i, f)));
         let Some((i, f)) = found else {
-            let d = self.diags.error_with(
-                "E-CONFIG",
-                span,
-                format!(
-                    "'{name}' is not a configuration setting of {}",
-                    dev.device.name
-                ),
-            );
-            if let Some(near) = nearest(
-                name,
-                dev.config
-                    .iter()
-                    .flat_map(|r| r.fields.iter().map(|f| f.name.as_str())),
-            ) {
+            let d = self.diags.error_with("E-CONFIG", span, format!("'{name}' is not a configuration setting of {}", dev.device.name));
+            if let Some(near) = nearest(name, dev.config.iter().flat_map(|r| r.fields.iter().map(|f| f.name.as_str()))) {
                 d.help(format!("did you mean '{near}'?"));
             }
             self.failed = true;
@@ -299,33 +221,17 @@ impl Lower<'_> {
         let mask = (1u32 << f.width) - 1;
         // a name of the device description wins over a number: `WDTPS = 32` may be a name. Of two settings with one name
         // XC8 takes the later (the PIC18F46K22 has two `FOSC = RC`)
-        let v = match f
-            .settings
-            .iter()
-            .rfind(|s| s.name.eq_ignore_ascii_case(value))
-        {
+        let v = match f.settings.iter().rfind(|s| s.name.eq_ignore_ascii_case(value)) {
             Some(s) => s.value,
             None => match number(value) {
                 Some(n) if n <= mask => n,
                 Some(n) => {
-                    self.err(
-                        "E-CONFIG",
-                        span,
-                        format!("{n:#X} does not fit the {}-bit setting {}", f.width, f.name),
-                    );
+                    self.err("E-CONFIG", span, format!("{n:#X} does not fit the {}-bit setting {}", f.width, f.name));
                     return;
                 }
                 None => {
                     let list: Vec<&str> = f.settings.iter().map(|s| s.name.as_str()).collect();
-                    self.err(
-                        "E-CONFIG",
-                        span,
-                        format!(
-                            "'{value}' is not a value of {} (values: {})",
-                            f.name,
-                            list.join(", ")
-                        ),
-                    );
+                    self.err("E-CONFIG", span, format!("'{value}' is not a value of {} (values: {})", f.name, list.join(", ")));
                     return;
                 }
             },
@@ -338,12 +244,7 @@ impl Lower<'_> {
 
 fn nearest<'a>(name: &str, names: impl Iterator<Item = &'a str>) -> Option<&'a str> {
     names
-        .map(|n| {
-            (
-                crate::expr::edit_distance(&name.to_ascii_uppercase(), &n.to_ascii_uppercase()),
-                n,
-            )
-        })
+        .map(|n| (crate::expr::edit_distance(&name.to_ascii_uppercase(), &n.to_ascii_uppercase()), n))
         .filter(|(d, _)| *d <= 2 && *d < name.len())
         .min_by_key(|(d, _)| *d)
         .map(|(_, n)| n)

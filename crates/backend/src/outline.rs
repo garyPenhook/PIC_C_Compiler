@@ -19,7 +19,7 @@
 //! jump-ending run's last item. A run may not start straight after a skip instruction, which would now skip the
 //! whole call instead of one instruction.
 
-use crate::asm::{assemble, assemble16, words_of, words_of16, Cc, Item};
+use crate::asm::{Cc, Item, assemble, assemble16, words_of, words_of16};
 use crate::fxhash::HashMap;
 use image::{Cell, Names};
 
@@ -34,7 +34,8 @@ const SKIPS: [&str; 10] = ["btfsc", "btfss", "cpfseq", "cpfsgt", "cpfslt", "tstf
 
 /// Instructions that change the flow of control or the stack.
 const FLOW: [&str; 25] = [
-    "brw", "fcall", "ljmp", "movlp", "return", "retfie", "retlw", "reset", "sleep", "push", "pop", "call", "rcall", "callw", "goto", "bra", "bz", "bnz", "bc", "bnc", "bn", "bnn", "bov", "bnov", "clrwdt",
+    "brw", "fcall", "ljmp", "movlp", "return", "retfie", "retlw", "reset", "sleep", "push", "pop", "call", "rcall", "callw", "goto", "bra",
+    "bz", "bnz", "bc", "bnc", "bn", "bnn", "bov", "bnov", "clrwdt",
 ];
 
 /// Registers whose use makes an instruction depend on where it runs or on the stack.
@@ -259,12 +260,18 @@ pub enum FirstPick {
 }
 
 /// The ways to share blocks worth trying: what a call is taken to cost, and which run is taken first.
-pub const WAYS: [(i64, FirstPick); 4] = [(2, FirstPick::Saves), (1, FirstPick::Saves), (2, FirstPick::SavesForItsSize), (1, FirstPick::SavesForItsSize)];
+pub const WAYS: [(i64, FirstPick); 4] =
+    [(2, FirstPick::Saves), (1, FirstPick::Saves), (2, FirstPick::SavesForItsSize), (1, FirstPick::SavesForItsSize)];
 
 /// The smallest image of one of `programs` (the same one, written in different ways), the first of equals. `share` makes the
 /// blocks in one of the [`WAYS`] and `finish` the image, from the size so far and the items to the same of the image. The program that is smallest after the first way is
 /// the one the others are tried on, and the two smallest of those are finished.
-pub fn smallest_way(programs: Vec<Vec<Item>>, size: impl Fn(&[Item]) -> u32 + Sync, share: impl Fn(&[Item], i64, FirstPick) -> Vec<Item> + Sync, finish: impl Fn((u32, Vec<Item>)) -> (u32, Vec<Item>) + Sync) -> (u32, Vec<Item>) {
+pub fn smallest_way(
+    programs: Vec<Vec<Item>>,
+    size: impl Fn(&[Item]) -> u32 + Sync,
+    share: impl Fn(&[Item], i64, FirstPick) -> Vec<Item> + Sync,
+    finish: impl Fn((u32, Vec<Item>)) -> (u32, Vec<Item>) + Sync,
+) -> (u32, Vec<Item>) {
     let way = |p: &[Item], k: usize| {
         let shared = share(p, WAYS[k].0, WAYS[k].1);
         (size(&shared), shared)
@@ -344,7 +351,9 @@ fn share_runs(items: Vec<Item>, allow_plain: bool, call_words: i64, first_pick: 
                 }
             }
         }
-        let best = best.and_then(|(_, key)| known[&key].1.as_ref()).map(|(_, len, at)| (*len, at.iter().map(|&n| tok_of[n]).collect::<Vec<usize>>()));
+        let best = best
+            .and_then(|(_, key)| known[&key].1.as_ref())
+            .map(|(_, len, at)| (*len, at.iter().map(|&n| tok_of[n]).collect::<Vec<usize>>()));
         let Some((len, picked)) = best else { break };
         let name = format!("__PL{}", bodies.len());
         // The body from the first occurrence.
@@ -550,7 +559,13 @@ fn pieces_of(items: Vec<Item>) -> Vec<Piece> {
         let meaningful = !matches!(it, Item::Comment(_) | Item::Fence);
         let skip_before = prev.is_some_and(|p| matches!(&list[p], Item::SkipBr(..)) || is_skip(&list[p]));
         if meaningful {
-            let boundary = guarded == 0 && ends_flow(it) && !skip_before && list[i + 1..n].iter().find(|x| !matches!(x, Item::Comment(_) | Item::Fence)).is_some_and(|x| matches!(x, Item::Label(_)));
+            let boundary = guarded == 0
+                && ends_flow(it)
+                && !skip_before
+                && list[i + 1..n]
+                    .iter()
+                    .find(|x| !matches!(x, Item::Comment(_) | Item::Fence))
+                    .is_some_and(|x| matches!(x, Item::Label(_)));
             prev = Some(i);
             if boundary {
                 out.push(Piece { items: std::mem::take(&mut cur), pinned: pin });
@@ -582,7 +597,8 @@ pub fn place_near_callers(items: Vec<Item>) -> Vec<Item> {
     }
     let mut names = Names::default();
     let cells: Vec<Vec<Cell>> = ps.iter().map(|p| image::cells(&p.items, &mut names)).collect();
-    let measure = |order: &[usize]| image::layout(&order.iter().flat_map(|&k| cells[k].iter().copied()).collect::<Vec<Cell>>(), names.len());
+    let measure =
+        |order: &[usize]| image::layout(&order.iter().flat_map(|&k| cells[k].iter().copied()).collect::<Vec<Cell>>(), names.len());
     // A piece is known by its first label.
     let first_label = |k: usize| cells[k].iter().find_map(|c| if let Cell::Label(l) = c { Some(*l) } else { None });
     let mut owner: Vec<Option<usize>> = vec![None; names.len()];
